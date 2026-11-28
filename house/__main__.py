@@ -188,8 +188,14 @@ def briefing(state: dict) -> dict:
                            else "owner signatures" if state["owner_key"] else "sealed")}
 
 
-def run(args: argparse.Namespace) -> object:
-    record = Record(args.repo)
+def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
+    # Mailbox dispatch shares the coordinator's verified incremental replay.
+    # Still use read() for caller-owned copies and append() for locked validation;
+    # a cached snapshot must never become authority for a later write.
+    if record is None:
+        record = Record(args.repo)
+    elif record.root != Path(args.repo).resolve():
+        raise ValueError("dispatch record does not match command root")
     command = args.command
     if command == "found":
         key = Path(args.owner_public_key).read_text() if args.owner_public_key else ""
@@ -198,6 +204,12 @@ def run(args: argparse.Namespace) -> object:
         return record.restore(args.path, args.expect_anchor)
     if command == "bundle":
         return record.bundle(args.path)
+    if command in {"life", "shelf"}:
+        return record.append(command, args.actor, json.loads(args.data), args.request)
+    if command in {"arrive", "rename", "wake", "sleep", "say", "task", "ready", "claim",
+                   "renew", "release", "finish", "learn", "review", "supersede"}:
+        # These commands need no projection before append's locked read.
+        return append_command(record, args)
     state, events, head = record.read()
     if command == "wait":
         if args.actor not in state["residents"] or not 0 <= args.after <= state["sequence"]:
@@ -211,8 +223,6 @@ def run(args: argparse.Namespace) -> object:
                 state, events, head = record.read()
         return {"changed": state["sequence"] > args.after, "through": state["sequence"],
                 "head": head, "note": "Resident process waited; no model call was required."}
-    if command in {"life", "shelf"}:
-        return record.append(command, args.actor, json.loads(args.data), args.request)
     if command == "status":
         if args.idea is not None:
             if args.tasks or args.shelf or args.limit is not None or args.offset is not None:
@@ -358,6 +368,12 @@ def run(args: argparse.Namespace) -> object:
         from .review_completion import complete
 
         return complete(record, args.task, args.actor, args.token, args.request or f"review-complete-{args.task}-{args.actor}")
+    return append_command(record, args)
+
+
+def append_command(record: Record, args: argparse.Namespace) -> dict:
+    """Prepare ordinary event data; append alone reads and validates under its lock."""
+    command = args.command
     data = vars(args).copy()
     for key in ("repo", "artifacts_from", "command", "actor", "request"):
         data.pop(key)
