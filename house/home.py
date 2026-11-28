@@ -1851,8 +1851,20 @@ class Coordinator:
                     os.close(descriptor)
         return run
 
+    def service_mailboxes(self) -> None:
+        """One bounded pass between coordinator jobs; never drain until idle.
+
+        Each active room gets the existing service limit (32 requests / 512
+        directory entries). This runs on the coordinator thread, so journal
+        writers and action-worker lifecycle ownership remain serialized.
+        A single blocking job is still indivisible; there is no time bound.
+        """
+        for run in tuple(self.running):
+            mailbox.service(self.record, self.private, run)
+
     def reap(self) -> list[str]:
         ended = []
+        self.service_mailboxes()
         for run, running in list(self.running.items()):
             # Deliver final finish/sleep before stopping and preserving the room.
             mailbox.service(self.record, self.private, run)
@@ -1897,10 +1909,12 @@ class Coordinator:
             self.finish(run, result)
             del self.running[run]
             ended.append(run)
+            self.service_mailboxes()
         # Reap residents first so their queued actions cannot start after exit.
         # Also poll when no residents remain, to finish or time out their worker.
         if not self.stopping:
             mailbox_jobs.tick(self.record)
+        self.service_mailboxes()
         return ended
 
     def home_focus(self, state: dict, idle: bool = False) -> str | None:
@@ -2011,10 +2025,12 @@ class Coordinator:
     def tick(self, *, start: bool = True, poll: bool = True) -> dict:
         ended = self.reap()
         self.resolve_completed_help()
+        self.service_mailboxes()
         now = time.monotonic()
         started = []
         if start and not self.stopping and self.renovate():
             start = False
+        self.service_mailboxes()
         if start and not self.stopping:
             from .source_delivery import queue_review
             try:
@@ -2022,6 +2038,7 @@ class Coordinator:
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 write_private(self.private / "source-review-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
+        self.service_mailboxes()
         if start and not self.stopping:
             for _ in range(staffing.capacity(self.record.read()[0])["total_limit"]):
                 state = self.record.read()[0]
@@ -2041,6 +2058,7 @@ class Coordinator:
                     run = self.start("codex", help_id, backlog=help_id is None, scheduled=True,
                         helper_model=helper_plan["helper_model"], task_id=helper_plan.get("task"),
                         task_generation=helper_plan.get("task_generation"))
+                    self.service_mailboxes()
                     if run is None:
                         break
                     started.append(run)
@@ -2109,6 +2127,7 @@ class Coordinator:
                     task_args["task_parity"] = TaskParity(task, bound["generation"], tuple(tied))
                 run = self.start(kind, request[0], backlog=backlog, explore_generation=explore, scheduled=True,
                                  focus=focus, **task_args)
+                self.service_mailboxes()
                 if focus:
                     # Recorded even when the start failed, so a refused start is not retried every tick.
                     self.record_focus(run, focus)
@@ -2117,6 +2136,7 @@ class Coordinator:
                 started.append(run)
                 if run not in self.running:
                     break  # Preserve a failed startup; reconsider on the next tick.
+        self.service_mailboxes()
         publication_target = None
         if poll and now >= self.next_poll:
             self.next_poll = now + self.poll_seconds
@@ -2127,10 +2147,12 @@ class Coordinator:
                 except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                     write_private(self.private / "source-delivery-error.json",
                                   {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
+            self.service_mailboxes()
             try:
                 inbox.poll(self.record)
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 write_private(self.private / "inbox-error.json", {"error": type(error).__name__, "at": time.time()})
+            self.service_mailboxes()
             if self.publish:
                 # Include source-only deliveries; a busy worker retains this pair.
                 publication_target = (self.record.read()[2], source_head(self.record))
@@ -2139,6 +2161,7 @@ class Coordinator:
             from .record import REF
             self.next_publish_check = now + PUBLISH_CHECK_SECONDS
             publication_target = (self.record.ref(REF), source_head(self.record))
+        self.service_mailboxes()
         if self.publish:
             from . import publication_worker
             try:
@@ -2147,6 +2170,7 @@ class Coordinator:
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 write_private(self.private / "publish-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
+        self.service_mailboxes()
         if poll and not self.stopping and now >= self.next_housekeeping:
             # Remove finished rooms and integration checkouts nothing needs any more.
             self.next_housekeeping = now + HOUSEKEEPING_SECONDS
@@ -2160,6 +2184,7 @@ class Coordinator:
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 write_private(self.private / "housekeeping-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
+        self.service_mailboxes()
         return {"started": started, "finished": ended, "active": list(self.running)}
 
     def close(self) -> None:
