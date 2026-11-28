@@ -42,6 +42,21 @@ class ParkedProjectsTests(unittest.TestCase):
         state["tasks"]["t9"] = {"project": "great-x", "status": "claimed", "owner": "fern", "until": 500.0}
         self.assertEqual({}, home.parked_projects(state))
 
+    def test_a_lapsed_claim_on_a_parked_task_still_counts_as_parked(self):
+        state = parked_state(migrated=True)
+        state["tasks"]["t3"].update(status="claimed", owner="fern", until=50.0)
+        self.assertEqual({"great-x": ["t3"]}, home.parked_projects(state))
+        state["tasks"]["t3"]["until"] = 500.0
+        self.assertEqual({}, home.parked_projects(state), "a live claim is someone working")
+
+    def test_during_house_repairs_only_house_projects_are_named(self):
+        from house import shelf
+        state = parked_state(migrated=True)
+        state["maintenance"]["migrations"][shelf.HOUSE_REPAIRS] = {"at": 0.0}
+        self.assertEqual({}, home.parked_projects(state), "a paused great project waits for the period to end")
+        state["shelf"]["projects"]["great-x"]["slot"] = "house"
+        self.assertEqual({"great-x": ["t3"]}, home.parked_projects(state))
+
     def test_finished_and_dropped_projects_are_not_named(self):
         state = parked_state(migrated=True)
         state["shelf"]["projects"]["great-x"]["status"] = "dropped"

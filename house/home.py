@@ -339,13 +339,17 @@ def parked_projects(state: dict) -> dict[str, list[str]]:
         project = task.get("project")
         if not project or task.get("status") == "done":
             continue
-        if task.get("status") == "open" and task.get("ready") is not True and not task.get("owner"):
+        lapsed = task.get("status") == "open" or task.get("until", 0) <= state.get("at", 0)   # no live claim
+        if task.get("ready") is not True and lapsed:
             parked.setdefault(project, []).append(task_id)
         else:
             moving.add(project)
+    from . import shelf as shelf_model
     projects = state.get("shelf", {}).get("projects", {})
+    repairing = shelf_model.house_only(state)
     return {key: sorted(ids) for key, ids in parked.items()
-            if key not in moving and projects.get(key, {}).get("status") == "active"}
+            if key not in moving and projects.get(key, {}).get("status") == "active"
+            and (not repairing or shelf_model.slot(projects[key]) == "house")}
 
 
 def parked_line(state: dict, resident: str) -> str:
@@ -1637,7 +1641,8 @@ class Coordinator:
             assignment += asked_prompt(state, resident)
             if not repairing or repair_focus:
                 assignment += closing_line(state, resident)
-            assignment += parked_line(state, resident)
+            if assigned.get("mode") != "review" and "explore_generation" not in assigned:
+                assignment += parked_line(state, resident)
             if (self.focus is None and "explore_generation" not in assigned and not help_request
                     and assigned.get("mode") != "review"):
                 assignment += self.gallery_offer(state, run)
