@@ -496,3 +496,18 @@ class SeveralHouseProjectsTests(HouseWorkTests):
         self.assertIn("advance the active house project c2", prompt)
         f.state["tasks"]["c2-piece"]["ready"] = False
         self.assertIn("No house project has a task you can claim now", focus_prompt(f.state, "improve", at=at))
+
+    def test_research_keeps_a_deeper_house_bench_while_several_projects_may_start(self):
+        f = self.f
+        self.on()
+        self.period()
+        f.state["maintenance"]["migrations"][shelf.HOUSE_RESEARCH] = {"at": f.state["at"]}
+        self.assertEqual(shelf.HOUSE_SLOTS_BENCH, shelf.bench(f.state, "house"))
+        for number, key in enumerate("abcde"):
+            self.kept(house_idea(key), round_id=f"r{number}")
+        self.assertEqual(["house"], shelf.thin(f.state, f.state["shelf"]), "five kept: research goes on")
+        self.kept(house_idea("f"), round_id="r5")
+        self.assertEqual([], shelf.thin(f.state, f.state["shelf"]), "six kept: the bench is full")
+        del f.state["maintenance"]["migrations"][shelf.HOUSE_SLOTS]
+        self.assertEqual(shelf.HOUSE_ONLY_BENCH, shelf.bench(f.state, "house"))
+        self.assertEqual(shelf.BENCH["great"], shelf.bench(f.state, "great"))

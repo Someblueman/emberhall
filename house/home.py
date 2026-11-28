@@ -1509,7 +1509,7 @@ class Coordinator:
                 "hours while fewer than ten ideas are shelved. That decision takes precedence over the older rule "
                 "sentence that nobody researches at three or more ideas. "
                 + ("".join(
-                    (f"The house keeps a bench of {shelf_model.BENCH[which]} kept {which} ideas so the next "
+                    (f"The house keeps a bench of {shelf_model.bench(state, which)} kept {which} ideas so the next "
                      "project can start the hour the last one ends, and the bench is short, so rounds follow one "
                      "another without the four-hour gap until it is full. "
                      if shelf_model.momentum_since(state) is not None else

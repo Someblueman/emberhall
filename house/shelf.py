@@ -229,6 +229,15 @@ HOUSE_RESEARCH = "upgrade-20261126-house-research"
 HOUSE_ONLY_BENCH = 4
 
 
+def bench(state: dict | None, which: str) -> int:
+    """How many kept ideas of a scale the house keeps waiting. During the house-only period the house bench
+    is deeper, and deeper again while several house projects may start at once (Steward, 28 November: "let's
+    make sure that they keep researching as well so we don't run out of projects")."""
+    if which == "house" and house_research(state):
+        return HOUSE_SLOTS_BENCH if house_capacity(state) > 1 else HOUSE_ONLY_BENCH
+    return BENCH[which]
+
+
 def house_research(state: dict | None) -> bool:
     """Whether house-only research rounds run (the period is on and its research migration is installed)."""
     migrated = HOUSE_RESEARCH in (state or {}).get("maintenance", {}).get("migrations", {})
@@ -242,6 +251,7 @@ def house_research(state: dict | None) -> bool:
 # that loses a choice is not counted towards the graveyard, since the others are still to be built.
 HOUSE_SLOTS = "upgrade-20261128-house-slots"
 HOUSE_ONLY_PROJECTS = 3
+HOUSE_SLOTS_BENCH = 6
 
 
 def house_capacity(state: dict | None) -> int:
@@ -295,7 +305,7 @@ def thin(state: dict | None, shelf: dict) -> list[str]:
     if house_research(state):
         kept = sum(scale(shelf["ideas"][key]) == "house" and grounded(state, shelf["ideas"][key])
                    for key in shelf_ids(shelf))
-        return ["house"] if kept < HOUSE_ONLY_BENCH else []
+        return ["house"] if kept < bench(state, "house") else []
     kinds = scales(state)
     kept = {which: sum(scale(shelf["ideas"][key]) == which and grounded(state, shelf["ideas"][key])
                        for key in shelf_ids(shelf)) for which in kinds}
