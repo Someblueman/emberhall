@@ -323,6 +323,53 @@ def closing_line(state: dict, resident: str) -> str:
     return "".join(lines)
 
 
+# A project whose only open tasks are parked (open but not ready) fell out of every prompt: residents are sent only
+# to ready tasks, and the owner heard about it only once every task was done. The salvage project sat this way for a
+# day while its owner woke a dozen times. From the migration its owner is told which tasks are parked and what to do.
+PARKED = "upgrade-20261128-parked-projects"
+
+
+def parked_projects(state: dict) -> dict[str, list[str]]:
+    """Active projects whose tasks are all done or parked, with at least one parked: their parked task ids."""
+    if PARKED not in state.get("maintenance", {}).get("migrations", {}):
+        return {}
+    parked: dict[str, list[str]] = {}
+    moving: set[str] = set()
+    for task_id, task in state.get("tasks", {}).items():
+        project = task.get("project")
+        if not project or task.get("status") == "done":
+            continue
+        if task.get("status") == "open" and task.get("ready") is not True and not task.get("owner"):
+            parked.setdefault(project, []).append(task_id)
+        else:
+            moving.add(project)
+    projects = state.get("shelf", {}).get("projects", {})
+    return {key: sorted(ids) for key, ids in parked.items()
+            if key not in moving and projects.get(key, {}).get("status") == "active"}
+
+
+def parked_line(state: dict, resident: str) -> str:
+    """Tell an owner whose project has only parked tasks that nobody will be sent to it until they decide."""
+    lines = []
+    projects = state.get("shelf", {}).get("projects", {})
+    for key, ids in parked_projects(state).items():
+        if projects[key].get("owner") != resident:
+            continue
+        title = state["shelf"]["ideas"].get(projects[key]["idea"], {}).get("title", key)
+        named = ", ".join(f"{task_id} (generation {state['tasks'][task_id].get('generation', 0)})" for task_id in ids)
+        lines.append(
+            f"YOUR PROJECT {key} ({title}) HAS ONLY PARKED TASKS: {named} are open but not ready, so no resident "
+            "is sent to it and it will run out its deadline untouched. Do this first. Check its milestone against "
+            "the finished tasks' evidence. If it is met, record shelf kind project-done with the finished task that "
+            "holds the evidence. If a parked task is still needed and what blocked it is now done, make it ready "
+            "with ready TASK --expect GENERATION so another resident takes it. Otherwise (it is still blocked, or "
+            "it duplicates finished work), leave it parked and create the next missing piece (the unblocking work, "
+            f"a renovation or an installed trial) as one bounded task with --project {key} and --ready, naming the "
+            "files it owns. "
+            "Do not sleep having done none of these.\n")
+    return "".join(lines)
+
+
 def gallery_gaps(state: dict, catalog: dict | None, days: float = 7) -> list[str]:
     """Finished projects of the last week that made files under projects/ but have no Gallery entry."""
     if not showing(state):
@@ -1590,6 +1637,7 @@ class Coordinator:
             assignment += asked_prompt(state, resident)
             if not repairing or repair_focus:
                 assignment += closing_line(state, resident)
+            assignment += parked_line(state, resident)
             if (self.focus is None and "explore_generation" not in assigned and not help_request
                     and assigned.get("mode") != "review"):
                 assignment += self.gallery_offer(state, run)
