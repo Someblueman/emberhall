@@ -235,6 +235,37 @@ def house_research(state: dict | None) -> bool:
     return migrated and house_only(state)
 
 
+# Several house projects (Steward, 28 November: "There's house work in the project list? Why can't we stay
+# house focused and continue with those?"). With one house slot, four kept house ideas waited behind one
+# stalled project while the great and small slots stood empty, and most runs ended with nothing to claim.
+# From this migration, while the period lasts, up to three house projects run at once, and a house idea
+# that loses a choice is not counted towards the graveyard, since the others are still to be built.
+HOUSE_SLOTS = "upgrade-20261128-house-slots"
+HOUSE_ONLY_PROJECTS = 3
+
+
+def house_capacity(state: dict | None) -> int:
+    """How many house projects may run at once: several during the house-only period, after its migration."""
+    migrated = HOUSE_SLOTS in (state or {}).get("maintenance", {}).get("migrations", {})
+    return HOUSE_ONLY_PROJECTS if migrated and house_only(state) else 1
+
+
+def slot_open(state: dict | None, shelf: dict, which: str) -> bool:
+    """Whether a choice for this slot may open or close: slot_free, except that the house slot holds
+    house_capacity projects."""
+    if which != "house":
+        return slot_free(shelf, which)
+    return sum(slot(shelf["projects"][key]) == "house" for key in active_projects(shelf)) < house_capacity(state)
+
+
+def house_projects(state: dict) -> list[str]:
+    """The keys of the active house-slot projects, oldest first (empty before the house-work migration)."""
+    if house_work_since(state) is None:
+        return []
+    return [key for key, project in state.get("shelf", {}).get("projects", {}).items()
+            if project["status"] == "active" and slot(project) == "house"]
+
+
 def choice_allowed(state: dict, which: str | None) -> bool:
     return which == "house" or not house_only(state)
 
@@ -953,7 +984,7 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
         if which is None:
             require(len(active_projects(shelf)) < 2, "both project slots are occupied")
         else:
-            require(slot_free(shelf, which), f"the {which} project slot is occupied")
+            require(slot_open(state, shelf, which), f"the {which} project slot is occupied")
         require(not any(c["status"] == "open" and choice_allowed(state, c.get("slot"))
                         for c in shelf["choices"].values()), "a choice is already open")
         candidates = [idea for idea in shelf_ids(shelf) if scale(shelf["ideas"][idea]) != "house"] if which is None else [
@@ -1020,7 +1051,7 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
             require(choice_allowed(state, choice.get("slot")), HOUSE_ONLY_CHOICE)
             # One open round reserves the free slot; closing is the same atomic event.
             if "slot" in choice:
-                require(slot_free(shelf, choice["slot"]), f"the {choice['slot']} project slot is occupied")
+                require(slot_open(state, shelf, choice["slot"]), f"the {choice['slot']} project slot is occupied")
             else:
                 require(len(active_projects(shelf)) < 2, "both project slots are occupied")
             winner = min(choice["candidates"], key=lambda candidate: (
@@ -1041,7 +1072,7 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
                 entry["history"].append({"choice": key, "won": candidate == winner})
                 if candidate == winner:
                     entry["status"] = "project"
-                else:
+                elif not (choice.get("slot") == "house" and house_capacity(state) > 1):
                     entry["losses"] += 1
                     if entry["losses"] == 2:
                         entry["status"] = "graveyard"

@@ -422,3 +422,77 @@ class HouseWorkTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SeveralHouseProjectsTests(HouseWorkTests):
+    """Up to three house projects at once during the house-only period (Steward, 28 November)."""
+
+    def period(self, slots=True):
+        for scope in (shelf.HOUSE_REPAIRS, *((shelf.HOUSE_SLOTS,) if slots else ())):
+            self.f.state["maintenance"]["migrations"][scope] = {"at": self.f.state["at"]}
+
+    def four(self):
+        self.on()
+        for number, key in enumerate("abcd"):
+            self.kept(house_idea(key), round_id=f"r{number}")
+        return self.f.state["at"] + 7 * HOUR
+
+    def choose(self, choice, idea, at):
+        at = max(at, self.f.state["at"] + 1)
+        candidates = [key for key in shelf.shelf_ids(self.f.state["shelf"])
+                      if shelf.scale(self.ideas()[key]) == "house"]
+        self.f.send("choice-open", actor="v1", at=at, choice=choice, slot="house",
+                    milestones={key: {"milestone": "One usable example", "seconds": 1000 * HOUR} for key in candidates})
+        self.vote(choice, idea)
+        return candidates
+
+    def test_three_house_projects_run_at_once_and_losing_a_house_choice_costs_nothing(self):
+        f = self.f
+        at = self.four()
+        self.period()
+        self.assertEqual(3, shelf.house_capacity(f.state))
+        self.assertEqual(["a", "b", "c", "d"], self.choose("c1", "a", at))
+        self.assertEqual(["b", "c", "d"], self.choose("c2", "b", at))
+        self.assertEqual(["c", "d"], self.choose("c3", "c", at))
+        self.assertEqual(["c1", "c2", "c3"], shelf.house_projects(f.state))
+        self.assertEqual({"d": ("shelved", 0)}, {key: (idea["status"], idea["losses"])
+                                                 for key, idea in self.ideas().items() if key == "d"})
+        self.assertEqual(0, self.ideas()["b"]["losses"], "it lost two choices before it won one")
+        self.assertFalse(shelf.slot_open(f.state, f.state["shelf"], "house"))
+        f.reject("house project slot is occupied", "choice-open", actor="v1", at=f.state["at"] + 1, choice="c4", slot="house",
+                 milestones=plans("d"))
+        f.state["tasks"]["t1"] = {"status": "done", "artifacts": ["x"]}
+        f.send("project-done", actor="v1", project="c2", evidence="t1")
+        self.assertTrue(shelf.slot_open(f.state, f.state["shelf"], "house"))
+        self.assertEqual(["c1", "c3"], shelf.house_projects(f.state))
+        # When the period ends the house slot holds one project again: nothing new opens beside these two.
+        f.state.setdefault("council", {})["authorized_by"] = "v1"
+        f.send("house-only-end", actor="v1", note="Resume great and small choices.")
+        self.assertEqual(1, shelf.house_capacity(f.state))
+        self.assertFalse(shelf.slot_open(f.state, f.state["shelf"], "house"))
+
+    def test_without_the_migration_the_period_keeps_one_house_project(self):
+        f = self.f
+        at = self.four()
+        self.period(slots=False)
+        self.assertEqual(1, shelf.house_capacity(f.state))
+        self.choose("c1", "a", at)
+        self.assertEqual(1, self.ideas()["b"]["losses"])
+        f.reject("house project slot is occupied", "choice-open", actor="v1", at=f.state["at"] + 1, choice="c2", slot="house",
+                 milestones=plans("b", "c", "d"))
+
+    def test_residents_are_sent_to_a_claimable_house_project_or_to_start_a_new_one(self):
+        f = self.f
+        at = self.four()
+        self.period()
+        self.choose("c1", "a", at)
+        self.choose("c2", "b", at)
+        f.state["tasks"]["c1-open"] = {"project": "c1", "status": "open", "ready": False, "until": 0}
+        prompt = focus_prompt(f.state, "improve", at=at)
+        self.assertIn("start the house project c2", prompt)
+        self.assertIn("--project c2 and --ready", prompt)
+        f.state["tasks"]["c2-piece"] = {"project": "c2", "status": "open", "ready": True, "until": 0}
+        prompt = focus_prompt(f.state, "improve", at=at)
+        self.assertIn("advance the active house project c2", prompt)
+        f.state["tasks"]["c2-piece"]["ready"] = False
+        self.assertIn("No house project has a task you can claim now", focus_prompt(f.state, "improve", at=at))

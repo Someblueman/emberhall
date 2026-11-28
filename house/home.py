@@ -666,7 +666,7 @@ def asked_prompt(state: dict, resident: str) -> str:
             def wait(due: float) -> str:
                 minutes = max(1, round((due - now) / 60))
                 return f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
-            for which in (which for which in choice_slots if shelf_model.slot_free(whole, which)):
+            for which in (which for which in choice_slots if shelf_model.slot_open(state, whole, which)):
                 kept = shelf_model.ready(state, which, now)
                 named = lambda keys: "; ".join(f"{key} ({ideas[key]['title']})" for key in keys)
                 if kept["open"]:
@@ -959,18 +959,35 @@ def house_work_line(state: dict, at: float | None = None) -> str | None:
     if key is None:
         return None
     shelf = state.get("shelf", {})
-    project = shelf["projects"][key]
-    title = shelf["ideas"][project["idea"]]["title"]
     if shelf_model.house_only(state):
         if at is None:
             at = state["at"]
-        if not any(task.get("project") == key and project_work.available(state, task_id, at)
-                   for task_id, task in state["tasks"].items()):
-            return None
+        keys = shelf_model.house_projects(state)
+        claimable = [key for key in keys if any(task.get("project") == key and project_work.available(state, task_id, at)
+                                                for task_id, task in state["tasks"].items())]
+        if not claimable:
+            # A house project that has just started has no task yet: its first piece is anyone's to open.
+            new = [key for key in keys if not any(task.get("project") == key for task in state["tasks"].values())]
+            if not new:
+                return None
+            project = shelf["projects"][new[0]]
+            title = shelf["ideas"][project["idea"]]["title"]
+            return (f"start the house project {new[0]}, {title}, which has just begun and has no task yet. Its "
+                    f"milestone: {project['milestone']} Read its idea and brief on the shelf, then create its first "
+                    f"bounded piece as one task with --project {new[0]} and --ready, naming the exact files it owns "
+                    "after checking other residents' claims. Claim it, build and test it, and finish with a handoff "
+                    "the next builder can continue from. Create one task, not a plan of many. If a task for it "
+                    "already exists when you check, claim that instead if it is available, otherwise work on a "
+                    "site repair. " + SITE_REPAIR_TASK)
+        key = claimable[0]
+        project = shelf["projects"][key]
+        title = shelf["ideas"][project["idea"]]["title"]
         return (f"advance the active house project {key}, {title}. Its current milestone: {project['milestone']} "
                 "Claim a ready, available task from that project, build and test it, and finish with a handoff. "
                 "Keep to the files your task owns. If no task is still available when you check, work on a site "
                 "repair instead. " + SITE_REPAIR_TASK)
+    project = shelf["projects"][key]
+    title = shelf["ideas"][project["idea"]]["title"]
     return (f"advance the house work now under way instead of picking a separate small thing. It is project {key}, "
             f"{title}, a change to Emberhall itself that several residents build over days. Its current milestone: "
             f"{project['milestone']} Read what the project has built so far and what its tasks say. Then take its "
@@ -1097,8 +1114,8 @@ def course_prompt(state: dict, assigned: dict) -> str:
                  "residents: build substantial, durable pieces, and keep the project's plan current so others "
                  "can pick up the thread.\n")
     from . import shelf as shelf_model
-    house = shelf_model.house_work(state)
-    if house is not None and task.get("project") == house:
+    house = task.get("project")
+    if house is not None and house in shelf_model.house_projects(state):
         project = state["shelf"]["projects"][house]
         text += (f"This task belongs to the house's HOUSE WORK ({house}), a change to Emberhall itself that several "
                  f"residents build over days. Its current milestone: {project['milestone']} Build a durable piece "

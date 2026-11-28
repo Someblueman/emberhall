@@ -19,10 +19,6 @@ Chromium-based browser.
 
 ## Open
 
-- [ ] **R2 Nothing to see for several seconds.** On a fast desktop connection the
-  front page showed only "Loading the latest remembered house" and "Opening the
-  remembered house..." for about 8 seconds; on a phone it is longer. With R1's
-  small snapshot the house should draw in under 2 seconds.
 - [ ] **R3 The house drawing is unreadable on a phone.** At 375 px the whole
   house is drawn about 300 px wide: room names and resident name tags are a few
   pixels high and overlap. Give phones a drawing they can read: zoom into the
@@ -105,3 +101,9 @@ Chromium-based browser.
   Live check at 390 px and 1280 px: 1.47 MB on a fresh load, drawn in under 1.2 s,
   13 MB of JavaScript memory after five minutes, and the history control reaches
   event 1 (300 MB while the full history is open).
+- [x] **R2 Nothing to see for several seconds.** On a fast desktop connection the
+  front page showed only "Loading the latest remembered house" and "Opening the
+  remembered house..." for about 8 seconds; on a phone it is longer. With R1's
+  small snapshot the house should draw in under 2 seconds.
+  Done with R1, 27 November 2026: the live page draws the house in 0.85 s (390 px)
+  and 1.2 s (1280 px) from the current snapshot.
