@@ -108,6 +108,11 @@ class HouseWorkFlagTests(unittest.TestCase):
         self.assertNotIn("house_work", self.shelf({"upgrade-20261118-research-rotation": {}}))
         self.assertIs(True, self.shelf({"upgrade-20261118-house-work": {}})["house_work"])
 
+    def test_house_places_follow_the_house_slots_migration_during_the_period(self):
+        base = {"upgrade-20261118-house-work": {}, "upgrade-20261126-house-repairs": {"at": 1}}
+        self.assertNotIn("house_places", self.shelf(base))
+        self.assertEqual(3, self.shelf(base | {"upgrade-20261128-house-slots": {"at": 2}})["house_places"])
+
     def test_scale_and_slot_pass_through_as_recorded(self):
         state = make_state({}, {})
         state["residents"] = {"alice": {"name": "Alice"}}
@@ -259,6 +264,22 @@ assert.match(shelfText(), /Nothing is being built in this slot now\./);
 // Nothing at all on the shelf: the slot still shows.
 make({ house_work: true, ideas: [] });
 assert.match(shelfText(), /One change to the house itself/);
+""")
+
+    def test_several_house_places_are_counted_and_the_slot_stays_free_until_full(self):
+        self.run_renderer(self.SETUP + r"""
+const ideas = [idea("h1", "house"), idea("h2", "house")];
+const one = [{ id: "ph", title: "House build", status: "active", slot: "house", owner: "r1", milestone: "New door", deadline: 9 }];
+make({ house_work: true, house_places: 3, ideas, projects: one });
+assert.match(shelfText(), /0 of 1 small project, 1 of 3 house work/);
+assert.match(studyText(), /House slot: free \(2 house ideas\)/);
+const three = [0, 1, 2].map(n => ({ ...one[0], id: "ph" + n }));
+make({ house_work: true, house_places: 3, ideas, projects: three });
+assert.match(shelfText(), /3 of 3 house work/);
+assert.match(studyText(), /House slot: busy \(2 house ideas\)/);
+make({ house_work: true, ideas, projects: one });
+assert.match(shelfText(), /1 of 1 house work/);
+assert.match(studyText(), /House slot: busy/);
 """)
 
     def test_all_three_slots_occupied(self):

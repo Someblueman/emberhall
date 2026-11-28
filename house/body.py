@@ -246,6 +246,8 @@ def shelf_view(state: dict) -> dict:
                 "until": expedition["until"]} if expedition else None}
     if HOUSE_WORK in state.get("maintenance", {}).get("migrations", {}):
         view["house_work"] = True
+        if shelf_model.house_capacity(state) > 1:
+            view["house_places"] = shelf_model.house_capacity(state)
     if policy == shelf_gate.GREAT_POLICY_ID:
         view["great_wanted"] = shelf_model.great_wanted(shelf_model.empty() | shelf)
     if shelf.get("needs"):

@@ -260,12 +260,14 @@ def house_capacity(state: dict | None) -> int:
     return HOUSE_ONLY_PROJECTS if migrated and house_only(state) else 1
 
 
-def slot_open(state: dict | None, shelf: dict, which: str) -> bool:
+def slot_open(state: dict | None, shelf: dict, which: str, places: int = 1) -> bool:
     """Whether a choice for this slot may open or close: slot_free, except that the house slot holds
-    house_capacity projects."""
+    house_capacity projects. A house choice opened with several places keeps them (places) until it closes,
+    so a vote under way when the period ends can still finish."""
     if which != "house":
         return slot_free(shelf, which)
-    return sum(slot(shelf["projects"][key]) == "house" for key in active_projects(shelf)) < house_capacity(state)
+    limit = max(house_capacity(state), places)
+    return sum(slot(shelf["projects"][key]) == "house" for key in active_projects(shelf)) < limit
 
 
 def house_projects(state: dict) -> list[str]:
@@ -1045,6 +1047,8 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
             shelf["choices"][key]["selection_version"] = selection_version
         if which is not None:
             shelf["choices"][key]["slot"] = which
+        if which == "house" and house_capacity(state) > 1:
+            shelf["choices"][key]["house_places"] = house_capacity(state)
     elif kind == "choice-vote":
         fields(data, {"choice", "idea", "reason"})
         key = identifier(data, "choice")
@@ -1061,7 +1065,8 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
             require(choice_allowed(state, choice.get("slot")), HOUSE_ONLY_CHOICE)
             # One open round reserves the free slot; closing is the same atomic event.
             if "slot" in choice:
-                require(slot_open(state, shelf, choice["slot"]), f"the {choice['slot']} project slot is occupied")
+                require(slot_open(state, shelf, choice["slot"], choice.get("house_places", 1)),
+                        f"the {choice['slot']} project slot is occupied")
             else:
                 require(len(active_projects(shelf)) < 2, "both project slots are occupied")
             winner = min(choice["candidates"], key=lambda candidate: (

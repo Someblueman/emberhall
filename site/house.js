@@ -3188,7 +3188,7 @@ function roomPanel() {
         const houseIdeas=ideas.filter(i=>ideaScale(i)==="house");
         const greatBusy=active.some(p=>projectSlot(p)==="great");
         const smallBusy=active.some(p=>projectSlot(p)==="small");
-        const houseBusy=active.some(p=>projectSlot(p)==="house");
+        const houseBusy=active.filter(p=>projectSlot(p)==="house").length>=housePlaces(dataShelf);
         const houseText=houseWorkOn(dataShelf)?` · House slot: ${houseBusy?"busy":"free"} (${houseIdeas.length} house ${houseIdeas.length===1?"idea":"ideas"})`:"";
         html("p","small",`Great slot: ${greatBusy?"busy":"free"} (${greatIdeas.length} great ${greatIdeas.length===1?"idea":"ideas"}) · Small slot: ${smallBusy?"busy":"free"} (${smallIdeas.length} small ${smallIdeas.length===1?"idea":"ideas"})${houseText} · ${done.length} finished`,summary);
       } else {
@@ -3969,6 +3969,11 @@ function workSizeName(value) {
 }
 // The third slot, one change to the house itself, exists once the house-work upgrade is installed.
 // The page also shows it if the record already holds house work, so nothing recorded is hidden.
+// During the house repairs period several house projects may run at once (Steward, 28 November).
+function housePlaces(dataShelf) {
+  const places = Number(dataShelf && dataShelf.house_places);
+  return Number.isInteger(places) && places > 1 ? places : 1;
+}
 function houseWorkOn(dataShelf, choices) {
   if (!dataShelf) return false;
   return Boolean(dataShelf.house_work)
@@ -4285,7 +4290,7 @@ function shelf() {
   const houseIdeas = ideas.filter(i => ideaScale(i) === "house");
   const houseEmpty = houseOn && greatMode && !houseActive.length;
   if (greatMode) {
-    html("p", "shelf-counts", `Building now: ${greatActive.length} of 1 great work, ${smallActive.length} of 1 small project${houseOn ? `, ${houseActive.length} of 1 house work` : ""} · ${ideas.length} ideas waiting (${greatIdeas.length} great, ${smallIdeas.length} small${houseOn ? `, ${houseIdeas.length} house` : ""})`, box);
+    html("p", "shelf-counts", `Building now: ${greatActive.length} of 1 great work, ${smallActive.length} of 1 small project${houseOn ? `, ${houseActive.length} of ${housePlaces(dataShelf)} house work` : ""} · ${ideas.length} ideas waiting (${greatIdeas.length} great, ${smallIdeas.length} small${houseOn ? `, ${houseIdeas.length} house` : ""})`, box);
   } else {
     html("p", "shelf-counts", `Building now: ${activeProjects.length} of 2 project slots · ${ideas.length} ideas waiting`, box);
   }

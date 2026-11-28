@@ -511,3 +511,17 @@ class SeveralHouseProjectsTests(HouseWorkTests):
         del f.state["maintenance"]["migrations"][shelf.HOUSE_SLOTS]
         self.assertEqual(shelf.HOUSE_ONLY_BENCH, shelf.bench(f.state, "house"))
         self.assertEqual(shelf.BENCH["great"], shelf.bench(f.state, "great"))
+
+    def test_a_house_vote_under_way_when_the_period_ends_can_still_finish(self):
+        f = self.f
+        at = self.four()
+        self.period()
+        self.choose("c1", "a", at)
+        f.send("choice-open", actor="v1", at=f.state["at"] + 1, choice="c2", slot="house",
+               milestones={key: {"milestone": "M", "seconds": 1000 * HOUR} for key in "bcd"})
+        self.assertEqual(3, f.state["shelf"]["choices"]["c2"]["house_places"])
+        f.state.setdefault("council", {})["authorized_by"] = "v1"
+        f.send("house-only-end", actor="v1", note="Resume great and small choices.")
+        self.vote("c2", "b")
+        self.assertEqual(["c1", "c2"], shelf.house_projects(f.state))
+        self.assertFalse(shelf.slot_open(f.state, f.state["shelf"], "house"))
