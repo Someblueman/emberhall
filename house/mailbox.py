@@ -199,7 +199,7 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
                 if args.command == "sleep":
                     from . import stay
                     stay.gate(state, events, run, args.note, receipts)
-                result = dispatch(args)
+                result = dispatch(args, record=record)
         else:
             if args.command == "receipt" and args.request not in state["receipts"]:
                 try:
@@ -208,7 +208,7 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
                         args.request = "mailbox-" + run + "-" + alias_id(args.request)
                 except FileNotFoundError:
                     pass
-            result = dispatch(args)
+            result = dispatch(args, record=record)
         response = {"id": key, "sha256": signature, "ok": True, "result": result}
         if len(json.dumps(response).encode()) > MAX_RESPONSE:
             raise ValueError("response exceeds mailbox bound; request a smaller read")
