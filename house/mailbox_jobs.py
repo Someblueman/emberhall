@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import fcntl
 import hashlib
 import json
 import os
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -18,6 +20,8 @@ from .files import workspace_path
 from .watch import group_members, group_stopped, kill_group
 
 LIMIT = MAX_RESPONSE + 300_000
+JOB_CACHE_ENTRIES = 4096
+JOB_CACHE_BYTES = 4_000_000
 BOOT = "import sys;sys.path.insert(0,sys.argv[1]);from house.mailbox_jobs import main;raise SystemExit(main(sys.argv[2:]))"
 
 
@@ -194,9 +198,48 @@ def result(record: Record, job: str):
 def jobs(record: Record):
     root = record.common / "house-home" / "jobs"
     if not root.exists():
+        record._mailbox_job_cache = {}
         return []
-    return [read(path / "job.json") for path in root.iterdir()
-            if ID.fullmatch(path.name) and path.is_dir() and not path.is_symlink() and (path / "job.json").exists()]
+    previous = getattr(record, "_mailbox_job_cache", {})
+    current, result, cached_bytes = {}, [], 0
+    # Still enumerate every directory and inspect every file on every scan.
+    # Only decoding unchanged metadata is reused; this is not an active-job index.
+    with os.scandir(root) as entries:
+        for entry in entries:
+            if not ID.fullmatch(entry.name) or not entry.is_dir(follow_symlinks=False):
+                continue
+            with directory(Path(entry.path)) as parent:
+                try:
+                    before = os.stat("job.json", dir_fd=parent, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISREG(before.st_mode) or before.st_size > LIMIT:
+                    raise ValueError("mailbox entry must be a bounded regular file")
+                owner = os.fstat(parent)
+                identity = lambda item: (owner.st_dev, owner.st_ino, item.st_dev,
+                                         item.st_ino, item.st_size, item.st_mtime_ns,
+                                         item.st_ctime_ns, item.st_mode)
+                stamp = identity(before)
+                saved = previous.get(entry.name)
+                snapshot = None
+                if saved is not None and saved[0] == stamp:
+                    value = copy.deepcopy(saved[1])
+                    after = os.stat("job.json", dir_fd=parent, follow_symlinks=False)
+                    if identity(after) != stamp:
+                        value = read_json(parent, "job.json", LIMIT)
+                    else:
+                        snapshot = saved[1]
+                else:
+                    value = read_json(parent, "job.json", LIMIT)
+                after = os.stat("job.json", dir_fd=parent, follow_symlinks=False)
+                if (identity(after) == stamp and len(current) < JOB_CACHE_ENTRIES
+                        and cached_bytes + before.st_size <= JOB_CACHE_BYTES):
+                    current[entry.name] = (stamp, snapshot if snapshot is not None else copy.deepcopy(value))
+                    cached_bytes += before.st_size
+                result.append(value)
+    # Rebuild from observed entries so removed jobs never accumulate in memory.
+    record._mailbox_job_cache = current
+    return result
 
 
 def complete(record: Record, item: dict, response: dict):
