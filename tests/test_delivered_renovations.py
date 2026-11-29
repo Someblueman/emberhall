@@ -1,4 +1,5 @@
 """Renovations an owner upgrade delivered are recorded as installed by that upgrade."""
+import copy
 import hashlib
 import subprocess
 import tempfile
@@ -124,27 +125,65 @@ class RecordDeliveredTests(unittest.TestCase):
 
     def test_records_a_renovation_the_running_upgrade_contains(self):
         record = FakeRecord(self.root, self.value())
-        self.assertEqual([{"proposal": "reno-1", "owner_migration": UPGRADE}], renovation.record_delivered(record))
-        self.assertEqual("renovation-reno-1-delivered", record.appended[0][3])
+        self.assertEqual([{"proposal": "reno-1", "owner_migration": UPGRADE}],
+                         renovation.record_delivered(record)["delivered"])
+        self.assertEqual("delivered-renovation-reno-1", record.appended[0][3])
         self.assertEqual(["house/home.py"], record.value["council"]["rules"]["reno-1"]["changed_since"])
-        self.assertEqual([], renovation.record_delivered(record))
+        self.assertEqual({"delivered": [], "errors": {}}, renovation.record_delivered(record))
 
     def test_leaves_a_renovation_the_upgrade_does_not_contain(self):
         git(self.root, "checkout", "-q", "-b", "side", self.base)
-        (self.root / "house" / "home.py").write_text("renovated\n")
+        (self.root / "house" / "home.py").write_text("renovated on a side branch\n")
         git(self.root, "commit", "-qam", "side renovation")
         side = git(self.root, "rev-parse", "HEAD")
-        record = FakeRecord(self.root, self.value(source=side))
-        self.assertEqual([], renovation.record_delivered(record))
+        record = FakeRecord(self.root, self.value(source=side, enacted_hash=sha(b"renovated on a side branch\n")))
+        self.assertEqual([], renovation.record_delivered(record)["delivered"])
         self.assertEqual("failed", record.value["council"]["rules"]["reno-1"]["status"])
+
+    def test_credits_an_upgrade_that_installed_the_exact_bytes_from_a_copied_commit(self):
+        git(self.root, "checkout", "-q", "-b", "side", self.base)
+        (self.root / "house" / "home.py").write_text("renovated\n")
+        git(self.root, "commit", "-qam", "copied elsewhere")
+        side = git(self.root, "rev-parse", "HEAD")
+        value = self.value(source=side)
+        value["maintenance"]["migrations"][UPGRADE]["protected_files"] = {"house/home.py": sha(b"renovated\n")}
+        record = FakeRecord(self.root, value)
+        self.assertEqual(1, len(renovation.record_delivered(record)["delivered"]))
+        self.assertEqual([], record.value["council"]["rules"]["reno-1"]["changed_since"])
+
+    def test_does_not_credit_an_upgrade_that_reverted_the_renovation(self):
+        (self.root / "house" / "home.py").write_text("base\n")
+        git(self.root, "commit", "-qam", "revert")
+        value = self.value()
+        value["maintenance"]["migrations"][UPGRADE].update(
+            source_head=git(self.root, "rev-parse", "HEAD"), protected_files={"house/home.py": sha(b"base\n")})
+        record = FakeRecord(self.root, value)
+        self.assertEqual([], renovation.record_delivered(record)["delivered"])
 
     def test_leaves_a_renovation_whose_source_does_not_hold_its_enacted_files(self):
         record = FakeRecord(self.root, self.value(enacted_hash="0" * 64))
-        self.assertEqual([], renovation.record_delivered(record))
+        self.assertEqual([], renovation.record_delivered(record)["delivered"])
+
+    def test_one_refused_candidate_does_not_stop_the_others(self):
+        value = self.value()
+        second = copy.deepcopy(value["council"]["rules"]["reno-1"]) | {"enacted_sequence": 41}
+        value["council"]["rules"]["reno-2"] = second
+        value["proposals"]["reno-2"] = {"status": "enacted", "installation": "failed"}
+        record = FakeRecord(self.root, value)
+        original = record.append
+
+        def append(op, actor, data, request):
+            if data["proposal"] == "reno-1":
+                raise ValueError("duplicate request id in journal")
+            original(op, actor, data, request)
+        record.append = append
+        report = renovation.record_delivered(record)
+        self.assertEqual(["reno-2"], [item["proposal"] for item in report["delivered"]])
+        self.assertIn("reno-1", report["errors"])
 
     def test_does_nothing_before_the_migration(self):
         record = FakeRecord(self.root, self.value(migrated=False))
-        self.assertEqual([], renovation.record_delivered(record))
+        self.assertEqual({"delivered": [], "errors": {}}, renovation.record_delivered(record))
         self.assertEqual([], record.appended)
 
 

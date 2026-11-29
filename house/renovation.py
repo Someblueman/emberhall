@@ -223,47 +223,77 @@ def _contains(record, commit: str, head: str) -> bool:
                           capture_output=True).returncode == 0
 
 
+def _blob_sha(record, commit: str, name: str) -> str | None:
+    shown = subprocess.run(["git", "show", f"{commit}:{name}"], cwd=record.root, capture_output=True)
+    return _sha(shown.stdout) if shown.returncode == 0 else None
+
+
 def _source_matches(record, rule: dict) -> bool:
     """Whether the renovation's own source commit holds exactly the enacted files."""
     renovation = rule["renovation"]
+    return all(_blob_sha(record, renovation["source_commit"], name) == value
+               for name, value in renovation["files"].items())
+
+
+def _reverted(record, rule: dict, installed: dict) -> bool:
+    """Whether an installed file went back to what it held before the renovation's source commit."""
+    renovation = rule["renovation"]
     for name, value in renovation["files"].items():
-        shown = subprocess.run(["git", "show", f"{renovation['source_commit']}:{name}"], cwd=record.root,
-                               capture_output=True)
-        if shown.returncode != 0 or _sha(shown.stdout) != value:
-            return False
-    return True
+        before = _blob_sha(record, renovation["source_commit"] + "^", name)
+        if before is not None and before != value and installed.get(name) == before:
+            return True
+    return False
 
 
-def record_delivered(record) -> list[dict]:
-    """Record each approved or failed renovation that an installed owner upgrade already contains.
+def delivering_upgrade(record, state: dict, proposal: str) -> str | None:
+    """The owner upgrade that delivered a renovation, or None.
 
-    The earliest owner upgrade after the enactment whose source contains the renovation's source commit is
-    named as the one that delivered it. A renovation whose source commit does not hold its enacted files is
-    left alone. Returns what was recorded.
+    Prefer the earliest upgrade after the enactment that installed every enacted file byte for byte (this also
+    covers a squashed or copied source). Otherwise take the earliest one whose source contains the
+    renovation's source commit, provided that commit holds exactly the enacted files and no enacted file went
+    back to its earlier bytes (a revert).
+    """
+    from .maintenance import general_upgrade
+    rule = state["council"]["rules"][proposal]
+    enacted = rule["renovation"]["files"]
+    upgrades = sorted(((scope, entry) for scope, entry in state["maintenance"]["migrations"].items()
+                       if isinstance(entry, dict) and general_upgrade(state, scope)
+                       and isinstance(entry.get("sequence"), int) and entry["sequence"] > rule["enacted_sequence"]
+                       and isinstance(entry.get("source_head"), str)
+                       and isinstance(entry.get("protected_files"), dict)),
+                      key=lambda item: item[1]["sequence"])
+    for scope, entry in upgrades:
+        if all(entry["protected_files"].get(name) == value for name, value in enacted.items()):
+            return scope
+    if not upgrades or not _source_matches(record, rule):
+        return None
+    for scope, entry in upgrades:
+        if _contains(record, rule["renovation"]["source_commit"], entry["source_head"]):
+            return None if _reverted(record, rule, entry["protected_files"]) else scope
+    return None
+
+
+def record_delivered(record) -> dict:
+    """Record each approved or failed renovation that an installed owner upgrade already delivered.
+
+    Returns what was recorded and, per proposal, any error, so one bad candidate never stops the rest.
     """
     from .life import CONTROLLER
-    from .maintenance import general_upgrade
     state = record.read()[0]
+    report = {"delivered": [], "errors": {}}
     if delivered_since(state) is None or not enabled(state):
-        return []
-    migrations = state["maintenance"]["migrations"]
-    upgrades = sorted(((scope, entry) for scope, entry in migrations.items()
-                       if isinstance(entry, dict) and general_upgrade(state, scope) and "sequence" in entry
-                       and isinstance(entry.get("source_head"), str)), key=lambda item: item[1]["sequence"])
-    recorded = []
+        return report
     for proposal in delivered_candidates(state):
-        rule = state["council"]["rules"][proposal]
-        for scope, entry in upgrades:
-            if entry["sequence"] <= rule["enacted_sequence"]:
+        try:
+            scope = delivering_upgrade(record, record.read()[0], proposal)
+            if scope is None:
                 continue
-            if not _contains(record, rule["renovation"]["source_commit"], entry["source_head"]):
-                continue
-            if _source_matches(record, rule):
-                record.append("renovation-delivered", CONTROLLER, {"proposal": proposal, "owner_migration": scope},
-                              "renovation-" + proposal + "-delivered")
-                recorded.append({"proposal": proposal, "owner_migration": scope})
-            break
-    return recorded
+            record.append("renovation-delivered", CONTROLLER, {"proposal": proposal, "owner_migration": scope},
+                          "delivered-renovation-" + proposal)
+            report["delivered"].append({"proposal": proposal, "owner_migration": scope})
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            report["errors"][proposal] = f"{type(error).__name__}: {error}"[:300]
+    return report
 
 
 def record_failure(record, proposal: str, reason: str) -> None:
