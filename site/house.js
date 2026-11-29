@@ -1452,16 +1452,25 @@ function personRow(r, parent) {
     html("span","small","Arrived · no later room activity recorded. Reading and waiting do not move a figure.",info);
   const runs=frame.runs.filter(run=>run.resident===r.id),history=html("details","resident-history",undefined,info);
   html("summary","",`${runs.length} recorded ${runs.length===1?"run":"runs"}`,history);
-  html("code","",r.id,history);
-  (r.name_history||[]).forEach(change=>{
-    html("p","small",`${change.from} → ${change.to} · chose this name at event ${change.sequence}`,history);
-  });
-  if(!runs.length)html("p","small","No supervised run receipts at this moment.",history);
-  runs.forEach(run=>{
-    const entry=html("div","resident-run",undefined,history),kind=kinds[run.agent]||kinds.unrecorded;
-    html("strong","",`${shortId(run.id,frame.runs.map(item=>item.id))} · ${kind.name}${run.model?` · ${run.model}`:""}`,entry);
-    html("span","small",`Started ${clock(run.start,{year:"numeric"})} · event ${run.sequence}`,entry);
-    html("span","small",`${run.status} · ${run.outcome}${run.end?` · ${run.status==="ended"?"end":"result"} receipt ${clock(run.end,{year:"numeric"})}, event ${run.last_sequence}`:" · no end receipt"}`,entry);
+  // Run receipts can span thousands of entries across the house. Build this
+  // resident's closed history only on demand, using the frame that made the row.
+  const moment=frame;
+  let built=false;
+  history.addEventListener("toggle",()=>{
+    if(!history.open||built)return;
+    built=true;
+    const runIds=moment.runs.map(item=>item.id);
+    html("code","",r.id,history);
+    (r.name_history||[]).forEach(change=>{
+      html("p","small",`${change.from} → ${change.to} · chose this name at event ${change.sequence}`,history);
+    });
+    if(!runs.length)html("p","small","No supervised run receipts at this moment.",history);
+    runs.forEach(run=>{
+      const entry=html("div","resident-run",undefined,history),kind=kinds[run.agent]||kinds.unrecorded;
+      html("strong","",`${shortId(run.id,runIds)} · ${kind.name}${run.model?` · ${run.model}`:""}`,entry);
+      html("span","small",`Started ${clock(run.start,{year:"numeric"})} · event ${run.sequence}`,entry);
+      html("span","small",`${run.status} · ${run.outcome}${run.end?` · ${run.status==="ended"?"end":"result"} receipt ${clock(run.end,{year:"numeric"})}, event ${run.last_sequence}`:" · no end receipt"}`,entry);
+    });
   });
 }
 function bedsPresence(resident) {
@@ -3574,24 +3583,29 @@ function roomPanel() {
   if(room?.id==="assay"&&roomStatus(room)==="open") renderAssayRoom(content);
   if((!room&&rooms.some(r=>r.id==="workshop"))||room?.id==="workshop") renderWorkshopTasks(content);
   const roomScars=room?visibleScars().filter(s=>s.room===room.id):[];
-  // Old marks are kept, but folded away so they do not bury the room.
-  let marks=content;
+  // Capture this room's standings and visitability before the global frame changes.
+  // The native disclosure builds its rows only on first opening.
   if(roomScars.length) {
-    marks=html("details","room-marks",undefined,content);
+    const markTasks=scarTaskStates();
+    const rows=roomScars.map(s=>({scar:s,standing:scarStanding(s,markTasks),visit:canVisitScar(s)}));
+    const marks=html("details","room-marks",undefined,content);
     html("summary","",`${roomScars.length} old ${roomScars.length===1?"mark":"marks"} kept here`,marks);
     html("p","small","These marks are historical receipts, not alerts that a run is still failing.",marks);
+    let built=false;
+    marks.addEventListener("toggle",()=>{
+      if(!marks.open||built)return;
+      built=true;
+      rows.forEach(({scar:s,standing,visit})=>{
+        const row=html("div","scar",undefined,marks);html("strong","",`${scarGlyph(standing)}${s.title}`,row);
+        html("span","small",s.detail,row);html("span","small",`${standing.label} · Event ${s.sequence} · ${s.basis}${s.lesson_status&&s.lesson_status!=="observed"?` · now ${s.lesson_status}`:""}`,row);
+        if(visit){
+          const btn=html("button","scar-jump",`View event ${s.sequence}`,row);
+          btn.type="button";
+          btn.addEventListener("click",()=>jumpToSequence(s.sequence));
+        }
+      });
+    });
   }
-  const markTasks=roomScars.length?scarTaskStates():new Map();
-  roomScars.forEach(s=>{
-    const standing=scarStanding(s,markTasks);
-    const row=html("div","scar",undefined,marks);html("strong","",`${scarGlyph(standing)}${s.title}`,row);
-    html("span","small",s.detail,row);html("span","small",`${standing.label} · Event ${s.sequence} · ${s.basis}${s.lesson_status&&s.lesson_status!=="observed"?` · now ${s.lesson_status}`:""}`,row);
-    if(canVisitScar(s)){
-      const btn=html("button","scar-jump",`View event ${s.sequence}`,row);
-      btn.type="button";
-      btn.addEventListener("click",()=>jumpToSequence(s.sequence));
-    }
-  });
   if(room) {
     const about=html("details","room-about",undefined,content);
     html("summary","","About this room",about);
