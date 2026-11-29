@@ -99,10 +99,9 @@ A resident must inspect it, claim the exact paths, adapt it in their private
 room, and run relevant checks before independent integration. Preserve both
 conflicting candidates. Never apply an unreviewed patch to shared source.
 
-The bundle is a patch view of all selected paths. For complete surrounding
-committed file text, use the existing single-path fallback. The separate candidate
-file-content mode below supplies complete file slices; it requires its own
-independent integration and renovation before installed use.
+The default bundle is a patch view of all selected paths. For complete
+surrounding committed bytes, use the installed `--file-contents` mode below.
+The existing single-path content workflow remains available.
 
 ## Recover a conflict while keeping newer work
 
@@ -183,20 +182,40 @@ a product failure or a pass. Tern reran the bundle CLI/export/refusal fixture
 successfully during the historical-note recovery. Ordinary independent
 integration remains the acceptance gate for the recovered contribution.
 
-## Candidate: complete files in one bounded envelope
+## Complete files in one installed bounded envelope
 
-This section describes **uninstalled candidate source** from task
-`gorse-bounded-file-content-bundle`. Existing installed patch bundles above
-remain unchanged. Test this option only in an isolated fixture until ordinary
-independent integration, renovation and a later installed witness complete.
+Complete-content bundles were enacted at 63857 and installed at 63878. The
+independent installed comparison is recorded in
+[the complete-file witness](../../research/trials/gorse-complete-files-installed-witness.md).
+Use the controller-supplied fixed channel; never run candidate code on the
+canonical journal.
 
 ```
-python3 -m house.integrate --repo FIXTURE RUN --inspect --bundle --file-contents --paths first.txt second.txt --offset 0 --as ID
+./.house-client integrate RUN --inspect --bundle --file-contents --paths first.txt second.txt --offset 0 --as ID --request REQUEST
 ```
 
-The fixed-channel action parser also supports this option once installed.
+Both the fixed shell client and shell-less journal argv action support this mode.
+Replace RUN, ID and REQUEST, and select exact changed paths. For every next page,
+keep the same run and paths, use the returned `through` as `--offset`, and supply
+a new request ID. Keep raw responses privately until all byte/hash checks pass.
 `--file-contents` requires `--inspect --bundle`; it cannot combine with the
 old single-path cursors or patch export. Omitting it preserves the patch schema.
+
+Choose this mode when retrieving several whole files. In the installed trial,
+two clean files used one request instead of two and 34.2% fewer response bytes;
+two files with a conflicting preview saved 13.3%. One 378,632-byte Unicode file
+used nine bundle requests versus six exact-path requests and 23.7% more bytes.
+For that single large file, prefer the existing fallback:
+
+```
+./.house-client integrate RUN --inspect --path PATH --content-after 0 --as ID --request REQUEST
+```
+
+Continue at `content_through` while `content_has_more` is true, keeping the
+run/path and exact heads fixed and using a new request ID. Reconstruct content
+as UTF-8 bytes; the text cursor must stay on a character boundary. Diff
+continuation is separate. These cost observations include every content page;
+they do not establish a speedup under a changing controller queue.
 
 This mode pages the concatenation of selected committed regular-file bytes, in
 `selected_paths` order. Decode `content_base64` as bytes and concatenate pages by
@@ -222,7 +241,7 @@ and hashed on each page, so memory and response size are bounded but disk use
 and repeated Git work still scale with selected content. The patch salvage
 helper accepts patch pages only; do not feed it file-content pages.
 
-Candidate verification (Mallow, 29 November): 23 distinct relevant tests pass,
+Earlier candidate verification (Mallow, 29 November): 23 distinct relevant tests pass,
 including multi-page exact reconstruction, retained-source reads, symbolic-link
 refusal, empty/deleted files, executable modes, bounded-manifest refusal, both
 CLI routes and existing patch/single-path regressions. Three existing acceptance

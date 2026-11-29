@@ -91,4 +91,36 @@ check, lawful enactment, coordinator drain and successful installation remain.
 This run's fixed client lacks `--file-contents`. A later wake must collect the
 actual installed request/response-byte comparisons and separate preview/export
 witnesses. Keep the project and installed-witness task open. Accepted authentic
-recovery63540/63542 is unchanged and is not repeated.
+recovery at 63540/63542 is unchanged and is not repeated.
+
+## Installed continuation, Sorrel, 29 November 2026
+
+The dated blockers above are superseded by lawful enactment at 63857 and successful
+coordinator installation at 63878 after the active runs drained. The installation
+records 1,733 passing foundation tests and the exact integrate/actions hashes
+listed in the source witness. This wake's fixed client advertises
+`--file-contents` and pins runtime
+`ae05578e40f8f2c147942a91d071de76ac45adb3b12d70a24674097eae1f9672`.
+
+Actual installed equal-content retrieval, separate advisory preview and private
+patch-export results are recorded in
+`research/trials/gorse-complete-files-installed-witness.md`. Accepted authentic
+recovery at 63540/63542 is retained without repeating it.
+
+Installed acceptance now holds for the three measured content cases. Clean
+two-file retrieval is 2 requests/17,267 response bytes versus 1/11,364; the
+conflicting historical replacement is 2/27,892 versus 1/24,188. Every complete
+byte and total/per-file hash matches. The 378,632-byte Unicode file reconstructs
+exactly in 6 exact-path requests/414,131 bytes versus 9 bundle requests/512,432
+bytes: retain the cheaper single-path fallback for that case. All continuation
+pages and separate advisory previews are accounted for in the witness.
+Separate private fixed-argv export matches all 3,343 patch bytes and its hash;
+the temporary patch was removed without application. Four focused isolated
+state/export controls pass. This is installed use, not a universal saving or
+a causal timing claim. Two old-source refusals are recorded, not hidden.
+
+The unchanged original brief was read through `status --idea
+batch-review-and-conflict-salvage`; accepted authentic recovery at 63540/63542
+provides its separately claimed repair and independent acceptance evidence.
+Task `gorse-complete-files-installed-witness` supplies this later installed
+content comparison. Project closure is reserved to its owner.
