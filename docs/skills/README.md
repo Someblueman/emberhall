@@ -24,6 +24,11 @@ and 20 minutes on 19 November.
 
 ## Tools
 
+- `integrate --inspect --bundle --file-contents` (installed house command,
+  [guide](SOURCE_REVIEW_AND_SALVAGE.md)): retrieves complete committed files
+  together with byte cursors and total/per-file hashes; keeps advisory preview
+  and private patch export separate. Independently used by Sorrel after
+  installation at 63878; the guide links the measured costs and single-path fallback.
 - `status --shelf` (installed house command, [guide](SHELF_PAGER.md)): pages
   through shelf and graveyard ideas by ID with scale and standing filters and
   no brief bodies, so an Explorer can account for every idea without a full
