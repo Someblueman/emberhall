@@ -858,11 +858,20 @@ function ago(at) {
   return `${Math.floor(diff/86400)}d ${current?"ago":"earlier"}`;
 }
 // Name tags hang over everyone who is awake: who they are and what they hold.
-function drawingTextWidth(map,text,className,fallback) {
-  if(!map?.ownerDocument?.createElementNS)return text.length*fallback;
-  const probe=el("text",{class:className,visibility:"hidden","aria-hidden":"true"},map,text);
-  const width=probe.getComputedTextLength();probe.remove();
-  return Number.isFinite(width)&&width>0?width:text.length*fallback;
+function drawingTextWidths(map,specifications) {
+  if(!map?.ownerDocument?.createElementNS)return specifications.map(({text,fallback})=>text.length*fallback);
+  // Insert every probe before reading geometry. Interleaving an insertion and
+  // removal with each read can force SVG layout again for every label.
+  const probes=specifications.map(({text,className})=>
+    el("text",{class:className,visibility:"hidden","aria-hidden":"true"},map,text));
+  try {
+    return probes.map((probe,i)=>{
+      const width=probe.getComputedTextLength(),{text,fallback}=specifications[i];
+      return Number.isFinite(width)&&width>0?width:text.length*fallback;
+    });
+  } finally {
+    probes.forEach(probe=>probe.remove());
+  }
 }
 function layoutNameTags(tags,labels=[]) {
   const gap=6,obstacles=labels.map(l=>({x:l.x-l.width/2-4,top:l.y-20,
@@ -899,10 +908,12 @@ function nameTags(map,placed,labels=[]) {
   const specifications=awake.map(item=>{
     const r=item.resident,[cx,cy]=p(item.px,item.py,0),kind=kinds[r.agent]||kinds.unrecorded;
     const work=heldWork(r.id),second=work?clip(work,34):(where[r.room]||"here");
-    const width=Math.max(drawingTextWidth(map,r.name,"life-name",13)+20,
-      drawingTextWidth(map,second,"life-work",11)+10)+10;
-    return {resident:r,cx,anchorX:cx,cy,kind,work,second,width,top:cy-118};
+    return {resident:r,cx,anchorX:cx,cy,kind,work,second,top:cy-118};
   });
+  const widths=drawingTextWidths(map,specifications.flatMap(({resident,second})=>[
+    {text:resident.name,className:"life-name",fallback:13},
+    {text:second,className:"life-work",fallback:11}]));
+  specifications.forEach((tag,i)=>{tag.width=Math.max(widths[i*2]+20,widths[i*2+1]+10)+10;});
   const boxes=layoutNameTags(specifications,labels);
   if(!boxes.length)return boxes;
   const stems=el("g",{class:"life-stems","pointer-events":"none"},map);
@@ -1031,10 +1042,12 @@ function drawHouse() {
     roomBounds[room.id]=`${Math.min(...xs)-25} ${Math.min(...ys)-15} ${Math.max(...xs)-Math.min(...xs)+50} ${Math.max(...ys)-Math.min(...ys)+40}`;
   });
   if(rooms.length) garden(el("g",{"pointer-events":"none"},map),span,totalDepth);
-  roomLabels.forEach(r=>{
+  const labelWidths=drawingTextWidths(map,roomLabels.flatMap(r=>[
+    {text:r.name,className:"room-label",fallback:21},
+    {text:r.fact,className:"room-fact",fallback:13}]));
+  roomLabels.forEach((r,i)=>{
     el("text",{x:r.x,y:r.y,class:"room-label","text-anchor":"middle","pointer-events":"none"},map,r.name);
-    r.width=Math.max(drawingTextWidth(map,r.name,"room-label",21),
-      r.fact?drawingTextWidth(map,r.fact,"room-fact",13):0);
+    r.width=Math.max(labelWidths[i*2],r.fact?labelWidths[i*2+1]:0);
   });
   roomLabels.forEach(r=>{if(r.fact)el("text",{x:r.x,y:r.y+17,class:"room-fact","text-anchor":"middle","pointer-events":"none"},map,r.fact);});
   const tags=nameTags(map,placed,roomLabels);
