@@ -51,6 +51,8 @@ data={version:1,journal_head:'a',source_head:'source',timezone:'Europe/London',o
 bindControls();index=2;current=true;selected='workshop';render();
 `,ctx);
 const get=id=>document.getElementById(id), run=s=>vm.runInContext(s,ctx);
+const openMarks=()=>{const marks=all(get('room-content')).find(n=>n.className==='room-marks');if(marks){marks.open=true;marks.listeners.toggle();}};
+openMarks();
 const buttons=all(get('room-content')).filter(n=>n.tag==='button');
 assert.equal(buttons.length,1);
 assert.equal(buttons[0].type,'button');
@@ -60,6 +62,7 @@ assert.equal(run('frame.seq'),20);
 assert.equal(run('current'),false);
 assert.equal(run('selected'),'workshop');
 // At historical frame seq 20, a scar pointing to later frame seq 50 must not offer a jump.
+openMarks();
 const historicalButtons=all(get('room-content')).filter(n=>n.tag==='button');
 assert.equal(historicalButtons.length,0);
 // Return to Latest via the actual bound Latest ("present") handler.

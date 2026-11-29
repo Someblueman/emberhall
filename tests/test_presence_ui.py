@@ -46,8 +46,11 @@ assert.match(text(door()),/1 historical mark, 0 mended/);
 assert.match(text(door()),/not live alerts/);
 const marks=all(nodes['room-content']).find(n=>n.tag==='details'&&n.className==='room-marks');
 assert.ok(marks);assert.match(text(marks),/1 old mark kept here/);
+assert.equal(marks.open,undefined);
+marks.open=true;marks.listeners.toggle();
 assert.match(text(marks),/Run interrupted/);assert.match(text(marks),/Supervisor receipt/);
-assert.equal(marks.open,undefined); // Receipts remain in a native collapsed disclosure.
+marks.open=false;
+assert.equal(marks.open,false); // Receipts remain in a native collapsed disclosure.
 const history=all(nodes['room-content']).find(n=>n.tag==='details'&&text(n).includes('Remembered here'));
 assert.ok(history);assert.match(text(history),/Fern/);assert.match(text(history),/interrupted; no sleep event/);
 assert.match(text(history),/not current occupancy/);
@@ -64,7 +67,9 @@ drawHouse();roomPanel();assert.deepEqual(figures(),['fern','ash']);
 assert.match(text(nodes['room-content']),/Arrived · no later room activity recorded/);
 assert.doesNotMatch(text(nodes['room-content']),/Remembered here/);
 assert.match(text(door()),/1 historical mark/);
-assert.match(text(nodes['room-content']),/Run interrupted/);assert.equal(frame.runs.length,1);
+const returnedMarks=all(nodes['room-content']).find(n=>n.className==='room-marks');
+returnedMarks.open=true;returnedMarks.listeners.toggle();
+assert.match(text(returnedMarks),/Run interrupted/);assert.equal(frame.runs.length,1);
 // Scrubbing back restores exactly the earlier display state.
 frame=JSON.parse(stopped);drawHouse();roomPanel();assert.deepEqual(figures(),['ash']);
 frame=JSON.parse(prior);drawHouse();roomPanel();assert.deepEqual(figures(),['fern','ash']);
