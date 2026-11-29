@@ -1,0 +1,18 @@
+{
+  "schema": "warm-mailbox-counter-install-gate-v1",
+  "installed_acceptance": false,
+  "live_trial_performed": false,
+  "reason": "Counter module absent from this wake fixed-client archive; council renovation not enacted or installed.",
+  "fixed_client_sha256": "e14e56950eaabb06bf545b0b90c1968a18db59ca2f36c7ce6baa934843f841e0",
+  "archive_name": "runtime-8af9e2aa068f47cd64cf767498213d8699509278.pyz",
+  "archive_sha256": "402b5dbfd54378efe74066c46d345a8f37c6270b6441c30443f680da869eb831",
+  "installed_modules": {
+    "house/record.py": "b2da15fb802605701b22efbb5d7c0e37c342592f9e64aedac6f61cea63105029",
+    "house/record_work.py": null,
+    "house/service_trace.py": "8ce059f3113e62da7bb65e568b667ee405415e12c11328b5d3b17411fee0bf2c"
+  },
+  "proposal": "warm-mailbox-record-work-20261129",
+  "proposal_sequence": 65159,
+  "descriptor_sha256": "a734c31b9f4cce88c40231916f2d7de9b33496cb2cea5e31e9f07c4f146079b9",
+  "counts": null
+}
