@@ -330,7 +330,7 @@ def tick(record: Record) -> None:
             continue
         if occupied.get(name, 0) >= SLOTS[name]:
             continue
-        state = record.read()[0]
+        state = record.read_state()
         run = state.get("life", {}).get("runs", {}).get(item["run"], {})
         if run.get("status") != "active" or run.get("resident") != item["resident"]:
             complete(record, item, {"ok": False, "error": "requesting resident has stopped"})

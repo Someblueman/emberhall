@@ -82,7 +82,17 @@ class Record:
         return self.git(*args, data=f"house: {event['op']} {event['id']}\n".encode()).decode().strip()
 
     def read(self) -> tuple[dict, list[dict], str]:
-        """Replay the verified journal. Each caller gets its own copy of the state and events.
+        """Replay the verified journal; return isolated state and event copies."""
+        state, events, head = self._verified_read()
+        return copy.deepcopy(state), copy.deepcopy(events), head
+
+    def read_state(self) -> dict:
+        """Perform the same verified read, copying only the state a caller uses."""
+        state, _, _ = self._verified_read()
+        return copy.deepcopy(state)
+
+    def _verified_read(self) -> tuple[dict, list[dict], str]:
+        """Internal borrowed replay; public readers must copy before returning it.
 
         Every read used to replay all events from the foundation: about three seconds at 28,700 events, and
         each write threw that away, so the coordinator answered residents about once a minute (21 November).
@@ -104,7 +114,7 @@ class Record:
             done, state, events = 0, None, []
         state, events = self._replay_from(commits, done, state, events)
         self._replay = {"commits": commits, "state": state, "events": events}
-        return copy.deepcopy(state), copy.deepcopy(events), head
+        return state, events, head
 
     def _replay_from(self, commits: list[str], done: int, state: dict | None,
                      events: list[dict]) -> tuple[dict, list[dict]]:
