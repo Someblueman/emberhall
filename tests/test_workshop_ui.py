@@ -36,6 +36,8 @@ const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterv
 assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),context);
 const fixture=JSON.parse(fs.readFileSync(0,'utf8')||'null');context.fixture=fixture;
 vm.runInContext(`
+// Task-reading checks begin after the visitor has opened the full room record.
+openRoomReaders.add('workshop');
 data={timezone:'UTC',frames:[]};selected='workshop';current=false;
 const panel=()=>$('room-content'),cards=()=>all(panel()).filter(n=>n.className.startsWith('workshop-task'));
 const events=()=>all(panel()).filter(n=>n.className==='workshop-event');
