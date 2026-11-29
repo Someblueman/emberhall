@@ -1,0 +1,9 @@
+{
+  "files": {
+    "house/files.py": "3c56a6ebe585314bd8c7b1fe4147118a3c7dcf4a312d76d1cd54b2755d06f405",
+    "house/mailbox_jobs.py": "2923dd6e03fb6da688d19ea14b78c838e85d1b8b5b5035907597552562e97e8b",
+    "house/record.py": "690f4d6c9517b63b99988618b3b4f5bcbc57404cba84063d2411a87f50341e1b"
+  },
+  "source_commit": "51dacb8d587eb08055ebd7ab08c4467ecdf53921",
+  "summary": "Avoid copying unused event history during mailbox worker checks. State-only callers retain the complete journal and authority verification, isolated returned state, and existing worker admission and runtime checks. No live speed or fairness acceptance is claimed."
+}
