@@ -1257,6 +1257,11 @@ footer a {
 .growth-event { color: inherit; font: inherit; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: .2em; }
 .growth-event:hover { color: var(--gold, #bba16b); }
 .growth-empty { line-height: 1.5; }
+#recent-growth > a[href="#gallery-view"] {
+  display:block;
+  margin-top:.75rem;
+  width:fit-content;
+}
 
 @media (max-width:760px) {
   .growth-section, .presence-section { grid-column: 1 / -1; }
