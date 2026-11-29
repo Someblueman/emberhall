@@ -100,6 +100,48 @@ class FrameCheckTests(HouseCase):
         self.assertTrue(result["promoted"])
         self.assertEqual("code-2", self.cached()["checked"])
 
+    def test_going_back_to_the_first_code_does_not_make_a_mixed_history_current(self):
+        with patch("house.publish.code_identity", return_value="frames-a"), \
+                patch("house.publish.full_code_identity", return_value="code-a"):
+            publisher._history_with_cache(self.record, self.private, 1_800_000_000.0)
+        self.record.append("say", "bob", {"text": "added by B"})
+        with patch("house.publish.code_identity", return_value="frames-b"), \
+                patch("house.publish.full_code_identity", return_value="code-b"):
+            publisher._history_with_cache(self.record, self.private, 1_800_000_000.0)
+        self.assertEqual("mixed:frames-a", self.cached()["code"])
+        notes = {}
+        with patch("house.publish.code_identity", return_value="frames-a"), \
+                patch("house.publish.full_code_identity", return_value="code-a"):
+            publisher._history_with_cache(self.record, self.private, 1_800_000_000.0, notes=notes)
+        self.assertTrue(notes["stale"], "B's frames stay behind until a fresh rebuild")
+
+    def test_the_verdict_is_kept_when_the_publication_then_fails(self):
+        self.build("code-1")
+        self.record.append("say", "bob", {"text": "after"})
+        with patch("house.publish.frames_agree", return_value=False), \
+                patch("house.publish.extend_cache", side_effect=KeyError("boom")):
+            with self.assertRaises(KeyError):
+                self.build("code-2")
+        self.assertEqual("frames-differ:frames", self.cached()["code"])
+        with patch("house.publish.frames_agree", wraps=publisher.frames_agree) as agree:
+            notes = {}
+            self.build("code-2", notes)
+        self.assertEqual(0, agree.call_count)
+        self.assertTrue(notes["stale"])
+
+    def test_frames_agree_tells_true_from_one_and_counts_key_order(self):
+        def fresh_with(frames, nodes):
+            def extend(cache, events, **options):
+                cache["frames"], cache["nodes"] = frames, nodes
+            return extend
+        cache = {"code": "frames", "context": {"replayed": 1}, "frames": [1], "nodes": [{"a": 1, "b": 2}]}
+        with patch("house.publish.extend_cache", side_effect=fresh_with([True], [{"a": 1, "b": 2}])):
+            self.assertFalse(publisher.frames_agree(cache, [{}]))
+        with patch("house.publish.extend_cache", side_effect=fresh_with([1], [{"b": 2, "a": 1}])):
+            self.assertFalse(publisher.frames_agree(cache, [{}]))
+        with patch("house.publish.extend_cache", side_effect=fresh_with([1], [{"a": 1, "b": 2}])):
+            self.assertTrue(publisher.frames_agree(cache, [{}]))
+
     def test_frames_agree_finds_a_changed_frame(self):
         self.build("code-1")
         _, events, *_ = publisher.export_inputs(self.record)

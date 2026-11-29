@@ -162,8 +162,10 @@ def building_balance(record: Record, head: str, days: int = 7) -> dict:
 # two-hour history rebuild, so it never finished and every publication spent its budget on it (Steward:
 # "Hawthorn's storage study recommends giving the publisher its own format version"). Reducers are not
 # listed: old events must replay identically whatever the code, which migrations already guarantee.
-FRAME_MODULES = ("body.py", "council.py", "life.py", "public_history.py", "shelf.py", "shelf_gate.py",
-                 "windows.py", "work_metrics.py")
+FRAME_MODULES = ("body.py", "council.py", "governance.py", "life.py", "maintenance.py", "providers.py",
+                 "public_history.py", "shelf.py", "shelf_gate.py", "windows.py", "work_metrics.py")
+# The sealed portions are also cut and written by their own modules.
+PORTION_MODULES = ("history_portion_publish.py", "history_portions.py")
 # Whenever any house code changes, the first events are replayed afresh and compared byte for byte with the
 # cached frames (about ten seconds), so a frame change made outside FRAME_MODULES is still caught when it
 # shows from the start. Bump CACHE_FORMAT for one that would only show later.
@@ -190,6 +192,15 @@ def code_identity() -> str:
     return digest.hexdigest()
 
 
+def portion_identity() -> str:
+    """What writes the sealed history portions: the frames' identity and the portion modules."""
+    digest = hashlib.sha256(code_identity().encode())
+    sources = dict(_house_sources())
+    for name in PORTION_MODULES:
+        digest.update(b"\0" + name.encode() + b"\0" + sources.get(name, b""))
+    return digest.hexdigest()
+
+
 def full_code_identity() -> str:
     """The exact house code running now, all of it."""
     digest = hashlib.sha256()
@@ -206,8 +217,10 @@ def frames_agree(cache: dict, events: list) -> bool:
         extend_cache(fresh, events[:count])
     except (ValueError, KeyError, TypeError, AttributeError, IndexError):
         return False
-    return (fresh["frames"] == cache["frames"][:count]
-            and fresh["nodes"] == cache["nodes"][:len(fresh["nodes"])])
+    def exact(value) -> str:  # JSON bytes, so true differs from 1 and key order counts
+        return json.dumps(value, separators=(",", ":"), allow_nan=False)
+    return (exact(fresh["frames"]) == exact(cache["frames"][:count])
+            and exact(fresh["nodes"]) == exact(cache["nodes"][:len(fresh["nodes"])]))
 
 
 def checked(cache: dict, events: list, full: str) -> bool:
@@ -392,6 +405,10 @@ def _history_with_cache(
         # The frame modules are unchanged but other code now builds the first frames differently: serve the
         # cache as written by older code (as after a frame-module change) until the fresh rebuild replaces it.
         cache["code"] = "frames-differ:" + identity
+    elif cache["code"] != identity and not cache["code"].startswith(("frames-differ:", "mixed:")):
+        # Other frame code is about to add frames to this cache, so it no longer matches any one version:
+        # going back to the code that began it must not make it current again.
+        cache["code"] = "mixed:" + cache["code"]
     stale = cache["code"] != identity
     if notes is not None:
         notes["stale"] = stale
@@ -399,6 +416,9 @@ def _history_with_cache(
     def save() -> None:
         cache["head"] = head
         write_cache(path, cache)
+
+    if loaded is not None and (cache.get("checked") != before or cache["code"] != loaded_code):
+        save()  # keep the verdict even if this publication fails below
 
     # If the current code cannot extend an older cache, this raises and the served cache stays as it
     # is; publish() then advances the fresh rebuild, which replaces it once caught up.
@@ -436,8 +456,7 @@ def _history_with_cache(
         for stale in (private / PARTS_DIR).glob("part-*"):
             if "history/" + stale.name not in parts:
                 stale.unlink(missing_ok=True)
-    if new_frames or grown or not had_parts or cache.get("head") != head or cache.get("checked") != before or (
-            loaded is not None and cache["code"] != loaded_code):
+    if new_frames or grown or not had_parts or cache.get("head") != head:
         save()
     from .craft_outcomes import PUBLIC_WINDOW
     snapshot = {
@@ -896,7 +915,7 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
         if portion_requested:
             from .history_portion_publish import portion_files, retain_listings
             portion_contents, _ = portion_files(
-                history_body, parts, private / "history-portion-cache", codec_identity=code_identity(),
+                history_body, parts, private / "history-portion-cache", codec_identity=portion_identity(),
                 public_nodes=snapshot["nodes"],
             )
             # All fragments are prepared and verified before creating a Git
