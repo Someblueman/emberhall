@@ -31,6 +31,7 @@ def parser():
             command.add_argument("--diff-after", type=int)
             command.add_argument("--content-after", type=int)
             command.add_argument("--bundle", action="store_true")
+            command.add_argument("--file-contents", action="store_true")
             command.add_argument("--paths", nargs="+")
             command.add_argument("--offset", type=int)
             command.add_argument("--preview", action="store_true")
@@ -140,7 +141,7 @@ def execute(record: Record, workspace: Path, resident: str, run: str, argv: list
     if args.command == "integrate":
         from .integrate import integrate, inspect_contribution, validate_inspect_options, export_contribution
         if args.export_patch:
-            if (args.path is not None or args.bundle or args.offset is not None or args.preview
+            if (args.path is not None or args.bundle or args.file_contents or args.offset is not None or args.preview
                     or args.diff_after is not None or args.content_after is not None):
                 raise ValueError("--export-patch accepts only optional --paths")
             return export_contribution(record, args.target, resident, workspace, args.paths)
@@ -148,12 +149,14 @@ def execute(record: Record, workspace: Path, resident: str, run: str, argv: list
             inspect=args.inspect, path=args.path,
             diff_after=args.diff_after, content_after=args.content_after,
             bundle=args.bundle, paths=args.paths, offset=args.offset, preview=args.preview,
+            file_contents=args.file_contents,
         )
         if args.inspect:
             return inspect_contribution(
                 record, args.target, resident, args.path,
                 diff_after=args.diff_after, content_after=args.content_after,
-                bundle=args.bundle, paths=args.paths, offset=args.offset, preview=args.preview)
+                bundle=args.bundle, paths=args.paths, offset=args.offset, preview=args.preview,
+                file_contents=args.file_contents)
         return integrate(record, args.target, resident, publish=args.publish, reject=args.reject)
     if args.command == "runtime-test":
         from .wake_policy import test_runtime

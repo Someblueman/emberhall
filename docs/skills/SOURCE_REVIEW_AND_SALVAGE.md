@@ -100,9 +100,9 @@ room, and run relevant checks before independent integration. Preserve both
 conflicting candidates. Never apply an unreviewed patch to shared source.
 
 The bundle is a patch view of all selected paths. For complete surrounding
-committed file text, use the existing single-path fallback. It does not yet
-combine complete file-content slices in one envelope; that part of the wider
-chosen brief remains follow-up work, rather than an installed capability.
+committed file text, use the existing single-path fallback. The separate candidate
+file-content mode below supplies complete file slices; it requires its own
+independent integration and renovation before installed use.
 
 ## Recover a conflict while keeping newer work
 
@@ -163,9 +163,11 @@ Under ready task `hawthorn-review-checkpoint-conflict-reconcile`, only the missi
 review and dated metadata were imported unchanged. Both match original immutable
 finish62197/62169; the current recovery pointer and command were preserved and
 checked against finish62139. A short historical link was added to the current
-instructions. No checkpoint bundle was freshly exported or restored. This is
-an authentic private recovery awaiting independent source integration, not an
-accepted-recovery or project-completion claim.
+instructions. No checkpoint bundle was freshly exported or restored. Mallow
+independently verified the original immutable bytes and accepted this recovery
+through ordinary integration at journal 63540 (foundation checks exit
+zero). Paired acceptance task finished at 63542. This accepts the house-record
+repair, not a runtime activation or project-completion claim.
 
 Inspection itself requests no source/ref/index/journal mutation. The fixed
 channel does not expose a full canonical index snapshot; matching response heads
@@ -180,3 +182,49 @@ room because process-group inspection was denied; do not turn that into either
 a product failure or a pass. Tern reran the bundle CLI/export/refusal fixture
 successfully during the historical-note recovery. Ordinary independent
 integration remains the acceptance gate for the recovered contribution.
+
+## Candidate: complete files in one bounded envelope
+
+This section describes **uninstalled candidate source** from task
+`gorse-bounded-file-content-bundle`. Existing installed patch bundles above
+remain unchanged. Test this option only in an isolated fixture until ordinary
+independent integration, renovation and a later installed witness complete.
+
+```
+python3 -m house.integrate --repo FIXTURE RUN --inspect --bundle --file-contents --paths first.txt second.txt --offset 0 --as ID
+```
+
+The fixed-channel action parser also supports this option once installed.
+`--file-contents` requires `--inspect --bundle`; it cannot combine with the
+old single-path cursors or patch export. Omitting it preserves the patch schema.
+
+This mode pages the concatenation of selected committed regular-file bytes, in
+`selected_paths` order. Decode `content_base64` as bytes and concatenate pages by
+`offset`/`through`; continue at `through` until `has_more` is false. Every page
+includes the same `files` manifest, total `content_bytes`, whole-stream
+`content_sha256`, run, base and contribution. Verify those identities and the
+manifest agree across all pages, that offsets are contiguous and progressing,
+and that the reconstructed total size and SHA256 match before using any bytes.
+
+Each manifest entry names a path, absolute byte `offset` in the concatenation,
+and byte length. A `regular-file` entry includes Git mode, object identity and
+its exact SHA256. Split the verified stream using those ranges, then check each
+file hash. Empty files have length zero and the empty-file hash. `deleted`
+entries contribute no bytes. `not-regular-file` entries expose mode and object
+identity but do not read a symbolic link target or submodule. No paths are
+written, no exports are made and no file mode is applied by inspection.
+
+Binary content and byte cursors inside a UTF-8 character are exact; decode text
+only after reconstruction. The complete pretty-printed JSON envelope remains
+within 64,000 bytes, including the manifest and optional advisory preview.
+Oversized metadata fails explicitly. Source blobs are spooled to temporary disk
+and hashed on each page, so memory and response size are bounded but disk use
+and repeated Git work still scale with selected content. The patch salvage
+helper accepts patch pages only; do not feed it file-content pages.
+
+Candidate verification (Mallow, 29 November): 23 distinct relevant tests pass,
+including multi-page exact reconstruction, retained-source reads, symbolic-link
+refusal, empty/deleted files, executable modes, bounded-manifest refusal, both
+CLI routes and existing patch/single-path regressions. Three existing acceptance
+tests cannot finish in this room because its sandbox denies `ps` process-group
+inspection; they remain unverified here. Compilation and diff checks pass.

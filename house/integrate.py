@@ -87,11 +87,13 @@ def validate_inspect_options(
     diff_after: int | None,
     content_after: int | None,
     bundle: bool = False, paths: list[str] | None = None,
-    offset: int | None = None, preview: bool = False,
+    offset: int | None = None, preview: bool = False, file_contents: bool = False,
 ) -> None:
     """Validate CLI/action option combinations before dispatching inspection."""
-    if (bundle or paths is not None or offset is not None or preview) and not inspect:
+    if (bundle or paths is not None or offset is not None or preview or file_contents) and not inspect:
         raise ValueError("bundle and preview options require --inspect")
+    if file_contents and not bundle:
+        raise ValueError("--file-contents requires --bundle")
     if (paths is not None or offset is not None) and not bundle:
         raise ValueError("--paths and --offset require --bundle")
     if bundle and (path is not None or diff_after is not None or content_after is not None):
@@ -233,6 +235,61 @@ def _selected_paths(changed: list[str], requested: list[str] | None) -> list[str
     return selected
 
 
+def _file_content_bundle(workspace: Path, report: dict, result: dict,
+                         selected: list[str], start: int) -> dict:
+    """Page concatenated committed regular-file bytes with an exact manifest."""
+    files = []
+    with tempfile.TemporaryFile() as stream:
+        for path in selected:
+            tree = subprocess.run(
+                ["git", "--literal-pathspecs", "ls-tree", "-z", report["commit"], "--", path],
+                cwd=workspace, capture_output=True, check=True, timeout=30).stdout
+            entry = {"path": path, "offset": stream.tell(), "bytes": 0}
+            if not tree:
+                entry["status"] = "deleted"
+            else:
+                mode, kind, oid = tree.split(b"\t", 1)[0].split()
+                entry.update(mode=mode.decode("ascii"), object=oid.decode("ascii"))
+                if mode not in (b"100644", b"100755") or kind != b"blob":
+                    entry["status"] = "not-regular-file"
+                else:
+                    beginning = stream.tell()
+                    subprocess.run(["git", "cat-file", "blob", oid.decode("ascii")],
+                                   cwd=workspace, stdout=stream, check=True, timeout=30)
+                    end = stream.tell()
+                    stream.seek(beginning)
+                    digest = hashlib.sha256()
+                    remaining = end - beginning
+                    while remaining:
+                        chunk = stream.read(min(65536, remaining))
+                        if not chunk:
+                            raise ValueError("committed content spool is incomplete")
+                        digest.update(chunk)
+                        remaining -= len(chunk)
+                    entry.update(status="regular-file", bytes=end - beginning,
+                                 sha256=digest.hexdigest())
+            files.append(entry)
+        size = stream.tell()
+        if start > size:
+            raise ValueError("bundle offset exceeds size")
+        stream.seek(0)
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        result.update(bundle=True, file_contents=True, paths=selected,
+                      selected_paths=selected, files=files, offset=start,
+                      through=size, has_more=True, content_bytes=size,
+                      content_sha256=digest, content_base64="")
+        remaining = INSPECTION_LIMIT - len(json.dumps(result, indent=2).encode("utf-8")) - 128
+        if remaining < 4:
+            raise ValueError("bundle file metadata exceeds response budget")
+        stream.seek(start)
+        chunk = stream.read((remaining // 4) * 3)
+    result.update(through=start + len(chunk), has_more=start + len(chunk) < size,
+                  content_base64=base64.b64encode(chunk).decode("ascii"))
+    if len(json.dumps(result, indent=2).encode("utf-8")) > INSPECTION_LIMIT:
+        raise ValueError("bundle file metadata exceeds response budget")
+    return result
+
+
 def inspect_contribution(
     record: Record,
     run: str,
@@ -242,12 +299,12 @@ def inspect_contribution(
     diff_after: int | None = None,
     content_after: int | None = None,
     bundle: bool = False, paths: list[str] | None = None,
-    offset: int | None = None, preview: bool = False,
+    offset: int | None = None, preview: bool = False, file_contents: bool = False,
 ) -> dict:
     """Read committed bytes only; no acceptance, tests, receipt writes or host paths."""
     validate_inspect_options(inspect=True, path=path, diff_after=diff_after,
                              content_after=content_after, bundle=bundle, paths=paths,
-                             offset=offset, preview=preview)
+                             offset=offset, preview=preview, file_contents=file_contents)
     diff_offset = _validate_cursor(diff_after, "diff_after")
     content_offset = _validate_cursor(content_after, "content_after")
     if content_offset is not None and path is None:
@@ -265,6 +322,8 @@ def inspect_contribution(
     if bundle:
         selected = _selected_paths(paths, selected)
         start = _validate_cursor(offset, "offset") or 0
+        if file_contents:
+            return _file_content_bundle(workspace, report, result, selected, start)
         command = _patch_command(report, selected)
         # Spool rather than buffer the complete patch. Hash and page the same bytes.
         with tempfile.TemporaryFile() as stream:
@@ -848,6 +907,8 @@ def main():
     parser.add_argument("--diff-after", type=int, help="byte offset to continue reading committed diff")
     parser.add_argument("--content-after", type=int, help="byte offset to continue reading committed text for --path")
     parser.add_argument("--bundle", action="store_true")
+    parser.add_argument("--file-contents", action="store_true",
+                        help="page complete committed file bytes instead of a patch; requires --bundle")
     parser.add_argument("--paths", nargs="+")
     parser.add_argument("--offset", type=int)
     parser.add_argument("--preview", action="store_true")
@@ -857,11 +918,13 @@ def main():
             inspect=args.inspect, path=args.path,
             diff_after=args.diff_after, content_after=args.content_after,
             bundle=args.bundle, paths=args.paths, offset=args.offset, preview=args.preview,
+            file_contents=args.file_contents,
         )
         record = Record(args.repo)
         result = (inspect_contribution(record, args.run, args.actor, args.path,
                                        diff_after=args.diff_after, content_after=args.content_after,
-                                       bundle=args.bundle, paths=args.paths, offset=args.offset, preview=args.preview)
+                                       bundle=args.bundle, paths=args.paths, offset=args.offset, preview=args.preview,
+                                       file_contents=args.file_contents)
                   if args.inspect else
                   integrate(record, args.run, args.actor, publish=args.publish, reject=args.reject))
         print(json.dumps(result, indent=2))
