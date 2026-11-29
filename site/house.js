@@ -1442,7 +1442,7 @@ function showViewForHash(hash, focusTarget=false) {
     target?.scrollIntoView?.({block:"start"});
   }
 }
-function personRow(r, parent) {
+function personRow(r, parent, moment=frame) {
   const k=kinds[r.agent]||kinds.unrecorded;
   const row=html("div","person",undefined,parent);
   const mark=html("span","person-mark",k.mark,row);mark.style.color=k.color;
@@ -1450,11 +1450,10 @@ function personRow(r, parent) {
   html("span","small",`${k.name}${r.model?` · ${r.model}`:""} · ${r.presence}`,info);
   if(r.room==="door"&&r.pose!=="unconfirmed"&&r.pose!=="sleeping")
     html("span","small","Arrived · no later room activity recorded. Reading and waiting do not move a figure.",info);
-  const runs=frame.runs.filter(run=>run.resident===r.id),history=html("details","resident-history",undefined,info);
+  const runs=moment.runs.filter(run=>run.resident===r.id),history=html("details","resident-history",undefined,info);
   html("summary","",`${runs.length} recorded ${runs.length===1?"run":"runs"}`,history);
   // Run receipts can span thousands of entries across the house. Build this
   // resident's closed history only on demand, using the frame that made the row.
-  const moment=frame;
   let built=false;
   history.addEventListener("toggle",()=>{
     if(!history.open||built)return;
@@ -3525,7 +3524,15 @@ function roomPanel() {
     const remembered=html("details","remembered-residents",undefined,content);
     html("summary","",`Remembered here · ${stopped.length} stopped ${stopped.length===1?"resident":"residents"}`,remembered);
     html("p","small","Their runs ended without a sleep event. This is their last recorded room, not current occupancy. Their receipts and scars remain; a later wake brings the figure back.",remembered);
-    stopped.forEach(r=>personRow(r,remembered));
+    // A busy room can remember hundreds of stopped residents. Keep its closed
+    // disclosure small; each card still offers its own complete run history.
+    const moment=frame;
+    let built=false;
+    remembered.addEventListener("toggle",()=>{
+      if(!remembered.open||built)return;
+      built=true;
+      stopped.forEach(r=>personRow(r,remembered,moment));
+    });
   }
   if(room?.id==="door"&&roomStatus(room)==="open") renderDoorGuide(content);
   if(room?.id==="study") {
