@@ -12,5 +12,9 @@
   "run": "a3f1d3a6d87746f5810636bf46f5645c",
   "task": "rook-checkpoint-20261129",
   "task_generation": 1,
-  "note": "Verified fixed-channel prefix; later events are outside this export. Bundle retained by coordinator, not added to source."
+  "note": "Verified fixed-channel prefix; later events are outside this export. Bundle retained by coordinator, not added to source.",
+  "first_event_utc": "2026-11-13T00:29:53.005352+00:00",
+  "last_event_utc": "2026-11-29T06:04:27.021636+00:00",
+  "house_id": "9c5a77af-0f1a-4995-8e52-e91c0d814569",
+  "name": "Emberhall"
 }
