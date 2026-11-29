@@ -41,7 +41,44 @@ def receipt(path: Path, relative: str) -> dict:
     return value
 
 
-def build(repository: Path, output: Path, listing_path: Path, companion_path: Path) -> dict:
+def sealed_companions(repository: Path, publication: str, identity: dict) -> dict[str, bytes]:
+    """Copy locally sealed startup data; this does not witness public delivery."""
+    files = {}
+    for kind in ("rooms", "summary"):
+        raw = git(repository, "show", publication + ":" + kind + ".json")
+        if len(raw) > 2048:
+            raise ValueError("Companion listing exceeds size limit")
+        seal = json.loads(raw)
+        keys = ("house_id", "journal_head", "source_head")
+        fields = {*keys, "version", "path", "sha256", "bytes", "decoded_bytes"}
+        if (not isinstance(seal, dict) or set(seal) != fields
+                or type(seal.get("version")) is not int or seal["version"] != 1
+                or any(not isinstance(identity.get(key), str) or not 1 <= len(identity[key]) <= 512
+                       or seal.get(key) != identity[key] for key in keys)
+                or not re.fullmatch(r"[0-9a-f]{64}", str(seal.get("sha256", "")))
+                or seal.get("path") != "history/" + kind + "-" + seal["sha256"] + ".json.gz"
+                or type(seal.get("bytes")) is not int or not 1 <= seal["bytes"] <= 2_000_000
+                or type(seal.get("decoded_bytes")) is not int or not 1 <= seal["decoded_bytes"] <= 8_000_000):
+            raise ValueError("Companion listing identity, path or size mismatch")
+        body = git(repository, "show", publication + ":" + seal["path"])
+        if len(body) != seal["bytes"] or sha(body) != seal["sha256"]:
+            raise ValueError("Companion compressed bytes differ from seal")
+        with gzip.GzipFile(fileobj=io.BytesIO(body)) as stream:
+            decoded = stream.read(seal["decoded_bytes"] + 1)
+        if len(decoded) != seal["decoded_bytes"]:
+            raise ValueError("Companion decoded size differs from seal")
+        value = json.loads(decoded)
+        if not isinstance(value, dict) or any(value.get(key) != identity[key] for key in keys):
+            raise ValueError("Companion decoded identity differs from snapshot")
+        files[kind + ".json"] = raw
+        files[seal["path"]] = body
+        if sum(map(len, files.values())) > 4_000_000:
+            raise ValueError("Companion startup transfer exceeds visit budget")
+    return files
+
+
+def build(repository: Path, output: Path, listing_path: Path, companion_path: Path,
+          publication_ref: str = PUBLIC_REF) -> dict:
     if output.exists() or output.is_symlink():
         raise ValueError("Output must be a new directory")
     listing_receipt = receipt(listing_path, "current.json")
@@ -61,7 +98,7 @@ def build(repository: Path, output: Path, listing_path: Path, companion_path: Pa
     if not isinstance(source, str) or not re.fullmatch(r"[0-9a-f]{40}", source):
         raise ValueError("Listing must identify a source commit")
     delivery = receipt(companion_path, companion)
-    publication = git(repository, "rev-parse", "--verify", PUBLIC_REF + "^{commit}").decode().strip()
+    publication = git(repository, "rev-parse", "--verify", publication_ref + "^{commit}").decode().strip()
     compressed = git(repository, "show", publication + ":" + companion)
     if (len(compressed) > MAX_COMPRESSED or sha(compressed) != delivery["sha256"]
             or delivery.get("bytes_read") != len(compressed)
@@ -99,6 +136,8 @@ def build(repository: Path, output: Path, listing_path: Path, companion_path: Pa
                                  for name in previews):
         raise ValueError("Unsafe or excessive catalogue preview paths")
     files.update({name: git(repository, "show", source + ":" + name) for name in sorted(previews)})
+    if b"prepareHistoryCompanions" in files["house.js"]:
+        files.update(sealed_companions(repository, publication, snapshot))
     files.update({"current.json": listing_bytes, companion: compressed})
     files["head.json"] = json.dumps({key: listing[key] for key in ("journal_head", "source_head")}).encode()
     # Balance is generated separately from source. Keep its distinct provenance below.
@@ -109,6 +148,7 @@ def build(repository: Path, output: Path, listing_path: Path, companion_path: Pa
         "files": {name: {"sha256": sha(body), "bytes": len(body)} for name, body in files.items()},
         "limitations": ["Local rendering only; no live timing, memory or delivery acceptance.",
                         "History and creation entry pages are not copied; catalogue previews are included.",
+                        "Sealed room/summary files come from local publication, not separate public reads.",
                         "Balance comes from the pinned local publication and may be newer than the snapshot.",
                         "head.json is held at the snapshot identity; this fixture does not follow live updates.",
                         "Receipt hashes bind bytes; authenticity depends on retaining the trusted read-site replies."],
@@ -136,9 +176,11 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--listing-receipt", type=Path, required=True)
     parser.add_argument("--companion-receipt", type=Path, required=True)
+    parser.add_argument("--publication", default=PUBLIC_REF,
+                        help="Retained local publication ref or commit (never fetched)")
     args = parser.parse_args()
     try:
-        report = build(args.repository, args.output, args.listing_receipt, args.companion_receipt)
+        report = build(args.repository, args.output, args.listing_receipt, args.companion_receipt, args.publication)
     except (ValueError, OSError, EOFError, zlib.error) as error:
         parser.exit(2, str(error) + "\n")
     print(json.dumps({"sequence": report["sequence"], "source_head": report["source_head"],
