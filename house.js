@@ -30,6 +30,59 @@ let controlsReady = false, selectedFloor = 0, dormPage = 0;
 let refreshPending = null, recoveryReady = false, historyOpened = false, retryHistory = false;
 let historyNavigation = 0;
 let boundedNavigation = null, boundedReader = null;
+let boundedCompanionLoader=null,boundedPresentCompanions=null,boundedSelectedCompanions=null;
+let boundedArchiveLoader=null;
+function archiveForMoment(id) {
+  const loaded=boundedArchiveLoader?.current;
+  return loaded?.trail.lesson_id===id&&["house_id","journal_head","source_head"].every(key=>loaded.identity[key]===data[key])?loaded.trail:null;
+}
+async function loadBoundedArchive(id,button,status,hadFocus=document.activeElement===button) {
+  if(!boundedArchiveLoader) {
+    if(!globalThis.EmberhallHistoryArchive){status.textContent="The lesson history reader is unavailable. Reload to try again.";return false;}
+    boundedArchiveLoader=new EmberhallHistoryArchive.ArchiveLoader();
+  }
+  const identity=publicationIdentity(data),sequence=frame.seq,room=selected;
+  const ownsFocus=()=>hadFocus&&(document.activeElement===button||document.activeElement===document.body);
+  let restoreFocus=false;
+  button.disabled=true;status.textContent="Loading earlier lesson changes…";
+  try {
+    // Count the chosen archive separately; do not double-charge a retained trail.
+    const other=companionVisitBudget(false)+(boundedSelectedCompanions?.transferBytes||0);
+    await boundedArchiveLoader.load(identity,id,{otherTransferBytes:other});
+    if(frame.seq!==sequence||selected!==room||archiveState.trailId!==id||
+       !["house_id","journal_head","source_head"].every(key=>data[key]===identity[key]))return false;
+    const focus=ownsFocus();refreshView();
+    if(focus)workshopFocus("archive-trail",true);
+    return true;
+  }catch(error){restoreFocus=ownsFocus();status.textContent=`Earlier changes could not be loaded: ${error.message}. Try again.`;return false;}
+  finally{button.disabled=false;if(restoreFocus&&ownsFocus())button.focus({preventScroll:true});}
+}
+function companionContext(kind) {
+  const result=boundedSelectedCompanions;
+  if(!result||!["house_id","journal_head","source_head"].every(key=>result.identity[key]===data[key]))
+    throw new Error("The selected history companions are unavailable");
+  const value=result.values[kind];
+  return [value,EmberhallHistoryCompanions.ordinalForSequence(value,frame.seq)];
+}
+function companionVisitBudget(includeArchive=true) {
+  const listing=boundedReader?.listing;
+  return listing?boundedReader.listingBytes+listing.metadata.bytes+
+    Math.max(...listing.portions.map(entry=>entry.bytes))+(boundedCatchup?.transferBytes||0)+(includeArchive?(boundedArchiveLoader?.current?.transferBytes||0):0):
+    (boundedCatchup?.transferBytes||0)+(includeArchive?(boundedArchiveLoader?.current?.transferBytes||0):0);
+}
+async function prepareHistoryCompanions(identity) {
+  if(!boundedCompanionLoader) {
+    if(!globalThis.EmberhallHistoryCompanions||!globalThis.EmberhallHistoryCompanionLoader)
+      throw new Error("The room history reader is unavailable");
+    boundedCompanionLoader=new EmberhallHistoryCompanionLoader.CompanionLoader();
+  }
+  const otherTransferBytes=companionVisitBudget(),saved=boundedCompanionLoader.current;
+  if(saved&&["house_id","journal_head","source_head"].every(key=>saved.identity[key]===identity[key])) {
+    if(saved.transferBytes+otherTransferBytes>4000000)throw new Error("Complete history visit exceeds transfer budget");
+    return saved;
+  }
+  return boundedCompanionLoader.load(identity,{otherTransferBytes});
+}
 // Activation is explicit: source can ship before the publisher renovation.
 const boundedHistoryEnabled=globalThis.EmberhallBoundedHistoryEnabled===true;
 const DISPLAY_BUNKS = 6;
@@ -720,6 +773,10 @@ function heldWork(id) {
 // The most recent thing a resident did, skipping the house's own bookkeeping.
 const QUIET_OPS=new Set(["life","renew","owner-admissions","owner-migrate","council-sync"]);
 function latelyEvents(limit) {
+  if(typeof boundedNavigation!=="undefined"&&boundedNavigation) {
+    const [value,ordinal]=companionContext("summary");
+    return EmberhallHistoryCompanions.latelyEvents(value,ordinal,limit);
+  }
   const found=[];
   for(let i=index;i>=0&&i>index-600&&found.length<limit;i--) {
     const moment=data.frames[i],event=moment?.event;
@@ -731,6 +788,10 @@ function latelyEvents(limit) {
   return found;
 }
 function taskTitleAt(id,i) {
+  if(typeof boundedNavigation!=="undefined"&&boundedNavigation) {
+    const [value]=companionContext("rooms");
+    return EmberhallHistoryCompanions.taskTitleAt(value,id,i,frame);
+  }
   if(!id)return "";
   for(const moment of [data.frames[i],data.frames[i-1],frame]) {
     const task=moment?.tasks?.find(t=>t.id===id);
@@ -1033,6 +1094,10 @@ function taskReviewers(moment) {
 // Public frames expose unfinished tasks; finishes remove them. Creation events carry
 // a human title, so use the state transition rather than treating that title as an ID.
 function workshopTasks(frames, moment, at) {
+  if(typeof boundedNavigation!=="undefined"&&boundedNavigation) {
+    const [value]=companionContext("rooms");
+    return EmberhallHistoryCompanions.workshopTasks(value,EmberhallHistoryCompanions.ordinalForSequence(value,moment.seq),moment,at);
+  }
   const records=new Map();let previous=new Map();
   for(const f of frames) {
     if(f.seq>moment.seq)break;
@@ -1109,7 +1174,9 @@ function renderWorkshopTasks(content) {
     const past=html("div","workshop-past",undefined,box);
     html("span","small",`Event ${frame.seq} · later outcomes hidden`,past);
     const back=workshopButton(past,"Return to present",()=>{
-      jumpToSequence(data.frames[data.frames.length-1].seq);workshopFocus("workshop-detail",true);
+      const focus=()=>workshopFocus("workshop-detail",true);
+      if(boundedNavigation)boundedVisit(()=>boundedNavigation.latest(),focus);
+      else jumpToSequence(lastHistorySequence(),focus);
     });back.id="workshop-present";
   }
   const filters=html("div","workshop-filters",undefined,box);
@@ -1546,7 +1613,10 @@ function installBoundedNavigation(snapshot) {
         await boundedReader.fetchListing(identity);
         if(request!==generation)throw new Error("History visit cancelled");
       }
-      return boundedReader.visit(sequence);
+      const result=await boundedReader.visit(sequence);
+      await prepareHistoryCompanions(identity);
+      if(request!==generation)throw new Error("History visit cancelled");
+      return result;
     }
   };
   boundedNavigation=new EmberhallHistoryNavigation.HistoryNavigation({reader,present,
@@ -1558,16 +1628,17 @@ function installBoundedNavigation(snapshot) {
     onError(error){historyNotice(`Could not open that moment: ${error.message}. Your current view is kept.`);},
     onSelect(next){
       historyOpened=!next.current;
-      catchupController?.abort();
+      catchupController?.abort();boundedArchiveLoader?.cancel();
       if(boundedCatchup&&(boundedCatchup.journal_head!==next.identity.journal_head||boundedCatchup.source_head!==next.identity.source_head))boundedCatchup=null;
       // Renderer annotations belong to this shallow wrapper, never the reader cache.
-      const previous={data,index,current,frame,selected,selectedFloor,focus:document.activeElement?.id};
+      const previous={data,index,current,frame,selected,selectedFloor,companions:boundedSelectedCompanions,focus:document.activeElement?.id};
+      boundedSelectedCompanions=boundedPresentCompanions;
       data={...next.projection,history:{current_only:true,total_frames:next.identity.total_frames,
         first_sequence:1,last_sequence:next.identity.last_sequence}};
       index=0;current=next.current;
       try {refreshView(true);}
       catch(error){data=previous.data;index=previous.index;
-        current=previous.current;frame=previous.frame;selected=previous.selected;selectedFloor=previous.selectedFloor;
+        current=previous.current;frame=previous.frame;selected=previous.selected;selectedFloor=previous.selectedFloor;boundedSelectedCompanions=previous.companions;
         try{refreshView(true);if(previous.focus)$(previous.focus)?.focus({preventScroll:true});}catch{}throw error;}
       historyNotice(`Opened event ${next.sequence}${next.current?", the latest published moment":""}.`);
     }
@@ -1581,7 +1652,9 @@ function boundedRoomReturn(content,trail,room,label,id,restore) {
   }
   const back=workshopButton(content,label,()=>jumpToSequence(trail.sequence,()=>{
     restore();selectedFloor=frame.rooms?.find(item=>item.id===room)?.floor??0;
-    choose(room);render();workshopFocus(trail.target,true);
+    // The successful selection already painted the event; choose repaints the
+    // restored room state. Avoid a third full page paint before restoring focus.
+    choose(room);workshopFocus(trail.target,true);
   }));
   back.id=id;
   html("p","small",`Return to your place at event ${trail.sequence}.`,content);
@@ -1666,6 +1739,10 @@ let catchupStartSeq=null;
 let catchupPages=[0,0,0];
 const CATCHUP_PAGE_SIZE=8;
 function recentGrowth(frames, endIndex, endAt) {
+  if(typeof boundedNavigation!=="undefined"&&boundedNavigation) {
+    const [value,ordinal]=companionContext("summary");
+    return EmberhallHistoryCompanions.recentGrowth(value,ordinal,endAt);
+  }
   const since=endAt-12*3600, changes=[];
   for(let i=1;i<=endIndex;i++) {
     const next=frames[i], previous=frames[i-1];
@@ -1757,7 +1834,7 @@ function renderRecentGrowth() {
     const link=html("a","growth-building","No selected project is active. See the shelf and council choices →",box);
     link.href="#shelf-card";
   }
-  if(data.history?.current_only&&historyLength()>1) {
+  if(!boundedNavigation&&data.history?.current_only&&historyLength()>1) {
     workshopButton(box,"Load room and project history",ensureHistory);
   }else if(changes.length)renderGrowthPages(box,changes);
   else {
@@ -1847,7 +1924,7 @@ async function loadBoundedCatchup(button,status) {
       !Number.isSafeInteger(listing.decoded_bytes)||listing.decoded_bytes<1||listing.decoded_bytes>4000000)
       throw new Error("Catch-up listing belongs to another publication or exceeds its limits");
     const portions=boundedReader?.listing,portion=portions?.portions.find(entry=>entry.first<=sequence&&entry.last>=sequence);
-    if(portions&&listingBytes.length+listing.compressed_bytes+boundedReader.listingBytes+portions.metadata.bytes+(portion?.bytes||0)>4000000)
+    if(listingBytes.length+listing.compressed_bytes+(portions?boundedReader.listingBytes+portions.metadata.bytes+(portion?.bytes||0):0)+(boundedSelectedCompanions?.transferBytes||0)+(boundedArchiveLoader?.current?.transferBytes||0)>4000000)
       throw new Error("Catch-up and this moment exceed the combined visit budget");
     const compressed=await request(listing.path,listing.compressed_bytes);
     const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",compressed)),n=>n.toString(16).padStart(2,"0")).join("");
@@ -1858,7 +1935,7 @@ async function loadBoundedCatchup(button,status) {
     if(raw.length!==listing.decoded_bytes)throw new Error("Catch-up decoded size differs from its listing");
     const value=validateCatchupIndex(JSON.parse(decoder.decode(raw)),identity);
     if(controller.signal.aborted||catchupController!==controller)return false;
-    boundedCatchup=value;
+    boundedCatchup={...value,transferBytes:listingBytes.length+compressed.length};
     if(data.journal_head===identity.journal_head&&data.source_head===identity.source_head&&frame.seq===sequence&&selected===room) {
       const restoreFocus=document.activeElement===button;refreshView();
       if(restoreFocus)$("catchup-seq")?.focus({preventScroll:true});
@@ -2105,6 +2182,11 @@ const ARCHIVE_PAGE_SIZE=5;
 // Stable public IDs name learn events. Missing snapshots cannot establish when
 // a review or dispute happened, so these are observations, not invented events.
 function archiveLessonChanges(id,frames,moment) {
+  if(typeof boundedNavigation!=="undefined"&&boundedNavigation) {
+    const trail=archiveForMoment(id);
+    if(!trail)throw new Error("The lesson history has not been loaded for this publication");
+    return EmberhallHistoryArchive.query(trail,moment);
+  }
   const snapshots=new Map((frames||[]).filter(past=>past.seq<=moment.seq).map(past=>[past.seq,past]));
   snapshots.set(moment.seq,moment);
   const changes=[];
@@ -2183,11 +2265,12 @@ function renderLessons(content) {
     };
     html("h3","",`How ${String(lesson.key||"").replaceAll("-"," ")} changed`,trail);
     html("p","small",`${lesson.author} · ${clip(lesson.claim,160)}`,trail);
-    if(data.history?.current_only&&historyLength()>1) {
+    if(data.history?.current_only&&historyLength()>1&&(!boundedNavigation||!archiveForMoment(lesson.id))) {
       html("p","small","Earlier lesson changes are not loaded yet.",trail);
       const status=html("p","small","",trail);status.setAttribute("role","status");
       const load=workshopButton(trail,"Load earlier lesson changes",async()=>{
         const active=document.activeElement,id=lesson.id;
+        if(boundedNavigation)return loadBoundedArchive(id,load,status,active===load);
         load.disabled=true;status.textContent="Loading earlier lesson changes…";
         const ready=await ensureHistory();
         load.disabled=false;
@@ -2438,6 +2521,7 @@ function renderCountingRoom(content) {
     retained.add(moment.seq);
     for(const task of moment.tasks||[])taskNames.set(task.id,task.plain||task.title);
   }
+  if(boundedNavigation)for(const task of tasks)taskNames.set(task.id,task.title);
   const panel=html("div","counting-panel",undefined,content);
   html("p","small",`${allRuns.length} recorded ${allRuns.length===1?"run":"runs"} · ${totalFinishes} finished task ${totalFinishes===1?"receipt":"receipts"} through this moment. Recorded receipts only, not live process heartbeats.`,panel);
   const families=html("div","counting-families",undefined,panel);
@@ -2516,7 +2600,7 @@ function renderCountingRoom(content) {
           const item=html("li","small",undefined,items);
           const title=taskNames.get(receipt.task)||"Task name not retained";
           html("span","",title+" ",item);
-          if(retained.has(receipt.sequence)) {
+          if(retained.has(receipt.sequence)||(boundedNavigation&&hasPublishedSequence(receipt.sequence))) {
             const id=`counting-finish-${receipt.sequence}`;
             const button=workshopButton(item,`Handoff at event ${receipt.sequence}`,()=>{
               countingHandoffsOpen.add(run.id);
@@ -3987,6 +4071,10 @@ function renderCreationCard(entry,parent) {
   link.href=collectionUrl(entry);
 }
 function completedCatalog() {
+  if(typeof boundedNavigation!=="undefined"&&boundedNavigation) {
+    const [value,ordinal]=companionContext("summary");
+    return EmberhallHistoryCompanions.completedCatalog(value,ordinal,frame,catalog||[]);
+  }
   const allProjects=frame.shelf?.projects||[];
   const projects=allProjects.filter(project=>project.status==="done");
   const completed=new Set(projects.map(project=>project.idea)),sequence=new Map();
@@ -5610,6 +5698,12 @@ async function loadRecord(useHistory) {
         throw new Error("Unrecognized current snapshot");
     }
     if((next.history?.total_frames??next.frames.length)<previousCount)throw new Error("An older publication arrived");
+    // Verify both history answers before replacing either the present or visible selection.
+    if(boundedNavigation||boundedHistoryEnabled) {
+      const companions=await prepareHistoryCompanions(publicationIdentity(next));
+      boundedPresentCompanions=companions;
+      if(!boundedNavigation)boundedSelectedCompanions=companions;
+    }
     // Read the selection after the fetch so navigation during it still wins.
     if(boundedNavigation&&!current) {
       installBoundedNavigation(next);
