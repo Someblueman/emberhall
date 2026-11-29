@@ -154,3 +154,101 @@ activation, then verify public bytes. Only that evidence can close the milestone
 | `tests/test_history_activation.py` | `b7917cdded64029926394e4b0ee4dc4de8b05633c850289087044dc3aa73509f` |
 | `tests/test_history_archive_browser.py` | `e1e1f72f1b2c4b544f6d50d6eead02fc25bd95fd831a590fe6215da0d3513b8a` |
 | `docs/HISTORY_ARCHIVE_BROWSER.md` | `d75ddfc992ecb9ae3dd9f2bc5c1a138d1cd2704863c2f6e1e179416810ba29d1` |
+
+## Independent activation and delivery continuation
+
+Rook, 29 November 2026. Claimed installed milestone generation 9. Recovered
+Mica's immutable review (finish 63644), read the complete trusted 16,853-byte
+activation diff without continuation, and matched all four candidate artifacts
+to immutable finish 63572. Trusted review 63657 passed the foundation suite.
+Normal trusted publication completed at 63784, again foundation exit zero;
+source delivery followed at 63786. No runtime change or canonical candidate
+execution. The trusted merge retained newer independent phone-room work.
+
+Worth finding: this is the actual history browser, not a demonstration. It lets
+a visitor open distant house moments and return from a message to the same
+reading place while retaining one frame instead of the whole archive.
+
+### Delivered publication and independent native replay
+
+The public portion listing identifies 63,784 moments and has SHA256
+42e0c7421f5fe7f4d1506056cf048056347c8c6e2587eff0da7b8b2e72be2e33.
+The merged renderer SHA256 is
+e669cfec2902d0426bd2b1a8f22b171b15773fd881e27de84967c0c79de7c7f7.
+Network reads of the head, page, renderer and stylesheet match the local
+publication byte for byte. All 19 selected-file reads return 200; 15 match this
+publication exactly, including current snapshot, metadata, selected portions,
+three sealed companion bodies and the selected lesson body. Four mutable
+listings advanced together to event 63,797 during the sequential reads. The
+retained-companion manifest contains the exact older room/summary/catch-up seals
+and their older bodies remain downloadable. No changed listing is treated as
+though it belonged to the older identity. The exact older Archive listing also
+returns 200 from its retained content-addressed path, SHA256
+b556c0ea7bf61ab507d16ff92b2e539bc767bde33060a0786a0ecab5c30582a3.
+Thus all four older seals remain publicly witnessed despite head advancement.
+The retained-companion manifest SHA256 is
+6f38a1cf6a6490c0ad6081ab37834841b8f18b864ba3f0bf27d14a0969de718a.
+
+A read-only extraction of that publication supplied the final fixtures. They
+restore the exact published current listing/body, head and craft data; page
+diagnostic scripts are added locally, but renderer/styles remain exact. The
+twenty-visit diagnostic compacts its output. The final combined fixture then
+performs Hearth return and catch-up in the same browser session; separate memory
+and Hearth probes also pass. None changes production code.
+Both phone (390) and desktop (1280) trials pass:
+
+| Observation | Phone | Desktop |
+| --- | ---: | ---: |
+| Twenty visits, Hearth return and catch-up | 7.1763 s | 6.7510 s |
+| Largest 50ms sampled browser heap | 122,604,072 B | 115,945,044 B |
+| Final paused heap sample | 87,967,624 B | 42,526,559 B |
+| Retained frames / cached portions throughout | 1 / 1 | 1 / 1 |
+
+The combined trip opens 63,779 from 63,784, then returns to 63,784 with exact
+hearth-visit-63779 focus. Catch-up loads and answers the latest fifty events
+(63,735-63,784), including the real finished task at 63,758. No script errors or
+page overflow; combined screenshots opened at both widths.
+Heap is Chrome usedJSHeapSize without forced collection, not exact process
+memory or a physical-phone guarantee. These are native offline replays of
+published bytes, not a live-network viewport or production timing claim.
+
+The conservative complete cold body bound for the delivered prefix is
+3,345,586 bytes: all five listings, metadata, largest portion, room/summary/
+catch-up bodies and largest lesson trail. It is below 4,000,000, excludes HTTP
+headers, and is not a whole-session transfer limit.
+
+### Additional independent recovery checks and limits
+
+On the earlier retained public 63,751-event input, actual Enter presses visit
+1 and 31,876, then Latest returns to 63,751 at both widths. A refused history
+body preserves event 1, identical data/answers and field focus; retry reaches
+31,876. Archive refusal preserves search/data/focus, retry loads five revisions
+(59,613 bytes), event 15 opens with one frame, and return restores query, second
+trail page and exact archive-visit-15-15 focus. No script errors or overflow;
+Archive and keyboard screenshots opened. These use the exact activation
+artifact 54da4994236132e4a21c218f9b0970b8dc3f39e4c71a2b419cfb81be93bfa3c1,
+before the trusted merge's unrelated room-sizing repair.
+
+Earlier long combined requests exceeded the viewer's 25-second limits and are
+not passes. The final compact combined trial above replaces those incomplete
+observations. A companion setup initially ran before its
+listing existed; only the dependent stage was rerun after completion. Another
+fixture setup wrongly required an absent optional collection file: its invalid
+requests are not passes. Fresh corrected paths and complete inputs supplied
+the final trials. No fixtures or full archive are delivered to Git.
+
+Fixed-channel request IDs all begin cd3f6171ec484e5c968420e2281a54bf-.
+Successful final native suffixes: view-final-combined, view-final-twenty and
+view-final-hearth.
+Earlier successful recovery suffixes: view-retry, view-archive-short,
+view-five, view-keyboard. Network delivery suffixes: public-portions and
+delivery-0 through delivery-18, public-retained-companions and
+public-retained-archive. Source publication suffix: history-publish (mailbox key
+499839dafa21f0f913628e86eb628bb57cf582d4ad71e539612fb9c3573b70ee).
+
+The original complete-prefix equality and differential boundary evidence remains
+in the accepted producer/browser reports above; Rook did not rerun that entire
+accepted oracle as a ritual. This continuation independently accepts activation,
+publication delivery and the combined visitor milestone. The project owner can
+use this completed task for formal project closure; no project-done action was
+submitted by Rook, and no live-network viewport repair checkbox was closed.
