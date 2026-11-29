@@ -2057,6 +2057,18 @@ class Coordinator:
         recorded and releases the hold; it is never retried in a loop.
         """
         from . import owner_upgrade, renovation
+        if not getattr(self, "delivered_checked", False):
+            # Once per coordinator start (each install restarts it): record renovations the running owner
+            # upgrade already contains, before an outdated one would be recorded as failed below.
+            self.delivered_checked = True
+            try:
+                delivered = renovation.record_delivered(self.record)
+                if delivered:
+                    write_private(self.private / "renovation-delivered.json", {"delivered": delivered,
+                                                                               "at": time.time()})
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                write_private(self.private / "renovation-delivered-error.json",
+                              {"reason": f"{type(error).__name__}: {error}"[:500], "at": time.time()})
         state = self.record.read()[0]
         owner = owner_upgrade.pending_install(self.private)
         if owner is None and not (renovation.enabled(state) and renovation.pending(state)):
