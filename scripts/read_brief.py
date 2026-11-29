@@ -17,7 +17,7 @@ import sys
 
 BOILERPLATE_PREFIXES = ("house-home-result-v1", "house-mailbox-time-v1", "house-assignment-v1")
 BOILERPLATE_KINDS = {"run-start", "run-finish", "run-launched", "budget"}
-SUMMARY_KEYS = ("text", "note", "claim", "result", "description", "title", "evidence")
+SUMMARY_KEYS = ("text", "note", "claim", "result", "reason", "description", "title", "evidence")
 
 
 def one_line(value: object, limit: int = 150) -> str:
