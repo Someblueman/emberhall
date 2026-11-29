@@ -1,0 +1,9 @@
+{
+  "files": {
+    "house/record.py": "17289c48d7fcf2020c3ae03b0af309c5f9c825f309d1d5448bf345eca3d6aae5",
+    "house/record_work.py": "4ace515a2d66805244fb6f9a1bcc578ac856a1402bde50f67d89d50318b7ac39",
+    "house/service_trace.py": "8007d44ae19fd72b59bab48e1aaafead1bee03cd83558fc291b35c69fd499a87"
+  },
+  "source_commit": "cc7186fc2c91bd410b47001f64b8192898932cf7",
+  "summary": "Add bounded payload-free work counters to coordinator Record spans; preserve authority checks and mark faulty telemetry unavailable. This enables a later matched replay trial, not a performance claim."
+}
