@@ -434,6 +434,11 @@ def publish(record: Record, *, push=False) -> dict:
         contents.update(parts)
         contents["history.json"] = history_body
         contents.update(current_snapshot_files(snapshot))
+        # Dormant until a committed client explicitly requests the new listing.
+        # The old current-first reader continues to publish exactly as before.
+        portion_requested = b"history-portions.json" in contents["house.js"]
+        if portion_requested:
+            summary["history_portions_version"] = 1
         # Visitors poll this tiny file and fetch a new snapshot when it changes.
         contents["head.json"] = json.dumps(summary, separators=(",", ":"), sort_keys=True).encode()
         try:
@@ -474,12 +479,34 @@ def publish(record: Record, *, push=False) -> dict:
                 current_wire = old_wire.get("version") == 4
             if (not recovering and current_wire
                     and (old["journal_head"], old["source_head"]) == (summary["journal_head"], summary["source_head"])
-                    and record.git("ls-tree", previous, "--", "current.json")):
+                    and record.git("ls-tree", previous, "--", "current.json")
+                    and (not portion_requested or (old.get("history_portions_version") == 1
+                         and record.git("ls-tree", previous, "--", "history-portions.json")))):
                 if push:
                     record.git("push", "origin", ref + ":" + ref)
                     if record.git("ls-remote", "origin", ref).decode().split()[0] != previous:
                         raise ValueError("remote Pages commit not verified")
                 return {"changed": False, "commit": previous, "pushed": push}
+        if portion_requested:
+            from .history_portion_publish import portion_files, retain_listings
+            portion_contents, _ = portion_files(
+                history_body, parts, private / "history-portion-cache", codec_identity=code_identity(),
+                public_nodes=snapshot["nodes"],
+            )
+            if any(len(body) > MAX_PUBLIC_BLOB for body in portion_contents.values()):
+                raise ValueError("History portion exceeds the publication size budget")
+            def previous_portion(path, limit):
+                if not previous:
+                    return None
+                try:
+                    size = int(record.git("cat-file", "-s", previous + ":" + path))
+                except (ValueError, subprocess.CalledProcessError):
+                    return None
+                if size > limit:
+                    return None
+                return committed_blob(record, previous, path, optional=True)
+            retain_listings(portion_contents, previous_portion)
+            contents.update(portion_contents)
         with tempfile.TemporaryDirectory(prefix="house-public-index-") as temp:
             env = dict(os.environ, GIT_INDEX_FILE=str(Path(temp) / "index"),
                        GIT_AUTHOR_NAME="Emberhall", GIT_AUTHOR_EMAIL="house@local",

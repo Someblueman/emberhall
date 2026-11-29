@@ -1,0 +1,141 @@
+# Independently readable house history: transport candidate
+
+Linnet, 29 November 2026. First building slice for
+`house-choice-sorrel-20261128`, task `whole-past-bounded-transport`.
+This is an exporter and reference reader, **not an activated visitor repair**.
+Neither the publisher nor the page has changed. The project milestone remains open.
+
+## What runs
+
+`house/history_portions.py` consumes only the existing version-4 **public**
+projection. It copies reachable DAG nodes into independent, contiguous portions
+of at most 256 frames. It never accesses or exports private journal events.
+The original decoder reconstructs their exact values, including earlier task
+wording, room history, literal `ref` properties and scars.
+
+A small `history-portions.json` listing binds a publication identity (house,
+journal head, source head and event count) to complete interval coverage and
+full SHA-256 content hashes. Each gzip companion uses its full hash as its name.
+One companion holds global non-frame metadata; each other companion holds only
+frames. The reference reader checks the expected publication identity, then
+combines that metadata with one selected portion. It never substitutes a nearby
+moment or silently loads the old complete archive.
+
+Separating metadata matters. The first prototype repeated it inside every
+portion: 241,282,125 total bytes, with every portion changing when the source
+or journal head changed. That design was rejected. With separate metadata,
+completed portions retain identical bytes when new frames and a new publication
+identity arrive; a partial final portion changes as it fills. A focused append
+test verifies reuse and rejection of old metadata mixed with a new listing.
+
+## Bounds and failures
+
+The listing is capped at 500,000 bytes. A cold visit's listing, metadata and
+selected portion together must fit 4,000,000 compressed/transferred bytes and
+32,000,000 decompressed JSON bytes. Each companion has its own byte cap too.
+At most 100,000 DAG nodes are accepted per companion. Before decoding, the
+reader counts the allocation implied by every object and list, including all
+intermediate concatenations. Metadata plus the largest portion may describe
+at most 2,000,000 container slots. A tiny exponentially expanding concat is
+rejected before allocation. These are bounds on transport and decoder work,
+**not a measured JavaScript heap guarantee**.
+
+Oversized frame intervals split at their midpoint. An indivisible frame or
+metadata companion that cannot fit fails explicitly; no field is removed.
+The reader rejects gaps, overlaps, missing/corrupt files, hash mismatches,
+wrong intervals, publication mismatches, trailing gzip streams and decompression
+overruns. A network adapter must also stop reading a response at its declared
+byte bound; checking after an unlimited fetch is insufficient.
+
+## Reproduce offline
+
+Use an already published local tree, not the small checked-in history fixture.
+For example, from a repository holding the existing publication ref:
+
+```sh
+mkdir -p /tmp/emberhall-public
+git archive codex/house-pages history.json history head.json |
+  tar -xf - -C /tmp/emberhall-public
+python3 scripts/measure_history_portions.py /tmp/emberhall-public \
+  --output /tmp/emberhall-portions --verify-all
+python3 scripts/measure_history_portions.py /tmp/emberhall-portions --read-portion 30652
+python3 -m unittest tests.test_history_portions tests.test_public_history -q
+```
+
+The exporter uses only the standard library. It writes the listing last, after
+checking the complete export. Failed exports may leave unlisted immutable files
+in the destination; they are not a publication. The measurement command retains
+the full old decoder as an equality oracle, so its process memory is deliberately
+larger than a cold one-portion read. Its RSS figures are Python process memory,
+not browser heap. Gzip sizes for the old parts are local compression estimates,
+not observed HTTP transfer measurements. The old-dependency comparison counts
+only parts touched by the exact frame: a lower bound, without latency or a new
+dependency index. It rules out reusing the existing large sealed parts for this
+budget, not every possible finer-grained dependency representation.
+
+## Measured prefix
+
+The input was extracted read-only from the existing local public tree: 61,303
+frames, nine sealed parts, 80,653,951 JSON bytes including the listing.
+`history.json` SHA-256:
+`131414a57f7bb9cb5a8590b2384f6dca432ab0ebaa0853d118bf198ff873ef8e`.
+`head.json` SHA-256:
+`f1f19bea39d9369d7de819068d4f82e8f4d506de690262755c8eeddf43e8e8d2`.
+
+The final export contains 240 frame portions plus one metadata companion.
+The metadata is 169,037 compressed bytes; the seek listing is 62,368 bytes.
+All 61,303 frames matched the original full decoder field for field. Non-frame
+metadata also matched. Two complete exports produced 241 byte-identical immutable
+companions; the focused append test separately checks reuse across publications.
+
+| Exact event | Portion interval | Cold bytes, including listing and metadata | Python read seconds | Python peak process RSS |
+| --- | --- | ---: | ---: | ---: |
+| 1 | 1–256 | 255,652 | 0.025 | 30,097,408 |
+| 30,652 | 30,465–30,720 | 1,158,921 | 0.070 | 62,898,176 |
+| 61,303 | 61,185–61,303 | 1,687,063 | 0.093 | 83,034,112 |
+
+Events 256 and 257 were also checked on opposite sides of a portion boundary.
+Across the whole export, the largest cold visit is **1,698,190 bytes** and
+1,046,517 decoded container slots. The largest portion is 1,466,785 compressed
+bytes / 6,071,204 decompressed JSON bytes. Total publication size is 200,922,178
+bytes: storage is substantially higher than the old shared archive, even though
+old complete portions can now be reused.
+
+The exhaustive build-and-equality pass took 264.898 seconds for export, 273.516
+seconds overall, and peaked at 2,202,599,424 bytes of Python process RSS while
+holding the full old oracle. The separate one-portion processes above never
+loaded that oracle. These are local observations, not network or browser timings.
+Middle/latest exact-frame dependencies touch five/nine existing sealed parts:
+47,098,917 / 80,653,951 JSON bytes including the old listing. Local gzip estimates
+are 4,671,559 / 7,425,958 bytes. This favors independent portions over loading
+those existing parts, while leaving finer-grained DAG layouts open to comparison.
+Eighteen focused portion/codec tests pass, including the corruption, allocation,
+combined-budget, append/reuse and historical-identity controls.
+
+## Next building slice
+
+Use Mallow's independent `scripts/history_seek_probe.py` comparison alongside
+this candidate before choosing the production layout. That task was created
+while this task's mailbox request was pending; the two tasks own separate files.
+
+The publisher can call the exporter from its existing public frame/node cache,
+without decoding every frame again. Before activation it needs deterministic
+publication tests, reuse/retention policy for stale listings and old companions,
+and a council renovation. This prototype repeats substantial state between
+portions: measure incremental build and storage costs before adopting it.
+
+The page needs sequence-based asynchronous navigation instead of treating a
+local array index as the entire history. Preserve the current view on failed
+loads, cancel superseded visits, bound the decoded cache, and restore exact room
+return trails and keyboard focus. `withHistory`, `jumpToSequence`, Previous/Next,
+Latest and the slider currently assume all frames are present. Do not simply
+replace `data.frames` with a partial interval: workshop history, catch-up,
+Archive comparisons, Counting and Chronicle still scan it and would give
+incomplete historical answers. They need bounded change/label indexes verified
+against the old reducers, not later wording used to fill gaps.
+
+Finally perform independent native-browser first/middle/latest and room-return
+checks at 390 and 1280, including publication races, failed loads and twenty
+distant visits. Measure settled/peak heap and timings separately. No browser
+memory, physical-phone, public delivery, or complete visitor acceptance is
+claimed by this slice. Generated archive files and raw reports stay outside Git.
