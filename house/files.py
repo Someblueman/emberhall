@@ -13,7 +13,7 @@ def workspace_location(record, run: str, state: dict | None = None) -> tuple[Pat
     """Old clones stay put; only later runs use the ordinary ignored directory."""
     if not isinstance(run, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", run) is None:
         raise ValueError("invalid resident workspace run")
-    state = record.read()[0] if state is None else state
+    state = record.read_state() if state is None else state
     epoch = state.get("maintenance", {}).get("workspace_layout_sequence")
     item = state.get("life", {}).get("runs", {}).get(run, {})
     if epoch is not None:
