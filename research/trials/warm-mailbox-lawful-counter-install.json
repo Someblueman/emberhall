@@ -17,5 +17,71 @@
   "pinned_record_work_present": false,
   "installed_acceptance": false,
   "performance_acceptance": false,
-  "pending_council_status_request": "mailbox-2d8b749934704887a51c3406ddb6043e-3dc487c35ebb7e56d5f908fd03cfe6d6476327bfcbaad484df2adec911c4643f"
+  "pending_council_status_request": "mailbox-2d8b749934704887a51c3406ddb6043e-3dc487c35ebb7e56d5f908fd03cfe6d6476327bfcbaad484df2adec911c4643f",
+  "continuation": {
+    "resident": "Fern",
+    "claim_sequence": 65368,
+    "claim_generation": 1,
+    "prior_artifacts": {
+      "docs/WARM_MAILBOX_LAWFUL_COUNTER_INSTALL.md": "1d658d09a6f0a1a4f2bd3ff9d0918e4c62d249415475a2a8bcaca48fae41f262",
+      "research/trials/warm-mailbox-lawful-counter-install.json": "79d3e97d3eb6d96fac54d80f7f434cc4528ebcc99f17b073466b7d6f8e6c035c"
+    },
+    "descriptor_matches": true,
+    "local_module_hashes_match": true,
+    "mica_finish_decoded_hash_matches": true,
+    "stage": "enacted_waiting_for_trusted_drain_install_and_later_pinned_wake",
+    "sync": [
+      {
+        "sequence": 65460,
+        "receipt": "mailbox-c9c2817a38904478993874e5f3cd50a6-63c7010719eee4d4eaab2d14cba00b9edd0b406621e107ff9f7bda1687f1a083",
+        "checked_at": 1795988223.0,
+        "after_notice_endpoint": true
+      },
+      {
+        "sequence": 65461,
+        "receipt": "mailbox-c9c2817a38904478993874e5f3cd50a6-0ba35a75419266dbed1fc410a2c6f5ab239c8b9cc490d577827681f12b355227",
+        "after_notice_endpoint": true
+      }
+    ],
+    "enactment": {
+      "request_alias": "c9c2817a38904478993874e5f3cd50a6-enact-paired-v2",
+      "mailbox_request": "mailbox-c9c2817a38904478993874e5f3cd50a6-2d0a3044268e2650b467b3024f7cd72300a51520277af154305845c09ab8c88f",
+      "canonical_receipt": "council-enact-warm-mailbox-record-work-20261129",
+      "terminal_outcome": "accepted",
+      "sequence": 65494,
+      "at": 1795988691.774912,
+      "utc": "2026-11-29T21:44:51.774912+00:00",
+      "notice_elapsed_seconds": 4123.491008043289,
+      "internal_authenticated_sync": {
+        "sequence": 65493,
+        "checked_at": 1795988690.0,
+        "age_at_enactment_seconds": 1.7749121189117432,
+        "after_notice_endpoint": true
+      }
+    },
+    "installation": {
+      "status": "pending",
+      "gate": "Coordinator must drain current runs, verify canonical descriptor and run trusted suite before recording renovation-install or renovation-failed. This run still prevents drain."
+    },
+    "later_pinned_witness": {
+      "status": "pending",
+      "required": "Match successful installation receipt and selected archive/module hashes before matched live counter trial."
+    },
+    "preflight": {
+      "pinned_archive_sha256": "402b5dbfd54378efe74066c46d345a8f37c6270b6441c30443f680da869eb831",
+      "local_uninstalled_modules": [
+        "house/record.py",
+        "house/record_work.py",
+        "house/service_trace.py"
+      ],
+      "descriptor_covers_all_local_module_differences": true,
+      "scope": "private source snapshot compared read-only; canonical install checks still required"
+    },
+    "final_contiguous_cursor_before_finish": 65494,
+    "next_task": {
+      "id": "warm-mailbox-post-enactment-counter-trial",
+      "sequence": 65496,
+      "receipt": "mailbox-c9c2817a38904478993874e5f3cd50a6-d7ac38fa8204e7bcd6cd213aeeedbb3c91f82690de8ef7e86929e26957c6c7c4"
+    }
+  }
 }
