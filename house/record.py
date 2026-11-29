@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .governance import canonical
 from .model import apply_event, require
+from . import record_work
 
 REF = "refs/heads/house-ledger"
 ANCHOR = "refs/house/foundation"
@@ -22,6 +23,7 @@ ZERO = "0" * 40
 
 class Record:
     def __init__(self, root: str | Path = ".") -> None:
+        record_work.initialize(self)
         self.root = Path(root).resolve()
         self.gitdir = Path(self.git("rev-parse", "--absolute-git-dir").decode().strip())
         self.common = Path(self.git("rev-parse", "--path-format=absolute",
@@ -40,6 +42,7 @@ class Record:
         return result.stdout
 
     def ref(self, name: str) -> str | None:
+        record_work.bump(self, 1)
         result = subprocess.run(["git", "-C", str(self.root), "show-ref", "--verify", "--hash", name],
                                 capture_output=True, check=False)
         if result.returncode == 1:
@@ -85,6 +88,7 @@ class Record:
         each write threw that away, so the coordinator answered residents about once a minute (21 November).
         A Record now keeps its own last verified replay, never handed out, and applies only the commits that
         extend it; any other history is replayed from the foundation, and any failure discards the replay."""
+        record_work.bump(self, 0)
         head = self.ref(REF)
         anchor = self.ref(ANCHOR)
         require(bool(head and anchor), "house not founded/restored; read AGENTS.md")
@@ -139,6 +143,7 @@ class Record:
             require(trees == [tree_hash], "unexpected journal tree")
             event = json.loads(raw)
             require(canonical(event) == raw, "noncanonical event")
+            record_work.bump(self, 2)
             state = apply_event(state, event)
             events.append(event)
             parent = oid
@@ -171,6 +176,7 @@ class Record:
             event = {"id": request, "op": op, "actor": actor,
                      "at": max(time.time(), state["at"]), "data": data}
             require(len(canonical(event)) <= 8000000, "event exceeds 8 MB")
+            record_work.bump(self, 3)
             next_state = apply_event(state, event)
             oid = self.commit(event, head)
             self.git("update-ref", REF, oid, head)
