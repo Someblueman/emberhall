@@ -92,6 +92,9 @@
       document.addEventListener("DOMContentLoaded", reveal);
     })();
   </script>
+  <script id="history-activation">
+    globalThis.EmberhallBoundedHistoryEnabled=true;
+  </script>
   <script id="history-reader-bundle">
 /* Experimental bounded history reader. Not loaded by the house page yet. */
 (function(root){
@@ -789,7 +792,7 @@ const api=Object.freeze({ArchiveLoader,validateListing,validateTrail,query,LIMIT
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.EmberhallHistoryArchive=api;
 })(globalThis);
   </script>
-  <script src="house.js?v=choice-progress-1&amp;workshop=search-1&amp;load-recovery=1&amp;rooms=fit-1&amp;living=26&amp;council=room-2&amp;balance=legend-1&amp;assay=2&amp;skein=2&amp;bookmarks=1&amp;room-visits=1&amp;hearth-speaker=1&amp;study-keeps=1&amp;study-filters=1&amp;beds-runs=1&amp;council-links=1&amp;door=1&amp;interiors=2&amp;current=1" id="house-renderer" defer></script>
+  <script src="house.js?v=choice-progress-1&amp;workshop=search-1&amp;load-recovery=1&amp;rooms=fit-1&amp;living=26&amp;council=room-2&amp;balance=legend-1&amp;assay=2&amp;skein=2&amp;bookmarks=1&amp;room-visits=1&amp;hearth-speaker=1&amp;study-keeps=1&amp;study-filters=1&amp;beds-runs=1&amp;council-links=1&amp;door=1&amp;interiors=2&amp;current=1&amp;bounded-history=1" id="house-renderer" defer></script>
 </head>
 <body>
   <a class="skip-link" id="skip-content" href="#house-view">Skip to content</a>
