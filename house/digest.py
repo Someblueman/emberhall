@@ -16,6 +16,7 @@ GOVERNANCE_OPS = {
     "migration",
     "renovation-install",
     "renovation-failed",
+    "renovation-delivered",
     "steward",
     "owner-key",
     "owner-rules",

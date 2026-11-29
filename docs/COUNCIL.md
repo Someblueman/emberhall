@@ -87,6 +87,24 @@ unchanged, so replaying the journal gives the same state, and the proposal stays
 pending in the record. It was added on 18 November 2026 for
 `runtime-readable-work-20261118` and `runtime-readable-chronicle-20261118`.
 
+**Enacted renovations a Steward's upgrade carried in.** A Steward upgrade
+installs the whole of main, so it also installs any enacted renovation whose
+source is already on main. On 29 November two renovations were merged the same
+night: `runtime-responsive-mailbox-20261128` and
+`bounded-history-publisher-20261129`. Each found the other's files changed on
+main, so both were recorded as failed. The next upgrade then installed both,
+yet the page still said "Install failed".
+
+Since the owner migration `upgrade-20261129-rooms-and-records` this is
+recorded in the journal. When the coordinator starts, it looks at each
+renovation still awaiting installation or recorded as failed. It finds the
+earliest Steward upgrade after the enactment whose source contains the
+renovation's source commit. If that commit holds exactly the enacted files, the
+coordinator records `renovation-delivered`. The renovation then reads
+"Installed", with `delivered_by` naming the upgrade and `changed_since` listing
+the enacted files that later commits changed before that upgrade. A renovation
+whose source never reached main is left as it was.
+
 A lost public-post receipt is recovered by matching the exact notice marker and
 body before any retry. A previously accepted owner decision remains effective
 when absent from later fetches. Changed decision text fails closed. A veto fetched

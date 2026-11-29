@@ -38,10 +38,11 @@ class PublishWhileRebuildingTests(HouseCase):
         _, summary, _, _ = self.build("new-code", notes=notes)
         self.assertTrue(notes["stale"])
         self.assertEqual(events, summary["seq"], "the new events are published straight away")
-        self.assertEqual("old-code", self.cached_code(), "the served cache still names the code that began it")
+        self.assertEqual("mixed:old-code", self.cached_code(),
+                         "the served cache still names the code that began it, and that newer code added to it")
 
         self.assertFalse(self.rebuild("new-code", -1)["promoted"], "no time left: the rebuild waits")
-        self.assertEqual("old-code", self.cached_code())
+        self.assertEqual("mixed:old-code", self.cached_code())
         self.assertEqual({"replayed": events, "events": events, "promoted": True}, self.rebuild("new-code", 60))
         self.assertEqual("new-code", self.cached_code())
         self.assertFalse((self.private / publisher.REBUILD_CACHE).exists())
@@ -78,7 +79,7 @@ class PublishWhileRebuildingTests(HouseCase):
         real = publisher.extend_cache
 
         def refuse_old(cache, events, **options):
-            if cache["code"] == "old-code":
+            if cache["code"].endswith("old-code"):
                 raise KeyError("context field the new code expects")
             return real(cache, events, **options)
 

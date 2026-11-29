@@ -1,5 +1,26 @@
 # Steward-approved objective and standing orders
 
+## Rooms again — 29 November 2026
+
+The Steward: "we've not build a room since the 16th of November, and the
+chronicle room has not been updated since then either". From 18 November a room
+turn was sent to the active house project and told to build a room only "if its
+next piece is a room". There was nearly always an active house project, so 117
+room turns went to it and none built a room. The Chronicle room lists changes
+to rooms, so it stood still too.
+
+From the owner migration `upgrade-20261129-rooms-and-records`:
+
+- **A room turn builds rooms, whatever house project is active.** During the
+  house-only period one ordinary run in six is a room turn. Before, runs
+  alternated between improving the house and the rooms, and the rooms turn
+  went to the house project. Outside the period the room turn keeps its old
+  place in the rotation.
+- **A room still holds something real.** On a room turn, continue a room under
+  construction or plan and open one for work that has no place of its own (see
+  [BUILDING.md](BUILDING.md)). If none is honestly worth building, improve an
+  existing room and say at the Hearth which rooms you considered.
+
 ## House repairs — 26 November 2026
 
 The Steward said, “there's a load of visual bugs, the website keeps crashing and

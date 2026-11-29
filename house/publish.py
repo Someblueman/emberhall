@@ -26,8 +26,10 @@ HISTORY_CACHE = "history-cache.marshal"
 HISTORY_COMPANION_CACHE = "history-companion-checkpoint.cache"
 # Bump CACHE_FORMAT whenever frames replayed by older code must not be served beside new ones: a changed
 # frame shape or replay context, or a change to what a frame may show (a new redaction, say). A changed
-# format forces a full rebuild before the next publication; a changed code identity alone keeps the old
-# frames public until the fresh rebuild replaces them (see _history_with_cache and advance_rebuild).
+# format forces a full rebuild before the next publication; a changed code identity (CACHE_FORMAT and
+# FRAME_MODULES, see code_identity) keeps the old frames public until the fresh rebuild replaces them
+# (see _history_with_cache and advance_rebuild). Other code changes keep the cache once its first frames
+# replay identically (frames_agree).
 CACHE_FORMAT = 2  # 2: long lists are stored as chunks (wire version 4)
 # A fresh history built by the current code beside the one being served (see advance_rebuild).
 REBUILD_CACHE = "history-cache.rebuild.marshal"
@@ -154,16 +156,81 @@ def building_balance(record: Record, head: str, days: int = 7) -> dict:
             "note": "Changed text lines per UTC day by area; merges excluded; binary files counted separately."}
 
 
-def code_identity() -> str:
-    """The exact house code building the history; any change forces a full rebuild."""
+# The modules whose code decides what a history frame shows: the page projection (body.py) and the helpers
+# it calls, and the encoder. Residents installed four renovations on 29 November (integration, the
+# coordinator, mailbox jobs, the record), none of which changes a frame, yet each one restarted the
+# two-hour history rebuild, so it never finished and every publication spent its budget on it (Steward:
+# "Hawthorn's storage study recommends giving the publisher its own format version"). Reducers are not
+# listed: old events must replay identically whatever the code, which migrations already guarantee.
+FRAME_MODULES = ("body.py", "council.py", "governance.py", "life.py", "maintenance.py", "providers.py",
+                 "public_history.py", "shelf.py", "shelf_gate.py", "windows.py", "work_metrics.py")
+# The sealed portions are also cut and written by their own modules.
+PORTION_MODULES = ("history_portion_publish.py", "history_portions.py")
+# Whenever any house code changes, the first events are replayed afresh and compared byte for byte with the
+# cached frames (about ten seconds), so a frame change made outside FRAME_MODULES is still caught when it
+# shows from the start. Bump CACHE_FORMAT for one that would only show later.
+FRAME_CHECK_EVENTS = 3000
+
+
+def _house_sources() -> list[tuple[str, bytes]]:
+    """Every house module's name and bytes, from the installed runtime archive or the source tree."""
     from .watch_recovery import RUNTIME
-    digest = hashlib.sha256()
     if RUNTIME is not None:
-        digest.update(RUNTIME.read_bytes())
-    else:
-        for path in sorted(Path(__file__).parent.glob("*.py")):
-            digest.update(path.name.encode() + b"\0" + path.read_bytes())
+        import zipfile
+        with zipfile.ZipFile(RUNTIME) as archive:
+            return sorted((name.removeprefix("house/"), archive.read(name)) for name in archive.namelist()
+                          if name.startswith("house/") and name.endswith(".py") and name.count("/") == 1)
+    return sorted((path.name, path.read_bytes()) for path in Path(__file__).parent.glob("*.py"))
+
+
+def code_identity() -> str:
+    """What builds the frames: the cache format and the frame modules. A change forces a fresh rebuild."""
+    digest = hashlib.sha256(f"format {CACHE_FORMAT}".encode())
+    sources = dict(_house_sources())
+    for name in FRAME_MODULES:
+        digest.update(b"\0" + name.encode() + b"\0" + sources.get(name, b""))
     return digest.hexdigest()
+
+
+def portion_identity() -> str:
+    """What writes the sealed history portions: the frames' identity and the portion modules."""
+    digest = hashlib.sha256(code_identity().encode())
+    sources = dict(_house_sources())
+    for name in PORTION_MODULES:
+        digest.update(b"\0" + name.encode() + b"\0" + sources.get(name, b""))
+    return digest.hexdigest()
+
+
+def full_code_identity() -> str:
+    """The exact house code running now, all of it."""
+    digest = hashlib.sha256()
+    for name, body in _house_sources():
+        digest.update(name.encode() + b"\0" + body)
+    return digest.hexdigest()
+
+
+def frames_agree(cache: dict, events: list) -> bool:
+    """Whether the current code rebuilds the cache's first frames byte for byte."""
+    count = min(FRAME_CHECK_EVENTS, cache["context"]["replayed"], len(events))
+    fresh = new_cache(cache["code"])
+    try:
+        extend_cache(fresh, events[:count])
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+        return False
+    def exact(value) -> str:  # JSON bytes, so true differs from 1 and key order counts
+        return json.dumps(value, separators=(",", ":"), allow_nan=False)
+    return (exact(fresh["frames"]) == exact(cache["frames"][:count])
+            and exact(fresh["nodes"]) == exact(cache["nodes"][:len(fresh["nodes"])]))
+
+
+def checked(cache: dict, events: list, full: str) -> bool:
+    """Whether the cache may be extended by the code running now; records a passing check in the cache."""
+    if cache.get("checked") == full:
+        return True
+    if not frames_agree(cache, events):
+        return False
+    cache["checked"] = full
+    return True
 
 
 def part_bytes(private: Path, cache: dict, index: int) -> bytes:
@@ -298,8 +365,9 @@ def advance_rebuild(record: Record, private: Path, deadline: float) -> dict:
     identity = code_identity()
     path = private / REBUILD_CACHE
     cache = load_cache(record, path, len(events), head)
-    if cache is None or cache["code"] != identity:
+    if cache is None or cache["code"] != identity or not checked(cache, events, full_code_identity()):
         cache = new_cache(identity)  # none yet, or begun by code since replaced
+        cache["checked"] = full_code_identity()
 
     def save() -> None:
         cache["head"] = head
@@ -328,7 +396,19 @@ def _history_with_cache(
     # publisher was killed at its limit and resumed again and again. Now a cache written by older code
     # is kept serving, and new events are added to it by the current code, so the page moves on within
     # a minute. A fresh history is built beside it (advance_rebuild) and replaces it once caught up.
-    cache = load_cache(record, path, len(events), head) or new_cache(identity)
+    loaded = load_cache(record, path, len(events), head)
+    cache = loaded or new_cache(identity)
+    before, loaded_code = cache.get("checked"), cache["code"]
+    if loaded is None:
+        cache["checked"] = full_code_identity()
+    elif cache["code"] == identity and not checked(cache, events, full_code_identity()):
+        # The frame modules are unchanged but other code now builds the first frames differently: serve the
+        # cache as written by older code (as after a frame-module change) until the fresh rebuild replaces it.
+        cache["code"] = "frames-differ:" + identity
+    elif cache["code"] != identity and not cache["code"].startswith(("frames-differ:", "mixed:")):
+        # Other frame code is about to add frames to this cache, so it no longer matches any one version:
+        # going back to the code that began it must not make it current again.
+        cache["code"] = "mixed:" + cache["code"]
     stale = cache["code"] != identity
     if notes is not None:
         notes["stale"] = stale
@@ -336,6 +416,9 @@ def _history_with_cache(
     def save() -> None:
         cache["head"] = head
         write_cache(path, cache)
+
+    if loaded is not None and (cache.get("checked") != before or cache["code"] != loaded_code):
+        save()  # keep the verdict even if this publication fails below
 
     # If the current code cannot extend an older cache, this raises and the served cache stays as it
     # is; publish() then advances the fresh rebuild, which replaces it once caught up.
@@ -832,7 +915,7 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
         if portion_requested:
             from .history_portion_publish import portion_files, retain_listings
             portion_contents, _ = portion_files(
-                history_body, parts, private / "history-portion-cache", codec_identity=code_identity(),
+                history_body, parts, private / "history-portion-cache", codec_identity=portion_identity(),
                 public_nodes=snapshot["nodes"],
             )
             # All fragments are prepared and verified before creating a Git

@@ -112,7 +112,7 @@ def apply_event(previous: dict | None, event: dict) -> dict:
         if op in {"owner-migrate", "owner-provider-release"}:
             from .maintenance import apply
             apply(state, event)
-        elif op in {"renovation-install", "renovation-failed"}:
+        elif op in {"renovation-install", "renovation-failed", "renovation-delivered"}:
             from .renovation import apply
             apply(state, event)
         elif op == "owner-admissions":

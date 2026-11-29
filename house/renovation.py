@@ -95,13 +95,63 @@ def target_manifest(state: dict, proposal: str) -> dict:
     return manifest
 
 
+# Renovations an owner upgrade delivered (Steward, 29 November: "did these install in the next batch?"). Two
+# renovations integrated the same night each found the other's files changed on main, so both were recorded as
+# failed, and the next owner upgrade then installed both with the rest of main while the page still said
+# "Install failed". From this migration the coordinator records each approved or failed renovation whose source
+# an installed owner upgrade contains as installed by that upgrade, noting which of its files changed since.
+DELIVERED = "upgrade-20261129-rooms-and-records"
+
+
+def delivered_since(state: dict) -> int | None:
+    entry = state.get("maintenance", {}).get("migrations", {}).get(DELIVERED)
+    return entry.get("sequence") if isinstance(entry, dict) else None
+
+
+def delivered_candidates(state: dict) -> list[str]:
+    """Approved or failed renovations an owner upgrade may since have delivered, oldest first."""
+    rules = state.get("council", {}).get("rules", {})
+    return sorted((name for name, rule in rules.items()
+                   if rule.get("mode") == "renovation" and rule["status"] in {"approved", "failed"}),
+                  key=lambda name: rules[name]["enacted_sequence"])
+
+
+def _apply_delivered(state: dict, event: dict) -> None:
+    from .council import fields
+    from .maintenance import general_upgrade
+    require(delivered_since(state) is not None, "delivered renovations are not installed yet")
+    data = event["data"]
+    fields(data, {"proposal", "owner_migration"})
+    proposal, scope = data["proposal"], data["owner_migration"]
+    require(proposal in delivered_candidates(state), "renovation is not awaiting installation")
+    migration = state["maintenance"]["migrations"].get(scope)
+    require(isinstance(migration, dict) and general_upgrade(state, scope), "not an installed owner upgrade")
+    rule = state["council"]["rules"][proposal]
+    require(migration["sequence"] > rule["enacted_sequence"], "the owner upgrade came before the renovation")
+    installed = migration["protected_files"]
+    enacted = rule["renovation"]["files"]
+    changed = sorted(name for name, value in enacted.items() if installed.get(name) != value)
+    seq = state["sequence"] + 1
+    state.setdefault("maintenance", {}).setdefault("renovations", {})[proposal] = {
+        "source_head": migration["source_head"], "runtime_sha256": migration["runtime_sha256"],
+        "test_count": migration["test_count"], "at": event["at"], "sequence": seq,
+        "owner_migration": scope, "changed_since": changed}
+    rule.update(status="installed", installed_at=event["at"], installed_sequence=seq,
+                runtime_sha256=migration["runtime_sha256"], source_head=migration["source_head"],
+                delivered_by=scope, changed_since=changed)
+    state["proposals"][proposal].update(installation="installed")
+
+
 def apply(state: dict, event: dict) -> None:
-    """Journal reducer for renovation-install and renovation-failed."""
+    """Journal reducer for renovation-install, renovation-failed and renovation-delivered."""
     from .council import fields
     from .life import CONTROLLER
     from .maintenance import fingerprint, protected_manifest
     require(enabled(state), "council renovation is not enabled")
     require(event["actor"] == CONTROLLER, "only the coordinator installs renovations")
+    if event["op"] == "renovation-delivered":
+        _apply_delivered(state, event)
+        return
     data = event["data"]
     proposal = data.get("proposal")
     require(proposal in pending(state), "renovation is not awaiting installation")
@@ -166,6 +216,84 @@ def outdated(record, state: dict) -> str | None:
         return None
     return ("main does not contain exactly the enacted files (integrate the renovation's source "
             "first, and renovate other changed house files separately): " + ", ".join(mismatched[:12]))
+
+
+def _contains(record, commit: str, head: str) -> bool:
+    return subprocess.run(["git", "merge-base", "--is-ancestor", commit, head], cwd=record.root,
+                          capture_output=True).returncode == 0
+
+
+def _blob_sha(record, commit: str, name: str) -> str | None:
+    shown = subprocess.run(["git", "show", f"{commit}:{name}"], cwd=record.root, capture_output=True)
+    return _sha(shown.stdout) if shown.returncode == 0 else None
+
+
+def _source_matches(record, rule: dict) -> bool:
+    """Whether the renovation's own source commit holds exactly the enacted files."""
+    renovation = rule["renovation"]
+    return all(_blob_sha(record, renovation["source_commit"], name) == value
+               for name, value in renovation["files"].items())
+
+
+def _reverted(record, rule: dict, installed: dict) -> bool:
+    """Whether an installed file went back to what it held before the renovation's source commit."""
+    renovation = rule["renovation"]
+    for name, value in renovation["files"].items():
+        before = _blob_sha(record, renovation["source_commit"] + "^", name)
+        if before is not None and before != value and installed.get(name) == before:
+            return True
+    return False
+
+
+def delivering_upgrade(record, state: dict, proposal: str) -> str | None:
+    """The owner upgrade that delivered a renovation, or None.
+
+    Prefer the earliest upgrade after the enactment that installed every enacted file byte for byte (this also
+    covers a squashed or copied source). Otherwise take the earliest one whose source contains the
+    renovation's source commit, provided that commit holds exactly the enacted files and no enacted file went
+    back to its earlier bytes (a revert).
+    """
+    from .maintenance import general_upgrade
+    rule = state["council"]["rules"][proposal]
+    enacted = rule["renovation"]["files"]
+    upgrades = sorted(((scope, entry) for scope, entry in state["maintenance"]["migrations"].items()
+                       if isinstance(entry, dict) and general_upgrade(state, scope)
+                       and isinstance(entry.get("sequence"), int) and entry["sequence"] > rule["enacted_sequence"]
+                       and isinstance(entry.get("source_head"), str)
+                       and isinstance(entry.get("protected_files"), dict)),
+                      key=lambda item: item[1]["sequence"])
+    for scope, entry in upgrades:
+        if all(entry["protected_files"].get(name) == value for name, value in enacted.items()):
+            return scope
+    if not upgrades or not _source_matches(record, rule):
+        return None
+    for scope, entry in upgrades:
+        if _contains(record, rule["renovation"]["source_commit"], entry["source_head"]):
+            return None if _reverted(record, rule, entry["protected_files"]) else scope
+    return None
+
+
+def record_delivered(record) -> dict:
+    """Record each approved or failed renovation that an installed owner upgrade already delivered.
+
+    Returns what was recorded and, per proposal, any error, so one bad candidate never stops the rest.
+    """
+    from .life import CONTROLLER
+    state = record.read()[0]
+    report = {"delivered": [], "errors": {}}
+    if delivered_since(state) is None or not enabled(state):
+        return report
+    for proposal in delivered_candidates(state):
+        try:
+            scope = delivering_upgrade(record, record.read()[0], proposal)
+            if scope is None:
+                continue
+            record.append("renovation-delivered", CONTROLLER, {"proposal": proposal, "owner_migration": scope},
+                          "delivered-renovation-" + proposal)
+            report["delivered"].append({"proposal": proposal, "owner_migration": scope})
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            report["errors"][proposal] = f"{type(error).__name__}: {error}"[:300]
+    return report
 
 
 def record_failure(record, proposal: str, reason: str) -> None:
