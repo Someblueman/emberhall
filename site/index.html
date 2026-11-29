@@ -92,6 +92,288 @@
       document.addEventListener("DOMContentLoaded", reveal);
     })();
   </script>
+  <script id="history-reader-bundle">
+/* Experimental bounded history reader. Not loaded by the house page yet. */
+(function(root){
+"use strict";
+const LIMITS=Object.freeze({listing:500000,compressed:3500000,decoded:32000000,visit:4000000,slots:2000000,nodes:100000,frames:256});
+const encoder=new TextEncoder(), decoder=new TextDecoder("utf-8",{fatal:true});
+const bytes=value=>encoder.encode(JSON.stringify(value)).length;
+const object=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
+const integer=Number.isSafeInteger;
+const fail=message=>{throw new Error(message);};
+const aborted=()=>new DOMException("History visit superseded","AbortError");
+function checkSignal(signal){if(signal.aborted)throw signal.reason||aborted();}
+function identityEqual(a,b){
+  return object(a)&&object(b)&&Object.keys(a).length===6&&Object.keys(b).length===6&&
+    ["house_id","journal_head","source_head"].every(key=>typeof a[key]==="string"&&a[key]===b[key])&&
+    ["total_frames","first_sequence","last_sequence"].every(key=>integer(a[key])&&a[key]===b[key]);
+}
+function validateFile(entry){
+  if(!object(entry)||!["bytes","decoded_bytes","slots"].every(key=>integer(entry[key])&&entry[key]>0)||
+     entry.bytes>LIMITS.compressed||entry.decoded_bytes>LIMITS.decoded||entry.slots>LIMITS.slots||
+     typeof entry.sha256!=="string"||!/^[0-9a-f]{64}$/.test(entry.sha256)||
+     entry.path!==`history-portions/${entry.sha256}.json.gz`)fail("Invalid history companion bounds or path");
+}
+function validateListing(listing,identity,listingBytes=bytes(listing)){
+  if(!object(listing)||listing.version!==1||!identityEqual(listing.identity,identity)||
+     !integer(listingBytes)||listingBytes<1||listingBytes>LIMITS.listing||bytes(listing)>LIMITS.listing||
+     !Array.isArray(listing.portions)||!listing.portions.length)fail("Wrong or oversized history listing");
+  validateFile(listing.metadata);
+  let next=1,maxBytes=0,maxDecoded=0,maxSlots=0;
+  for(const entry of listing.portions){
+    validateFile(entry);
+    if(!integer(entry.first)||!integer(entry.last)||entry.first!==next||entry.last<next||entry.last-next>=LIMITS.frames)
+      fail("History interval gap or overlap");
+    next=entry.last+1;maxBytes=Math.max(maxBytes,entry.bytes);
+    maxDecoded=Math.max(maxDecoded,entry.decoded_bytes);maxSlots=Math.max(maxSlots,entry.slots);
+  }
+  if(identity.first_sequence!==1||identity.last_sequence!==next-1||identity.total_frames!==next-1||
+     listingBytes+listing.metadata.bytes+maxBytes>LIMITS.visit||
+     listing.metadata.decoded_bytes+maxDecoded>LIMITS.decoded||listing.metadata.slots+maxSlots>LIMITS.slots)
+    fail("Incomplete or oversized history visit");
+  return listing;
+}
+async function readBounded(stream,limit,signal){
+  if(!stream||typeof stream.getReader!=="function")fail("History response has no bounded stream");
+  const reader=stream.getReader(),chunks=[];let size=0;
+  const stop=()=>{reader.cancel(signal.reason).catch(()=>{});};
+  signal.addEventListener("abort",stop,{once:true});
+  try{
+    while(true){
+      checkSignal(signal);const result=await reader.read();checkSignal(signal);
+      if(result.done)break;
+      size+=result.value.byteLength;
+      if(size>limit)fail("History response exceeds byte budget");
+      chunks.push(result.value);
+    }
+    const out=new Uint8Array(size);let offset=0;
+    for(const chunk of chunks){out.set(chunk,offset);offset+=chunk.byteLength;}
+    return out;
+  }catch(error){await reader.cancel(error).catch(()=>{});throw error;}
+  finally{signal.removeEventListener("abort",stop);reader.releaseLock();}
+}
+function decodeWire(wire,expectedSlots){
+  if(!object(wire)||wire.version!==4||!Array.isArray(wire.parts)||wire.parts.length||
+     !Array.isArray(wire.nodes)||wire.nodes.length>LIMITS.nodes)fail("Invalid history node table");
+  const lengths=[];let slots=0;
+  const ref=(value,upper)=>{
+    if(!object(value)||Object.keys(value).length!==1||!integer(value.ref)||value.ref<0||value.ref>=upper)
+      fail("Invalid history reference");
+    return value.ref;
+  };
+  // Validate allocation before expanding even the first concatenation.
+  for(const [index,node] of wire.nodes.entries()){
+    let size,list=Array.isArray(node);
+    if(list&&node.length===1&&Array.isArray(node[0])){
+      if(!node[0].length)fail("Empty history concatenation");
+      size=0;
+      for(const child of node[0]){
+        if(!integer(child)||child<0||child>=index||lengths[child]===null)fail("Invalid history concatenation");
+        size+=lengths[child];if(size>LIMITS.slots)fail("History allocation exceeds budget");
+      }
+    }else if(list||object(node)){
+      const values=list?node:Object.values(node);size=list?node.length:Object.keys(node).length;
+      for(const value of values){if(object(value))ref(value,index);else if(Array.isArray(value))fail("Inline history container");}
+    }else fail("Invalid history node");
+    slots+=size;if(slots>LIMITS.slots)fail("History allocation exceeds budget");
+    lengths.push(list?size:null);
+  }
+  if(slots!==expectedSlots)fail("History allocation differs from listing");
+  const nodes=[],value=item=>object(item)?nodes[ref(item,nodes.length)]:item;
+  for(const node of wire.nodes){
+    if(Array.isArray(node)&&node.length===1&&Array.isArray(node[0])){
+      const joined=[];for(const child of node[0])for(const item of nodes[child])joined.push(item);nodes.push(joined);
+    }else if(Array.isArray(node))nodes.push(node.map(value));
+    else nodes.push(Object.fromEntries(Object.entries(node).map(([key,item])=>[key,value(item)])));
+  }
+  const result=nodes[ref(wire.root,nodes.length)];
+  if(!object(result)||result.version!==1)fail("Invalid history root");
+  return result;
+}
+class HistoryReader{
+  constructor({fetchImpl=root.fetch?.bind(root),cryptoImpl=root.crypto,timeout=15000}={}){
+    if(typeof fetchImpl!=="function"||!cryptoImpl?.subtle||!integer(timeout)||timeout<1)fail("Missing history reader capability");
+    this.fetchImpl=fetchImpl;this.crypto=cryptoImpl;this.timeout=timeout;
+    this.listing=null;this.identity=null;this.current=null;this.cache=null;this.metadata=null;
+    this.generation=0;this.controller=null;this.listingBytes=0;
+  }
+  cancel(){this.generation++;this.controller?.abort(aborted());this.controller=null;}
+  install(listing,identity,listingBytes=bytes(listing)){
+    validateListing(listing,identity,listingBytes);
+    if(this.identity&&identity.total_frames<this.identity.total_frames)fail("An older history publication arrived");
+    // Copy validated inputs so a later caller edit cannot change an in-flight visit.
+    const saved=JSON.parse(JSON.stringify(listing));this.cancel();
+    this.listing=saved;this.identity={...identity};this.listingBytes=listingBytes;
+    this.cache=null;this.metadata=null;
+    // current retains its old identity until a complete replacement succeeds.
+  }
+  async fetchListing(identity){
+    this.cancel();const controller=new AbortController(),generation=this.generation;
+    this.controller=controller;const timer=setTimeout(()=>controller.abort(new Error("History listing timed out")),this.timeout);
+    try{
+      const response=await this.fetchImpl("history-portions.json",{cache:"no-cache",redirect:"error",signal:controller.signal});
+      if(!response.ok)fail(`History listing returned ${response.status}`);
+      const raw=await readBounded(response.body,LIMITS.listing,controller.signal);
+      const listing=JSON.parse(decoder.decode(raw));
+      if(generation!==this.generation)throw aborted();
+      this.install(listing,identity,raw.byteLength);return this.identity;
+    }finally{clearTimeout(timer);if(this.controller===controller)this.controller=null;}
+  }
+  async readFile(entry,signal){
+    validateFile(entry);
+    const response=await this.fetchImpl(entry.path,{redirect:"error",signal});
+    if(!response.ok)fail(`History companion returned ${response.status}`);
+    const raw=await readBounded(response.body,entry.bytes,signal);
+    if(raw.byteLength!==entry.bytes)fail("History companion length differs from listing");
+    const digest=Array.from(new Uint8Array(await this.crypto.subtle.digest("SHA-256",raw)),n=>n.toString(16).padStart(2,"0")).join("");
+    checkSignal(signal);if(digest!==entry.sha256)fail("History companion hash differs from listing");
+    // The exporter emits ordinary single-member gzip with no optional header.
+    // ISIZE also rejects appended nonempty members before JSON interpretation.
+    if(raw.length<18||raw[0]!==31||raw[1]!==139||raw[2]!==8||raw[3]!==0||
+       new DataView(raw.buffer,raw.byteOffset,raw.byteLength).getUint32(raw.length-4,true)!==entry.decoded_bytes)
+      fail("Invalid history gzip envelope");
+    const stream=new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const decoded=await readBounded(stream,entry.decoded_bytes,signal);
+    if(decoded.byteLength!==entry.decoded_bytes)fail("Decoded history length differs from listing");
+    checkSignal(signal);return decodeWire(JSON.parse(decoder.decode(decoded)),entry.slots);
+  }
+  async visit(sequence){
+    if(!this.listing||!integer(sequence)||sequence<1||sequence>this.identity.total_frames)
+      fail("Moment is outside this publication");
+    this.cancel();const generation=this.generation,controller=new AbortController();this.controller=controller;
+    const listing=this.listing,identity={...this.identity};
+    let first=0,last=listing.portions.length;
+    while(first<last){const middle=(first+last)>>1;if(listing.portions[middle].last<sequence)first=middle+1;else last=middle;}
+    const entry=listing.portions[first],hit=this.cache?.path===entry.path?this.cache:null;
+    // Retain only the selected last-good frame, not its entire old portion.
+    if(!hit)this.cache=null;
+    const timer=setTimeout(()=>controller.abort(new Error("History visit timed out")),this.timeout);
+    try{
+      const metadata=this.metadata||await this.readFile(listing.metadata,controller.signal);
+      if(["house_id","journal_head","source_head"].some(key=>metadata[key]!==identity[key])||"frames" in metadata)
+        fail("Mixed history publication");
+      const portion=hit?.value||await this.readFile(entry,controller.signal);
+      if(Object.keys(portion).length!==2||!Array.isArray(portion.frames)||
+         portion.frames.length!==entry.last-entry.first+1||
+         portion.frames.some((frame,i)=>!object(frame)||frame.seq!==entry.first+i))fail("Wrong historical moments");
+      checkSignal(controller.signal);if(generation!==this.generation)throw aborted();
+      const selected=portion.frames[sequence-entry.first];
+      const next={identity,projection:{...metadata,frames:[selected]}};
+      this.metadata=metadata;this.cache={path:entry.path,value:portion};this.current=next;
+      return next;
+    }finally{clearTimeout(timer);if(this.controller===controller)this.controller=null;}
+  }
+  stats(){return {cachedPortions:this.cache?1:0,cachedMetadata:this.metadata?1:0,
+                 selectedSequence:this.current?.projection.frames[0].seq??null,generation:this.generation};}
+  dispose(){this.cancel();this.cache=null;this.metadata=null;this.listing=null;this.identity=null;this.current=null;}
+}
+const api=Object.freeze({HistoryReader,validateListing,decodeWire,LIMITS});
+if(typeof module!=="undefined"&&module.exports)module.exports=api;
+else root.EmberhallHistoryReader=api;
+})(globalThis);
+  </script>
+  <script id="history-navigation-bundle">
+/* Exact sequence controls for EmberhallHistoryReader; inactive until wired by the renderer. */
+(function(root){
+"use strict";
+const keys=["house_id","journal_head","source_head","total_frames","first_sequence","last_sequence"];
+const same=(a,b)=>keys.every(key=>a?.[key]===b?.[key]);
+function identity(value){
+  if(!value||Object.keys(value).length!==6||
+     keys.slice(0,3).some(key=>typeof value[key]!=="string"||!value[key]||value[key].length>512)||
+     keys.slice(3).some(key=>!Number.isSafeInteger(value[key]))||value.first_sequence!==1||
+     value.total_frames<1||value.last_sequence!==value.total_frames)throw new Error("Invalid history identity");
+  return Object.freeze(Object.fromEntries(keys.map(key=>[key,value[key]])));
+}
+function label(value){
+  if(value===null||value===undefined)return null;
+  if(typeof value!=="string"||value.length>256)throw new Error("Invalid room or focus identifier");
+  return value;
+}
+function presentView(value){
+  const id=identity(value?.identity),projection=value.projection;
+  if(!projection||!Array.isArray(projection.frames)||projection.frames.length!==1||
+     projection.frames[0].seq!==id.last_sequence)throw new Error("Present snapshot has the wrong moment");
+  for(const key of keys.slice(0,3))if(projection[key]!==id[key])throw new Error("Present snapshot identity differs");
+  return Object.freeze({identity:id,projection,room:label(value.room),focus:label(value.focus)});
+}
+class HistoryNavigation{
+  constructor({reader,present,onSelect=()=>{},onPending=()=>{},onError=()=>{}}){
+    if(typeof reader?.visit!=="function"||typeof reader.cancel!=="function"||
+       [onSelect,onPending,onError].some(callback=>typeof callback!=="function"))throw new Error("Missing navigation capability");
+    this.reader=reader;this.present=presentView(present);this.generation=0;this.pending=null;
+    this.selection=Object.freeze({...this.present,sequence:this.present.identity.last_sequence,current:true,generation:0});
+    this.trails=[];this.disposed=false;this.onSelect=onSelect;this.onPending=onPending;this.onError=onError;
+  }
+  snapshot(){
+    const anchor=this.pending??this.selection.sequence,last=this.present.identity.last_sequence;
+    return Object.freeze({selection:this.selection,pendingSequence:this.pending,
+      canPrevious:anchor>1,canNext:anchor<last,canReturn:this.trails.length>0,returnDepth:this.trails.length});
+  }
+  cancel(){this.generation++;this.reader.cancel();this.pending=null;this.onPending(null);}
+  setPresent(value){
+    const next=presentView(value);
+    if(next.identity.total_frames<this.present.identity.total_frames)throw new Error("Older present snapshot");
+    this.cancel();this.present=next;
+    // The visible selection keeps its own identity until another visit succeeds.
+  }
+  async jump(sequence,{room=this.selection.room,focus=this.selection.focus}={}){
+    if(this.disposed)throw new Error("History navigation is disposed");
+    const expected=this.present.identity;
+    if(!Number.isSafeInteger(sequence)||sequence<1||sequence>expected.last_sequence)throw new Error("Moment is outside this publication");
+    room=label(room);focus=label(focus);
+    const generation=++this.generation;
+    this.pending=sequence;
+    try{
+      this.onPending(sequence);
+      let result;
+      if(sequence===expected.last_sequence){this.reader.cancel();result=this.present;}
+      else result=await this.reader.visit(sequence);
+      if(generation!==this.generation||this.disposed)return null;
+      if(!same(result?.identity,expected)||!Array.isArray(result?.projection?.frames)||
+         result.projection.frames.length!==1||result.projection.frames[0].seq!==sequence)
+        throw new Error("Reader returned another publication or moment");
+      for(const key of keys.slice(0,3))if(result.projection[key]!==expected[key])throw new Error("Projection identity differs");
+      const next=Object.freeze({identity:expected,projection:result.projection,sequence,
+        current:sequence===expected.last_sequence,room,focus,generation});
+      this.onSelect(next,this.selection);
+      if(generation!==this.generation||this.disposed)return null;
+      this.selection=next;
+      if(next.current)this.trails=this.trails.filter(trail=>same(trail.identity,expected));
+      return next;
+    }catch(error){
+      if(generation!==this.generation||this.disposed)return null;
+      this.onError(error);throw error;
+    }finally{
+      if(generation===this.generation){this.pending=null;this.onPending(null);}
+    }
+  }
+  previous(){return this.jump(Math.max(1,(this.pending??this.selection.sequence)-1));}
+  next(){return this.jump(Math.min(this.present.identity.last_sequence,(this.pending??this.selection.sequence)+1));}
+  latest(){return this.jump(this.present.identity.last_sequence);}
+  async openRoom(sequence,room,focus=null){
+    const origin=Object.freeze({identity:this.selection.identity,sequence:this.selection.sequence,
+      room:this.selection.room,focus:this.selection.focus});
+    const next=await this.jump(sequence,{room,focus});
+    if(next&&this.selection===next){this.trails.push(origin);if(this.trails.length>4)this.trails.shift();}
+    return next;
+  }
+  async returnRoom(){
+    const origin=this.trails.at(-1);
+    if(!origin)throw new Error("No room return is saved");
+    if(!same(origin.identity,this.present.identity))throw new Error("Room return belongs to another publication; return to Latest first");
+    const next=await this.jump(origin.sequence,{room:origin.room,focus:origin.focus});
+    if(next&&this.selection===next&&this.trails.at(-1)===origin)this.trails.pop();
+    return next;
+  }
+  dispose(){this.cancel();this.disposed=true;this.trails=[];}
+}
+const api=Object.freeze({HistoryNavigation});
+if(typeof module!=="undefined"&&module.exports)module.exports=api;
+else root.EmberhallHistoryNavigation=api;
+})(globalThis);
+  </script>
   <script src="house.js?v=choice-progress-1&amp;workshop=search-1&amp;load-recovery=1&amp;rooms=fit-1&amp;living=26&amp;council=room-2&amp;balance=legend-1&amp;assay=2&amp;skein=2&amp;bookmarks=1&amp;room-visits=1&amp;hearth-speaker=1&amp;study-keeps=1&amp;study-filters=1&amp;beds-runs=1&amp;council-links=1&amp;door=1&amp;interiors=2&amp;current=1" id="house-renderer" defer></script>
 </head>
 <body>
@@ -193,6 +475,7 @@
           <label for="event-number">Open an event by number</label>
           <div class="event-navigation-row"><input id="event-number" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="e.g. 100" aria-describedby="event-number-hint event-number-result"><button id="event-open" class="quiet-button" type="submit" disabled>Open event</button></div>
           <p id="event-number-hint">Use a number from the house record. Only published moments can be opened. Choose Latest to come home.</p>
+          <button id="history-publication-refresh" class="quiet-button" type="button" hidden>Check for a newer record</button>
           <p id="event-number-result" role="status" aria-live="polite" aria-atomic="true"></p>
         </form>
       </div>
@@ -277,6 +560,18 @@
           return;
         }
         input.removeAttribute("aria-invalid");
+        if (typeof boundedNavigation !== "undefined" && boundedNavigation) {
+          const last = boundedNavigation.present.identity.last_sequence;
+          if (sequence > last) {
+            input.setAttribute("aria-invalid", "true");
+            result.textContent = `Event ${sequence} is not in this published snapshot (events 1–${last}). No other moment was opened.`;
+            input.focus({preventScroll:true});
+            return;
+          }
+          await jumpToSequence(sequence);
+          if (request !== submission) return;
+          return;
+        }
         if (typeof data !== "undefined" && data?.history?.current_only) {
           const last = lastHistorySequence();
           if (sequence > last) {
