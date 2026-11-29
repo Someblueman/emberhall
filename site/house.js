@@ -83,7 +83,8 @@ async function prepareHistoryCompanions(identity) {
   }
   return boundedCompanionLoader.load(identity,{otherTransferBytes});
 }
-// Activation is explicit: source can ship before the publisher renovation.
+// Publisher opt-in: history-portions.json, with matching room, summary and Archive seals.
+// The page enables this only after the bounded reader components are available.
 const boundedHistoryEnabled=globalThis.EmberhallBoundedHistoryEnabled===true;
 const DISPLAY_BUNKS = 6;
 let bedsState = {query:"",agent:"all",presence:"all",page:0,open:null};
