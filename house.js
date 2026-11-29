@@ -29,6 +29,9 @@ let catalog = null, catalogSource = null, catalogPending = null;
 let controlsReady = false, selectedFloor = 0, dormPage = 0;
 let refreshPending = null, recoveryReady = false, historyOpened = false, retryHistory = false;
 let historyNavigation = 0;
+let boundedNavigation = null, boundedReader = null;
+// Activation is explicit: source can ship before the publisher renovation.
+const boundedHistoryEnabled=globalThis.EmberhallBoundedHistoryEnabled===true;
 const DISPLAY_BUNKS = 6;
 let bedsState = {query:"",agent:"all",presence:"all",page:0,open:null};
 let roomBounds = {}, wholeBounds = "0 0 900 700";
@@ -1162,7 +1165,7 @@ function renderWorkshopTasks(content) {
     for(const event of chosen.events) {
       const item=html("li","",undefined,timeline);
       workshopButton(item,`${event.label} · ${event.actor} · ${clock(event.at)} · event ${event.seq}`,()=>{
-        jumpToSequence(event.seq);workshopFocus("workshop-detail",true);
+        jumpToSequence(event.seq,()=>workshopFocus("workshop-detail",true));
       },"workshop-event");
     }
     if(!chosen.events.length)html("p","small","Individual handoffs are not exposed in this snapshot.",detail);
@@ -1504,6 +1507,91 @@ function hasPublishedSequence(seq) {
   if(data?.history?.current_only)return Number.isSafeInteger(seq)&&seq>=1&&seq<=lastHistorySequence();
   return data?.frames?.some(moment=>moment.seq===seq);
 }
+function publicationIdentity(snapshot) {
+  const last=snapshot.history.last_sequence;
+  return {house_id:snapshot.house_id,journal_head:snapshot.journal_head,source_head:snapshot.source_head,
+    total_frames:snapshot.history.total_frames,first_sequence:1,last_sequence:last};
+}
+function historyNotice(message) {
+  $("event-number-result").textContent=message;
+}
+async function refreshHistoryPublication() {
+  if(!boundedNavigation)return false;
+  const button=$("history-publication-refresh");if(button)button.disabled=true;
+  historyNotice("Checking for a newer published record…");
+  try {
+    const ready=await refresh(false);
+    historyNotice(ready?`Publication checked. Latest opens event ${boundedNavigation.present.identity.last_sequence}; your selected moment keeps its own record.`:
+      "Could not check the publication. Your current view is kept; try again later.");
+    return ready;
+  }finally{if(button)button.disabled=false;}
+}
+function installBoundedNavigation(snapshot) {
+  if(!snapshot.history?.current_only)return;
+  const present={identity:publicationIdentity(snapshot),projection:snapshot,room:selected,focus:null};
+  if(boundedNavigation){
+    if(Object.keys(present.identity).every(key=>present.identity[key]===boundedNavigation.present.identity[key]))return;
+    boundedNavigation.setPresent(present);return;
+  }
+  if(!globalThis.EmberhallHistoryReader||!globalThis.EmberhallHistoryNavigation)
+    throw new Error("The bounded history reader is unavailable. Reload this page to try again.");
+  boundedReader=new EmberhallHistoryReader.HistoryReader();
+  if($("history-publication-refresh"))$("history-publication-refresh").hidden=false;
+  let generation=0;
+  const reader={
+    cancel(){generation++;boundedReader.cancel();},
+    async visit(sequence){
+      const request=++generation,identity=boundedNavigation.present.identity;
+      if(!boundedReader.identity||JSON.stringify(boundedReader.identity)!==JSON.stringify(identity)) {
+        await boundedReader.fetchListing(identity);
+        if(request!==generation)throw new Error("History visit cancelled");
+      }
+      return boundedReader.visit(sequence);
+    }
+  };
+  boundedNavigation=new EmberhallHistoryNavigation.HistoryNavigation({reader,present,
+    onPending(sequence){
+      $("history").setAttribute("aria-busy",String(sequence!==null));
+      if(sequence!==null)historyNotice(`Opening event ${sequence}…`);
+      else if(frame)$("history").value=frame.seq;
+    },
+    onError(error){historyNotice(`Could not open that moment: ${error.message}. Your current view is kept.`);},
+    onSelect(next){
+      historyOpened=!next.current;
+      catchupController?.abort();
+      if(boundedCatchup&&(boundedCatchup.journal_head!==next.identity.journal_head||boundedCatchup.source_head!==next.identity.source_head))boundedCatchup=null;
+      // Renderer annotations belong to this shallow wrapper, never the reader cache.
+      const previous={data,index,current,frame,selected,selectedFloor,focus:document.activeElement?.id};
+      data={...next.projection,history:{current_only:true,total_frames:next.identity.total_frames,
+        first_sequence:1,last_sequence:next.identity.last_sequence}};
+      index=0;current=next.current;
+      try {refreshView(true);}
+      catch(error){data=previous.data;index=previous.index;
+        current=previous.current;frame=previous.frame;selected=previous.selected;selectedFloor=previous.selectedFloor;
+        try{refreshView(true);if(previous.focus)$(previous.focus)?.focus({preventScroll:true});}catch{}throw error;}
+      historyNotice(`Opened event ${next.sequence}${next.current?", the latest published moment":""}.`);
+    }
+  });
+}
+function boundedRoomReturn(content,trail,room,label,id,restore) {
+  if(!boundedNavigation)return false;
+  const identity=boundedNavigation.present.identity;
+  if(!trail.identity||Object.keys(identity).some(key=>identity[key]!==trail.identity[key])) {
+    html("p","small","This return belongs to an earlier publication. Choose Latest to start again.",content);return true;
+  }
+  const back=workshopButton(content,label,()=>jumpToSequence(trail.sequence,()=>{
+    restore();selectedFloor=frame.rooms?.find(item=>item.id===room)?.floor??0;
+    choose(room);render();workshopFocus(trail.target,true);
+  }));
+  back.id=id;
+  html("p","small",`Return to your place at event ${trail.sequence}.`,content);
+  return true;
+}
+function boundedVisit(operation,afterJump) {
+  // Catch every UI promise. A superseded result must not restore old room focus.
+  return Promise.resolve(operation()).then(next=>{if(next)afterJump?.();return Boolean(next);})
+    .catch(error=>{historyNotice(`Could not open that moment: ${error.message}. Your current view is kept.`);return false;});
+}
 function withHistory(visit) {
   const request=++historyNavigation;
   if(!data?.history?.current_only)return visit();
@@ -1512,6 +1600,7 @@ function withHistory(visit) {
   });
 }
 function jumpToSequence(seq, afterJump) {
+  if(boundedNavigation)return boundedVisit(()=>boundedNavigation.jump(seq,{room:selected,focus:document.activeElement?.id||null}),afterJump);
   const visit=()=>{
     const target=data.frames.findIndex(f=>f.seq===seq);
     if(target<0)return;
@@ -1622,8 +1711,7 @@ function renderGrowthPages(box,changes) {
     for(const change of changes.slice(start,end)) {
       const item=html("li","",undefined,list);
       const button=workshopButton(item,`${change.verb}: ${change.title}`,()=>{
-        jumpToSequence(change.seq);
-        ($(button.id)||$("growth-list"))?.focus({preventScroll:true});
+        jumpToSequence(change.seq,()=>($(button.id)||$("growth-list"))?.focus({preventScroll:true}));
       },"growth-event");
       button.id=`growth-event-${change.kind}-${change.seq}-${encodeURIComponent(change.id)}`;
       html("span","small",clock(change.at),item);
@@ -1682,19 +1770,120 @@ function renderRecentGrowth() {
     (target && !target.disabled?target:$("growth-list")||link).focus({preventScroll:true});
   }
 }
+// Sparse catch-up answers are independent of the retained moment portion.
+let boundedCatchup=null,catchupController=null;
+function catchupForMoment() {
+  return boundedCatchup?.journal_head===data?.journal_head&&boundedCatchup?.source_head===data?.source_head?boundedCatchup:null;
+}
+function indexLowerBound(rows,target,key=value=>value) {
+  let low=0,high=rows.length;
+  while(low<high){const middle=(low+high)>>>1;if(key(rows[middle])<target)low=middle+1;else high=middle;}
+  return low;
+}
+function validateCatchupIndex(value,identity) {
+  const fail=()=>{throw new Error("Invalid catch-up index or publication");};
+  const object=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+  const sameKeys=(v,keys)=>object(v)&&Object.keys(v).sort().join(",")===keys.sort().join(",");
+  if(!sameKeys(value,["version","journal_head","source_head","sequences","tasks","rooms","projects"])||value.version!==1||
+    value.journal_head!==identity.journal_head||value.source_head!==identity.source_head||!Array.isArray(value.sequences))fail();
+  const seqs=value.sequences;
+  if(seqs.some((seq,i)=>!Number.isSafeInteger(seq)||seq<1||(i>0&&seq<=seqs[i-1])))fail();
+  if(seqs.length!==identity.total_frames||seqs[0]!==1||seqs.at(-1)!==identity.last_sequence)fail();
+  for(const [key,width,position] of [["tasks",3,2],["rooms",4,3],["projects",2,1]]) {
+    if(!Array.isArray(value[key]))fail();let previous=-1;
+    for(const record of value[key]) {
+      const row=record?.[position],ordinal=record?.[0];
+      if(!Array.isArray(record)||record.length!==width||!Number.isSafeInteger(ordinal)||ordinal<0||ordinal>=seqs.length||
+        ordinal<previous||!object(row)||row.seq!==seqs[ordinal])fail();previous=ordinal;
+      if(key==="tasks"&&(!sameKeys(row,["title","seq"])||typeof row.title!=="string"||typeof record[1]!=="string"||!record[1]))fail();
+      if(key==="rooms"&&(!Number.isSafeInteger(record[1])||record[1]<-2||record[1]>=ordinal||typeof record[2]!=="boolean"||
+        typeof row.status!=="string"||Object.keys(row).some(k=>!["status","seq","name"].includes(k))||("name" in row&&typeof row.name!=="string")))fail();
+      if(key==="projects"&&(["id","title","status","verb"].some(k=>typeof row[k]!=="string")||
+        Object.keys(row).some(k=>!["id","title","status","seq","verb","milestone"].includes(k))||
+        (row.milestone!==undefined&&row.milestone!==null&&typeof row.milestone!=="string")))fail();
+    }
+  }
+  return value;
+}
+function queryCatchupIndex(value,sequence,requestedStart) {
+  const seqs=value.sequences,end=indexLowerBound(seqs,sequence)+1;
+  if(seqs[end-1]!==sequence)throw new Error("This exact moment is absent from the catch-up index");
+  const isDefault=!(Number.isInteger(requestedStart)&&requestedStart>0&&requestedStart<=sequence);
+  const start=isDefault?Math.max(0,end-50):indexLowerBound(seqs,requestedStart);
+  const records=key=>{const rows=value[key];return rows.slice(indexLowerBound(rows,start,r=>r[0]),indexLowerBound(rows,end,r=>r[0]));};
+  const seen=new Set(),tasks=[];
+  for(const [,id,row] of records("tasks"))if(!seen.has(id)){seen.add(id);tasks.push({...row});}
+  const result={startSeq:seqs[start],endSeq:sequence,count:end-start,isDefault,tasks,
+    rooms:records("rooms").filter(([,prior,changed])=>changed||prior<start-1).map(record=>({...record[3]})),
+    projects:records("projects").map(record=>({...record[1]}))};
+  if(new TextEncoder().encode(JSON.stringify(result)).length>4000000)throw new Error("Choose a smaller catch-up range");
+  return result;
+}
+async function boundedBytes(stream,limit) {
+  const reader=stream.getReader(),chunks=[];let length=0;
+  try {
+    while(true){const {value,done}=await reader.read();if(done)break;length+=value.byteLength;
+      if(length>limit)throw new Error("Public data exceeds its byte limit");chunks.push(value);}
+    const bytes=new Uint8Array(length);let offset=0;
+    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}return bytes;
+  }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+}
+async function loadBoundedCatchup(button,status) {
+  catchupController?.abort();const controller=new AbortController();catchupController=controller;
+  const identity=publicationIdentity(data),sequence=frame.seq,room=selected;
+  const timer=setTimeout(()=>controller.abort(),15000);
+  const request=async(path,cap)=>{
+    const response=await fetch(path,{cache:"no-cache",redirect:"error",signal:controller.signal});
+    if(!response.ok||!response.body)throw new Error(`Catch-up request returned ${response.status}`);
+    return boundedBytes(response.body,cap);
+  };
+  const decoder=new TextDecoder("utf-8",{fatal:true});
+  button.disabled=true;status.textContent="Loading the recorded changes…";
+  try {
+    const listingBytes=await request("changes.json",2048),listing=JSON.parse(decoder.decode(listingBytes));
+    if(!listing||listing.version!==1||listing.journal_head!==identity.journal_head||listing.source_head!==identity.source_head||
+      !/^[0-9a-f]{64}$/.test(listing.sha256)||listing.path!==`history/changes-${listing.sha256}.json.gz`||
+      !Number.isSafeInteger(listing.compressed_bytes)||listing.compressed_bytes<1||listing.compressed_bytes>1000000||
+      !Number.isSafeInteger(listing.decoded_bytes)||listing.decoded_bytes<1||listing.decoded_bytes>4000000)
+      throw new Error("Catch-up listing belongs to another publication or exceeds its limits");
+    const portions=boundedReader?.listing,portion=portions?.portions.find(entry=>entry.first<=sequence&&entry.last>=sequence);
+    if(portions&&listingBytes.length+listing.compressed_bytes+boundedReader.listingBytes+portions.metadata.bytes+(portion?.bytes||0)>4000000)
+      throw new Error("Catch-up and this moment exceed the combined visit budget");
+    const compressed=await request(listing.path,listing.compressed_bytes);
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",compressed)),n=>n.toString(16).padStart(2,"0")).join("");
+    if(compressed.length!==listing.compressed_bytes||hash!==listing.sha256||compressed.length<18||compressed[0]!==31||
+      compressed[1]!==139||compressed[2]!==8||compressed[3]!==0||
+      new DataView(compressed.buffer).getUint32(compressed.length-4,true)!==listing.decoded_bytes)throw new Error("Catch-up companion differs from its listing");
+    const raw=await boundedBytes(new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip")),listing.decoded_bytes);
+    if(raw.length!==listing.decoded_bytes)throw new Error("Catch-up decoded size differs from its listing");
+    const value=validateCatchupIndex(JSON.parse(decoder.decode(raw)),identity);
+    if(controller.signal.aborted||catchupController!==controller)return false;
+    boundedCatchup=value;
+    if(data.journal_head===identity.journal_head&&data.source_head===identity.source_head&&frame.seq===sequence&&selected===room) {
+      const restoreFocus=document.activeElement===button;refreshView();
+      if(restoreFocus)$("catchup-seq")?.focus({preventScroll:true});
+    }
+    return true;
+  }catch(error){if(!controller.signal.aborted)status.textContent=`Could not load these changes: ${error.message}. Your current view is kept.`;return false;}
+  finally{clearTimeout(timer);if(catchupController===controller)catchupController=null;button.disabled=false;}
+}
 function renderCatchupPanel(content) {
   const panel=html("div","catchup-panel",undefined,content);
-  if(data.history?.current_only&&historyLength()>1) {
-    workshopButton(panel,"Load events to catch up",ensureHistory);
+  if(data.history?.current_only&&historyLength()>1&&!catchupForMoment()) {
+    if(boundedNavigation) {
+      const status=html("p","small","Load only the recorded changes for this publication.",panel);
+      status.id="catchup-load-status";status.setAttribute("role","status");
+      const button=workshopButton(panel,"Load changes to catch up",()=>loadBoundedCatchup(button,status));button.id="catchup-load";
+    }else workshopButton(panel,"Load events to catch up",ensureHistory);
     return;
   }
-  const digest=buildCatchupDigest(data.frames,index,catchupStartSeq);
+  const digest=boundedNavigation&&catchupForMoment()?queryCatchupIndex(catchupForMoment(),frame.seq,catchupStartSeq):buildCatchupDigest(data.frames,index,catchupStartSeq);
   html("p","small catchup-note",digest.isDefault?`Showing latest ${digest.count} events (${digest.startSeq}–${digest.endSeq}) through this moment. Not a remembered visitor cursor.`:`Showing ${digest.count} events (${digest.startSeq}–${digest.endSeq}) through this moment. Not a remembered visitor cursor.`,panel);
   const controls=html("div","catchup-controls",undefined,panel);
   const label=html("label","small","Start from event ",controls);
   label.htmlFor="catchup-seq";
   const input=html("input","",undefined,controls);
-  input.id="catchup-seq";input.type="number";input.min=String(data.frames[0]?.seq||1);input.max=String(digest.endSeq);input.value=String(digest.startSeq);input.defaultValue=input.value;
+  input.id="catchup-seq";input.type="number";input.min=String(boundedNavigation?1:data.frames[0]?.seq||1);input.max=String(digest.endSeq);input.value=String(digest.startSeq);input.defaultValue=input.value;
   const apply=html("button","quiet-button","Update",controls);
   apply.id="catchup-apply";
   apply.addEventListener("click",()=>{const v=Number.parseInt(input.value,10);catchupStartSeq=Number.isFinite(v)?v:null;catchupPages=[0,0,0];roomPanel();$("catchup-seq")?.focus({preventScroll:true});});
@@ -1769,6 +1958,9 @@ const HEARTH_PAGE_SIZE=4;
 function renderHearthReturn(content) {
   const trail=hearthTrail;
   if(!trail)return;
+  if(boundedRoomReturn(content,trail,"hearth","Back to conversation","hearth-return",()=>{
+    hearthState={...trail.state};hearthTrail=null;
+  }))return;
   const sourceIndex=data.frames.findIndex(moment=>moment.seq===trail.sequence);
   if(sourceIndex<0) {
     html("p","small","The conversation’s original moment is absent from this publication; it cannot be restored.",content);
@@ -1877,10 +2069,19 @@ function renderHearth(content) {
       html("p","voice-text",voice.text,entry);
       if(visitable.has(voice.seq)||(data.history?.current_only&&voice.seq<=frame.seq&&hasPublishedSequence(voice.seq))) {
         const visit=workshopButton(entry,`Visit event ${voice.seq} →`,()=>{
+          if(boundedNavigation) {
+            const origin={sequence:frame.seq,identity:publicationIdentity(data),current,state:{...hearthState},target:visit.id};
+            return jumpToSequence(voice.seq,()=>{
+              if(!hearthTrail||hearthTrail.sequence===origin.sequence)hearthTrail=origin;
+              hearthState.page=0;render();
+              const target=$(`hearth-message-${voice.seq}`)||$("room-card");
+              target?.focus({preventScroll:true});target?.scrollIntoView?.({block:"nearest"});
+            });
+          }
           // Keep a nested trip's origin while published; a lost origin permits a fresh trip.
           if(voice.seq!==frame.seq&&(!hearthTrail||hearthTrail.sequence===frame.seq||
               !data.frames.some(moment=>moment.seq===hearthTrail.sequence)))
-            hearthTrail={sequence:frame.seq,current,state:{...hearthState},target:visit.id};
+            hearthTrail={sequence:frame.seq,identity:boundedNavigation?publicationIdentity(data):null,current,state:{...hearthState},target:visit.id};
           hearthState.page=0;jumpToSequence(voice.seq,()=>{
             const target=$(`hearth-message-${voice.seq}`)||document.querySelector?.(".room-card");
             target?.focus({preventScroll:true});target?.scrollIntoView?.({block:"nearest"});
@@ -1920,6 +2121,9 @@ function archiveLessonChanges(id,frames,moment) {
 function renderArchiveReturn(content) {
   const trail=archiveReturn;
   if(!trail)return;
+  if(boundedRoomReturn(content,trail,"archive","Back to my Archive search","archive-return",()=>{
+    archiveState={...trail.state,compare:[...trail.state.compare]};archiveReturn=null;
+  }))return;
   const sourceIndex=data.frames.findIndex(moment=>moment.seq===trail.sequence);
   if(sourceIndex<0){html("p","small","Your original Archive moment is absent from this publication; it cannot be restored.",content);return;}
   const back=workshopButton(content,"Back to my Archive search",()=>{
@@ -2008,8 +2212,17 @@ function renderLessons(content) {
       html("p","small",`${change.lesson.author} · ${lessonReviewWords(change.lesson)}`,row);
       if(change.lesson.claim!==lesson.claim)html("p","",`Claim then: ${change.lesson.claim}`,row);
       const visit=workshopButton(row,"Visit this moment",()=>{
+        if(boundedNavigation) {
+          const origin={sequence:frame.seq,identity:publicationIdentity(data),current,
+            state:{...archiveState,compare:[...archiveState.compare]},target:visit.id};
+          return jumpToSequence(change.sequence,()=>{
+            archiveReturn??=origin;
+            archiveState={...archiveState,query:"",status:"all",page:0,compare:[],trailPage:0};
+            render();workshopFocus("archive-trail",true);
+          });
+        }
         // Keep nested trips anchored until their original published moment is lost.
-        if(!archiveReturn||!data.frames.some(moment=>moment.seq===archiveReturn.sequence))archiveReturn={sequence:frame.seq,current,
+        if(!archiveReturn||(!boundedNavigation&&!data.frames.some(moment=>moment.seq===archiveReturn.sequence)))archiveReturn={sequence:frame.seq,identity:boundedNavigation?publicationIdentity(data):null,current,
           state:{...archiveState,compare:[...archiveState.compare]},target:visit.id};
         archiveState={...archiveState,query:"",status:"all",page:0,compare:[],trailPage:0};
         jumpToSequence(change.sequence);workshopFocus("archive-trail",true);
@@ -2139,7 +2352,14 @@ function visitCountingMoment(sequence,target) {
   };
   if(sequence===frame.seq){focusDestination();return;}
   if(!hasPublishedSequence(sequence))return;
-  if(!countingHistoryOrigin())countingHistoryTrail={sequence:frame.seq,current,target,
+  if(boundedNavigation) {
+    const origin={sequence:frame.seq,identity:publicationIdentity(data),current,target,
+      state:{...countingState},opened:new Set(countingHandoffsOpen)};
+    return jumpToSequence(sequence,()=>{
+      countingHistoryTrail??=origin;countingState.page=0;render();focusDestination();
+    });
+  }
+  if(!countingHistoryTrail||(!boundedNavigation&&!countingHistoryOrigin()))countingHistoryTrail={sequence:frame.seq,identity:boundedNavigation?publicationIdentity(data):null,current,target,
     state:{...countingState},opened:new Set(countingHandoffsOpen)};
   countingState.page=0;
   return jumpToSequence(sequence,focusDestination);
@@ -2147,6 +2367,10 @@ function visitCountingMoment(sequence,target) {
 function renderCountingHistoryReturn(content) {
   const trail=countingHistoryTrail;
   if(!trail)return;
+  if(boundedRoomReturn(content,trail,"counting","Back to my run ledger","counting-history-return",()=>{
+    countingState={...trail.state};countingHandoffsOpen.clear();
+    trail.opened.forEach(id=>countingHandoffsOpen.add(id));countingHistoryTrail=null;
+  }))return;
   if(!countingHistoryOrigin()) {
     html("p","small","The run ledger’s original moment is absent from this publication; it cannot be restored.",content);
     return;
@@ -2167,6 +2391,7 @@ function renderCountingHistoryReturn(content) {
 function renderCountingReturn(detail) {
   const trail=countingWorkTrail;
   if(!trail||trail.task!==workshopState.selectedId)return;
+  if(boundedRoomReturn(detail,trail,"counting","Back to the run ledger","workshop-run-ledger",()=>{countingState={...trail.state};countingHandoffsOpen.clear();trail.opened.forEach(id=>countingHandoffsOpen.add(id));}))return;
   const sourceIndex=data.frames.findIndex(moment=>moment.seq===trail.sequence);
   const room=data.frames[sourceIndex]?.rooms?.find(room=>room.id==="counting"&&roomStatus(room)==="open");
   if(!room){html("p","small","The ledger's original moment is absent from this publication.",detail);return;}
@@ -2303,7 +2528,7 @@ function renderCountingRoom(content) {
           if(task&&workshop) {
             const follow=workshopButton(item,"Follow this work →",()=>{
               countingHandoffsOpen.add(run.id);
-              countingWorkTrail={task:task.id,sequence:frame.seq,current,target:follow.id,
+              countingWorkTrail={task:task.id,sequence:frame.seq,identity:boundedNavigation?publicationIdentity(data):null,current,target:follow.id,
                 state:{...countingState},opened:new Set(countingHandoffsOpen)};
               chronicleWorkTrail=null;
               workshopState.selectedId=task.id;
@@ -2750,6 +2975,7 @@ const CHRONICLE_PAGE_SIZE=5;
 function renderChronicleReturn(detail) {
   const trail=chronicleWorkTrail;
   if(!trail||trail.task!==workshopState.selectedId)return;
+  if(boundedRoomReturn(detail,trail,"chronicle","Back to the room’s story","workshop-room-story",()=>{chronicleState={...trail.state,opened:new Set(trail.state.opened)};}))return;
   const sourceIndex=data.frames.findIndex(moment=>moment.seq===trail.sequence);
   const room=data.frames[sourceIndex]?.rooms?.find(room=>room.id==="chronicle"&&roomStatus(room)==="open");
   if(!room){html("p","small","The room story's original moment is absent from this publication.",detail);return;}
@@ -2817,7 +3043,7 @@ function renderChronicleRoom(content) {
           if(workshop) {
             const follow=workshopButton(entry,"Follow the building work →",()=>{
               countingWorkTrail=null;
-              chronicleWorkTrail={task:task.id,sequence:frame.seq,current,target:follow.id,
+              chronicleWorkTrail={task:task.id,sequence:frame.seq,identity:boundedNavigation?publicationIdentity(data):null,current,target:follow.id,
                 state:{...chronicleState,opened:new Set(chronicleState.opened)}};
               workshopState.selectedId=task.id;
               selectedFloor=workshop.floor??0;choose("workshop");workshopFocus("workshop-detail",true);
@@ -2840,7 +3066,8 @@ function renderChronicleRoom(content) {
         visit.id=`chronicle-visit-${encodeURIComponent(event.roomId)}-${event.sequence}`;visit.type="button";
         visit.setAttribute("aria-label",`Visit ${event.roomName} at event ${event.sequence}`);
         visit.addEventListener("click",()=>{
-          choose(event.roomId);jumpToSequence(event.sequence,()=>{
+          jumpToSequence(event.sequence,()=>{
+            choose(event.roomId);
             const card=document.querySelector?.(".room-card");card?.focus({preventScroll:true});card?.scrollIntoView({block:"start"});
           });
         });
@@ -5165,6 +5392,7 @@ function render() {
 }
 function bindControls() {
   $("skip-content")?.addEventListener("click",skipToContent);
+  $("history-publication-refresh")?.addEventListener("click",refreshHistoryPublication);
   window.addEventListener("hashchange",()=>showViewForHash(window.location.hash,true));
   showViewForHash(window.location.hash,Boolean(window.location.hash));
   $("floor-picker").addEventListener("change",e=>{
@@ -5174,12 +5402,14 @@ function bindControls() {
   });
   const visitIndex=target=>{index=target;current=false;render();};
   const latest=afterJump=>{
+    if(boundedNavigation)return boundedVisit(()=>boundedNavigation.latest(),afterJump);
     const show=()=>{index=data.frames.length-1;current=true;render();afterJump?.();};
     if(data.history?.current_only&&frame.seq!==lastHistorySequence())return withHistory(show);
     historyNavigation++;show();
   };
   $("history").addEventListener("input",e=>{
     const sequence=Number(e.target.value);
+    if(boundedNavigation)return jumpToSequence(sequence);
     return withHistory(()=>{
       const target=data.frames.findIndex(moment=>moment.seq===sequence);
       if(target>=0)visitIndex(target);
@@ -5187,8 +5417,8 @@ function bindControls() {
   });
   $("present").addEventListener("click",()=>latest());
   $("view-latest")?.addEventListener("click",()=>latest(restoreCraftFocus));
-  $("previous").addEventListener("click",()=>withHistory(()=>visitIndex(Math.max(0,index-1))));
-  $("next").addEventListener("click",()=>withHistory(()=>visitIndex(Math.min(data.frames.length-1,index+1))));
+  $("previous").addEventListener("click",()=>boundedNavigation?boundedVisit(()=>boundedNavigation.previous()):withHistory(()=>visitIndex(Math.max(0,index-1))));
+  $("next").addEventListener("click",()=>boundedNavigation?boundedVisit(()=>boundedNavigation.next()):withHistory(()=>visitIndex(Math.min(data.frames.length-1,index+1))));
   const showOverview=()=>{choose(null);$("house-view")?.focus?.({preventScroll:true});$("stage")?.scrollIntoView?.({block:"nearest",behavior:"instant"});};
   $("overview").addEventListener("click",showOverview);
   $("room-overview")?.addEventListener("click",showOverview);
@@ -5286,6 +5516,7 @@ function refresh(useHistory=historyOpened) {
   return refreshPending;
 }
 async function ensureHistory() {
+  if(boundedNavigation){historyNotice("Choose an event number or use the history slider to visit the past in bounded portions.");return false;}
   if(refreshPending)await refreshPending;
   if(data&&!data.history?.current_only)return true;
   return refresh(true);
@@ -5298,6 +5529,26 @@ function releaseHistory() {
   data.scars=Object.fromEntries(frame.scars.map(s=>[s.id,data.scars?.[s.id]]));
   data.history=history;
   index=0;
+}
+async function readBoundedCurrentSnapshot(response,retryMissing=true) {
+  const decode=raw=>JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));
+  const wire=decode(await boundedBytes(response.body,8000000));
+  if(!wire?.gzip)return wire;
+  if(wire.version!==1||typeof wire.gzip!=="string"||!/^current\/[0-9a-f]{16}\.json\.gz$/.test(wire.gzip))
+    throw new Error("Invalid current snapshot path");
+  const compressed=await fetch(wire.gzip,{redirect:"error",signal:AbortSignal.timeout(15000)});
+  if(compressed.status===404&&retryMissing) {
+    const latest=await fetch(`current.json?snapshot-retry=${Date.now()}`,{
+      cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000)});
+    if(!latest.ok)throw new Error(`Current snapshot listing returned ${latest.status}`);
+    return readBoundedCurrentSnapshot(latest,false);
+  }
+  if(!compressed.ok)throw new Error(`Current snapshot returned ${compressed.status}`);
+  const raw=await boundedBytes(compressed.body,8000000);
+  const snapshot=decode(await boundedBytes(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip")),32000000));
+  if(snapshot.journal_head!==wire.journal_head||snapshot.source_head!==wire.source_head||
+     snapshot.history?.total_frames!==wire.history?.total_frames)throw new Error("Current snapshot does not match its listing");
+  return snapshot;
 }
 async function readCurrentSnapshot(response,retryMissing=true) {
   const wire=await response.json();
@@ -5338,17 +5589,18 @@ async function loadRecord(useHistory) {
     $("view-context").textContent="Loading the latest remembered house.";
   }else notice.textContent="Checking for a newer house record…";
   try {
+    if(boundedNavigation)useHistory=false;
     let path=useHistory?"history.json":"current.json";
     let response=await fetch(path,{cache:"no-cache",signal:AbortSignal.timeout(15000)});
-    if(!useHistory&&response.status===404) {
-      // A publication from before the current snapshot existed: read the full history instead.
+    if(!boundedHistoryEnabled&&!boundedNavigation&&!useHistory&&response.status===404) {
       useHistory=true;path="history.json";
       response=await fetch(path,{cache:"no-cache",signal:AbortSignal.timeout(15000)});
     }
     if(!response.ok)throw new Error(`${path} returned ${response.status}`);
     const previousCount=historyLength();
     if(useHistory&&data&&!data.history?.current_only)releaseHistory();
-    const next=useHistory?await readHistory(response,notice):await readCurrentSnapshot(response);
+    const next=useHistory?await readHistory(response,notice):
+      boundedHistoryEnabled||boundedNavigation?await readBoundedCurrentSnapshot(response):await readCurrentSnapshot(response);
     if(next?.version!==1||!Array.isArray(next.frames)||!next.frames.length||(useHistory&&next.history?.current_only))
       throw new Error("Unrecognized house record");
     if(!useHistory) {
@@ -5359,13 +5611,19 @@ async function loadRecord(useHistory) {
     }
     if((next.history?.total_frames??next.frames.length)<previousCount)throw new Error("An older publication arrived");
     // Read the selection after the fetch so navigation during it still wins.
+    if(boundedNavigation&&!current) {
+      installBoundedNavigation(next);
+      recovery.hidden=true;return true;
+    }
     const nextIndex=current?next.frames.length-1:next.frames.findIndex(moment=>moment.seq===frame.seq);
     if(nextIndex<0)throw new Error("The selected moment is missing from this publication");
     const changed=!data||useHistory||next.journal_head!==data.journal_head||next.source_head!==data.source_head;
     if(changed){
-      if(next.source_head!==catalogSource){catalog=null;catalogSource=null;}
       if(data?.journal_head===next.journal_head&&data?.source_head===next.source_head)next.craft=data.craft;
-      data=next;index=nextIndex;
+      if(boundedNavigation||boundedHistoryEnabled)installBoundedNavigation(next);
+      if(boundedNavigation&&current)await boundedNavigation.latest();
+      else {data=next;index=nextIndex;}
+      if(next.source_head!==catalogSource){catalog=null;catalogSource=null;}
       if(useHistory)historyOpened=true;
       $("history").disabled=false;
       if(!controlsReady)bindControls();
@@ -5417,10 +5675,10 @@ async function watch() {
     if(!response.ok)return;
     const head=await response.json();
     if(head&&typeof head.journal_head==="string"&&
-       (head.journal_head!==data.journal_head||head.source_head!==data.source_head)) {
+       (head.journal_head!==(boundedNavigation?.present.identity.journal_head??data.journal_head)||head.source_head!==(boundedNavigation?.present.identity.source_head??data.source_head))) {
       // A visitor in the past keeps the history they opened. At the latest moment the page goes back to the
       // small snapshot rather than decoding the whole history again on every change.
-      if(!historyOpened||current) {
+      if(boundedNavigation||!historyOpened||current) {
         historyOpened=false;
         await refresh(false);
       }
