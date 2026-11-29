@@ -961,7 +961,8 @@ function renderLately() {
   });
   restore();
 }
-function drawHouse() {
+function drawHouse(selectionOnly=false) {
+  if(selectionOnly){selectDrawingRoom();return;}
   const stage = $("stage");
   // Remember a visitor's crop before an opened room shrinks the drawing.
   if(overviewMapVisible && overviewMapScroll!==null && stage?.clientWidth>0 && stage.scrollWidth>stage.clientWidth)
@@ -985,8 +986,8 @@ function drawHouse() {
   totalDepth=Math.max(170,totalDepth);
   const left=Math.min(0,470-(totalDepth+130)*.86-12);
   wholeBounds = `${left} 8 ${952-left} ${Math.max(520,(totalDepth+HALL+490)*.43+150)}`;
+  roomBounds={};
   const roomLabels = [], placed = [];
-  document.querySelector?.(".house-layout")?.classList?.toggle("room-open",Boolean(selected));
   const ground = el("g",{},map);
   const span=360+HALL;
   polygon(ground,[[-70,-75,-12],[span+70,-75,-12],[span+70,totalDepth+60,-12],[-70,totalDepth+60,-12]],"#17352a","#3f5f49",1).setAttribute("class","lawn");
@@ -1059,12 +1060,22 @@ function drawHouse() {
   roomLabels.forEach(r=>{if(r.fact)el("text",{x:r.x,y:r.y+17,class:"room-fact","text-anchor":"middle","pointer-events":"none"},map,r.fact);});
   const tags=nameTags(map,placed,roomLabels);
   wholeBounds=includeTagBounds(wholeBounds,tags);
-  const selectedBounds=selected&&roomBounds[selected]
-    ?includeTagBounds(roomBounds[selected],tags.filter(tag=>tag.resident.room===selected)):null;
+  // Keep the completed drawing's room bounds, including displaced name tags.
+  // Selection changes only its crop; record/clock/dorm changes still redraw it.
+  for(const room of rooms)roomBounds[room.id]=includeTagBounds(roomBounds[room.id],tags.filter(tag=>tag.resident.room===room.id));
+  selectDrawingRoom(false);
+  // A clock or snapshot redraw replaces the SVG controls. Keep a keyboard
+  // visitor on the same room without changing their crop or outside focus.
+  if(focusedRoom)map.querySelector?.(`[id="${focusedRoom}"]`)?.focus({preventScroll:true});
+}
+function selectDrawingRoom(rememberCrop=true) {
+  const stage=$("stage"),map=$("house");
+  if(rememberCrop && overviewMapVisible && overviewMapScroll!==null && stage?.clientWidth>0 && stage.scrollWidth>stage.clientWidth)
+    overviewMapScroll=stage.scrollLeft;
+  document.querySelector?.(".house-layout")?.classList?.toggle("room-open",Boolean(selected));
+  map.querySelectorAll?.(".room-hit").forEach(room=>room.classList.toggle("room-selected",room.dataset.room===selected));
+  const selectedBounds=selected&&roomBounds[selected]||null;
   map.setAttribute("viewBox",selectedBounds||wholeBounds);
-  // Keep phone lettering readable in the bounds actually being shown. Using
-  // the whole-house width for a selected room magnifies its names excessively.
-  // Desktop fitting is unchanged; the overview retains its minimum width.
   const phoneBounds=selectedBounds||wholeBounds;
   map.style?.setProperty?.("--phone-map-width",`${Math.max(selectedBounds?0:960,Math.ceil(Number(phoneBounds.split(" ")[2])*1.25))}px`);
   if(selectedBounds && selected!==drawnMapRoom && stage?.clientWidth>0) {
@@ -1074,14 +1085,9 @@ function drawHouse() {
   drawnMapRoom=selected;
   overviewMapVisible=!selected && stage?.clientWidth>0;
   if(overviewMapVisible && stage.scrollWidth>stage.clientWidth) {
-    // The readable phone map is wider than its viewport. Begin on the house,
-    // then keep the visitor's position through redraws and room visits.
     if(overviewMapScroll===null)overviewMapScroll=(stage.scrollWidth-stage.clientWidth)/2;
     stage.scrollLeft=overviewMapScroll;
   }
-  // A clock or snapshot redraw replaces the SVG controls. Keep a keyboard
-  // visitor on the same room without changing their crop or outside focus.
-  if(focusedRoom)map.querySelector?.(`[id="${focusedRoom}"]`)?.focus({preventScroll:true});
 }
 function effectiveTasks() {const at=observationTime();return frame.tasks.map(t=>({...t,expired:t.status==="claimed"&&t.until<=at}));}
 function taskReadinessLabel(t) {
@@ -1353,8 +1359,8 @@ function choose(room) {
     if(window.location?.hash!==fragment)window.history?.pushState(null,"",fragment);
   }
   selected=room;$("overview").hidden=!room;if($("room-overview"))$("room-overview").hidden=!room;
-  drawHouse(); roomPanel(); dormControls();
-  // The drawing is replaced above: move into the room instead of losing focus.
+  drawHouse(true); roomPanel(); dormControls();
+  // Move focus from the chosen doorway into the mounted room card.
   const card=room?document.querySelector?.(".room-card"):null;
   card?.focus?.({preventScroll:true});
   card?.scrollIntoView?.({block:"start"});
