@@ -89,6 +89,7 @@ const DISPLAY_BUNKS = 6;
 let bedsState = {query:"",agent:"all",presence:"all",page:0,open:null};
 let roomBounds = {}, wholeBounds = "0 0 900 700";
 let overviewMapScroll = null, overviewMapVisible = false;
+let drawnMapRoom = null;
 function el(tag, attrs = {}, parent, value) {
   const node = document.createElementNS(SVG, tag);
   Object.entries(attrs).forEach(([key, val]) => node.setAttribute(key, val));
@@ -1040,10 +1041,16 @@ function drawHouse() {
   const selectedBounds=selected&&roomBounds[selected]
     ?includeTagBounds(roomBounds[selected],tags.filter(tag=>tag.resident.room===selected)):null;
   map.setAttribute("viewBox",selectedBounds||wholeBounds);
-  // A fixed phone width shrinks every label as the house gains rooms. Keep
-  // the overview at a readable scale (13-unit names become at least 16px).
-  // Only the phone overview stylesheet consumes this; rooms and desktop fit.
-  map.style?.setProperty?.("--phone-map-width",`${Math.max(960,Math.ceil(Number(wholeBounds.split(" ")[2])*1.25))}px`);
+  // Keep phone lettering readable in the bounds actually being shown. Using
+  // the whole-house width for a selected room magnifies its names excessively.
+  // Desktop fitting is unchanged; the overview retains its minimum width.
+  const phoneBounds=selectedBounds||wholeBounds;
+  map.style?.setProperty?.("--phone-map-width",`${Math.max(selectedBounds?0:960,Math.ceil(Number(phoneBounds.split(" ")[2])*1.25))}px`);
+  if(selectedBounds && selected!==drawnMapRoom && stage?.clientWidth>0) {
+    stage.scrollLeft=Math.max(0,(stage.scrollWidth-stage.clientWidth)/2);
+    stage.scrollTop=0;
+  }
+  drawnMapRoom=selected;
   overviewMapVisible=!selected && stage?.clientWidth>0;
   if(overviewMapVisible && stage.scrollWidth>stage.clientWidth) {
     // The readable phone map is wider than its viewport. Begin on the house,
