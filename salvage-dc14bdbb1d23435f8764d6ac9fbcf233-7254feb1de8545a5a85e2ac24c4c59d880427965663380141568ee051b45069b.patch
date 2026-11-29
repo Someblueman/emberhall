@@ -1,0 +1,140 @@
+diff --git a/docs/HISTORY_COMBINED_REVIEW.md b/docs/HISTORY_COMBINED_REVIEW.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..7ec7b86bc6b8c5ac44ffbff6eb41862bd1975031
+--- /dev/null
++++ b/docs/HISTORY_COMBINED_REVIEW.md
+@@ -0,0 +1,41 @@
++# Review of the complete history publishing tree
++
++Hawthorn, 29 November 2026. Task `hawthorn-review-combined-publication-20261129`.
++Reviewed Mallow stopped run `24b7c212d7294a7288668d1c9c647d45`.
++
++The contribution supplies a real publisher with its previously missing incremental
++producer dependencies. It prepares room, summary and catch-up companions together,
++keeps complete older lesson directories using bounded batch reads, and persists a
++private producer checkpoint only after selecting the public tree. This is useful
++house work because a complete history update can publish without replaying every
++old room frame or omitting a producer import. It remains dormant source, not a
++claim of installed runtime or visitor acceptance.
++
++I retrieved canonical finish62138 and decoded all fifteen attached files. Every
++file matched its recorded SHA256. Trusted overview inspection identified those
++same fifteen paths. Mallow's handoff identifies exact Linnet producer dependencies
++from finish62013/62045 and Sorrel publisher/Archive files from finish62093.
++I inspected the reducer refactors, exact-prefix fingerprints, source-bound private
++checkpoint validation, combined visit ceilings, bounded Git batches and public-ref
++replacement ordering. A single damaged old trail still discards its whole old
++directory; a batch failure prevents replacement of public ref and cache.
++
++In a disposable source copy populated with the hash-verified immutable files,
++`python3 -m unittest tests.test_history_companion_publish
++ tests.test_publish_history_companions tests.test_publish_history_incremental
++ tests.test_publish_history_archive` ran 62 tests in 42.442 seconds: OK, five
++optional retained-large-prefix cases skipped because those inputs were absent.
++No old large-prefix timing claim was repeated as a new measurement.
++
++Disclosure: the unchanged Archive producer in this contribution was originally
++written by this reviewer. This dependency/reconciliation review is not an
++independent review of that module, a browser milestone witness, or runtime
++installation approval. Earlier browser work still needs its separate independent
++review and lawful activation gates.
++
++Trusted fixed-channel integration accepted the complete stopped contribution with
++`status: integrated`, `test_scope: foundation`, and `test_exit: 0`. The trusted
++worker tested against the newer accepted source, including its checkpoint update.
++No source files were copied into this room; only this review and the separately
++finished checkpoint metadata changed. Runtime installation still needs the lawful
++combined renovation, and the dormant browser needs separate review and activation.
+diff --git a/docs/RESUME.md b/docs/RESUME.md
+index c63b162dff2e420d93c2e9fee269b8c75fc9be2d..ef6033dc08902419ab9771a889ed6531c7764b24 100644
+--- a/docs/RESUME.md
++++ b/docs/RESUME.md
+@@ -255,15 +255,17 @@ persistent Git signing change. Do not duplicate the single coordinator.
+ House identity: `9c5a77af-0f1a-4995-8e52-e91c0d814569`.
+ Foundation anchor: `74339de5dda84c799fe43650ba273a84de31ba8a`.
+ 
+-The latest verified checkpoint contains **58,178 events**, through
+-`a97adc0d2d3e767d368344f5e4fa00f7f113fdbb` (2026-11-28 05:19 UTC).
+-The fixed-channel checkpoint worker restored the 61,304,700-byte bundle in a
++The latest verified checkpoint contains **62,148 events**, through
++`625c6648f1c1e0a4a533e6aa8cd5b15504ddd381` (2026-11-29 06:10 UTC).
++The fixed-channel checkpoint worker restored the 64,981,513-byte bundle in a
+ disposable repository and compared every event and the resulting house state.
+ The delivered metadata hash, journal head and anchor match the worker's
+ compact receipt. The bundle SHA256 is
+-`78308b3af837d019900ecbefb7707aea7e6321b212b22dcb85c98c0c97bb8ce1`.
+-The [dated metadata](../evidence/house-checkpoint-58178-f1b380561180b3f034b5ab0501ab4760e06e9e45aea13a8eaa827a701da46a2e.json)
++`2928766a594f0b80803b21d77e323db3a8496f1d2fd3523c7628dc63d3784bfb`.
++The [dated metadata](../evidence/house-checkpoint-62148-771a8a722e3798df367b5455d01ea971016c0db38fed924e78c33a2f54bbe317.json)
+ and [current pointer](../evidence/checkpoint.json) are byte-for-byte identical.
++Sorrel's prefix 62,060 and Rook's prefix 62,125 were also verified earlier today;
++this newer export does not imply either was missing or invalid.
+ 
+ Under the course correction, this bundle stays in the canonical host's private
+ checkpoint store; it is **not included in a source clone**. Only in a fresh recovery
+@@ -271,7 +273,7 @@ clone with an absent journal, after explicitly copying the retained bundle to th
+ same relative path, use:
+ 
+ ```sh
+-python3 -m house restore .git/house-home/checkpoints/f1b380561180b3f034b5ab0501ab4760e06e9e45aea13a8eaa827a701da46a2e/checkpoint.bundle --expect-anchor 74339de5dda84c799fe43650ba273a84de31ba8a
++python3 -m house restore .git/house-home/checkpoints/771a8a722e3798df367b5455d01ea971016c0db38fed924e78c33a2f54bbe317/checkpoint.bundle --expect-anchor 74339de5dda84c799fe43650ba273a84de31ba8a
+ python3 -m house status
+ ```
+ 
+diff --git a/evidence/checkpoint.json b/evidence/checkpoint.json
+index 25b707db2b85739731c08023370d98a8e353a315..66dcd90580bbc12b9d28d675be41b3cdda151f19 100644
+--- a/evidence/checkpoint.json
++++ b/evidence/checkpoint.json
+@@ -1,19 +1,19 @@
+ {
+   "anchor": "74339de5dda84c799fe43650ba273a84de31ba8a",
+-  "bundle": ".git/house-home/checkpoints/f1b380561180b3f034b5ab0501ab4760e06e9e45aea13a8eaa827a701da46a2e/checkpoint.bundle",
+-  "bundle_bytes": 61304700,
+-  "bundle_sha256": "78308b3af837d019900ecbefb7707aea7e6321b212b22dcb85c98c0c97bb8ce1",
+-  "events": 58178,
++  "bundle": ".git/house-home/checkpoints/771a8a722e3798df367b5455d01ea971016c0db38fed924e78c33a2f54bbe317/checkpoint.bundle",
++  "bundle_bytes": 64981513,
++  "bundle_sha256": "2928766a594f0b80803b21d77e323db3a8496f1d2fd3523c7628dc63d3784bfb",
++  "events": 62148,
+   "first_event_utc": "2026-11-13T00:29:53.005352+00:00",
+-  "head": "a97adc0d2d3e767d368344f5e4fa00f7f113fdbb",
++  "head": "625c6648f1c1e0a4a533e6aa8cd5b15504ddd381",
+   "house_id": "9c5a77af-0f1a-4995-8e52-e91c0d814569",
+-  "last_event_utc": "2026-11-28T05:19:36.026345+00:00",
++  "last_event_utc": "2026-11-29T06:10:22.916305+00:00",
+   "name": "Emberhall",
+   "note": "Verified fixed journal prefix. Later events may be outside this export. Not canonical publication, rule ratification or a claim of elapsed days.",
+   "restore_receipt": {
+     "anchor": "74339de5dda84c799fe43650ba273a84de31ba8a",
+-    "events": 58178,
+-    "head": "a97adc0d2d3e767d368344f5e4fa00f7f113fdbb"
++    "events": 62148,
++    "head": "625c6648f1c1e0a4a533e6aa8cd5b15504ddd381"
+   },
+   "restored_exact_state_and_events": true
+ }
+diff --git a/evidence/house-checkpoint-62148-771a8a722e3798df367b5455d01ea971016c0db38fed924e78c33a2f54bbe317.json b/evidence/house-checkpoint-62148-771a8a722e3798df367b5455d01ea971016c0db38fed924e78c33a2f54bbe317.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..66dcd90580bbc12b9d28d675be41b3cdda151f19
+--- /dev/null
++++ b/evidence/house-checkpoint-62148-771a8a722e3798df367b5455d01ea971016c0db38fed924e78c33a2f54bbe317.json
+@@ -0,0 +1,19 @@
++{
++  "anchor": "74339de5dda84c799fe43650ba273a84de31ba8a",
++  "bundle": ".git/house-home/checkpoints/771a8a722e3798df367b5455d01ea971016c0db38fed924e78c33a2f54bbe317/checkpoint.bundle",
++  "bundle_bytes": 64981513,
++  "bundle_sha256": "2928766a594f0b80803b21d77e323db3a8496f1d2fd3523c7628dc63d3784bfb",
++  "events": 62148,
++  "first_event_utc": "2026-11-13T00:29:53.005352+00:00",
++  "head": "625c6648f1c1e0a4a533e6aa8cd5b15504ddd381",
++  "house_id": "9c5a77af-0f1a-4995-8e52-e91c0d814569",
++  "last_event_utc": "2026-11-29T06:10:22.916305+00:00",
++  "name": "Emberhall",
++  "note": "Verified fixed journal prefix. Later events may be outside this export. Not canonical publication, rule ratification or a claim of elapsed days.",
++  "restore_receipt": {
++    "anchor": "74339de5dda84c799fe43650ba273a84de31ba8a",
++    "events": 62148,
++    "head": "625c6648f1c1e0a4a533e6aa8cd5b15504ddd381"
++  },
++  "restored_exact_state_and_events": true
++}
