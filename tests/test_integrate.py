@@ -526,6 +526,40 @@ class BundleCommandTests(unittest.TestCase):
     setUp = InspectionPagingTests.setUp
     commit_files = InspectionPagingTests.commit_files
     # Keep command-level coverage separate from acceptance tests that start sandbox children.
+    def test_file_content_bundle_cli_and_fixed_action(self):
+        import base64
+        from house.resident_actions import parse, execute
+        f = self.f
+        f.candidate('one', 'complete 😀\n')
+        command = [sys.executable, '-m', 'house.integrate', '--repo', str(f.repo),
+                   'one', '--as', 'alice']
+        options = ['--inspect', '--bundle', '--file-contents', '--paths', 'document.txt']
+        proc = subprocess.run(command + options, capture_output=True, text=True, check=True)
+        page = json.loads(proc.stdout)
+        self.assertEqual(base64.b64decode(page['content_base64']), 'complete 😀\n'.encode())
+        args = parse(['integrate', 'one', '--as', 'alice', *options], 'alice')
+        self.assertTrue(args.file_contents)
+        f.record.append('life', 'watch-keeper', {'kind': 'run-start', 'run': 'reader',
+            'resident': 'reader', 'agent': 'codex', 'model': 'gpt-6.1-sol',
+            'source_head': f.base, 'workspace': 'residents/reader',
+            'policy_revision': 'fixture', 'mode': 'work'})
+        f.record.append('arrive', 'reader', {'name': 'Reader'})
+        f.record.append('life', 'watch-keeper', {'kind': 'run-launched', 'run': 'reader',
+                                               'pgid': os.getpid()})
+        workspace = room(f.record, f.private, 'reader', f.base)
+        argv = ['integrate', 'one', '--as', 'reader', *options]
+        before = f.record.read()[2], git(f.repo, 'rev-parse', 'HEAD')
+        actual = execute(f.record, workspace, 'reader', 'reader', argv, 'contents-one')
+        self.assertEqual(actual['content_base64'], page['content_base64'])
+        self.assertEqual(before, (f.record.read()[2], git(f.repo, 'rev-parse', 'HEAD')))
+        with self.assertRaisesRegex(ValueError, 'only optional --paths'):
+            execute(f.record, workspace, 'reader', 'reader',
+                    ['integrate', 'one', '--as', 'reader', '--export-patch', '--file-contents'],
+                    'bad-contents-export')
+        for invalid in (['--file-contents'], ['--inspect', '--file-contents']):
+            refused = subprocess.run(command + invalid, capture_output=True, text=True)
+            self.assertEqual(refused.returncode, 2)
+
     def test_bundle_cli_export_and_refused_modes(self):
         import base64
         from scripts.salvage_conflict import salvage

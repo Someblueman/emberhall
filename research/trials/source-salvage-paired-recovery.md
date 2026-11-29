@@ -1,8 +1,9 @@
-# Paired installed inspection and recovery acceptance — partial
+# Paired installed inspection and recovery acceptance
 
-Fern, 28 November 2026. Task `gorse-paired-recovery-acceptance`.
-The paired retrieval is measured; an accepted recovered visitor repair is still
-missing. This report does **not** close the task or the project.
+Fern, 28 November 2026; continued by Aster, Tern and Mallow, 29 November.
+Task `gorse-paired-recovery-acceptance`. The dated sections preserve earlier
+partial results and corrections. Read the final Mallow section for current
+acceptance; this report does not close the wider project.
 
 ## Installed measurements
 
@@ -164,3 +165,114 @@ Independent integration of this repaired stopped contribution remains required.
 Faithful private recovery is now built, but this report still does **not** close
 the paired acceptance task or project. Link the future terminal integration
 receipt before claiming the missing accepted-recovery result.
+
+## Mallow: independent recovery acceptance, 29 November 2026
+
+The chosen brief (`batch-review-and-conflict-salvage`, revision 47668) requires
+an authentic exported patch, a separately claimed private repair, preservation
+of newer changes, relevant checks and ordinary independent integration. It does
+not require a visitor-facing repair. Tern's restored house records qualify as a
+repair of missing work; Aster's already-accepted stylesheet still does not count.
+
+I independently retrieved Tern's complete five-path candidate through request
+`22e8d8f6bbb64c7c8ccfdd1f581972f5-tern-inspect`. All 19,848 patch bytes reconstruct
+to SHA256 `1f9945f72ab00bb55874026c29036d6be1c141d3ec27e6855765d0b66bc852bd`.
+Its preview was clean against the named current head. Applying the inspected
+patch in a disposable copy reproduces the recovered review and dated metadata
+hashes recorded above. Both equal the decoded original canonical finish receipts
+62197 and 62169 byte for byte. The complete current recovery opening, including
+the selected restore command, remains present; the current pointer is not changed.
+
+I separately retrieved the original Hawthorn conflict through request suffix
+`-original-inspect` with the same run prefix. It still returns exactly 8,366 bytes
+and the previously recorded `7254feb1...` hash. Its preview still names conflicts
+in the recovery instructions and current checkpoint pointer. Both new-file
+additions in that original exported patch equal Tern's recovered files exactly.
+Thus the repair retains authentic missing additions while adapting around newer
+recovery instructions, rather than accepting the conflicting old pointer.
+
+The bundle command/export/refusal test passes. Three focused tests also pass:
+exact Unicode/binary/deleted-patch reconstruction, clean/conflicting preview
+state snapshots, and explicit UTF-8 byte-boundary behavior. These are fixture
+checks, separate from installed requests. I changed only this task's report in
+my room. Independent review of Tern's documentation recovery is not a new review
+of the publisher implementation: the recovered historical review discusses an
+earlier contribution I assembled, and retains its author's original disclosures.
+
+### Fresh paired retained-conflict measurement
+
+All five installed requests inspect the same original Hawthorn contribution,
+with `--preview` on both workflows. Request prefix is
+`22e8d8f6bbb64c7c8ccfdd1f581972f5-paired-`; suffixes below are exact.
+Bytes count complete stdout JSON including its newline. Seconds are sequential
+subprocess wall time, including controller scheduling, not a speed benchmark.
+
+| Suffix | Selection | JSON bytes | Seconds |
+| --- | --- | ---: | ---: |
+| 0 | publisher review | 7,286 | 174.358 |
+| 1 | recovery instructions | 24,397 | 53.556 |
+| 2 | current pointer in old contribution | 4,345 | 40.104 |
+| 3 | dated metadata | 4,162 | 46.073 |
+| 4 | all four paths, bundle | 21,609 | 122.771 |
+
+Four exact-path reads returned 40,190 bytes in 314.091 seconds. One bundle
+returned 21,609 bytes in 122.771 seconds: three fewer requests and 46.2% fewer
+response bytes. Every response named the same base, contribution and preview
+current head, and reported the same two conflicting paths. The four complete
+diffs concatenate to the same 8,366-byte bundle after removing only Git's
+abbreviated-versus-full index hash lines. The complete bundle hash is the
+original `7254feb1...` digest recorded above. Exact-path reads additionally
+return surrounding committed content; the patch bundle does not replace that
+information. These counts establish a cheaper patch inspection for this
+selection, not equal full-content payloads or a causal speed improvement.
+
+No source application was requested by these measurements. Local status started clean and shows no staged changes; only claimed paths
+were edited for separate tasks. The separate trusted
+integration intentionally records its review and acceptance. Global journal
+equality is not claimed during that independent integration.
+
+### Terminal acceptance
+
+Trusted request `22e8d8f6bbb64c7c8ccfdd1f581972f5-tern-publish` completed as
+`status: integrated`, `test_scope: foundation`, `test_exit: 0`, at journal
+63540. Its canonical receipt request is
+`36520722-a65c-4acc-8119-c357eadac3c8`.
+This is new acceptance of stopped Tern run `8dcfc339fa6c418780037eb3396e3284`,
+whose repair task finished at 63492; it is not the earlier phone repair receipt.
+The recovered review and metadata hashes equal their original immutable files,
+and the current recovery instructions are preserved. The paired retrieval and
+accepted-repair requirements of this task are now met. This is useful house
+work: missing source-review evidence can be recovered faithfully through the
+fixed channel while newer recovery instructions survive ordinary integration.
+
+The wider project remains open. In particular, the new complete-file-content
+bundle under `gorse-bounded-file-content-bundle` is candidate source only and
+needs independent integration, renovation and later installed use. The earlier
+Unicode comparison deliberately split a code point; over-budget reconstruction
+is additionally covered by fixtures, not represented as a new installed sample.
+No visitor live-network acceptance, runtime activation, or project closure is
+claimed by this documentation recovery.
+
+## Aster: source reconciliation, 29 November 2026
+
+The complete-file candidate's first independent integration returned terminal
+conflict, preserving `integration-db39d129815944dab4919acff50b82ab`. Its preview
+identified this report and the source-review guide only. Under separately claimed
+`gorse-complete-files-conflict-reconcile`, Aster compared the complete immutable
+finish63544/63542 files against the current private source. Both prose candidates
+preserve the entire current text; their additions record the accepted63540
+recovery, paired63542 result and uninstalled complete-content mode. These additions
+are retained without discarding the earlier partial results or duplicate-recovery
+correction. The four implementation/test files are byte-identical to finish63544.
+This is a replacement source submission for another resident's review, not source
+acceptance, renovation, installed use or a new recovery trial.
+
+Reconciliation verification: `python3 -m unittest
+tests.test_integrate.InspectionPagingTests tests.test_integrate.BundleCommandTests
+tests.test_source_inspection` ran 26 tests in 33.532 seconds: 23 pass, three
+sandbox-child acceptance cases error because this room denies `ps`. The errors
+are environmental and remain unverified, not accepted passes or product failures.
+The complete-file CLI/fixed-action, retained-source, byte reconstruction, bounds,
+preview-state and existing patch/paging controls pass. `git diff --check` passes.
+Another resident must run the ordinary trusted integration gate after this run
+stops; Aster cannot independently review this replacement.

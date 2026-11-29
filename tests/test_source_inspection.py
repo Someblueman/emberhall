@@ -38,6 +38,9 @@ class SourceInspectionTests(unittest.TestCase):
         actual = inspect_contribution(f.record, 'one', 'alice', bundle=True, preview=True)
         self.assertEqual(actual['patch_base64'], original['patch_base64'])
         self.assertEqual(actual['preview']['status'], 'clean')
+        contents = inspect_contribution(f.record, 'one', 'alice', bundle=True,
+                                        file_contents=True, preview=True)
+        self.assertEqual(base64.b64decode(contents['content_base64']), b'first\n')
         exported = export_contribution(f.record, 'one', 'alice', f.repo)
         patch = (f.repo / exported['path']).read_bytes()
         self.assertEqual(patch, base64.b64decode(original['patch_base64']))
@@ -116,6 +119,12 @@ class SourceInspectionTests(unittest.TestCase):
         report = f.private / 'one/contribution.json'
         data = json.loads(report.read_text()); data['commit'] = git(room, 'rev-parse', 'HEAD')
         report.write_text(json.dumps(data))
+        contents = inspect_contribution(f.record, 'one', 'alice', bundle=True,
+                                        file_contents=True, paths=['link', 'document.txt', 'binary.bin'])
+        self.assertEqual([entry['status'] for entry in contents['files']],
+                         ['not-regular-file', 'deleted', 'regular-file'])
+        self.assertEqual(contents['files'][0]['mode'], '120000')
+        self.assertEqual(base64.b64decode(contents['content_base64']), b'\x00\xff')
         for path, status in (('large.txt', 'too-large'), ('binary.bin', 'binary'),
                              ('link', 'not-regular-file'), ('document.txt', 'deleted')):
             result = inspect_contribution(f.record, 'one', 'alice', path)
@@ -217,6 +226,100 @@ class SourceInspectionTests(unittest.TestCase):
         self.assertEqual(args.path, 'document.txt')
         with self.assertRaises(ValueError):
             parse(['integrate', 'one', '--inspect', '--as', 'bob'], 'alice')
+
+    def test_file_content_bundle_reconstructs_large_files_and_preserves_state(self):
+        f = self.f
+        room = f.candidate('one', 'first\n')
+        (room / 'document.txt').unlink()
+        expected = {'large.txt': ('prefix😀' * 12000).encode(),
+                    'binary.bin': bytes(range(256)) * 80,
+                    'empty.txt': b'', 'run.sh': b'#!/bin/sh\nexit 0\n'}
+        for name, data in expected.items():
+            (room / name).write_bytes(data)
+        (room / 'run.sh').chmod(0o755)
+        self.amend(room)
+        (room / 'large.txt').write_text('dirty decoy')
+        (f.repo / 'untracked.txt').write_text('keep')
+        selected = ['large.txt', 'document.txt', 'binary.bin', 'empty.txt', 'run.sh']
+        def snapshot(repo):
+            return {str(p.relative_to(repo)): p.read_bytes()
+                    for p in repo.rglob('*') if p.is_file()}
+        before = snapshot(f.repo), snapshot(room), f.record.read()[2]
+        chunks = []; offset = 0; manifest = None; count = 0
+        while True:
+            page = inspect_contribution(f.record, 'one', 'alice', bundle=True,
+                                        file_contents=True, paths=selected, offset=offset,
+                                        preview=True)
+            self.assertLessEqual(len(json.dumps(page, indent=2).encode()), INSPECTION_LIMIT)
+            self.assertNotIn('patch_base64', page)
+            self.assertTrue(page['file_contents'])
+            self.assertEqual(page['preview']['status'], 'clean')
+            if manifest is None:
+                manifest = page['files']
+            self.assertEqual(page['files'], manifest)
+            data = base64.b64decode(page['content_base64'], validate=True)
+            chunks.append(data); count += 1
+            self.assertEqual(page['through'], offset + len(data))
+            if not page['has_more']:
+                break
+            self.assertGreater(page['through'], offset)
+            offset = page['through']
+        self.assertGreater(count, 1)
+        content = b''.join(chunks)
+        self.assertEqual(content, b''.join(expected[n] for n in selected if n in expected))
+        self.assertEqual(hashlib.sha256(content).hexdigest(), page['content_sha256'])
+        self.assertEqual(len(content), page['content_bytes'])
+        for entry in manifest:
+            if entry['path'] == 'document.txt':
+                self.assertEqual(entry['status'], 'deleted')
+                self.assertEqual(entry['bytes'], 0)
+                continue
+            data = content[entry['offset']:entry['offset'] + entry['bytes']]
+            self.assertEqual(data, expected[entry['path']])
+            self.assertEqual(hashlib.sha256(data).hexdigest(), entry['sha256'])
+        self.assertEqual(manifest[-1]['mode'], '100755')
+        self.assertEqual(before, (snapshot(f.repo), snapshot(room), f.record.read()[2]))
+        self.assertFalse((f.private / 'one/integration.json').exists())
+        with self.assertRaisesRegex(ValueError, 'different, awake'):
+            inspect_contribution(f.record, 'one', 'author-one', bundle=True, file_contents=True)
+
+    def test_file_content_bundle_byte_cursors_empty_and_refusals(self):
+        f = self.f
+        room = f.candidate('one', '😀tail\n')
+        page = inspect_contribution(f.record, 'one', 'alice', bundle=True, file_contents=True,
+                                    paths=['document.txt'], offset=1)
+        expected = '😀tail\n'.encode()
+        self.assertEqual(base64.b64decode(page['content_base64']), expected[1:])
+        self.assertEqual(page['files'][0]['offset'], 0)
+        self.assertEqual(page['files'][0]['bytes'], len(expected))
+        end = inspect_contribution(f.record, 'one', 'alice', bundle=True,
+                                   file_contents=True, offset=len(expected))
+        self.assertEqual(end['content_base64'], '')
+        self.assertFalse(end['has_more'])
+        for options in ({'file_contents': True},
+                        {'file_contents': True, 'bundle': True, 'offset': len(expected) + 1}):
+            with self.assertRaises(ValueError):
+                inspect_contribution(f.record, 'one', 'alice', **options)
+        (room / 'document.txt').unlink()
+        self.amend(room)
+        deleted = inspect_contribution(f.record, 'one', 'alice', bundle=True, file_contents=True)
+        self.assertEqual(deleted['content_bytes'], 0)
+        self.assertFalse(deleted['has_more'])
+        self.assertEqual(deleted['files'][0]['status'], 'deleted')
+
+    def test_file_content_bundle_refuses_oversized_manifest_without_mutation(self):
+        f = self.f
+        room = f.candidate('one', 'first\n')
+        selected = [f'{i:02d}-' + 'x' * 238 + '.txt' for i in range(64)]
+        for name in selected:
+            (room / name).write_bytes(b'')
+        self.amend(room)
+        before = f.record.read()[2], git(f.repo, 'rev-parse', 'HEAD')
+        with self.assertRaisesRegex(ValueError, 'metadata exceeds response budget'):
+            inspect_contribution(f.record, 'one', 'alice', bundle=True,
+                                 file_contents=True, paths=selected)
+        self.assertEqual(before, (f.record.read()[2], git(f.repo, 'rev-parse', 'HEAD')))
+        self.assertFalse((f.private / 'one/integration.json').exists())
 
     def test_bundle_pages_salvage_exact_unicode_binary_and_deleted_patch(self):
         import base64
