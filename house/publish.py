@@ -39,6 +39,12 @@ CURRENT_RETAINED_COUNT = 32
 CURRENT_RETAINED_BYTES = 32 * 1024 * 1024
 CURRENT_RETENTION_INDEX = "current-retained.json"
 CURRENT_COMPANION = re.compile(r"current/[0-9a-f]{16}\.json\.gz\Z")
+HISTORY_COMPANION_RETAINED_BYTES = 8_000_000
+HISTORY_COMPANION_MANIFEST = "history-companions-retained.json"
+ARCHIVE_RETAINED_INDEX = "history-archive-retained.json"
+ARCHIVE_RETAINED_BYTES = 8_000_000
+ARCHIVE_RETAINED_COUNT = 2
+ARCHIVE_LISTING = re.compile(r"history-archive-listings/[0-9a-f]{64}\.json\Z")
 # A sealed part of the node table is closed once its JSON reaches this size and never changes again.
 PART_TARGET = 8 * 1024 * 1024
 # A rebuild replays this many events at a time and saves its place this often (see history()).
@@ -387,6 +393,144 @@ def chronicle_body(record: Record, contents: dict[str, bytes]) -> bytes:
                                       catalog=json.loads(contents.get("projects.json", b"null"))).encode()
 
 
+def retain_history_companions(contents, read_previous):
+    """Keep verified sealed targets for the retained portion identities.
+
+    Mutable listing names always describe the new head. Cached old listings
+    can still fetch their immutable bodies; expired identities must refresh.
+    The recovery manifest is public derived data, never trusted without seals.
+    """
+    from . import history_changes as changes, history_room_index as rooms, history_summary_index as summaries
+    from .history_portion_publish import RETAINED_INDEX
+    manifest = HISTORY_COMPANION_MANIFEST
+    kinds = ("rooms", "summary", "changes")
+    current = {kind: json.loads(contents[kind + ".json"]) for kind in kinds}
+    identities = set()
+    for path in json.loads(contents[RETAINED_INDEX]):
+        identity = json.loads(contents[path])["identity"]
+        identities.add(tuple(identity[key] for key in summaries.IDENTITY))
+    candidates = [current]
+    # Support migration from a publication without the recovery manifest.
+    old = [read_previous(kind + ".json", 2048) for kind in kinds]
+    if all(old):
+        try:
+            candidates.append(dict(zip(kinds, map(json.loads, old))))
+        except ValueError:
+            pass
+    old_manifest = read_previous(manifest, 131072)
+    if old_manifest is not None:
+        try:
+            entries = json.loads(old_manifest)
+            if isinstance(entries, list):
+                candidates.extend(entries[:16])
+        except ValueError:
+            pass
+    retained, seen, charged = [], set(), 0
+    for candidate in candidates:
+        try:
+            identity = {key: candidate["rooms"][key] for key in summaries.IDENTITY}
+            key = tuple(identity.values())
+            if key in seen or key not in identities:
+                continue
+            additions = {}
+            for kind in kinds:
+                listing = candidate[kind]
+                path, digest = listing["path"], listing["sha256"]
+                size = listing["compressed_bytes" if kind == "changes" else "bytes"]
+                if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                        or path != f"history/{kind}-{digest}.json.gz"
+                        or type(size) is not int or not 0 < size <= 2_000_000):
+                    raise ValueError("Unsafe retained companion")
+                body = contents.get(path)
+                if body is None:
+                    body = read_previous(path, size)
+                    additions[path] = body
+                if body is None:
+                    raise ValueError("Missing retained companion")
+                if kind == "rooms":
+                    rooms.open_index(listing, body, identity["journal_head"], identity["source_head"], identity["house_id"])
+                elif kind == "summary":
+                    summaries.open_index(listing, body, identity)
+                else:
+                    changes.open_index(listing, body, identity["journal_head"], identity["source_head"])
+            cost = sum(map(len, additions.values()))
+            if charged + cost > HISTORY_COMPANION_RETAINED_BYTES:
+                continue
+        except (ValueError, KeyError, TypeError, AttributeError):
+            if candidate is current:
+                raise ValueError("Invalid current history companions")
+            continue
+        contents.update(additions)
+        charged += cost
+        seen.add(key)
+        retained.append(candidate)
+    contents[manifest] = changes.packed(retained)
+
+
+def retain_archive_history(contents, read_previous):
+    """Retain complete verified lesson bundles for two recent portion identities."""
+    from . import history_archive_index as archive
+    from .history_portion_publish import RETAINED_INDEX
+    allowed = {}
+    for path in json.loads(contents[RETAINED_INDEX]):
+        value = json.loads(contents[path])["identity"]
+        allowed[tuple(value[key] for key in archive.IDENTITY)] = value
+    current = contents["archive.json"]
+    candidates = [(None, current), (None, read_previous("archive.json", archive.MAX_LISTING))]
+    previous_index = read_previous(ARCHIVE_RETAINED_INDEX, 4096)
+    if previous_index is not None:
+        try:
+            paths = json.loads(previous_index)
+            if isinstance(paths, list):
+                candidates.extend((path, None) for path in paths[:ARCHIVE_RETAINED_COUNT]
+                                  if isinstance(path, str) and ARCHIVE_LISTING.fullmatch(path))
+        except ValueError:
+            pass
+    retained, seen, charged = [], set(), 0
+    for expected_path, raw in candidates:
+        if len(retained) >= ARCHIVE_RETAINED_COUNT:
+            break
+        if raw is None and expected_path is not None:
+            raw = read_previous(expected_path, archive.MAX_LISTING)
+        if raw is None:
+            continue
+        path = "history-archive-listings/" + hashlib.sha256(raw).hexdigest() + ".json"
+        if path in seen or expected_path not in (None, path):
+            continue
+        seen.add(path)
+        try:
+            listing = json.loads(raw)
+            identity = {key: listing[key] for key in archive.IDENTITY}
+            portion = allowed[tuple(identity.values())]
+            archive.validate_listing(listing, identity)
+            if (listing["total_frames"] != portion["total_frames"]
+                    or listing["last_sequence"] != portion["last_sequence"]):
+                raise ValueError("Archive frame count differs from portions")
+            additions = {path: raw}
+            for entry in listing["lessons"]:
+                target = f"history/archive-{entry[1]}.json.gz"
+                body = contents.get(target)
+                if body is None:
+                    if charged + sum(map(len, additions.values())) + entry[2] > ARCHIVE_RETAINED_BYTES:
+                        raise ValueError("Retained Archive bundle exceeds byte ceiling")
+                    body = read_previous(target, entry[2])
+                    additions[target] = body
+                # The full directory was validated above. A single-entry view
+                # avoids revalidating every unrelated seal for each tiny trail.
+                archive.open_trail({**listing, "lessons": [entry]}, entry[0], body, identity)
+            extra = sum(len(body) for name, body in additions.items() if name not in contents)
+            if charged + extra > ARCHIVE_RETAINED_BYTES:
+                raise ValueError("Retained Archive bundle exceeds byte ceiling")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            if raw is current:
+                raise ValueError("Invalid current Archive publication")
+            continue
+        contents.update(additions)
+        retained.append(path)
+        charged += extra
+    contents[ARCHIVE_RETAINED_INDEX] = json.dumps(retained, separators=(",", ":")).encode()
+
+
 def publish(record: Record, *, push=False) -> dict:
     private = record.common / "house-home"
     private.mkdir(mode=0o700, exist_ok=True)
@@ -439,6 +583,16 @@ def publish(record: Record, *, push=False) -> dict:
         portion_requested = b"history-portions.json" in contents["house.js"]
         if portion_requested:
             summary["history_portions_version"] = 1
+            summary["history_companions_version"] = 1
+        archive_requested = portion_requested and any(
+            b"archive.json" in contents[name] for name in ("index.html", "house.js"))
+        if archive_requested:
+            summary["history_archive_version"] = 1
+        # External components are copied only when the captured committed client
+        # requests them. Inline copies need no separate publisher assets.
+        for asset in ("history-companions.js", "history-companion-loader.js", "history-archive.js"):
+            if any(asset.encode() in contents[name] for name in ("index.html", "house.js")):
+                contents[asset] = committed_blob(record, head, "site/" + asset)
         # Visitors poll this tiny file and fetch a new snapshot when it changes.
         contents["head.json"] = json.dumps(summary, separators=(",", ":"), sort_keys=True).encode()
         try:
@@ -481,7 +635,11 @@ def publish(record: Record, *, push=False) -> dict:
                     and (old["journal_head"], old["source_head"]) == (summary["journal_head"], summary["source_head"])
                     and record.git("ls-tree", previous, "--", "current.json")
                     and (not portion_requested or (old.get("history_portions_version") == 1
-                         and record.git("ls-tree", previous, "--", "history-portions.json")))):
+                         and old.get("history_companions_version") == 1
+                         and all(record.git("ls-tree", previous, "--", path) for path in
+                                 ("history-portions.json", "rooms.json", "summary.json", "changes.json"))))
+                    and (not archive_requested or (old.get("history_archive_version") == 1
+                         and record.git("ls-tree", previous, "--", "archive.json")))):
                 if push:
                     record.git("push", "origin", ref + ":" + ref)
                     if record.git("ls-remote", "origin", ref).decode().split()[0] != previous:
@@ -493,6 +651,41 @@ def publish(record: Record, *, push=False) -> dict:
                 history_body, parts, private / "history-portion-cache", codec_identity=code_identity(),
                 public_nodes=snapshot["nodes"],
             )
+            # All fragments are prepared and verified before creating a Git
+            # tree. Borrow only the cache nodes already proven by public seals.
+            from .history_companion_publish import PublicViews, prepare
+            from . import history_changes as changes
+            identity = {"house_id": snapshot["final"]["house_id"],
+                        "journal_head": summary["journal_head"], "source_head": head}
+            views = PublicViews(history_body, parts, snapshot["nodes"])
+            if views.identity != identity:
+                raise ValueError("Change publication identity differs")
+            change_listing, change_body = changes.seal(changes.build({
+                **identity, "frames": views.frames(),
+            }))
+            changes.open_index(change_listing, change_body, identity["journal_head"], head)
+            del views
+            change_files = {"changes.json": changes.packed(change_listing),
+                            change_listing["path"]: change_body}
+            archive_files, archive_transfer = {}, 0
+            if archive_requested:
+                from . import history_archive_index as archive
+                archive_files, _ = archive.prepare(history_body, parts, public_nodes=snapshot["nodes"])
+                archive_listing = json.loads(archive_files["archive.json"])
+                archive.validate_listing(archive_listing, identity)
+                if (archive_listing["total_frames"] != summary["seq"]
+                        or archive_listing["last_sequence"] != summary["seq"]):
+                    raise ValueError("Archive publication frame count differs")
+                archive_transfer = len(archive_files["archive.json"]) + max(
+                    (entry[2] for entry in archive_listing["lessons"]), default=0)
+            companion_contents, _ = prepare(
+                history_body, parts, portion_listing=json.loads(portion_contents["history-portions.json"]),
+                extra_transfer_bytes=sum(map(len, change_files.values())) + archive_transfer,
+                public_nodes=snapshot["nodes"], expected_identity=identity,
+            )
+            portion_contents.update(change_files)
+            portion_contents.update(companion_contents)
+            portion_contents.update(archive_files)
             if any(len(body) > MAX_PUBLIC_BLOB for body in portion_contents.values()):
                 raise ValueError("History portion exceeds the publication size budget")
             def previous_portion(path, limit):
@@ -506,6 +699,9 @@ def publish(record: Record, *, push=False) -> dict:
                     return None
                 return committed_blob(record, previous, path, optional=True)
             retain_listings(portion_contents, previous_portion)
+            retain_history_companions(portion_contents, previous_portion)
+            if archive_requested:
+                retain_archive_history(portion_contents, previous_portion)
             contents.update(portion_contents)
         with tempfile.TemporaryDirectory(prefix="house-public-index-") as temp:
             env = dict(os.environ, GIT_INDEX_FILE=str(Path(temp) / "index"),
@@ -515,9 +711,21 @@ def publish(record: Record, *, push=False) -> dict:
                 return subprocess.run(["git", "-C", str(record.root), *args], env=env,
                                       input=data, capture_output=True, check=True).stdout.decode().strip()
             git("read-tree", "--empty")
-            for name, body in contents.items():
-                blob = git("hash-object", "-w", "--stdin", data=body)
-                git("update-index", "--add", "--cacheinfo", "100644", blob, name)
+            # Hundreds of independently sealed lesson trails must not spawn
+            # two Git processes each. Batch exact blobs and one NUL-safe index
+            # update; this still uses only the separate publication index.
+            names, paths = list(contents), []
+            for number, name in enumerate(names):
+                path = Path(temp) / f"blob-{number}"
+                path.write_bytes(contents[name])
+                paths.append(str(path))
+            blobs = []
+            for start in range(0, len(paths), 128):
+                blobs.extend(git("hash-object", "-w", "--no-filters", "--", *paths[start:start+128]).splitlines())
+            if len(blobs) != len(names):
+                raise ValueError("Incomplete public blob batch")
+            entries = b"".join(f"100644 {blob}\t{name}".encode() + b"\0" for name, blob in zip(names, blobs))
+            git("update-index", "-z", "--index-info", data=entries)
             tree = git("write-tree")
             if not recovering and previous and git("rev-parse", previous + "^{tree}") == tree:
                 return {"changed": False, "commit": previous}
