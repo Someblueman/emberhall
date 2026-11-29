@@ -85,21 +85,24 @@ def _snapshot(entry, ordinal):
     return entry['states'][_floor(entry['states'], ordinal)][1]
 
 
-def build(projection):
-    """Stream sparse histories in first-seen task order; never retain input frames."""
-    result = {key: projection[key] for key in ('house_id', 'journal_head', 'source_head')}
-    result.update(version=1, sequences=[], task_order=[], tasks={})
-    previous = set()
-    records = 0
-    # Conservative wire budget before storing each new row. Delimiters, IDs,
-    # interval extensions and table overhead are charged with spare headroom.
-    budget = 512
-    def charge(row, overhead=32):
-        nonlocal budget
-        budget += len(packed(row))+overhead
-        if budget > MAX_INDEX_BYTES:
+class Builder:
+    """Append-only sparse reducer. Callers must verify any reused public prefix."""
+    def __init__(self, identity):
+        self.result = {key: identity[key] for key in ('house_id', 'journal_head', 'source_head')}
+        self.result.update(version=1, sequences=[], task_order=[], tasks={})
+        self.previous = set()
+        self.records = 0
+        self.budget = 512
+
+    def charge(self, row, overhead=32):
+        self.budget += len(packed(row))+overhead
+        if self.budget > MAX_INDEX_BYTES:
             raise ValueError('Construction byte ceiling; partition the publication')
-    for ordinal, frame in enumerate(projection['frames']):
+
+    def add(self, frame):
+        result, previous, records = self.result, self.previous, self.records
+        ordinal = len(result['sequences'])
+        charge = self.charge
         seq = frame['seq']
         if (type(seq) is not int or seq < 1 or
                 (result['sequences'] and seq <= result['sequences'][-1])):
@@ -153,11 +156,23 @@ def build(projection):
             charge([ordinal, row])
             entry['events'].append([ordinal, row])
             records += 1
-        previous = tasks.keys()
+        self.previous = set(tasks)
+        self.records = records
         if records > MAX_RECORDS:
             raise ValueError('Record allocation ceiling; partition the publication')
-    validate(result, projection['journal_head'], projection['source_head'], projection['house_id'])
-    return result
+
+    def finish(self, identity):
+        self.result.update({key: identity[key] for key in ('house_id', 'journal_head', 'source_head')})
+        validate(self.result, identity['journal_head'], identity['source_head'], identity['house_id'])
+        return self.result
+
+
+def build(projection):
+    """Stream sparse histories in first-seen task order; never retain input frames."""
+    builder = Builder(projection)
+    for frame in projection['frames']:
+        builder.add(frame)
+    return builder.finish(projection)
 
 
 def allocation_slots(value):

@@ -75,13 +75,20 @@ def _project_changes(previous, project, sequence):
     return [{**common, "verb": verb}] if verb else []
 
 
-def build(projection):
-    """Encode sparse observations; frame ordinal stays separate from event number."""
-    frames = projection["frames"]
-    sequences, tasks, rooms, projects = [], [], [], []
-    seen_rooms = {}
-    previous = {}
-    for index, frame in enumerate(frames):
+class Builder:
+    """Append catch-up observations with bounded last-frame and room context."""
+    def __init__(self, identity):
+        self.result = {"version": 1, "journal_head": identity['journal_head'],
+                       "source_head": identity.get('source_head'), "sequences": [],
+                       "tasks": [], "rooms": [], "projects": []}
+        self.seen_rooms = {}
+        self.previous = {}
+
+    def add(self, frame):
+        sequences, tasks, rooms, projects = (self.result[key] for key in
+                                            ('sequences', 'tasks', 'rooms', 'projects'))
+        previous, seen_rooms = self.previous, self.seen_rooms
+        index = len(sequences)
         seq = frame["seq"]
         if type(seq) is not int or seq < 1 or (sequences and seq <= sequences[-1]):
             raise ValueError("Public frame sequences must strictly increase")
@@ -110,13 +117,21 @@ def build(projection):
             old = old_projects.get(project.get("id") or _title(project))
             for row in _project_changes(old, project, seq):
                 projects.append([index, row])
-        previous = frame
-    value = {"version": 1, "journal_head": projection["journal_head"],
-             "source_head": projection.get("source_head"), "sequences": sequences,
-             "tasks": tasks, "rooms": rooms, "projects": projects}
-    if len(packed(value)) > MAX_INDEX_BYTES:
-        raise ValueError("Change index exceeds byte ceiling; partition it before publishing")
-    return value
+        self.previous = frame
+
+    def finish(self, identity):
+        self.result.update(journal_head=identity['journal_head'], source_head=identity.get('source_head'))
+        if len(packed(self.result)) > MAX_INDEX_BYTES:
+            raise ValueError("Change index exceeds byte ceiling; partition it before publishing")
+        return self.result
+
+
+def build(projection):
+    """Encode sparse observations; frame ordinal stays separate from event number."""
+    builder = Builder(projection)
+    for frame in projection['frames']:
+        builder.add(frame)
+    return builder.finish(projection)
 
 
 def validate(value, journal_head, source_head):

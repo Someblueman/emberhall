@@ -11,9 +11,10 @@ import json
 import math
 from pathlib import Path
 import re
+import sys
 import time
 
-from . import history_room_index as rooms, history_summary_index as summaries
+from . import history_room_index as rooms, history_summary_index as summaries, history_changes as changes
 from .history_portions import MAX_VISIT, validate_listing
 from .public_history import join_parts
 
@@ -242,14 +243,18 @@ class PublicViews:
         self.stats['decoded_nodes'] += 1
         return result
 
-    def frames(self):
+    def frames(self, start=0):
+        if type(start) is not int or not 0 <= start <= self.frame_count:
+            raise ValueError('Invalid public frame start')
         self.stats['passes'] += 1
         previous_encoded, previous_values, previous_metrics = {}, {}, {}
         self.steps = 0
         # Root list traversal is separately fenced; per-frame decoding gets its
         # own step budget so a growing valid prefix is not one enormous budget.
         refs = self.elements(self.frame_reference)
-        for encoded in refs:
+        for ordinal, encoded in enumerate(refs):
+            if ordinal < start:
+                continue
             self.steps = 0
             frame = self.nodes[reference(encoded, len(self.nodes))]
             current, metrics, memo, allocation = {}, {}, {}, [0]
@@ -278,6 +283,239 @@ class PublicViews:
             previous_values = current
             previous_metrics = metrics
             yield current
+
+
+
+MAX_REUSE_BYTES = 28_000_000
+MAX_REUSE_SLOTS = 3_000_000
+
+
+def state_slots(value):
+    # The state wraps validated indexes and their boundary context, so it needs
+    # more nesting levels than one standalone room-index value.
+    slots = 0
+    pending = [(iter([value]), 0)]
+    while pending:
+        try:
+            child = next(pending[-1][0])
+        except StopIteration:
+            pending.pop()
+            continue
+        if isinstance(child, (list, dict)):
+            slots += len(child)
+            depth = pending[-1][1]+1
+            if slots > MAX_REUSE_SLOTS or depth > 20:
+                raise ValueError('Incremental producer state allocation ceiling')
+            pending.append((iter(child.values() if isinstance(child, dict) else child), depth))
+    return slots
+
+
+def prefix_fingerprints(archive, boundary):
+    """Hash exact public DAG content without expanding historical frames.
+
+    Container hashes use child content, not node numbers or publication labels.
+    Concatenation shape is deliberately included: a harmless re-encoding may
+    rebuild, but changing any old frame cannot pass merely by reusing an identity.
+    All nodes have already passed PublicViews' backward-reference and seal checks.
+    """
+    hashes = []
+    def atom(value):
+        if isinstance(value, dict):
+            return b'r'+hashes[reference(value, len(hashes))]
+        return b's'+rooms.packed(value)
+    for node in archive.nodes:
+        digest = hashlib.sha256()
+        if isinstance(node, dict):
+            digest.update(b'd')
+            for key in sorted(node):
+                key_body = rooms.packed(key)
+                value = atom(node[key])
+                digest.update(len(key_body).to_bytes(8, 'big')+key_body)
+                digest.update(len(value).to_bytes(8, 'big')+value)
+        elif len(node) == 1 and isinstance(node[0], list):
+            digest.update(b'c')
+            for ref in node[0]:
+                digest.update(hashes[ref])
+        else:
+            digest.update(b'l')
+            for child in node:
+                value = atom(child)
+                digest.update(len(value).to_bytes(8, 'big')+value)
+        hashes.append(digest.digest())
+    chain = hashlib.sha256(b'emberhall-public-prefix-v1'+rooms.packed(archive.identity['house_id'])).digest()
+    at_boundary = chain if boundary == 0 else None
+    archive.steps = 0
+    for count, value in enumerate(archive.elements(archive.frame_reference), 1):
+        chain = hashlib.sha256(chain+hashes[reference(value, len(hashes))]).digest()
+        if count == boundary:
+            at_boundary = chain
+    return at_boundary, chain
+
+
+def producer_revision():
+    """Bind private derived state to the actual four reducer source bodies.
+
+    SourceFileLoader and zipimport both expose get_data; the selected runtime
+    archive is immutable. This is a cache key, never installation approval.
+    """
+    digest = hashlib.sha256(b'emberhall-incremental-producer-v1')
+    for module in (sys.modules[__name__], rooms, summaries, changes):
+        body = module.__loader__.get_data(module.__file__)
+        digest.update(hashlib.sha256(body).digest())
+    return digest.hexdigest()
+
+
+class IncrementalProducer:
+    """Optional in-process cache for all three exact public companion reducers.
+
+    A cache miss, corruption or changed prefix rebuilds from the verified public
+    archive. Checkpoints are trusted producer cache data, never an authority
+    supplied by a page or public file.
+    Only bounded sparse outputs, reducer counters and one projected boundary
+    frame survive a call. Failed preparations never replace the last good cache.
+    The caller still owns atomic publication and runtime installation.
+    """
+    def __init__(self, checkpoint=None):
+        self._body = b''
+        self._digest = b''
+        self._revision = producer_revision()
+        if checkpoint is not None:
+            if not isinstance(checkpoint, bytes) or not 65 < len(checkpoint) <= MAX_REUSE_BYTES+65:
+                raise ValueError('Incremental checkpoint byte ceiling or shape')
+            header, body = checkpoint[:64], checkpoint[65:]
+            digest = hashlib.sha256(body).hexdigest().encode()
+            if checkpoint[64:65] != b'\n' or header != digest:
+                raise ValueError('Corrupt incremental checkpoint')
+            self._body, self._digest = body, bytes.fromhex(header.decode())
+            value, _ = self._restore()
+            if value is None:
+                raise ValueError('Invalid incremental checkpoint')
+
+    def checkpoint(self):
+        """Export bounded trusted-producer state for a caller-owned private cache.
+
+        The checksum detects corruption, not hostile rewriting. Never import a
+        web-supplied checkpoint. The publisher must own private storage, its
+        lock and atomic replacement, exactly as for its other derived caches.
+        """
+        value, _ = self._restore()
+        if value is None:
+            raise ValueError('No valid incremental checkpoint')
+        return self._digest.hex().encode()+b'\n'+self._body
+
+    def _restore(self):
+        if not self._body:
+            return None, 'empty'
+        if (not isinstance(self._body, bytes) or len(self._body) > MAX_REUSE_BYTES or
+                hashlib.sha256(self._body).digest() != self._digest):
+            return None, 'corrupt-or-oversized'
+        try:
+            value = json.loads(self._body)
+            if (state_slots(value) > MAX_REUSE_SLOTS or type(value['version']) is not int or value['version'] != 1 or
+                    type(value['count']) is not int or not 0 < value['count'] <= rooms.MAX_FRAMES):
+                return None, 'invalid-state'
+            if set(value) != {'version', 'revision', 'count', 'prefix', 'builders'} or value['revision'] != self._revision or not re.fullmatch(r'[0-9a-f]{64}', value['prefix']):
+                return None, 'invalid-state'
+            saved = value['builders']
+            if not isinstance(saved, list) or len(saved) != 3:
+                return None, 'invalid-state'
+            expected = ({'result', 'previous', 'records', 'budget'},
+                        {'result', 'previous', 'rows', 'budget'},
+                        {'result', 'previous', 'seen_rooms'})
+            for item, keys in zip(saved, expected):
+                if not isinstance(item, dict) or set(item) != keys or len(item['result']['sequences']) != value['count']:
+                    return None, 'invalid-state'
+                for key in keys & {'records', 'rows', 'budget'}:
+                    if type(item[key]) is not int or not 0 <= item[key] <= MAX_REUSE_BYTES:
+                        return None, 'invalid-state'
+            identity = {key: saved[0]['result'][key] for key in summaries.IDENTITY}
+            rooms.validate(saved[0]['result'], identity['journal_head'], identity['source_head'], identity['house_id'])
+            summaries.validate(saved[1]['result'], identity)
+            changes.validate(saved[2]['result'], identity['journal_head'], identity['source_head'])
+            if any(item['result']['sequences'] != list(range(1, value['count']+1)) for item in saved):
+                return None, 'invalid-state'
+            if (not isinstance(saved[0]['previous'], list) or
+                    any(not isinstance(task, str) for task in saved[0]['previous']) or
+                    any(not isinstance(item['previous'], dict) or item['previous'].get('seq') != value['count'] for item in saved[1:])):
+                return None, 'invalid-state'
+            seen = saved[2]['seen_rooms']
+            if not isinstance(seen, list) or len(seen) > MAX_SOURCE_SLOTS:
+                return None, 'invalid-state'
+            for key, row in seen:
+                rooms._scalar(key)
+                if (not isinstance(row, list) or len(row) != 2 or not isinstance(row[0], str) or
+                        type(row[1]) is not int or not 0 <= row[1] < value['count']):
+                    return None, 'invalid-state'
+            return value, 'candidate'
+        except (ValueError, TypeError, KeyError, IndexError, RecursionError):
+            return None, 'invalid-state'
+
+    def prepare(self, history_body, parts, *, portion_listing=None, extra_transfer_bytes=0,
+                public_nodes=None, expected_identity=None):
+        if type(extra_transfer_bytes) is not int or extra_transfer_bytes < 0:
+            raise ValueError('Invalid additional transfer allowance')
+        archive = PublicViews(history_body, parts, public_nodes)
+        if expected_identity is not None and any(archive.identity[key] != expected_identity.get(key) for key in summaries.IDENTITY):
+            raise ValueError('Expected publication identity differs')
+        state, reason = self._restore()
+        count = state['count'] if state is not None else 0
+        boundary, fingerprint = prefix_fingerprints(archive, count)
+        reused = state is not None and count <= archive.frame_count and boundary.hex() == state['prefix']
+        if state is not None and not reused:
+            reason = 'changed-or-truncated-prefix'
+        builders = [rooms.Builder(archive.identity), summaries.Builder(archive.identity), changes.Builder(archive.identity)]
+        if reused:
+            for builder, saved in zip(builders, state['builders']):
+                builder.__dict__.update(saved)
+            builders[0].previous = set(builders[0].previous)
+            builders[2].seen_rooms = dict(builders[2].seen_rooms)
+            reason = 'verified-prefix'
+        else:
+            count = 0
+        try:
+            for frame in archive.frames(count):
+                for builder in builders:
+                    builder.add(frame)
+            values = [builder.finish(archive.identity) for builder in builders]
+        except (KeyError, TypeError, IndexError, AttributeError) as error:
+            raise ValueError('Malformed public frame fields') from error
+        files = {}
+        for name, module, value in zip(('rooms', 'summary', 'changes'), (rooms, summaries, changes), values):
+            listing, body = module.seal(value)
+            if name == 'rooms':
+                module.open_index(listing, body, archive.identity['journal_head'], archive.identity['source_head'], archive.identity['house_id'])
+            elif name == 'summary':
+                module.open_index(listing, body, archive.identity)
+            else:
+                module.open_index(listing, body, archive.identity['journal_head'], archive.identity['source_head'])
+            files[name+'.json'] = module.packed(listing)
+            files[listing['path']] = body
+        total = sum(map(len, files.values()))
+        change_listing = json.loads(files['changes.json'])
+        if total-len(files['changes.json'])-len(files[change_listing['path']]) > MAX_BUNDLE_BYTES:
+            raise ValueError('Combined companion byte ceiling; partition the publication')
+        stats = {**archive.stats, 'frames': archive.frame_count, 'companion_bytes': total,
+                 'reused_frames': count, 'projected_frames': archive.frame_count-count, 'reuse': reason}
+        if portion_listing is not None:
+            identity = {**archive.identity, 'total_frames': archive.frame_count,
+                        'first_sequence': 1, 'last_sequence': archive.frame_count}
+            portions = validate_listing(portion_listing, identity)
+            cold = total+len(rooms.packed(portion_listing))+portion_listing['metadata']['bytes']+max(p['bytes'] for p in portions)+extra_transfer_bytes
+            if cold > MAX_VISIT:
+                raise ValueError('Complete cold visit byte ceiling')
+            stats['max_cold_visit_bytes'] = cold
+        # JSON is also the transactional copy boundary: never mutate a cached
+        # builder or its last frame while preparing a possibly refused update.
+        saved = [dict(builder.__dict__) for builder in builders]
+        saved[0]['previous'] = sorted(saved[0]['previous'])
+        saved[2]['seen_rooms'] = [[key, list(value)] for key, value in saved[2]['seen_rooms'].items()]
+        envelope = {'version': 1, 'revision': self._revision, 'count': archive.frame_count, 'prefix': fingerprint.hex(), 'builders': saved}
+        body = rooms.packed(envelope)
+        if len(body) > MAX_REUSE_BYTES or state_slots(envelope) > MAX_REUSE_SLOTS:
+            raise ValueError('Incremental producer state ceiling')
+        self._body, self._digest = body, hashlib.sha256(body).digest()
+        stats['state_bytes'] = len(body)
+        return files, stats
 
 
 def prepare(history_body, parts, *, portion_listing=None, extra_transfer_bytes=0, public_nodes=None, expected_identity=None):
