@@ -122,6 +122,19 @@ class HomeTests(HouseCase):
         self.assertIn("independent source review", prompt)
         self.drain()
 
+    def test_a_checkpoint_record_without_its_times_counts_as_due_and_does_not_stop_the_start(self):
+        evidence = self.repo / "evidence"
+        evidence.mkdir()
+        (evidence / "checkpoint.json").write_text(json.dumps({"format": "emberhall-resident-checkpoint-v1"}))
+        git(self.repo, "add", "evidence/checkpoint.json")
+        git(self.repo, "-c", "commit.gpgsign=false", "-c", "user.name=Test",
+            "-c", "user.email=test@local", "commit", "-m", "Checkpoint record in a new shape")
+        run = self.coordinator.start("codex")
+        self.assertIn(run, self.coordinator.running)
+        prompt = (self.coordinator.private / run / "prompt.txt").read_text()
+        self.assertIn("a fresh checkpoint is due", prompt)
+        self.drain()
+
     def test_ready_backlog_fills_only_uncovered_capacity_without_help(self):
         self.delay = 30
         self.coordinator.start("codex")
@@ -175,7 +188,9 @@ class HomeTests(HouseCase):
         self.assertEqual(self.record.read(), before)
 
     def test_three_real_rooms_preserve_work_and_fourth_waits(self):
-        self.delay = 1
+        # Long enough that the first three are still running at the second tick, which now also serves
+        # mailboxes between its jobs and can take over a second.
+        self.delay = 5
         for number in range(4):
             self.record.append("life", "alice", {"kind": "help", "request": f"help-{number}",
                                                 "reason": "Independent fixture work"})

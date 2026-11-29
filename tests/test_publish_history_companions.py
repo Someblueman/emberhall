@@ -136,8 +136,8 @@ class CompanionPublicationTests(HouseCase):
         with self.requesting():
             previous = publisher.publish(self.record)['commit']
         real = publisher._history_with_cache
-        def wrong_identity(record, private):
-            body, summary, parts, snapshot = real(record, private)
+        def wrong_identity(record, private, **options):
+            body, summary, parts, snapshot = real(record, private, **options)
             summary = {**summary, 'journal_head': 'another publication'}
             return body, summary, parts, snapshot
         with self.requesting(), patch.object(publisher, '_history_with_cache', side_effect=wrong_identity):
