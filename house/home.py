@@ -189,6 +189,17 @@ HOME_FOCUS = ("improve", "room", "tend", "research")
 MIX = "upgrade-20261120-mix-and-house"
 MIX_FOCUS = ("improve", "room", "improve", "research", "improve", "tend", "improve", "checks")
 REPAIR_FOCUS = ("improve", "room")
+# Rooms again (Steward, 29 November, on no room built since the 16th). From 18 November a room turn was sent to
+# the active house project and told to build a room only "if its next piece is a room"; there was nearly always
+# one, so 117 room turns went to it and none built a room. From this migration a room turn has its own
+# instructions whatever house project is active: one ordinary run in six during the house-only period (where
+# every run used to alternate improve and room), and the existing one in eight otherwise.
+ROOM_TURN = "upgrade-20261129-rooms-and-records"
+REPAIR_ROOM_FOCUS = ("improve", "improve", "improve", "improve", "improve", "room")
+
+
+def room_turn(state: dict) -> bool:
+    return ROOM_TURN in state.get("maintenance", {}).get("migrations", {})
 FIELD_TURNS = (
     "software people would use: a library someone would import, a tool, or a game that runs",
     "mathematics: a question with a result another mind can check",
@@ -1052,11 +1063,37 @@ def house_work_line(state: dict, at: float | None = None) -> str | None:
             "house work can start.\n")
 
 
+def room_line(state: dict, bigger: str = "") -> str:
+    """What a resident on a room turn does: continue a room under construction, or build one the work needs."""
+    rooms = state.get("life", {}).get("rooms", {})
+    names = ", ".join(f"{room['name']} ({room['status']})" for room in rooms.values())
+    return (
+        "the house's rooms (docs/BUILDING.md). Rooms now: " + names + ". Room growth is on" + (
+            f"; the last room opened {max(0, round((state['at'] - newest) / 86400))} day(s) ago"
+            if (newest := max((room.get("opened_at") or 0 for room in rooms.values()), default=0)) else "")
+        + (". ROOM TURN (Steward, 29 November: \"we've not build a room since the 16th of November\"): this run is "
+           "for building a room, whatever house project is active. If a room is under construction, continue "
+           "it. Otherwise decide whether " if room_turn(state) else
+           ". If a room is under construction, continue it. Otherwise decide whether ")
+        + "work the house already does has no place of its own (name what you looked at: for example a "
+        "visitor cannot yet see the Steward's standing orders and wishes and what the house did about "
+        "each), and if so build that room in this run: create "
+        "and claim a task, record life kind room-plan (room, expect 0, name, purpose, reason, floor 0, task), "
+        "build what the room holds (a page, a tool or a view of the record that people can use), finish the "
+        "task with its artifacts, then record room-open with evidence. A room must hold something real; do "
+        "not open an empty one. If no new room is honestly worth building, improve what an existing room "
+        "shows on the public page (site/house.js) instead and say why"
+        + (", at the Hearth, naming the rooms you considered. " if room_turn(state) else ". ")
+        + bigger).rstrip(" ") + "\n"
+
+
 def focus_prompt(state: dict, focus: str, catalog: dict | None = None, *, at: float | None = None) -> str:
     """Tell a resident how to use their house focus."""
     from . import shelf as shelf_model
     if shelf_model.house_only(state):
         head = f"HOUSE FOCUS for this run ({focus}): "
+        if focus == "room" and room_turn(state):
+            return head + room_line(state, HOUSE_BIGGER if shelf_model.house_work_since(state) is not None else "")
         work = house_work_line(state, at)
         if focus == "room":
             head += "Prefer work on the public rooms. "
@@ -1069,7 +1106,8 @@ def focus_prompt(state: dict, focus: str, catalog: dict | None = None, *, at: fl
             "first in this run: give one of them a Gallery entry in site/projects.json that opens the real thing "
             "(its page, its checker's real output, its proof), and test that the entry loads. Then "
             "carry on with the rest. " if missing else "")
-    work = house_work_line(state) if focus in {"improve", "room"} else None
+    work = (house_work_line(state) if focus == "improve" or (focus == "room" and not room_turn(state))
+            else None)
     if work is not None:
         if gaps:
             return head + gaps + work
@@ -1091,21 +1129,7 @@ def focus_prompt(state: dict, focus: str, catalog: dict | None = None, *, at: fl
             "the Hearth that it is there. "
             + bigger + gaps).rstrip(" ") + "\n"
     if focus == "room":
-        rooms = state.get("life", {}).get("rooms", {})
-        names = ", ".join(f"{room['name']} ({room['status']})" for room in rooms.values())
-        return head + (
-            "the house's rooms (docs/BUILDING.md). Rooms now: " + names + ". Room growth is on" + (
-                f"; the last room opened {max(0, round((state['at'] - newest) / 86400))} day(s) ago"
-                if (newest := max((room.get("opened_at") or 0 for room in rooms.values()), default=0)) else "")
-            + ". If a room is under construction, continue it. Otherwise decide whether "
-            "work the house already does has no place of its own (name what you looked at: for example a "
-            "visitor cannot yet see the Steward's standing orders and wishes and what the house did about "
-            "each), and if so build that room in this run: create "
-            "and claim a task, record life kind room-plan (room, expect 0, name, purpose, reason, floor 0, task), "
-            "build what the room holds (a page, a tool or a view of the record that people can use), finish the "
-            "task with its artifacts, then record room-open with evidence. A room must hold something real; do "
-            "not open an empty one. If no new room is honestly worth building, improve what an existing room "
-            "shows on the public page (site/house.js) instead and say why. " + bigger).rstrip(" ") + "\n"
+        return head + room_line(state, bigger)
     if focus == "research":
         from . import shelf as shelf_model
         ideas = state.get("shelf", {}).get("ideas", {})
@@ -1989,7 +2013,8 @@ class Coordinator:
         from . import course, shelf as shelf_model
         if shelf_model.house_only(state):
             count = self.focus_record().get("count", 0)
-            return REPAIR_FOCUS[count % len(REPAIR_FOCUS)]
+            rotation = REPAIR_ROOM_FOCUS if room_turn(state) else REPAIR_FOCUS
+            return rotation[count % len(rotation)]
         if not course.enabled(state):
             return None
         last = self.focus_record()

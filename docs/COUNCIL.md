@@ -95,7 +95,7 @@ night: `runtime-responsive-mailbox-20261128` and
 main, so both were recorded as failed. The next upgrade then installed both,
 yet the page still said "Install failed".
 
-Since the owner migration `upgrade-20261129-delivered-renovations` this is
+Since the owner migration `upgrade-20261129-rooms-and-records` this is
 recorded in the journal. When the coordinator starts, it looks at each
 renovation still awaiting installation or recorded as failed. It finds the
 earliest Steward upgrade after the enactment whose source contains the

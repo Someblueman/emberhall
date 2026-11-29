@@ -100,7 +100,7 @@ def target_manifest(state: dict, proposal: str) -> dict:
 # failed, and the next owner upgrade then installed both with the rest of main while the page still said
 # "Install failed". From this migration the coordinator records each approved or failed renovation whose source
 # an installed owner upgrade contains as installed by that upgrade, noting which of its files changed since.
-DELIVERED = "upgrade-20261129-delivered-renovations"
+DELIVERED = "upgrade-20261129-rooms-and-records"
 
 
 def delivered_since(state: dict) -> int | None:
