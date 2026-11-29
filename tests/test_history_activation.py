@@ -5,25 +5,30 @@ import shutil
 import subprocess
 import unittest
 
+from tests.support import HouseCase
+
 ROOT = Path(__file__).parents[1]
 
 
 @unittest.skipUnless(shutil.which('node'), 'Node runs the renderer wiring')
 class HistoryActivationTests(unittest.TestCase):
-    def test_inline_components_match_reviewable_sources_and_gate_stays_dormant(self):
+    def test_inline_components_match_reviewable_sources_and_activation_is_coordinated(self):
         page = (ROOT / 'site/index.html').read_text()
         for name in ('history-reader', 'history-navigation', 'history-companions', 'history-companion-loader', 'history-archive'):
             body = re.search(r'<script id="' + name + r'-(?:bundle|script)">\n([\s\S]*?)  </script>', page)[1]
             self.assertEqual(body, (ROOT / f'site/{name}.js').read_text())
-        self.assertNotIn('history-portions.json', (ROOT / 'site/house.js').read_text())
+        self.assertTrue('history-portions.json' in (ROOT / 'site/house.js').read_text(),
+                        'Committed renderer must request sealed history publication')
         # The merge must compose both inline components with the independent
         # renderer refuge, without duplicating or moving the guard behind them.
         scripts = re.findall(r'<script\b[^>]*\bid="([^"]+)"', page.split("</head>", 1)[0])
-        self.assertEqual(scripts, ['renderer-failure-guard', 'history-reader-bundle',
+        self.assertEqual(scripts, ['renderer-failure-guard', 'history-activation', 'history-reader-bundle',
                                   'history-navigation-bundle', 'history-companions-script',
                                   'history-companion-loader-script', 'history-archive-script', 'house-renderer'])
         self.assertEqual(page.count('id="renderer-failure"'), 1)
-        self.assertNotRegex(page, r'EmberhallBoundedHistoryEnabled\s*=')
+        self.assertEqual(page.count('globalThis.EmberhallBoundedHistoryEnabled=true;'), 1)
+        self.assertLess(page.index('id="history-activation"'), page.index('id="history-reader-bundle"'))
+        self.assertIn('bounded-history=1', page)
 
     def test_connected_queries_use_global_ordinals_and_failed_budget_keeps_selection(self):
         import base64
@@ -298,11 +303,50 @@ vm.runInContext(source.slice(0,-tail.length),ctx);ctx.fixture=fixture;ctx.assert
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
+class CommittedHistoryActivationTests(HouseCase):
+    def test_actual_page_publishes_complete_matching_history(self):
+        import json
+        from house import publish as publisher
+        from house import history_room_index as rooms, history_summary_index as summaries
+        from house import history_archive_index as archive, history_changes as changes
+        from house.home_work import git
+        target = self.repo / 'site'
+        target.mkdir()
+        # Use the actual activation pair, not a synthetic requesting comment.
+        for name in ('index.html', 'house.js', 'house.css', 'history-companions.js',
+                     'history-companion-loader.js', 'history-archive.js'):
+            shutil.copyfile(ROOT / 'site' / name, target / name)
+        git(self.repo, 'add', 'site')
+        git(self.repo, '-c', 'commit.gpgsign=false', '-c', 'user.name=Test',
+            '-c', 'user.email=test@local', 'commit', '-m', 'Actual bounded page')
+        result = publisher.publish(self.record)
+        blob = lambda path: self.record.git('show', result['commit'] + ':' + path)
+        head = json.loads(blob('head.json'))
+        for key in ('history_portions_version', 'history_companions_version', 'history_archive_version'):
+            self.assertEqual(head.get(key), 1, key)
+        listing = json.loads(blob('history-portions.json'))
+        identity = listing['identity']
+        self.assertEqual(identity['journal_head'], head['journal_head'])
+        self.assertEqual(identity['source_head'], head['source_head'])
+        for kind, module in [('rooms', rooms), ('summary', summaries)]:
+            seal = json.loads(blob(kind + '.json'))
+            if kind == 'rooms':
+                module.open_index(seal, blob(seal['path']), identity['journal_head'],
+                                  identity['source_head'], identity['house_id'])
+            else:
+                module.open_index(seal, blob(seal['path']), identity)
+        seal = json.loads(blob('changes.json'))
+        changes.open_index(seal, blob(seal['path']), identity['journal_head'], identity['source_head'])
+        archive.validate_listing(json.loads(blob('archive.json')), identity)
+        self.assertEqual(blob('house.js'), (ROOT / 'site/house.js').read_bytes())
+        self.assertEqual(blob('index.html'), (ROOT / 'site/index.html').read_bytes())
+
+
 def prepare_native_fixture(portions, changes, destination, missing_middle=False, companions=None, archive=None, memory_only=False):
     """Copy a retained public prefix into a disposable, offline native trial.
 
     No journal access, exporter activation, network requests or new dependencies.
-    The production activation flag stays off; only this fixture opts in.
+    The fixture uses the actual page activation and installed-equivalent public data.
     """
     import gzip
     import hashlib
@@ -381,8 +425,7 @@ def prepare_native_fixture(portions, changes, destination, missing_middle=False,
         write(name, (ROOT / 'site' / name).read_bytes())
     source_hash = hashlib.sha256((destination / 'house.js').read_bytes()).hexdigest()
     probe = NATIVE_PROBE.replace('__SOURCE_SHA__', source_hash).replace('__SEQUENCES__', json.dumps(sequences))
-    page = (ROOT / 'site/index.html').read_text().replace('<head>',
-            '<head>\n<script>globalThis.EmberhallBoundedHistoryEnabled=true;</script>')
+    page = (ROOT / 'site/index.html').read_text()
     if memory_only:
         page = page.replace('<head>', '<head><script>globalThis.EmberhallHistoryMemoryOnly=true;</script>')
     write('index.html', page.replace('</body>', probe + NATIVE_RETRY_PROBE.replace('__MIDDLE__', str(sequences[1])) + '</body>').encode())
