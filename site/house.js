@@ -27,6 +27,7 @@ const descriptions = {
 let data, frame, index = 0, current = true, selected = null;
 let catalog = null, catalogSource = null, catalogPending = null;
 let controlsReady = false, selectedFloor = 0, dormPage = 0;
+let overviewRecordOpen=false;
 let refreshPending = null, recoveryReady = false, historyOpened = false, retryHistory = false;
 let historyNavigation = 0;
 let boundedNavigation = null, boundedReader = null;
@@ -3476,6 +3477,7 @@ function roomPanel() {
   if(!room) {
     if(linkedRoom()!==null)html("p","empty-note","This room is not recorded at this moment. Choose another room or return to Latest to look again.",content);
     const overview=html("details","overview-record",undefined,content);
+    overview.open=overviewRecordOpen;
     html("summary","","Residents and unfinished work",overview);content=overview;
   }
   $("room-kicker").textContent=room?"INSIDE THE HOUSE":"COME INSIDE";
@@ -3500,15 +3502,33 @@ function roomPanel() {
     if(["workshop","hearth","gallery"].includes(room?.id)) {
       const reader=html("details","room-reading",undefined,content);
       reader.open=openRoomReaders.has(room.id);
-      reader.addEventListener("toggle",()=>{
-        if(reader.open)openRoomReaders.add(room.id);else openRoomReaders.delete(room.id);
-      });
       const labels={workshop:"Read all tasks and the Workshop record",hearth:"Read the full conversation and Hearth record",gallery:"Read the Gallery’s people and room record"};
       const summary=html("summary","",labels[room.id],reader);
       summary.id=`room-reader-${room.id}`;
       content=reader;
     }
   }
+  const foldedRecord=!room||(roomStatus(room)==="open"&&["workshop","hearth","gallery"].includes(room.id));
+  if(!foldedRecord)roomPanelRecord(content,room);
+  else {
+    // Build folded records in place, preserving native summary focus.
+    let built=false;
+    const build=()=>{
+      if(!content.open||built)return;
+      built=true;
+      roomPanelRecord(content,room);
+    };
+    content.addEventListener("toggle",()=>{
+      if(!Array.from($("room-content").children).includes(content))return;
+      if(room) {
+        if(content.open)openRoomReaders.add(room.id);else openRoomReaders.delete(room.id);
+      } else overviewRecordOpen=content.open;
+      build();
+    });
+    build();
+  }
+}
+function roomPanelRecord(content,room) {
   const rooms=floorRooms(frame,selectedFloor);
   const inView=r=>room?r.room===room.id:rooms.some(place=>place.id===r.room);
   const residents=frame.residents.filter(r=>inView(r)&&r.pose!=="unconfirmed"&&(room||r.pose!=="sleeping"));
