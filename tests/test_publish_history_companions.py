@@ -46,25 +46,25 @@ class CompanionPublicationTests(HouseCase):
         }
 
     def test_dormant_client_does_not_prepare_any_companion(self):
-        with patch('house.history_companion_publish.prepare', side_effect=AssertionError('dormant')):
+        with patch('house.history_companion_publish.IncrementalProducer.prepare', side_effect=AssertionError('dormant')):
             result = publisher.publish(self.record)
         for path in ('rooms.json', 'summary.json', 'changes.json'):
             self.assertFalse(self.record.git('ls-tree', result['commit'], '--', path))
 
     def test_matching_seals_equal_full_public_oracle_and_budget_includes_changes(self):
         from house import history_companion_publish as producer
-        real = producer.prepare
+        real = producer.IncrementalProducer.prepare
         calls = []
 
-        def prepare(body, parts, **kwargs):
+        def prepare(instance, body, parts, **kwargs):
             lock_path = self.record.common / 'house-home/publisher.lock'
             with lock_path.open('a+b') as lock:
                 with self.assertRaises(BlockingIOError):
                     fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             calls.append(kwargs)
-            return real(body, parts, **kwargs)
+            return real(instance, body, parts, **kwargs)
 
-        with self.requesting(), patch.object(producer, 'prepare', side_effect=prepare):
+        with self.requesting(), patch.object(producer.IncrementalProducer, 'prepare', autospec=True, side_effect=prepare):
             publisher.publish(self.record)
         full = decode(json.loads(self.shown('history.json')),
                       lambda path: self.shown(path))
@@ -77,13 +77,18 @@ class CompanionPublicationTests(HouseCase):
             self.assertEqual(self.shown(listing['path']), body)
         self.assertEqual(calls[0]['expected_identity'], {key: full[key] for key in summaries.IDENTITY})
         self.assertIsInstance(calls[0]['public_nodes'], list)
-        listing = self.bundle()['changes']
-        self.assertEqual(calls[0]['extra_transfer_bytes'], len(self.shown('changes.json')) + listing['compressed_bytes'])
+        self.assertEqual(calls[0]['extra_transfer_bytes'], 0)  # Changes are now inside the combined producer budget.
 
     def test_portions_only_publication_migrates_same_heads_once(self):
         # Reproduce a previously installed portion publisher without companions.
+        from house.history_companion_publish import IncrementalProducer
+        real_prepare = IncrementalProducer.prepare
+        def old_companions(instance, *args, **kwargs):
+            files, stats = real_prepare(instance, *args, **kwargs)
+            change_listing = json.loads(files['changes.json'])
+            return {name: files[name] for name in ('changes.json', change_listing['path'])}, stats
         with self.requesting(), patch.object(publisher, 'retain_history_companions'), \
-                patch('house.history_companion_publish.prepare', return_value=({}, {})):
+                patch.object(IncrementalProducer, 'prepare', autospec=True, side_effect=old_companions):
             before = publisher.publish(self.record)['commit']
         # Remove the old marker in the read receipt, as deployed older code did.
         real_git = self.record.git
@@ -98,7 +103,7 @@ class CompanionPublicationTests(HouseCase):
             after = publisher.publish(self.record)
             self.assertTrue(after['changed'])
             self.verify_bundle(self.bundle())
-            with patch('house.history_companion_publish.prepare', side_effect=AssertionError('unchanged')):
+            with patch('house.history_companion_publish.IncrementalProducer.prepare', side_effect=AssertionError('unchanged')):
                 self.assertFalse(publisher.publish(self.record)['changed'])
         old = json.loads(self.shown('head.json', before))
         new = json.loads(self.shown('head.json'))
@@ -109,7 +114,7 @@ class CompanionPublicationTests(HouseCase):
             previous = publisher.publish(self.record)['commit']
         source = self.record.ref('HEAD')
         index = (self.record.gitdir / 'index').read_bytes()
-        for target in ('house.history_companion_publish.prepare', 'house.history_changes.seal',
+        for target in ('house.history_companion_publish.IncrementalProducer.prepare', 'house.history_changes.seal',
                        'house.publish.retain_history_companions'):
             self.record.append('say', 'alice', {'text': 'Another public moment'})
             with self.requesting(), patch(target, side_effect=ValueError('refused')):

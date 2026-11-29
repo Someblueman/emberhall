@@ -7,6 +7,7 @@ import gzip
 import json
 import os
 import re
+import stat
 import sys
 from pathlib import Path
 import subprocess
@@ -22,6 +23,7 @@ from .record import Record
 from .public_history import Encoder, decode
 
 HISTORY_CACHE = "history-cache.marshal"
+HISTORY_COMPANION_CACHE = "history-companion-checkpoint.cache"
 CACHE_FORMAT = 2  # 2: long lists are stored as chunks (wire version 4)
 
 BRANCH = "codex/house-pages"
@@ -179,6 +181,30 @@ def write_private(path: Path, data: bytes) -> None:
     temporary.write_bytes(data)
     temporary.chmod(0o600)
     os.replace(temporary, path)
+
+
+def companion_producer(private):
+    """Only the publisher's bounded private derived cache may seed reuse."""
+    from .history_companion_publish import IncrementalProducer, MAX_REUSE_BYTES
+    try:
+        descriptor = os.open(private / HISTORY_COMPANION_CACHE,
+                             os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, 'rb') as cached:
+            info = os.fstat(cached.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_REUSE_BYTES+65:
+                raise ValueError('Invalid private companion checkpoint')
+            body = cached.read(MAX_REUSE_BYTES+66)
+        return IncrementalProducer(body)
+    except (OSError, ValueError, RecursionError):
+        return IncrementalProducer()
+
+
+def save_companion_checkpoint(private, body):
+    if body is not None:
+        try:
+            write_private(private / HISTORY_COMPANION_CACHE, body)
+        except OSError:
+            pass  # An optional derived cache must not undo a public ref update.
 
 
 def history(record: Record, private: Path, observed_at: float | None = None) -> tuple[bytes, dict, dict[str, bytes]]:
@@ -467,6 +493,57 @@ def retain_history_companions(contents, read_previous):
     contents[manifest] = changes.packed(retained)
 
 
+def archive_previous_blobs(record, previous, requests):
+    """Read bounded regular trails from one immutable tree in small Git batches.
+
+    Tree sizes are checked before requesting any body. Returned bytes still go
+    through the complete Archive seal validator; Git identity is not that seal.
+    """
+    requests = dict(requests)
+    if (len(requests) > 8000
+            or any(not re.fullmatch(r"history/archive-[0-9a-f]{64}\.json\.gz", name)
+                   or type(limit) is not int or not 0 < limit <= 256_000
+                   for name, limit in requests.items())
+            or sum(requests.values()) > ARCHIVE_RETAINED_BYTES):
+        raise ValueError("Invalid retained Archive read budget")
+    result = dict.fromkeys(requests)
+    names = list(requests)
+    for start in range(0, len(names), 128):
+        selected = names[start:start+128]
+        entries = record.git("ls-tree", "-l", "-z", previous, "--", *selected)
+        approved = []
+        for entry in entries.split(b"\0"):
+            if not entry:
+                continue
+            metadata, raw_name = entry.split(b"\t", 1)
+            mode, kind, oid, raw_size = metadata.split()
+            name = raw_name.decode('ascii')
+            if name not in selected or result[name] is not None:
+                raise ValueError("Unexpected retained Archive tree entry")
+            size = int(raw_size)
+            if mode not in (b"100644", b"100755") or kind != b"blob" or not 0 <= size <= requests[name]:
+                continue
+            approved.append((name, oid, size))
+        if not approved:
+            continue
+        raw = record.git("cat-file", "--batch", data=b"".join(oid+b"\n" for _, oid, _ in approved))
+        offset = 0
+        for name, oid, size in approved:
+            end = raw.find(b"\n", offset)
+            expected = oid+b" blob "+str(size).encode()
+            if end < 0 or raw[offset:end] != expected:
+                raise ValueError("Invalid retained Archive batch header")
+            offset = end+1
+            body = raw[offset:offset+size]
+            if len(body) != size or raw[offset+size:offset+size+1] != b"\n":
+                raise ValueError("Incomplete retained Archive batch body")
+            result[name] = body
+            offset += size+1
+        if offset != len(raw):
+            raise ValueError("Trailing retained Archive batch bytes")
+    return result
+
+
 def retain_archive_history(contents, read_previous):
     """Retain complete verified lesson bundles for two recent portion identities."""
     from . import history_archive_index as archive
@@ -507,13 +584,19 @@ def retain_archive_history(contents, read_previous):
                     or listing["last_sequence"] != portion["last_sequence"]):
                 raise ValueError("Archive frame count differs from portions")
             additions = {path: raw}
+            missing = [(f"history/archive-{entry[1]}.json.gz", entry[2])
+                       for entry in listing["lessons"]
+                       if f"history/archive-{entry[1]}.json.gz" not in contents]
+            if charged + len(raw) + sum(size for _, size in missing) > ARCHIVE_RETAINED_BYTES:
+                raise ValueError("Retained Archive bundle exceeds byte ceiling")
+            prefetched = read_previous.prefetch(missing) if missing and hasattr(read_previous, 'prefetch') else None
             for entry in listing["lessons"]:
                 target = f"history/archive-{entry[1]}.json.gz"
                 body = contents.get(target)
                 if body is None:
                     if charged + sum(map(len, additions.values())) + entry[2] > ARCHIVE_RETAINED_BYTES:
                         raise ValueError("Retained Archive bundle exceeds byte ceiling")
-                    body = read_previous(target, entry[2])
+                    body = prefetched.get(target) if prefetched is not None else read_previous(target, entry[2])
                     additions[target] = body
                 # The full directory was validated above. A single-entry view
                 # avoids revalidating every unrelated seal for each tiny trail.
@@ -537,6 +620,7 @@ def publish(record: Record, *, push=False) -> dict:
     with (private / "publisher.lock").open("a+b") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         history_body, summary, parts, snapshot = _history_with_cache(record, private)
+        next_companion_checkpoint = None
         head = summary["source_head"]
         if not head:
             raise ValueError("No source HEAD")
@@ -653,20 +737,8 @@ def publish(record: Record, *, push=False) -> dict:
             )
             # All fragments are prepared and verified before creating a Git
             # tree. Borrow only the cache nodes already proven by public seals.
-            from .history_companion_publish import PublicViews, prepare
-            from . import history_changes as changes
             identity = {"house_id": snapshot["final"]["house_id"],
                         "journal_head": summary["journal_head"], "source_head": head}
-            views = PublicViews(history_body, parts, snapshot["nodes"])
-            if views.identity != identity:
-                raise ValueError("Change publication identity differs")
-            change_listing, change_body = changes.seal(changes.build({
-                **identity, "frames": views.frames(),
-            }))
-            changes.open_index(change_listing, change_body, identity["journal_head"], head)
-            del views
-            change_files = {"changes.json": changes.packed(change_listing),
-                            change_listing["path"]: change_body}
             archive_files, archive_transfer = {}, 0
             if archive_requested:
                 from . import history_archive_index as archive
@@ -678,12 +750,13 @@ def publish(record: Record, *, push=False) -> dict:
                     raise ValueError("Archive publication frame count differs")
                 archive_transfer = len(archive_files["archive.json"]) + max(
                     (entry[2] for entry in archive_listing["lessons"]), default=0)
-            companion_contents, _ = prepare(
+            producer = companion_producer(private)
+            companion_contents, _ = producer.prepare(
                 history_body, parts, portion_listing=json.loads(portion_contents["history-portions.json"]),
-                extra_transfer_bytes=sum(map(len, change_files.values())) + archive_transfer,
+                extra_transfer_bytes=archive_transfer,
                 public_nodes=snapshot["nodes"], expected_identity=identity,
             )
-            portion_contents.update(change_files)
+            next_companion_checkpoint = producer.checkpoint()
             portion_contents.update(companion_contents)
             portion_contents.update(archive_files)
             if any(len(body) > MAX_PUBLIC_BLOB for body in portion_contents.values()):
@@ -698,6 +771,7 @@ def publish(record: Record, *, push=False) -> dict:
                 if size > limit:
                     return None
                 return committed_blob(record, previous, path, optional=True)
+            previous_portion.prefetch = lambda requests: archive_previous_blobs(record, previous, requests)
             retain_listings(portion_contents, previous_portion)
             retain_history_companions(portion_contents, previous_portion)
             if archive_requested:
@@ -728,12 +802,14 @@ def publish(record: Record, *, push=False) -> dict:
             git("update-index", "-z", "--index-info", data=entries)
             tree = git("write-tree")
             if not recovering and previous and git("rev-parse", previous + "^{tree}") == tree:
+                save_companion_checkpoint(private, next_companion_checkpoint)
                 return {"changed": False, "commit": previous}
             args = ["commit-tree", tree]
             if parent:
                 args.extend(["-p", parent])
             commit = git(*args, data=f"Emberhall journal view through {summary['seq']}\n".encode())
             git("update-ref", ref, commit, previous or "0" * 40)
+            save_companion_checkpoint(private, next_companion_checkpoint)
             if push:
                 git("push", "origin", ref + ":" + ref)
                 remote = git("ls-remote", "origin", ref).split()

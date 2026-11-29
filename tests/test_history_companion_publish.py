@@ -2,13 +2,16 @@
 import copy
 import hashlib
 import json
+import os
+import time
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from house import history_room_index as rooms, history_summary_index as summaries
-from house.history_companion_publish import PublicViews, prepare, reference
+from house.history_companion_publish import PublicViews, prepare, reference, IncrementalProducer
+from house import history_changes as changes
 from house.public_history import encode
 from tests.test_history_room_index import fixture as room_fixture
 from tests.test_history_summary_index import fixture as summary_fixture
@@ -182,3 +185,270 @@ class CompanionPublisherTests(unittest.TestCase):
             prepare(wire(full), {})
         with self.assertRaises(ValueError):
             prepare(b'[]', {})
+
+
+class IncrementalCompanionTests(unittest.TestCase):
+    def expected(self, full):
+        files = expected(full)
+        listing, body = changes.seal(changes.build(full))
+        files['changes.json'] = changes.packed(listing)
+        files[listing['path']] = body
+        return files
+
+    def test_append_boundaries_and_identity_only_changes_match_cold_bytes(self):
+        # Includes removals/reappearances, task events, old room signatures,
+        # project transitions, actor names and a previous-frame finish title.
+        full = fixture(180)
+        producer = IncrementalProducer()
+        for end in (1, 2, 31, 32, 33, 64, 100, 180):
+            current = {**full, 'frames': full['frames'][:end], 'journal_head': 'head-'+str(end)}
+            files, stats = producer.prepare(wire(current), {})
+            self.assertEqual(files, self.expected(current))
+            self.assertEqual(stats['projected_frames'], end-stats['reused_frames'])
+            if end != 1:
+                self.assertGreater(stats['reused_frames'], 0)
+        current = {**current, 'source_head': 'changed-source-only'}
+        files, stats = producer.prepare(wire(current), {})
+        self.assertEqual(files, self.expected(current))
+        self.assertEqual(stats['projected_frames'], 0)
+        self.assertEqual(stats['reused_frames'], 180)
+
+    def test_changed_prefix_same_labels_truncation_and_other_house_rebuild(self):
+        base = fixture(50)
+        for edit in ('task', 'unprojected', 'truncated', 'house'):
+            producer = IncrementalProducer()
+            producer.prepare(wire(base), {})
+            current = copy.deepcopy(base)
+            if edit == 'task':
+                next(frame for frame in current['frames'] if frame['tasks'])['tasks'][0]['plain'] = 'Different old wording'
+            elif edit == 'unprojected':
+                current['frames'][1]['runs'] = [{'unused': 'also binds exact public content'}]
+            elif edit == 'truncated':
+                current['frames'] = current['frames'][:40]
+            else:
+                current['house_id'] = 'another-house'
+            files, stats = producer.prepare(wire(current), {})
+            self.assertEqual(files, self.expected(current))
+            self.assertEqual(stats['reused_frames'], 0)
+            self.assertEqual(stats['reuse'], 'changed-or-truncated-prefix')
+
+    def test_corruption_refusal_and_state_bounds_leave_last_good_cache(self):
+        from house.history_portions import Archive
+        full = fixture(40)
+        producer = IncrementalProducer()
+        good, _ = producer.prepare(wire(full), {})
+        saved = (producer._body, producer._digest)
+        producer._body += b'corrupt'
+        files, stats = producer.prepare(wire(full), {})
+        self.assertEqual(files, good)
+        self.assertEqual(stats['reused_frames'], 0)
+        self.assertEqual(stats['reuse'], 'corrupt-or-oversized')
+        for ceiling in ('MAX_REUSE_BYTES', 'MAX_REUSE_SLOTS'):
+            before = (producer._body, producer._digest)
+            with patch('house.history_companion_publish.'+ceiling, 1), self.assertRaises(ValueError):
+                producer.prepare(wire(full), {})
+            self.assertEqual((producer._body, producer._digest), before)
+        self.assertEqual((producer._body, producer._digest), saved)
+        listing = Archive(encode(full, chunked=True)).export(lambda *args: None)
+        with self.assertRaises(ValueError):
+            producer.prepare(wire(full), {}, portion_listing=listing, extra_transfer_bytes=4_000_000)
+        self.assertEqual((producer._body, producer._digest), saved)
+        self.assertEqual(producer.prepare(wire(full), {})[1]['projected_frames'], 0)
+
+    def test_actual_sealed_parts_and_cached_public_nodes_bind_reuse(self):
+        full = fixture(60)
+        value = json.loads(wire(full))
+        split = len(value['nodes'])//2
+        part = json.dumps(value['nodes'][:split], separators=(',', ':')).encode()
+        digest = hashlib.sha256(part).hexdigest()
+        path = 'history/part-0000-'+digest[:16]+'.json'
+        sealed = {**value, 'parts': [{'path': path, 'sha256': digest, 'nodes': split}],
+                  'nodes': value['nodes'][split:]}
+        producer = IncrementalProducer()
+        files, _ = producer.prepare(rooms.packed(sealed), {path: part})
+        self.assertEqual(files, self.expected(full))
+        got, stats = producer.prepare(rooms.packed(sealed), {}, public_nodes=value['nodes'])
+        self.assertEqual(got, files)
+        self.assertEqual(stats['reused_frames'], 60)
+        before = producer._body
+        with self.assertRaises(ValueError):
+            producer.prepare(rooms.packed(sealed), {path: part+b'corrupt'})
+        self.assertEqual(producer._body, before)
+
+    def test_combined_visit_cost_includes_changes_and_preserves_limits(self):
+        from house.history_portions import Archive
+        full = fixture(40)
+        value = encode(full, chunked=True)
+        listing = Archive(value).export(lambda *args: None)
+        producer = IncrementalProducer()
+        files, stats = producer.prepare(rooms.packed(value), {}, portion_listing=listing, extra_transfer_bytes=50)
+        portions = listing['portions']
+        expected_cost = sum(map(len, files.values()))+len(rooms.packed(listing))+listing['metadata']['bytes']+max(p['bytes'] for p in portions)+50
+        self.assertEqual(stats['max_cold_visit_bytes'], expected_cost)
+        with patch('house.history_companion_publish.MAX_VISIT', expected_cost-1), self.assertRaises(ValueError):
+            producer.prepare(rooms.packed(value), {}, portion_listing=listing, extra_transfer_bytes=50)
+
+
+    def test_boundary_finish_disappearance_and_reappearance_match_prior_context(self):
+        full = fixture(12)
+        # A finish takes its displayed name from the preceding moment; room
+        # catch-up also remembers a room last observed before an absent boundary.
+        task = {'id': 'edge', 'title': 'Internal', 'plain': 'Previous wording', 'status': 'claimed'}
+        room = {'id': 'edge-room', 'name': 'Earlier name', 'status': 'open', 'opened_at': 1}
+        full['frames'][4]['tasks'] = [task]
+        full['frames'][4]['rooms'] = [room]
+        full['frames'][5]['tasks'] = []
+        full['frames'][5]['rooms'] = []
+        full['frames'][5]['event'] = {'op': 'finish', 'title': 'edge', 'actor': 'someone'}
+        full['frames'][6]['tasks'] = [{**task, 'plain': 'Returned wording', 'status': 'done'}]
+        full['frames'][6]['rooms'] = [{**room, 'name': 'Returned name'}]
+        producer = IncrementalProducer()
+        for end in (5, 6, 7, 12):
+            current = {**full, 'frames': full['frames'][:end]}
+            got, _ = producer.prepare(wire(current), {})
+            self.assertEqual(got, self.expected(current))
+
+    def test_refused_append_does_not_damage_prior_context(self):
+        full = fixture(45)
+        producer = IncrementalProducer()
+        before = {**full, 'frames': full['frames'][:40]}
+        producer.prepare(wire(before), {})
+        saved = (producer._body, producer._digest)
+        invalid = copy.deepcopy(full)
+        invalid['frames'][43]['tasks'] = {'wrong': 'container'}
+        with self.assertRaises(ValueError):
+            producer.prepare(wire(invalid), {})
+        self.assertEqual((producer._body, producer._digest), saved)
+        got, stats = producer.prepare(wire(full), {})
+        self.assertEqual(got, self.expected(full))
+        self.assertEqual(stats['reused_frames'], 40)
+        self.assertEqual(stats['projected_frames'], 5)
+
+
+    def test_scalar_room_identifiers_survive_cache_round_trip(self):
+        full = fixture(12)
+        for frame in full['frames']:
+            for index, room in enumerate(frame['rooms']):
+                room['id'] = index+10
+        producer = IncrementalProducer()
+        producer.prepare(wire({**full, 'frames': full['frames'][:6]}), {})
+        files, stats = producer.prepare(wire(full), {})
+        self.assertEqual(files, self.expected(full))
+        self.assertEqual(stats['reused_frames'], 6)
+
+
+    def test_checkpoint_cross_process_copy_and_invalid_cache_refusals(self):
+        full = fixture(45)
+        producer = IncrementalProducer()
+        producer.prepare(wire({**full, 'frames': full['frames'][:40]}), {})
+        checkpoint = producer.checkpoint()
+        restored = IncrementalProducer(checkpoint)
+        got, stats = restored.prepare(wire(full), {})
+        self.assertEqual(got, self.expected(full))
+        self.assertEqual(stats['reused_frames'], 40)
+        for bad in (checkpoint[:-1], checkpoint+b'x', b'x'+checkpoint[1:], b''):
+            with self.assertRaises(ValueError):
+                IncrementalProducer(bad)
+        # Even a checksum-valid malformed cache has no arbitrary class fields,
+        # unsafe deserialization, oversized counters or mismatched index labels.
+        for mutate in (lambda value: value['builders'][0].__setitem__('unknown', 1),
+                       lambda value: value['builders'][1].__setitem__('budget', -1),
+                       lambda value: value['builders'][2]['result'].__setitem__('journal_head', 'wrong'),
+                       lambda value: value['builders'][2].__setitem__('seen_rooms', [[[], [1, 2]]])):
+            value = json.loads(checkpoint[65:])
+            mutate(value)
+            body = rooms.packed(value)
+            with self.assertRaises(ValueError):
+                IncrementalProducer(hashlib.sha256(body).hexdigest().encode()+b'\n'+body)
+
+
+    @unittest.skipUnless(os.environ.get('HOUSE_HISTORY_INCREMENTAL_BEFORE') and os.environ.get('HOUSE_HISTORY_INCREMENTAL_AFTER'),
+                         'Set two retained public directories for real-prefix acceptance')
+    def test_retained_61303_to_61324_append_checkpoint_and_source_only(self):
+        from house.public_history import join_parts
+        from house.history_portions import Archive
+        producer = IncrementalProducer()
+        report = []
+        for variable, count in (('HOUSE_HISTORY_INCREMENTAL_BEFORE', 61303), ('HOUSE_HISTORY_INCREMENTAL_AFTER', 61324)):
+            root = Path(os.environ[variable])
+            body = (root/'history.json').read_bytes()
+            def load(path):
+                return (root/path).read_bytes()
+            started = time.monotonic()
+            files, stats = producer.prepare(body, load)
+            elapsed = time.monotonic()-started
+            started = time.monotonic()
+            oracle, _ = prepare(body, load)
+            views = PublicViews(body, load)
+            meta, packed = changes.seal(changes.build({**views.identity, 'frames': views.frames()}))
+            oracle['changes.json'] = changes.packed(meta)
+            oracle[meta['path']] = packed
+            cold_seconds = time.monotonic()-started
+            self.assertEqual(files, oracle)
+            self.assertEqual(stats['frames'], count)
+            self.assertEqual(stats['projected_frames'], count if count == 61303 else 21)
+            report.append({'frames': count, 'seconds': round(elapsed, 3),
+                           'cold_seconds': round(cold_seconds, 3), 'exact': True,
+                           'reused_frames': stats['reused_frames'], 'state_bytes': stats['state_bytes'],
+                           'public_sha256': hashlib.sha256(body).hexdigest()})
+            # Each next call uses the serialized JSON copy a fresh process can
+            # import, not a surviving reducer object with hidden mutable state.
+            producer = IncrementalProducer(producer.checkpoint())
+        wire_value = json.loads(body)
+        joined = join_parts(wire_value, load)
+        offset = sum(part['nodes'] for part in wire_value['parts'])
+        root_ref = wire_value['root']['ref']
+        rebound_root = {**joined['nodes'][root_ref], 'source_head': 'f'*40}
+        wire_value['nodes'][root_ref-offset] = rebound_root
+        joined['nodes'][root_ref] = rebound_root
+        rebound = json.dumps(wire_value, separators=(',', ':')).encode()
+        started = time.monotonic()
+        got, stats = producer.prepare(rebound, load, public_nodes=joined['nodes'])
+        elapsed = time.monotonic()-started
+        import gzip
+        expected_files = {}
+        for name, module in (('rooms', rooms), ('summary', summaries), ('changes', changes)):
+            meta = json.loads(files[name+'.json'])
+            value = json.loads(gzip.decompress(files[meta['path']]))
+            value['source_head'] = 'f'*40
+            meta, packed = module.seal(value)
+            expected_files[name+'.json'] = module.packed(meta)
+            expected_files[meta['path']] = packed
+        self.assertEqual(got, expected_files)
+        self.assertEqual(stats['projected_frames'], 0)
+        portions = Archive({**joined, 'version': 4, 'parts': []}).export(lambda *args: None)
+        final, budget = producer.prepare(rebound, load, public_nodes=joined['nodes'], portion_listing=portions)
+        self.assertEqual(final, got)
+        self.assertLessEqual(budget['max_cold_visit_bytes'], 4_000_000)
+        report.append({'phase': 'source-only', 'seconds': round(elapsed, 3), 'exact': True,
+                       'projected_frames': 0, 'max_cold_visit_bytes': budget['max_cold_visit_bytes']})
+        print(json.dumps({'incremental_acceptance': report}, sort_keys=True))
+
+
+    def test_reducer_source_revision_change_invalidates_checkpoint(self):
+        full = fixture(8)
+        producer = IncrementalProducer()
+        producer.prepare(wire(full), {})
+        checkpoint = producer.checkpoint()
+        with patch('house.history_companion_publish.producer_revision', return_value='new-reducer-revision'):
+            with self.assertRaises(ValueError):
+                IncrementalProducer(checkpoint)
+
+
+    def test_source_revision_and_checkpoint_work_from_a_zip_import(self):
+        import subprocess
+        import sys
+        import zipfile
+        from house.history_companion_publish import producer_revision
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            package = Path(temporary)/'producer.zip'
+            with zipfile.ZipFile(package, 'w') as archive:
+                for name in ('__init__.py', 'history_companion_publish.py', 'history_room_index.py',
+                             'history_summary_index.py', 'history_changes.py', 'history_portions.py', 'public_history.py'):
+                    archive.write(root/'house'/name, 'house/'+name)
+            code = ("import sys;sys.path.insert(0,sys.argv[1]);"
+                    "from house.history_companion_publish import producer_revision;print(producer_revision())")
+            result = subprocess.run([sys.executable, '-I', '-c', code, str(package)],
+                                    cwd=temporary, capture_output=True, text=True, check=True)
+            self.assertEqual(result.stdout.strip(), producer_revision())

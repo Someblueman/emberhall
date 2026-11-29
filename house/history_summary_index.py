@@ -43,26 +43,32 @@ def integer(value):
     return type(value) in (int, float) and math.isfinite(value) and value == int(value)
 
 
-def build(projection):
-    result = {key: projection[key] for key in IDENTITY}
-    result.update(version=1, sequences=[], activity=[], growth=[], completions=[])
-    previous = None
-    budget, rows = 512, 0
-    def add(key, ordinal, payload):
-        nonlocal budget, rows
+class Builder:
+    """Sparse incremental reducer; retains only the last projected boundary frame."""
+    def __init__(self, identity):
+        self.result = {key: identity[key] for key in IDENTITY}
+        self.result.update(version=1, sequences=[], activity=[], growth=[], completions=[])
+        self.previous = None
+        self.budget, self.rows = 512, 0
+
+    def add_row(self, key, ordinal, payload):
         row = [ordinal, payload]
-        budget += len(packed(row))+32
-        rows += 1
-        if budget > MAX_INDEX_BYTES or rows > MAX_ROWS:
+        self.budget += len(packed(row))+32
+        self.rows += 1
+        if self.budget > MAX_INDEX_BYTES or self.rows > MAX_ROWS:
             raise ValueError('Construction ceiling; partition the publication')
-        result[key].append(row)
-    for ordinal, moment in enumerate(projection['frames']):
+        self.result[key].append(row)
+
+    def add(self, moment):
+        result, previous = self.result, self.previous
+        ordinal = len(result['sequences'])
+        add = self.add_row
         seq = moment['seq']
         if (type(seq) is not int or seq < 1 or ordinal >= MAX_FRAMES or
                 (result['sequences'] and seq <= result['sequences'][-1])):
             raise ValueError('Invalid or oversized frame sequence index')
         result['sequences'].append(seq)
-        budget += len(str(seq))+1
+        self.budget += len(str(seq))+1
         event = moment.get('event')
         if isinstance(event, dict) and event.get('op') not in QUIET and event.get('actor') != 'watch-keeper':
             row = {key: event[key] for key in ('op', 'actor', 'title') if key in event}
@@ -100,8 +106,18 @@ def build(projection):
                 if (seq == previous['seq']+1 and old is not None and
                         project.get('status') == 'done' and old.get('status') != 'done'):
                     add('completions', ordinal, project.get('idea'))
-        previous = moment
-    return validate(result, {key: projection[key] for key in IDENTITY})
+        self.previous = moment
+
+    def finish(self, identity):
+        self.result.update({key: identity[key] for key in IDENTITY})
+        return validate(self.result, identity)
+
+
+def build(projection):
+    builder = Builder(projection)
+    for frame in projection['frames']:
+        builder.add(frame)
+    return builder.finish({key: projection[key] for key in IDENTITY})
 
 
 def validate(value, expected):
