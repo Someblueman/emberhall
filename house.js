@@ -3847,7 +3847,25 @@ async function loadBalance(sourceHead) {
     }
   } catch { box.replaceChildren();html("small","","Balance unavailable for this snapshot.",box); }
 }
-function clock(at, opts={}) {return new Intl.DateTimeFormat("en-GB",{timeZone:data.timezone,day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",...opts}).format(new Date(at*1000));}
+// Room receipts repeat a handful of date styles. Keep formatter setup out of
+// each label, but bound retained styles across publications and time zones.
+const clockFormatters = new Map();
+function clock(at, opts={}) {
+  const options={timeZone:data.timezone,day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",...opts};
+  // Unusual caller values may have observable coercion; let Intl read them on
+  // every call just as before rather than caching a mutable object's meaning.
+  const reusable=Object.values(options).every(value=>value===undefined||typeof value==="string"||typeof value==="boolean");
+  const key=reusable?JSON.stringify(Object.entries(options).sort(([a],[b])=>a.localeCompare(b))):null;
+  let formatter=key===null?null:clockFormatters.get(key);
+  if(!formatter) {
+    formatter=new Intl.DateTimeFormat("en-GB",options);
+    if(key!==null) {
+      if(clockFormatters.size>=32)clockFormatters.delete(clockFormatters.keys().next().value);
+      clockFormatters.set(key,formatter);
+    }
+  }
+  return formatter.format(new Date(at*1000));
+}
 function safeHttpUrl(raw) {
   try {
     const parsed = new URL(String(raw || ""));
