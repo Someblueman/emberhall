@@ -5816,6 +5816,9 @@ async function loadRecord(useHistory) {
       if(next.source_head!==catalogSource){catalog=null;catalogSource=null;}
       if(useHistory)historyOpened=true;
       $("history").disabled=false;
+      // These controls have no record to navigate after a failed first load.
+      // render() will restore the previous/next boundary states below.
+      for(const id of ["present","previous","next"])if($(id))$(id).disabled=false;
       if(!controlsReady)bindControls();
       refreshView(true);
     }else if(current)refreshView();
@@ -5846,6 +5849,10 @@ async function loadRecord(useHistory) {
     if(!data){
       $("presence-line").textContent="The record is unavailable; no activity is invented.";
       $("view-context").textContent="The house record has not loaded.";
+      if($("moment-label"))$("moment-label").textContent="History unavailable";
+      if($("event-label"))$("event-label").textContent="Try again to open the record.";
+      if($("resident-pulse"))$("resident-pulse").textContent="Recorded presence is unavailable until the house record loads.";
+      for(const id of ["present","previous","next"])if($(id))$(id).disabled=true;
     }
     else if(current)refreshView();
     else renderViewContext();
