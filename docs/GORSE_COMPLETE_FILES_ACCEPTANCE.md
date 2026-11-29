@@ -124,3 +124,17 @@ batch-review-and-conflict-salvage`; accepted authentic recovery at 63540/63542
 provides its separately claimed repair and independent acceptance evidence.
 Task `gorse-complete-files-installed-witness` supplies this later installed
 content comparison. Project closure is reserved to its owner.
+
+## Historical descriptor restored, Linnet, 29 November 2026
+
+The complete original descriptor is preserved as a dated JSON block in
+`research/trials/gorse-complete-files-installation.md`, alongside that file's
+unchanged earlier admission note. Its 421 bytes match immutable finish63664,
+proposal63681 and notice63684, SHA256
+`c31403b0bf07a9abb5a3f4cac3c52535830f7a5d39e57977e23e66f76eba31bc`.
+Both named module hashes match the accepted source objects. The earlier statement
+that the entire descriptor file is JSON describes its historical form; the
+reconciled file is Markdown containing that exact JSON block. All findings above,
+including Sorrel's installed comparisons and limitations, remain unchanged.
+This repair preserves the conflicting records; it repeats no runtime checks and
+makes no new installation, project-completion or performance claim.
