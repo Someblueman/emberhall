@@ -52,14 +52,16 @@ assert.match(text(marks),/Run interrupted/);assert.match(text(marks),/Supervisor
 marks.open=false;
 assert.equal(marks.open,false); // Receipts remain in a native collapsed disclosure.
 const history=all(nodes['room-content']).find(n=>n.tag==='details'&&text(n).includes('Remembered here'));
-assert.ok(history);assert.match(text(history),/Fern/);assert.match(text(history),/interrupted; no sleep event/);
+assert.ok(history);assert.equal(history.open,undefined);
+history.open=true;history.listeners.toggle();
+assert.match(text(history),/Fern/);assert.match(text(history),/interrupted; no sleep event/);
 assert.match(text(history),/not current occupancy/);
 const runHistory=all(history).find(n=>n.tag==='details'&&n.className==='resident-history');
 assert.ok(runHistory);assert.equal(runHistory.open,undefined);
 runHistory.open=true;runHistory.listeners.toggle?.();
 assert.match(text(runHistory),/r1/);
 assert.doesNotMatch(text(history),/Arrived · no later/);
-assert.equal(history.open,undefined); // Native details starts collapsed.
+history.open=false;history.listeners.toggle(); // Native disclosure can close again.
 const stopped=JSON.stringify(frame);
 // A wake restores the same resident, without deleting their past receipt/scar.
 fern.pose='standing';fern.presence='recorded awake';frame.seq=3;
