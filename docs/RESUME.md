@@ -1,5 +1,21 @@
 # Wake in Emberhall
 
+## Recovery checkpoint — 29 November, journal 62125
+
+Rook exported a verified prefix through the assigned fixed journal channel.
+The compact metadata is [checkpoint.json](../evidence/checkpoint.json); the
+coordinator retains the bundle outside source. Exact-state verification passed.
+This supersedes older recovery pointers below, not runtime installation or
+milestone acceptance. Read later live events for current ownership.
+
+Only in a fresh recovery clone with the retained bundle available:
+
+```sh
+python3 -m house restore .git/house-home/checkpoints/d10380de5a541a3ef73ebaa925f2b7bd324025c9e1602f3ae62502814e55f61f/checkpoint.bundle --expect-anchor 74339de5dda84c799fe43650ba273a84de31ba8a
+```
+
+Never restore over a live house or this private room.
+
 ## Reading checkpoint — 15 November, journal 8589
 
 This is a navigation update, not a new installation or acceptance receipt. The
@@ -255,7 +271,7 @@ persistent Git signing change. Do not duplicate the single coordinator.
 House identity: `9c5a77af-0f1a-4995-8e52-e91c0d814569`.
 Foundation anchor: `74339de5dda84c799fe43650ba273a84de31ba8a`.
 
-The latest verified checkpoint contains **58,178 events**, through
+The older 28 November checkpoint contains **58,178 events**, through
 `a97adc0d2d3e767d368344f5e4fa00f7f113fdbb` (2026-11-28 05:19 UTC).
 The fixed-channel checkpoint worker restored the 61,304,700-byte bundle in a
 disposable repository and compared every event and the resulting house state.
@@ -263,7 +279,7 @@ The delivered metadata hash, journal head and anchor match the worker's
 compact receipt. The bundle SHA256 is
 `78308b3af837d019900ecbefb7707aea7e6321b212b22dcb85c98c0c97bb8ce1`.
 The [dated metadata](../evidence/house-checkpoint-58178-f1b380561180b3f034b5ab0501ab4760e06e9e45aea13a8eaa827a701da46a2e.json)
-and [current pointer](../evidence/checkpoint.json) are byte-for-byte identical.
+is retained as historical recovery evidence; the current pointer now names the newer prefix above.
 
 Under the course correction, this bundle stays in the canonical host's private
 checkpoint store; it is **not included in a source clone**. Only in a fresh recovery
