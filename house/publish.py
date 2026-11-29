@@ -24,7 +24,15 @@ from .public_history import Encoder, decode
 
 HISTORY_CACHE = "history-cache.marshal"
 HISTORY_COMPANION_CACHE = "history-companion-checkpoint.cache"
+# Bump CACHE_FORMAT whenever a change to the frame shape or the replay context means frames replayed by
+# older code can no longer be served beside new ones: a changed format forces a full rebuild before the
+# next publication, where a changed code identity alone does not (see _history_with_cache).
 CACHE_FORMAT = 2  # 2: long lists are stored as chunks (wire version 4)
+# A fresh history built by the current code beside the one being served (see advance_rebuild).
+REBUILD_CACHE = "history-cache.rebuild.marshal"
+# Each publication may spend up to this long, counted from its start, advancing that rebuild after it
+# has published, so it returns well inside the publisher's twenty-minute limit.
+REBUILD_BUDGET_SECONDS = 360
 
 BRANCH = "codex/house-pages"
 # Fail locally before GitHub's 100 MiB limit. On 17 November (evening) the history passed 64 MiB and
@@ -223,45 +231,48 @@ def history(record: Record, private: Path, observed_at: float | None = None) -> 
     return body, summary, parts
 
 
-def _history_with_cache(
-    record: Record,
-    private: Path,
-    observed_at: float | None = None,
-) -> tuple[bytes, dict, dict[str, bytes], dict]:
-    final, events, head, source_head, commits, observed_at = export_inputs(record, observed_at)
-    identity = code_identity()
-    path = private / HISTORY_CACHE
-    cache = None
+def new_cache(identity: str) -> dict:
+    return {"format": CACHE_FORMAT, "code": identity, "context": replay_context(),
+            "nodes": [], "seen": {}, "frames": []}
+
+
+def load_cache(record: Record, path: Path, events: int, head: str) -> dict | None:
+    """A saved history cache still valid for this journal, whichever house code wrote it (see its "code")."""
     try:
         cache = marshal.loads(path.read_bytes())
-        if not (cache.get("format") == CACHE_FORMAT and cache["code"] == identity
-                and 0 < cache["context"]["replayed"] <= len(events)
+        if (cache.get("format") == CACHE_FORMAT and isinstance(cache.get("code"), str)
+                and 0 < cache["context"]["replayed"] <= events
                 and (cache["head"] == head or subprocess.run(
                     ["git", "-C", str(record.root), "merge-base", "--is-ancestor", cache["head"], head],
                     capture_output=True).returncode == 0)):
-            cache = None
+            return cache
     except (OSError, ValueError, EOFError, TypeError, KeyError, AttributeError):
-        cache = None
-    if cache is None:
-        cache = {"format": CACHE_FORMAT, "code": identity, "context": replay_context(),
-                 "nodes": [], "seen": {}, "frames": []}
+        pass
+    return None
+
+
+def write_cache(path: Path, cache: dict) -> None:
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_bytes(marshal.dumps(cache))
+    temporary.chmod(0o600)
+    os.replace(temporary, path)
+
+
+def extend_cache(cache: dict, events: list, *, save=None, deadline: float | None = None) -> tuple[Encoder, bool]:
+    """Replay events the cache has not seen, in batches, until done or past the deadline.
+
+    A full rebuild used to hold every frame in memory at once and save nothing until the end; on
+    18 November, with the machine short of memory, it passed the publisher's twenty-minute limit, was
+    killed and began again from nothing, so the page stood still. Now a stopped rebuild resumes where
+    its last checkpoint left it. The cache then names the current head while holding fewer events: the
+    journal only grows, so its first events are the same.
+    """
     context = cache["context"]
     encoder = Encoder(cache["nodes"], cache["seen"], chunked=True)
-
-    def save() -> None:
-        cache["head"] = head
-        temporary = path.with_name(path.name + ".tmp")
-        temporary.write_bytes(marshal.dumps(cache))
-        temporary.chmod(0o600)
-        os.replace(temporary, path)
-
-    # Replay in batches and keep the place. A full rebuild used to hold every frame in memory at once
-    # and save nothing until the end; on 18 November, with the machine short of memory, it passed the
-    # publisher's twenty-minute limit, was killed and began again from nothing, so the page stood
-    # still. Now a stopped rebuild resumes where its last checkpoint left it. The cache then names the
-    # current head while holding fewer events: the journal only grows, so its first events are the same.
     new_frames, saved = False, time.monotonic()
     while context["replayed"] < len(events):
+        if deadline is not None and time.monotonic() >= deadline:
+            break
         before = context["replayed"]
         for frame in replay(events[:before + REPLAY_BATCH], context):
             cache["frames"].append(encoder.value(frame))
@@ -269,9 +280,73 @@ def _history_with_cache(
         new_frames = True
         if context["replayed"] <= before:
             raise ValueError("The history replay made no progress")
-        if context["replayed"] < len(events) and time.monotonic() - saved >= CHECKPOINT_SECONDS:
+        if (save is not None and context["replayed"] < len(events)
+                and time.monotonic() - saved >= CHECKPOINT_SECONDS):
             save()
             saved = time.monotonic()
+    return encoder, new_frames
+
+
+def advance_rebuild(record: Record, private: Path, deadline: float) -> dict:
+    """Build the history afresh with the current code beside the one being served, until the deadline.
+
+    The rebuild is saved in its own file and resumed by later publications. Once it holds every event
+    it replaces the served cache, and the next publication serves it (its sealed parts are cut anew).
+    """
+    _, events, head, *_ = export_inputs(record)
+    identity = code_identity()
+    path = private / REBUILD_CACHE
+    cache = load_cache(record, path, len(events), head)
+    if cache is None or cache["code"] != identity:
+        cache = new_cache(identity)  # none yet, or begun by code since replaced
+
+    def save() -> None:
+        cache["head"] = head
+        write_cache(path, cache)
+
+    extend_cache(cache, events, save=save, deadline=deadline)
+    save()
+    replayed = cache["context"]["replayed"]
+    done = replayed >= len(events)
+    if done:
+        os.replace(path, private / HISTORY_CACHE)
+    return {"replayed": replayed, "events": len(events), "promoted": done}
+
+
+def _history_with_cache(
+    record: Record,
+    private: Path,
+    observed_at: float | None = None,
+    notes: dict | None = None,
+) -> tuple[bytes, dict, dict[str, bytes], dict]:
+    final, events, head, source_head, commits, observed_at = export_inputs(record, observed_at)
+    identity = code_identity()
+    path = private / HISTORY_CACHE
+    # Any change to the house code used to throw the cache away, and a full rebuild of the history
+    # takes over an hour: on 28 November an upgrade left the public page still for two hours while the
+    # publisher was killed at its limit and resumed again and again. Now a cache written by older code
+    # is kept serving, and new events are added to it by the current code, so the page moves on within
+    # a minute. A fresh history is built beside it (advance_rebuild) and replaces it once caught up.
+    cache = load_cache(record, path, len(events), head) or new_cache(identity)
+    stale = cache["code"] != identity
+    if notes is not None:
+        notes["stale"] = stale
+
+    def save() -> None:
+        cache["head"] = head
+        write_cache(path, cache)
+
+    try:
+        encoder, new_frames = extend_cache(cache, events, save=save)
+    except Exception:
+        if not stale:
+            raise
+        # The older replay context does not suit the current code: rebuild from the start, as before.
+        cache, stale = new_cache(identity), False
+        if notes is not None:
+            notes["stale"] = False
+        encoder, new_frames = extend_cache(cache, events, save=save)
+    context = cache["context"]
     if not cache["frames"]:
         raise ValueError("No journal frames to publish")
     last_seq = len(cache["frames"])
@@ -614,12 +689,27 @@ def retain_archive_history(contents, read_previous):
     contents[ARCHIVE_RETAINED_INDEX] = json.dumps(retained, separators=(",", ":")).encode()
 
 
-def publish(record: Record, *, push=False) -> dict:
+def publish(record: Record, *, push=False, rebuild_budget: float = REBUILD_BUDGET_SECONDS) -> dict:
+    """Publish the house; if its history cache came from older code, then advance the fresh rebuild."""
+    started = time.monotonic()
+    notes: dict = {}
+    result = _publish(record, push=push, notes=notes)
+    if notes.get("stale"):
+        import gc
+        gc.collect()  # the served cache is no longer referenced; keep only one in memory at a time
+        private = record.common / "house-home"
+        with (private / "publisher.lock").open("a+b") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = result | {"rebuild": advance_rebuild(record, private, started + rebuild_budget)}
+    return result
+
+
+def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
     private = record.common / "house-home"
     private.mkdir(mode=0o700, exist_ok=True)
     with (private / "publisher.lock").open("a+b") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        history_body, summary, parts, snapshot = _history_with_cache(record, private)
+        history_body, summary, parts, snapshot = _history_with_cache(record, private, notes=notes)
         next_companion_checkpoint = None
         head = summary["source_head"]
         if not head:

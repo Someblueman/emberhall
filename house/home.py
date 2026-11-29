@@ -1506,7 +1506,12 @@ class Coordinator:
                        "transfer; use the full canonical receipt ID from the earlier handoff to inspect old work.\n")
         checkpoint = workspace / "evidence" / "checkpoint.json"
         if not staffing.helper(assigned) and checkpoint.exists():
-            last = datetime.fromisoformat(json.loads(checkpoint.read_text())["last_event_utc"]).timestamp()
+            # A resident writes this file. On 29 November one dropped last_event_utc, this line raised,
+            # and every start crashed the coordinator for two hours. An unreadable record counts as due.
+            try:
+                last = datetime.fromisoformat(json.loads(checkpoint.read_text())["last_event_utc"]).timestamp()
+            except (OSError, ValueError, TypeError, KeyError):
+                last = 0.0
             if time.time() - last >= 86400:
                 assignment += (
                     "The last preserved checkpoint is at least 24 hours old: a fresh checkpoint is due. "
