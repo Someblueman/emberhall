@@ -24,9 +24,10 @@ from .public_history import Encoder, decode
 
 HISTORY_CACHE = "history-cache.marshal"
 HISTORY_COMPANION_CACHE = "history-companion-checkpoint.cache"
-# Bump CACHE_FORMAT whenever a change to the frame shape or the replay context means frames replayed by
-# older code can no longer be served beside new ones: a changed format forces a full rebuild before the
-# next publication, where a changed code identity alone does not (see _history_with_cache).
+# Bump CACHE_FORMAT whenever frames replayed by older code must not be served beside new ones: a changed
+# frame shape or replay context, or a change to what a frame may show (a new redaction, say). A changed
+# format forces a full rebuild before the next publication; a changed code identity alone keeps the old
+# frames public until the fresh rebuild replaces them (see _history_with_cache and advance_rebuild).
 CACHE_FORMAT = 2  # 2: long lists are stored as chunks (wire version 4)
 # A fresh history built by the current code beside the one being served (see advance_rebuild).
 REBUILD_CACHE = "history-cache.rebuild.marshal"
@@ -336,16 +337,9 @@ def _history_with_cache(
         cache["head"] = head
         write_cache(path, cache)
 
-    try:
-        encoder, new_frames = extend_cache(cache, events, save=save)
-    except Exception:
-        if not stale:
-            raise
-        # The older replay context does not suit the current code: rebuild from the start, as before.
-        cache, stale = new_cache(identity), False
-        if notes is not None:
-            notes["stale"] = False
-        encoder, new_frames = extend_cache(cache, events, save=save)
+    # If the current code cannot extend an older cache, this raises and the served cache stays as it
+    # is; publish() then advances the fresh rebuild, which replaces it once caught up.
+    encoder, new_frames = extend_cache(cache, events, save=save)
     context = cache["context"]
     if not cache["frames"]:
         raise ValueError("No journal frames to publish")
@@ -693,15 +687,31 @@ def publish(record: Record, *, push=False, rebuild_budget: float = REBUILD_BUDGE
     """Publish the house; if its history cache came from older code, then advance the fresh rebuild."""
     started = time.monotonic()
     notes: dict = {}
-    result = _publish(record, push=push, notes=notes)
+    try:
+        result = _publish(record, push=push, notes=notes)
+    except Exception as error:
+        # Old frames the current code cannot extend or publish: keep the rebuild moving so that it
+        # replaces them, rather than failing the same way at every attempt with nothing advancing.
+        if notes.get("stale"):
+            import traceback
+            traceback.clear_frames(error.__traceback__)  # release the served cache held by the failure
+            try:
+                _advance(record, started + rebuild_budget)
+            except Exception:
+                pass  # the publication's own failure is the one to report
+        raise
     if notes.get("stale"):
-        import gc
-        gc.collect()  # the served cache is no longer referenced; keep only one in memory at a time
-        private = record.common / "house-home"
-        with (private / "publisher.lock").open("a+b") as lock:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            result = result | {"rebuild": advance_rebuild(record, private, started + rebuild_budget)}
+        result = result | {"rebuild": _advance(record, started + rebuild_budget)}
     return result
+
+
+def _advance(record: Record, deadline: float) -> dict:
+    import gc
+    gc.collect()  # the served cache is no longer referenced; keep only one in memory at a time
+    private = record.common / "house-home"
+    with (private / "publisher.lock").open("a+b") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return advance_rebuild(record, private, deadline)
 
 
 def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:

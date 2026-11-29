@@ -70,25 +70,28 @@ class PublishWhileRebuildingTests(HouseCase):
         self.assertIsNone(cache, "an empty or foreign rebuild is never resumed")
         self.assertEqual(1, extend.call_count)
 
-    def test_an_old_cache_the_new_code_cannot_extend_is_rebuilt_from_the_start(self):
+    def test_an_old_cache_the_new_code_cannot_extend_stays_whole_and_the_rebuild_still_moves(self):
         self.build("old-code")
+        served = (self.private / publisher.HISTORY_CACHE).read_bytes()
         self.record.append("say", "bob", {"text": "after"})
+        (self.record.common / "house-home").mkdir(exist_ok=True)
         real = publisher.extend_cache
-        calls = []
 
-        def once(cache, events, **options):
-            calls.append(cache["code"])
-            if len(calls) == 1:
+        def refuse_old(cache, events, **options):
+            if cache["code"] == "old-code":
                 raise KeyError("context field the new code expects")
             return real(cache, events, **options)
 
-        notes = {}
-        with patch("house.publish.extend_cache", side_effect=once):
-            _, summary, _, _ = self.build("new-code", notes=notes)
-        self.assertEqual(["old-code", "new-code"], calls)
-        self.assertFalse(notes["stale"])
-        self.assertEqual(len(self.record.read()[1]), summary["seq"])
-        self.assertEqual("new-code", self.cached_code())
+        private = self.record.common / "house-home"
+        private.joinpath(publisher.HISTORY_CACHE).write_bytes(served)
+        with patch("house.publish.code_identity", return_value="new-code"), \
+                patch("house.publish.extend_cache", side_effect=refuse_old), \
+                patch("house.publish.advance_rebuild", wraps=publisher.advance_rebuild) as advance:
+            with self.assertRaises(KeyError):
+                publisher.publish(self.record, rebuild_budget=60)
+        advance.assert_called_once()
+        self.assertEqual("new-code", marshal.loads(private.joinpath(publisher.HISTORY_CACHE).read_bytes())["code"],
+                         "the finished rebuild replaced the cache the new code could not extend")
 
     def test_publish_advances_the_rebuild_only_after_serving_an_old_cache(self):
         (self.record.common / "house-home").mkdir(exist_ok=True)

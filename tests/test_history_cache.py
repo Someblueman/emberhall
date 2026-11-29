@@ -38,10 +38,18 @@ class HistoryCacheTests(HouseCase):
         self.assertEqual(resumed, export(self.record, 1e10))
         self.assertEqual(later["seq"], context["replayed"])
 
-    def test_changed_code_or_rewritten_journal_rebuilds_from_the_start(self):
+    def test_changed_code_keeps_serving_while_a_rewritten_journal_or_format_rebuilds(self):
         self.history()
         path = self.private / publish.HISTORY_CACHE
-        for change in ({"code": "0" * 64}, {"head": "0" * 40}, {"format": 0}):
+        cache = marshal.loads(path.read_bytes())
+        cache["code"] = "0" * 64
+        path.write_bytes(marshal.dumps(cache))
+        self.grow()
+        with patch("house.publish.replay_context", wraps=publish.replay_context) as fresh:
+            served, _ = self.history()
+        fresh.assert_not_called()  # older code's cache keeps serving; see test_publish_while_rebuilding
+        self.assertEqual(served, export(self.record, 1e10))
+        for change in ({"head": "0" * 40}, {"format": 0}):
             cache = marshal.loads(path.read_bytes())
             cache.update(change)
             path.write_bytes(marshal.dumps(cache))
