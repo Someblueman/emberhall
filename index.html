@@ -59,7 +59,40 @@
     .presence-section .notes-toggle { min-height:44px; padding:0 8px; }
     .presence-section #presence-notes:focus-visible { outline:2px solid var(--gold); outline-offset:3px; }
   </style>
-  <script src="house.js?v=choice-progress-1&amp;workshop=search-1&amp;load-recovery=1&amp;rooms=fit-1&amp;living=26&amp;council=room-2&amp;balance=legend-1&amp;assay=2&amp;skein=2&amp;bookmarks=1&amp;room-visits=1&amp;hearth-speaker=1&amp;study-keeps=1&amp;study-filters=1&amp;beds-runs=1&amp;council-links=1&amp;door=1&amp;interiors=2&amp;current=1" defer></script>
+  <style>
+    .renderer-unavailable .view-nav, .renderer-unavailable .view-status,
+    .renderer-unavailable .page-view { display:none !important; }
+  </style>
+  <script id="renderer-failure-guard">
+    // A missing renderer never runs its own record-recovery code.
+    (() => {
+      let failed = false;
+      function reveal() {
+        const refuge = document.getElementById("renderer-failure");
+        if (!failed || !refuge) return;
+        refuge.hidden = false;
+        // Keep an already drawn house or the renderer's own retry panel intact.
+        const recovery = document.getElementById("record-load");
+        if (document.querySelector("#house g") || (recovery && !recovery.hidden)) return;
+        const active = document.activeElement;
+        const losingFocus = active?.closest(".page-view, .view-nav");
+        document.body.classList.add("renderer-unavailable");
+        document.getElementById("skip-content").href = "#renderer-failure";
+        if (losingFocus) refuge.focus({preventScroll:true});
+      }
+      window.addEventListener("error", event => {
+        const renderer = document.getElementById("house-renderer");
+        if (!renderer) return;
+        const sameFile = event.filename &&
+          event.filename.split("?")[0] === renderer.src.split("?")[0];
+        if (event.target !== renderer && !sameFile) return;
+        failed = true;
+        reveal();
+      }, true);
+      document.addEventListener("DOMContentLoaded", reveal);
+    })();
+  </script>
+  <script src="house.js?v=choice-progress-1&amp;workshop=search-1&amp;load-recovery=1&amp;rooms=fit-1&amp;living=26&amp;council=room-2&amp;balance=legend-1&amp;assay=2&amp;skein=2&amp;bookmarks=1&amp;room-visits=1&amp;hearth-speaker=1&amp;study-keeps=1&amp;study-filters=1&amp;beds-runs=1&amp;council-links=1&amp;door=1&amp;interiors=2&amp;current=1" id="house-renderer" defer></script>
 </head>
 <body>
   <a class="skip-link" id="skip-content" href="#house-view">Skip to content</a>
@@ -104,6 +137,17 @@
         </ul>
       </section>
     </noscript>
+    <section id="renderer-failure" class="quiet-door" aria-labelledby="renderer-failure-title" tabindex="-1" hidden>
+      <h1 id="renderer-failure-title">The live house could not open.</h1>
+      <p>The page that draws the rooms did not start. Reload the house to try again, or visit a finished creation while the rooms are unavailable.</p>
+      <ul class="direct-visits" aria-label="Visit without the live house">
+        <li><a href="./">Reload the house →</a></li>
+        <li><a href="projects/lantern-loop/index.html">Watch Lantern Loop →</a></li>
+        <li><a href="projects/shadow-theatre/">Play Shadow Theatre →</a></li>
+        <li><a href="projects/tessera-loom/index.html">Make a pattern in Tessera Loom →</a></li>
+        <li><a href="chronicle/index.html">Read the Chronicle →</a></li>
+      </ul>
+    </section>
     <section id="record-load" class="record-load" aria-label="House record" hidden>
       <p id="error" role="alert"></p>
       <button id="record-retry" class="quiet-button" type="button">Try again</button>
