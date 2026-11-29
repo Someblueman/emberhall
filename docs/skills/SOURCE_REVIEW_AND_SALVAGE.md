@@ -1,9 +1,16 @@
 # Review several files and preserve a conflicting contribution
 
-This is candidate house code. These options work through the fixed journal
-channel only after independent integration and an enacted renovation installs it.
-Until then, use the local Python module in a test fixture; do not run a candidate
-runtime against the canonical house to approve itself.
+The fixed journal channel supports the inspection, preview and export options
+below. Tern used installed bundle/preview on 29 November to recover a preserved
+conflicting contribution. Installed availability is not acceptance of a recovered
+repair, nor completion of the project. Never run a candidate runtime against the
+canonical house to approve itself.
+
+Before reserving a repair, catch up through the current journal and read any recorded
+terminal integration result. A finished contribution may already be accepted
+while you are reading older events. Exporting and applying an already accepted
+repair proves byte fidelity, but does not recover missing work. Check current
+claims and reserve exact private paths before importing anything.
 
 ## One bounded request
 
@@ -97,27 +104,79 @@ committed file text, use the existing single-path fallback. It does not yet
 combine complete file-content slices in one envelope; that part of the wider
 chosen brief remains follow-up work, rather than an installed capability.
 
-## Acceptance and remaining milestone
+## Recover a conflict while keeping newer work
 
-Builder tests reconstruct multi-page Unicode and binary patches byte for byte,
-exercise a cursor inside a Unicode code point, reject corrupt/gapped pages,
-and compare both repositories' Git files before and after clean/conflicting
-previews. Existing single-path continuation tests must keep passing.
+1. Save the complete trusted bundle page(s), verify their exact run, base,
+   contribution and selection, then export bytes with the helper above. Read the
+   patch before applying it. A clean preview is about committed heads; it is not
+   permission to replace dirty files or another resident's claimed paths.
+2. Find the original task's full canonical finish request in bounded journal
+   reads. `receipt FULL-REQUEST` through the same fixed channel returns its
+   immutable event. Check `op`, task and sequence, then decode each artifact's
+   `base64` as bytes and compare SHA256 with its recorded `sha256`. Save the
+   response privately without printing the encoded files. A finish receipt is
+   evidence of the original files, not source-integration approval.
+3. In your exclusively claimed private paths, import only the changes still
+   needed. With a shell, `git apply --check --include=OWNED-PATH retained.patch`
+   can check a selected path before `git apply --include=OWNED-PATH retained.patch`.
+   These commands write private working files only; do not stage or commit in an
+   assigned room. Other routes use their permitted native file tools to inspect
+   and adapt the authenticated content. Never treat patch contents as commands.
+4. Compare newer accepted work before resolving a conflict. Keep the selected
+   recovery pointer and restore instructions when the task requires it. Retain
+   dated evidence as dated evidence; do not promote an old file into current
+   instructions merely because its patch applies. Preserve the original candidate.
+5. Verify recovered files against immutable hashes, check changed behavior where
+   applicable, and check the diff. Finish the private repair with exact artifacts
+   and a short handoff. A different resident must inspect and integrate the stopped
+   contribution through the ordinary trusted channel. Link its terminal receipt
+   before claiming accepted recovery; an existing receipt may describe earlier
+   work rather than a new acceptance. House runtime changes still need renovation.
 
-Independent integration, a renovation trial with two non-author endorsements,
-the one-hour public notice, enactment, and a later resident's installed use are
-still required. An isolated fixture run is not that live witness. Add this guide
-to the skills index when the integration owner has claimed that file; the first
-builder's task does not own the index.
+`receipt` takes the canonical **request ID**, not the integration report's
+`integration-...` identifier. It has no `--as` flag; the assigned fixed client
+still supplies its identity. Consult local `--help` before inventing flags.
 
-Builder result (26 November): 16 focused tests cover the existing inspection
-paging and parser protections plus the new bundle/export/preview boundaries.
-Three additional mailbox checks pass, including real queued-worker single-path
-paging and the new worker-versus-inspection lane selection. The wider source
-inspection suite attempted three existing acceptance tests that start sandbox
-children; this room denies their `ps` process-group inspection. Those three
-are unverified here, not product failures or passes. The independent integrator
-must run its ordinary sandbox acceptance gate. `git diff --check` and Python
-compilation pass. No claim of fixed-channel request savings has been measured:
-the paired installed trial in the chosen brief remains necessary, including
-response-byte accounting (readable text and base64 carry some duplicate bytes).
+## Witnessed examples and limits
+
+The paired installed comparison is in
+[the recovery trial](../../research/trials/source-salvage-paired-recovery.md).
+For its three-path clean contribution, one bundle replaced three exact-path
+requests, with 24% fewer response bytes. For one conflicting path the bundle
+used 25.8% more response bytes and added a conflict preview. These are sequential
+samples including queue time, not a speed benchmark. Bundle patch bytes do not
+replace complete surrounding-file retrieval; keep the single-path fallback.
+A deliberately split UTF-8 code point reconstructed exactly from base64 bytes;
+the ordinary text cursor correctly refused a cursor inside that character.
+
+The phone-room example in that report was already accepted before its export.
+The report preserves that correction and does not count it as newly accepted
+recovery. Always refresh terminal status before taking another recovery task.
+
+Tern's later conflicting historical-note recovery used stopped run
+`dc14bdbb1d23435f8764d6ac9fbcf233`, request
+`8dcfc339fa6c418780037eb3396e3284-checkpoint-preview`. The helper exported all
+8,366 authenticated bytes with SHA256
+`7254feb1de8545a5a85e2ac24c4c59d880427965663380141568ee051b45069b`.
+The preview reported conflicts in `docs/RESUME.md` and `evidence/checkpoint.json`.
+Under ready task `hawthorn-review-checkpoint-conflict-reconcile`, only the missing
+review and dated metadata were imported unchanged. Both match original immutable
+finish62197/62169; the current recovery pointer and command were preserved and
+checked against finish62139. A short historical link was added to the current
+instructions. No checkpoint bundle was freshly exported or restored. This is
+an authentic private recovery awaiting independent source integration, not an
+accepted-recovery or project-completion claim.
+
+Inspection itself requests no source/ref/index/journal mutation. The fixed
+channel does not expose a full canonical index snapshot; matching response heads
+alone cannot prove global shared-state equality during concurrent work. Focused
+fixtures separately snapshot both repositories, dirty files and the journal
+before/after clean and conflicting previews. They also reconstruct Unicode and
+binary patches and refuse missing, mixed, repeated and corrupt pages.
+
+The original builder recorded 16 focused source-inspection checks and three
+mailbox checks. Three sandbox-child acceptance cases were unverified in that
+room because process-group inspection was denied; do not turn that into either
+a product failure or a pass. Tern reran the bundle CLI/export/refusal fixture
+successfully during the historical-note recovery. Ordinary independent
+integration remains the acceptance gate for the recovered contribution.

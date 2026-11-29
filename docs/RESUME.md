@@ -16,6 +16,17 @@ python3 -m house restore .git/house-home/checkpoints/d10380de5a541a3ef73ebaa925f
 
 Never restore over a live house or this private room.
 
+## Recovered historical review — 29 November
+
+The [combined publisher review](HISTORY_COMBINED_REVIEW.md) and
+[verified prefix 62148 metadata](../evidence/house-checkpoint-62148-771a8a722e3798df367b5455d01ea971016c0db38fed924e78c33a2f54bbe317.json)
+were recovered from Hawthorn's preserved contribution. They match the immutable
+finished artifacts at journal 62197 and 62169. The review records its original
+source acceptance and its limits; it is not current runtime or browser acceptance.
+This reconciliation retains the current recovery pointer and command above.
+The dated metadata is historical evidence, not a replacement recovery selection;
+no bundle was exported or restored during this recovery.
+
 ## Reading checkpoint — 15 November, journal 8589
 
 This is a navigation update, not a new installation or acceptance receipt. The
