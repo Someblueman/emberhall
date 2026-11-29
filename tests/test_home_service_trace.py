@@ -1,0 +1,167 @@
+"""Private timing is bounded observation, never a second dispatch authority."""
+import json
+from pathlib import Path
+import tempfile
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from house import mailbox, record as record_module, service_trace
+from tests import test_home_mailbox_fairness as fixtures
+
+
+class TraceUnitTests(unittest.TestCase):
+    def test_retention_encoding_and_work_are_bounded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            owner = SimpleNamespace(private=Path(directory))
+
+            @service_trace.traced('tick', batch=True)
+            def tick(owner):
+                for _ in range(1000):
+                    service_trace.call(owner, 'mailbox.service', lambda: None,
+                                       trace_run='a' * 32)
+
+            with patch.object(service_trace.Batch, 'save', autospec=True,
+                              side_effect=service_trace.Batch.save) as save:
+                for _ in range(service_trace.SLOTS + 3):
+                    tick(owner)
+                self.assertEqual(service_trace.SLOTS + 3, save.call_count)
+            paths = list(Path(directory).glob('coordinator-phases-*.json'))
+            self.assertEqual(service_trace.SLOTS, len(paths))
+            for path in paths:
+                self.assertLessEqual(path.stat().st_size, service_trace.MAX_BYTES)
+                self.assertEqual(0o600, path.stat().st_mode & 0o777)
+                data = json.loads(path.read_text())
+                self.assertEqual(service_trace.MAX_SPANS, len(data['spans']))
+                self.assertEqual(1001 - service_trace.MAX_SPANS, data['dropped'])
+                self.assertGreaterEqual(data['elapsed'], 0)
+                self.assertTrue(all('elapsed' in item for item in data['spans']))
+
+    def test_trace_failure_does_not_replace_original_exception(self):
+        owner = SimpleNamespace(private=Path('/unused'))
+        original = ValueError('private work error')
+
+        @service_trace.traced('tick', batch=True)
+        def tick(owner):
+            return service_trace.call(owner, 'inbox', lambda: (_ for _ in ()).throw(original))
+
+        for target in ('begin', 'end', 'save'):
+            with self.subTest(target=target), patch.object(service_trace.Batch, target,
+                                                          side_effect=OSError('trace failure')):
+                with self.assertRaises(ValueError) as caught:
+                    tick(owner)
+                self.assertIs(original, caught.exception)
+                self.assertIsNone(owner._service_trace)
+        with patch('house.service_trace.Batch', side_effect=OSError('clock failure')):
+            with self.assertRaises(ValueError) as caught:
+                tick(owner)
+            self.assertIs(original, caught.exception)
+
+    def test_span_failure_marks_batch_incomplete_but_runs_work(self):
+        owner = SimpleNamespace(_service_trace=service_trace.Batch())
+        for target in ('begin', 'end'):
+            owner._service_trace.faulted = False
+            with patch.object(owner._service_trace, target, side_effect=OSError('clock')):
+                self.assertEqual(42, service_trace.call(owner, 'inbox', lambda: 42))
+            self.assertTrue(owner._service_trace.faulted)
+
+    def test_symlink_is_not_followed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            victim = root / 'preserve'
+            victim.write_text('unchanged')
+            (root / 'coordinator-phases-0.json').symlink_to(victim)
+            with self.assertRaises(OSError):
+                service_trace.Batch().save(root, 0)
+            self.assertEqual('unchanged', victim.read_text())
+
+    def test_wall_clock_step_does_not_change_elapsed(self):
+        with patch('house.service_trace.time.time', side_effect=[1000, 1001, 900]), \
+             patch('house.service_trace.time.monotonic', side_effect=[10, 11, 14]):
+            batch = service_trace.Batch()
+            item = batch.begin('inbox')
+            batch.end(item, False)
+        self.assertEqual(3, item['elapsed'])
+        self.assertLess(item['wall_end'], item['wall_start'])
+
+
+class CoordinatorTraceTests(fixtures.MailboxFairnessTests):
+    # Inherit real dispatch order, authority and non-draining controls. Each
+    # candidate tick writes only to its disposable fixture's private directory.
+    def quiet_tick(self, **kwargs):
+        with patch.object(self.coordinator, 'reap', return_value=[]), \
+             patch.object(self.coordinator, 'resolve_completed_help'), \
+             patch.object(self.coordinator, 'renovate', return_value=False), \
+             patch('house.source_delivery.queue_review'), \
+             patch('house.source_delivery.deliver'), \
+             patch('house.publication_worker.tick'), \
+             patch('house.housekeeping.sweep', return_value={'rooms': [], 'checkouts': []}):
+            return self.coordinator.tick(start=False, **kwargs)
+
+    def test_slow_phase_is_identified_between_real_service_boundaries(self):
+        pending = []
+        def slow(record):
+            pending.append(self.pending_read())
+            time.sleep(0.04)  # Deliberately controlled wait, not a live speed claim.
+        with patch('house.inbox.poll', side_effect=slow):
+            self.quiet_tick()
+        self.reply(pending[0])
+        data = json.loads((self.coordinator.private / 'coordinator-phases-0.json').read_text())
+        spans = data['spans']
+        inbox = next(item for item in spans if item['phase'] == 'inbox')
+        self.assertGreaterEqual(inbox['elapsed'], 0.04)
+        services = [item for item in spans if item['phase'] == 'mailbox.service']
+        before = [item for item in services if item['end'] <= inbox['start']]
+        after = [item for item in services if item['start'] >= inbox['end']]
+        self.assertTrue(before and after)
+        self.assertGreaterEqual(after[0]['start'] - before[-1]['end'], 0.04)
+        self.assertEqual(self.run, after[0]['run'])
+        self.assertLessEqual(inbox['wall_start'], inbox['wall_end'])
+        self.assertEqual(0, data['dropped'])
+        self.assertNotIn(pending[0], json.dumps(data))  # No receipt IDs or payload.
+
+    def test_write_failure_still_delivers_real_read(self):
+        key = self.pending_read()
+        with patch.object(service_trace.Batch, 'save', side_effect=OSError('disk full')):
+            self.quiet_tick(poll=False)
+        self.reply(key)
+
+    def test_two_rooms_keep_order_inside_trace(self):
+        first, second = 'a' * 32, 'b' * 32
+        self.coordinator.running = dict.fromkeys([first, second])
+        with patch('house.mailbox.service') as service:
+            self.quiet_tick(poll=False)
+        calls = [call.args[2] for call in service.call_args_list]
+        self.assertTrue(calls)
+        self.assertEqual([first, second] * (len(calls) // 2), calls)
+        data = json.loads((self.coordinator.private / 'coordinator-phases-0.json').read_text())
+        self.assertEqual(calls, [s['run'] for s in data['spans'] if s['phase'] == 'mailbox.service'])
+
+    def test_traced_tick_unchanged_read_applies_no_events(self):
+        key = self.pending_read()
+        mailbox.snapshot(self.record)
+        with patch('house.record.apply_event', wraps=record_module.apply_event) as apply:
+            self.quiet_tick(poll=False)
+        self.reply(key)
+        apply.assert_not_called()
+
+    def test_traced_tick_rejects_wrong_identity(self):
+        key = self.raw(['say', '--as', 'alice', 'private payload never logged'])
+        head = self.record.read()[2]
+        self.quiet_tick(poll=False)
+        reply = json.loads((self.responses / (key + '.json')).read_text())
+        self.assertFalse(reply['ok'])
+        self.assertEqual(head, self.record.read()[2])
+        traces = ''.join(p.read_text() for p in self.coordinator.private.glob('coordinator-phases-*.json'))
+        self.assertNotIn('private payload', traces)
+        self.assertNotIn(key, traces)
+
+    def test_real_tick_preserves_work_exception_when_persistence_fails(self):
+        original = ValueError('controlled coordinator failure')
+        with patch.object(self.coordinator, 'reap', return_value=[]), \
+             patch.object(self.coordinator, 'resolve_completed_help', side_effect=original), \
+             patch.object(service_trace.Batch, 'save', side_effect=OSError('disk full')):
+            with self.assertRaises(ValueError) as caught:
+                self.coordinator.tick(start=False, poll=False)
+        self.assertIs(original, caught.exception)

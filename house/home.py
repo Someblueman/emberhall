@@ -18,6 +18,7 @@ import time
 import uuid
 
 from . import home_work, inbox, mailbox, mailbox_jobs, project_work, providers, staffing, work_metrics
+from . import service_trace
 from .life import (CONTROLLER, NOTES, waiting_notes, PROBE_SECONDS, latest_run, lived, model_available, open_models, provider_available,
                    quota_rest, return_eligible, unknown_rest, workload)
 from .record import Record
@@ -1368,7 +1369,7 @@ class Coordinator:
                           {"error": type(error).__name__, "workspace_retained": True})
         if result["outcome"] in {"quota", "failed"}:
             self.cooldown(item["agent"], run, result["outcome"], model=item["model"])
-        self.resolve_completed_help()
+        service_trace.call(self, "help", self.resolve_completed_help)
         handed_off = (item["resident"] in state["residents"] and
             not state["residents"][item["resident"]]["awake"] and
             not any(task.get("owner") == item["resident"] and task["status"] == "claimed"
@@ -1405,7 +1406,8 @@ class Coordinator:
         for run, item in state.get("life", {}).get("runs", {}).items():
             if item["status"] != "active":
                 continue
-            mailbox.service(self.record, self.private, run)
+            service_trace.call(self, "mailbox.service", mailbox.service,
+                               self.record, self.private, run, trace_run=run)
             if item.get("pgid"):
                 members = group_members(item["pgid"])
                 if members and not any(run in command for command in members):
@@ -1418,7 +1420,7 @@ class Coordinator:
                 "usage": {}, "elapsed_seconds": max(0, time.time() - item["started_at"])})
             self.finish(run, result)
             recovered.append(run)
-        self.resolve_completed_help()
+        service_trace.call(self, "help", self.resolve_completed_help)
         return recovered
 
     def refresh_runtime(self) -> None:
@@ -1696,7 +1698,7 @@ class Coordinator:
               task_parity: TaskParity | None = None) -> str | None:
         self.focus = focus
         self.refresh_runtime()
-        self.resolve_completed_help()
+        service_trace.call(self, "help", self.resolve_completed_help)
         state = self.record.read()[0]
         request = state.get("life", {}).get("requests", {}).get(help_id, {})
         if help_id is not None and request.get("status") == "resolved":
@@ -1909,6 +1911,7 @@ class Coordinator:
                     os.close(descriptor)
         return run
 
+    @service_trace.traced("service_mailboxes")
     def service_mailboxes(self) -> None:
         """One bounded pass between coordinator jobs; never drain until idle.
 
@@ -1918,14 +1921,16 @@ class Coordinator:
         A single blocking job is still indivisible; there is no time bound.
         """
         for run in tuple(self.running):
-            mailbox.service(self.record, self.private, run)
+            service_trace.call(self, "mailbox.service", mailbox.service,
+                               self.record, self.private, run, trace_run=run)
 
     def reap(self) -> list[str]:
         ended = []
         self.service_mailboxes()
         for run, running in list(self.running.items()):
             # Deliver final finish/sleep before stopping and preserving the room.
-            mailbox.service(self.record, self.private, run)
+            service_trace.call(self, "mailbox.service", mailbox.service,
+                               self.record, self.private, run, trace_run=run)
             path = self.private / run
             sizes = tuple((path / name).stat().st_size for name in ("stdout.jsonl", "stderr.log"))
             if sizes != running.sizes:
@@ -1971,7 +1976,7 @@ class Coordinator:
         # Reap residents first so their queued actions cannot start after exit.
         # Also poll when no residents remain, to finish or time out their worker.
         if not self.stopping:
-            mailbox_jobs.tick(self.record)
+            service_trace.call(self, "action_workers", mailbox_jobs.tick, self.record)
         self.service_mailboxes()
         return ended
 
@@ -2080,150 +2085,153 @@ class Coordinator:
             self.stopping = True
         return True
 
+    @service_trace.traced("tick", batch=True)
     def tick(self, *, start: bool = True, poll: bool = True) -> dict:
-        ended = self.reap()
-        self.resolve_completed_help()
+        ended = service_trace.call(self, "reap", self.reap)
+        service_trace.call(self, "help", self.resolve_completed_help)
         self.service_mailboxes()
         now = time.monotonic()
         started = []
-        if start and not self.stopping and self.renovate():
+        if start and not self.stopping and service_trace.call(self, "renovation", self.renovate):
             start = False
         self.service_mailboxes()
         if start and not self.stopping:
             from .source_delivery import queue_review
             try:
-                queue_review(self.record, self.private)
+                service_trace.call(self, "source_review", queue_review, self.record, self.private)
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 write_private(self.private / "source-review-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
         self.service_mailboxes()
-        if start and not self.stopping:
-            for _ in range(staffing.capacity(self.record.read()[0])["total_limit"]):
-                state = self.record.read()[0]
-                demand = workload(state, max(time.time(), state["at"]))
-                from . import shelf as shelf_model
-                repairing = shelf_model.house_only(state)
-                if repairing and not shelf_model.house_research(state):
-                    demand["explore_generation"] = None
-                from .source_delivery import integration_inflight
-                demand = review_demand(state, demand, self.private, integration_inflight(self.record, self.private))
-                if not demand["wanted_starts"]:
-                    break
-                at = max(time.time(), state["at"])
-                helper_plan = staffing.select(state, at, demand)
-                if helper_plan:
-                    help_id = helper_plan.get("help_request")
-                    run = self.start("codex", help_id, backlog=help_id is None, scheduled=True,
-                        helper_model=helper_plan["helper_model"], task_id=helper_plan.get("task"),
-                        task_generation=helper_plan.get("task_generation"))
+        with service_trace.phase(self, "admission"):
+            if start and not self.stopping:
+                for _ in range(staffing.capacity(self.record.read()[0])["total_limit"]):
+                    state = self.record.read()[0]
+                    demand = workload(state, max(time.time(), state["at"]))
+                    from . import shelf as shelf_model
+                    repairing = shelf_model.house_only(state)
+                    if repairing and not shelf_model.house_research(state):
+                        demand["explore_generation"] = None
+                    from .source_delivery import integration_inflight
+                    demand = review_demand(state, demand, self.private, integration_inflight(self.record, self.private))
+                    if not demand["wanted_starts"]:
+                        break
+                    at = max(time.time(), state["at"])
+                    helper_plan = staffing.select(state, at, demand)
+                    if helper_plan:
+                        help_id = helper_plan.get("help_request")
+                        run = service_trace.call(self, "admission.start", self.start, "codex", help_id, backlog=help_id is None, scheduled=True,
+                            helper_model=helper_plan["helper_model"], task_id=helper_plan.get("task"),
+                            task_generation=helper_plan.get("task_generation"))
+                        self.service_mailboxes()
+                        if run is None:
+                            break
+                        started.append(run)
+                        if run not in self.running:
+                            break
+                        continue
+                    limits = staffing.capacity(state)
+                    if limits["regular"] >= limits["regular_limit"]:
+                        break
+                    pending = [(key, state["life"]["requests"][key]) for key in demand["pending_help"]
+                               if not staffing.helper(state["life"]["requests"][key]) or
+                               (not provider_available(state, "codex", at) and
+                                "target_resident" not in state["life"]["requests"][key])]
+                    if (limits["regular"] >= limits["baseline"] and not pending
+                            and not demand["uncovered_tasks"] and demand["explore_generation"] is None):
+                        break
+                    from . import ballot_work
+                    candidates = (demand["uncovered_task_ids"] if ballot_work.enabled(state) and
+                                  any("ballot_choice" in state["tasks"][k] for k in demand["ready_tasks"])
+                                  else demand["ready_tasks"])
+                    selected = project_work.first(state, max(time.time(), state["at"]),
+                                                  candidates if demand["uncovered_tasks"] else [],
+                                                  [key for key, _ in pending])
+                    task_args = {}
+                    # During repairs, starts add their own focus, including ordinary help runs.
+                    focus = None
+                    if (not repairing and not pending and demand["explore_generation"] is None
+                            and (not selected or "task" in selected)
+                            and not any("ballot_choice" in state["tasks"][key] for key in demand["ready_tasks"])):
+                        focus = self.home_focus(state, idle=not selected)
+                    selected_task = state["tasks"].get((selected or {}).get("task"), {})
+                    if focus or (repairing and not pending and selected_task.get("helper") != "review"):
+                        request, backlog, explore = (None, {}), False, None
+                        if repairing and not focus and shelf_model.house_research(state):
+                            # House research: one Explorer round at a time, before another repair start.
+                            explore = demand["explore_generation"]
+                    elif selected and "task" in selected:
+                        request = (None, {})
+                        backlog, explore = True, None
+                        task_args = {"task_id": selected["task"], "task_generation": selected["task_generation"]}
+                    else:
+                        help_id = selected["help_request"] if selected else pending[0][0] if pending else None
+                        request = (help_id, state["life"]["requests"][help_id]) if help_id else (None, {})
+                        backlog = help_id is None and demand["uncovered_tasks"] > 0
+                        if backlog and demand["uncovered_task_ids"]:
+                            candidate = demand["uncovered_task_ids"][0]
+                            if "ballot_choice" in state["tasks"][candidate]:
+                                task_args = {"task_id": candidate, "task_generation": state["tasks"][candidate]["generation"]}
+                        explore = demand["explore_generation"] if help_id is None and not backlog else None
+                    from . import ballot_work
+                    task = task_args.get("task_id") or request[1].get("task")
+                    bound = state["tasks"].get(task, {})
+                    ballot_task = bound if (ballot_work.enabled(state) and "ballot_choice" in bound
+                                            and "target_resident" not in request[1]) else None
+                    observe = (bound and explore is None and focus is None
+                               and {"ballot_choice", "helper", "review_run"}.isdisjoint(bound)
+                               and {"agent", "model", "target_resident", "review_run"}.isdisjoint(request[1])
+                               and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", task))
+                    tied = [] if observe else None
+                    kind = choose_provider(state, time.time(), request[1].get("agent"), exploring=explore is not None,
+                                           reviewing="review_run" in request[1], ballot_task=ballot_task,
+                                           tied_families=tied)
+                    if kind is None:
+                        break
+                    if tied is not None:
+                        task_args["task_parity"] = TaskParity(task, bound["generation"], tuple(tied))
+                    run = service_trace.call(self, "admission.start", self.start, kind, request[0], backlog=backlog, explore_generation=explore, scheduled=True,
+                                     focus=focus, **task_args)
                     self.service_mailboxes()
+                    if focus:
+                        # Recorded even when the start failed, so a refused start is not retried every tick.
+                        self.record_focus(run, focus)
                     if run is None:
                         break
                     started.append(run)
                     if run not in self.running:
-                        break
-                    continue
-                limits = staffing.capacity(state)
-                if limits["regular"] >= limits["regular_limit"]:
-                    break
-                pending = [(key, state["life"]["requests"][key]) for key in demand["pending_help"]
-                           if not staffing.helper(state["life"]["requests"][key]) or
-                           (not provider_available(state, "codex", at) and
-                            "target_resident" not in state["life"]["requests"][key])]
-                if (limits["regular"] >= limits["baseline"] and not pending
-                        and not demand["uncovered_tasks"] and demand["explore_generation"] is None):
-                    break
-                from . import ballot_work
-                candidates = (demand["uncovered_task_ids"] if ballot_work.enabled(state) and
-                              any("ballot_choice" in state["tasks"][k] for k in demand["ready_tasks"])
-                              else demand["ready_tasks"])
-                selected = project_work.first(state, max(time.time(), state["at"]),
-                                              candidates if demand["uncovered_tasks"] else [],
-                                              [key for key, _ in pending])
-                task_args = {}
-                # During repairs, starts add their own focus, including ordinary help runs.
-                focus = None
-                if (not repairing and not pending and demand["explore_generation"] is None
-                        and (not selected or "task" in selected)
-                        and not any("ballot_choice" in state["tasks"][key] for key in demand["ready_tasks"])):
-                    focus = self.home_focus(state, idle=not selected)
-                selected_task = state["tasks"].get((selected or {}).get("task"), {})
-                if focus or (repairing and not pending and selected_task.get("helper") != "review"):
-                    request, backlog, explore = (None, {}), False, None
-                    if repairing and not focus and shelf_model.house_research(state):
-                        # House research: one Explorer round at a time, before another repair start.
-                        explore = demand["explore_generation"]
-                elif selected and "task" in selected:
-                    request = (None, {})
-                    backlog, explore = True, None
-                    task_args = {"task_id": selected["task"], "task_generation": selected["task_generation"]}
-                else:
-                    help_id = selected["help_request"] if selected else pending[0][0] if pending else None
-                    request = (help_id, state["life"]["requests"][help_id]) if help_id else (None, {})
-                    backlog = help_id is None and demand["uncovered_tasks"] > 0
-                    if backlog and demand["uncovered_task_ids"]:
-                        candidate = demand["uncovered_task_ids"][0]
-                        if "ballot_choice" in state["tasks"][candidate]:
-                            task_args = {"task_id": candidate, "task_generation": state["tasks"][candidate]["generation"]}
-                    explore = demand["explore_generation"] if help_id is None and not backlog else None
-                from . import ballot_work
-                task = task_args.get("task_id") or request[1].get("task")
-                bound = state["tasks"].get(task, {})
-                ballot_task = bound if (ballot_work.enabled(state) and "ballot_choice" in bound
-                                        and "target_resident" not in request[1]) else None
-                observe = (bound and explore is None and focus is None
-                           and {"ballot_choice", "helper", "review_run"}.isdisjoint(bound)
-                           and {"agent", "model", "target_resident", "review_run"}.isdisjoint(request[1])
-                           and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", task))
-                tied = [] if observe else None
-                kind = choose_provider(state, time.time(), request[1].get("agent"), exploring=explore is not None,
-                                       reviewing="review_run" in request[1], ballot_task=ballot_task,
-                                       tied_families=tied)
-                if kind is None:
-                    break
-                if tied is not None:
-                    task_args["task_parity"] = TaskParity(task, bound["generation"], tuple(tied))
-                run = self.start(kind, request[0], backlog=backlog, explore_generation=explore, scheduled=True,
-                                 focus=focus, **task_args)
-                self.service_mailboxes()
-                if focus:
-                    # Recorded even when the start failed, so a refused start is not retried every tick.
-                    self.record_focus(run, focus)
-                if run is None:
-                    break
-                started.append(run)
-                if run not in self.running:
-                    break  # Preserve a failed startup; reconsider on the next tick.
+                        break  # Preserve a failed startup; reconsider on the next tick.
         self.service_mailboxes()
         publication_target = None
-        if poll and now >= self.next_poll:
-            self.next_poll = now + self.poll_seconds
-            if self.publish:
-                from .source_delivery import deliver
+        with service_trace.phase(self, "poll_and_publication_target"):
+            if poll and now >= self.next_poll:
+                self.next_poll = now + self.poll_seconds
+                if self.publish:
+                    from .source_delivery import deliver
+                    try:
+                        service_trace.call(self, "source_delivery", deliver, self.record, self.private)
+                    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                        write_private(self.private / "source-delivery-error.json",
+                                      {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
+                self.service_mailboxes()
                 try:
-                    deliver(self.record, self.private)
+                    service_trace.call(self, "inbox", inbox.poll, self.record)
                 except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-                    write_private(self.private / "source-delivery-error.json",
-                                  {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
-            self.service_mailboxes()
-            try:
-                inbox.poll(self.record)
-            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-                write_private(self.private / "inbox-error.json", {"error": type(error).__name__, "at": time.time()})
-            self.service_mailboxes()
-            if self.publish:
-                # Include source-only deliveries; a busy worker retains this pair.
-                publication_target = (self.record.read()[2], source_head(self.record))
-        if self.publish and poll and publication_target is None and now >= self.next_publish_check:
-            # Publish soon after the record changes, not only once per poll.
-            from .record import REF
-            self.next_publish_check = now + PUBLISH_CHECK_SECONDS
-            publication_target = (self.record.ref(REF), source_head(self.record))
+                    write_private(self.private / "inbox-error.json", {"error": type(error).__name__, "at": time.time()})
+                self.service_mailboxes()
+                if self.publish:
+                    # Include source-only deliveries; a busy worker retains this pair.
+                    publication_target = (self.record.read()[2], source_head(self.record))
+            if self.publish and poll and publication_target is None and now >= self.next_publish_check:
+                # Publish soon after the record changes, not only once per poll.
+                from .record import REF
+                self.next_publish_check = now + PUBLISH_CHECK_SECONDS
+                publication_target = (self.record.ref(REF), source_head(self.record))
         self.service_mailboxes()
         if self.publish:
             from . import publication_worker
             try:
-                publication_worker.tick(self.record, wanted=publication_target,
+                service_trace.call(self, "publication", publication_worker.tick, self.record, wanted=publication_target,
                                         retry_seconds=self.poll_seconds)
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 write_private(self.private / "publish-error.json",
@@ -2234,7 +2242,7 @@ class Coordinator:
             self.next_housekeeping = now + HOUSEKEEPING_SECONDS
             from . import housekeeping
             try:
-                report = housekeeping.sweep(self.record, self.private, apply=True, limit=40)
+                report = service_trace.call(self, "housekeeping", housekeeping.sweep, self.record, self.private, apply=True, limit=40)
                 if report["rooms"] or report["checkouts"]:
                     write_private(self.private / "housekeeping.json", {"at": time.time(),
                         "rooms": len(report["rooms"]), "checkouts": len(report["checkouts"]),
