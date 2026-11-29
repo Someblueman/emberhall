@@ -12,17 +12,129 @@ ROOT = Path(__file__).parents[1]
 class HistoryActivationTests(unittest.TestCase):
     def test_inline_components_match_reviewable_sources_and_gate_stays_dormant(self):
         page = (ROOT / 'site/index.html').read_text()
-        for name in ('history-reader', 'history-navigation'):
-            body = re.search(r'<script id="' + name + r'-bundle">\n([\s\S]*?)  </script>', page)[1]
+        for name in ('history-reader', 'history-navigation', 'history-companions', 'history-companion-loader', 'history-archive'):
+            body = re.search(r'<script id="' + name + r'-(?:bundle|script)">\n([\s\S]*?)  </script>', page)[1]
             self.assertEqual(body, (ROOT / f'site/{name}.js').read_text())
         self.assertNotIn('history-portions.json', (ROOT / 'site/house.js').read_text())
         # The merge must compose both inline components with the independent
         # renderer refuge, without duplicating or moving the guard behind them.
         scripts = re.findall(r'<script\b[^>]*\bid="([^"]+)"', page.split("</head>", 1)[0])
         self.assertEqual(scripts, ['renderer-failure-guard', 'history-reader-bundle',
-                                  'history-navigation-bundle', 'house-renderer'])
+                                  'history-navigation-bundle', 'history-companions-script',
+                                  'history-companion-loader-script', 'history-archive-script', 'house-renderer'])
         self.assertEqual(page.count('id="renderer-failure"'), 1)
         self.assertNotRegex(page, r'EmberhallBoundedHistoryEnabled\s*=')
+
+    def test_connected_queries_use_global_ordinals_and_failed_budget_keeps_selection(self):
+        import base64
+        import json
+        import tempfile
+        from house import history_room_index as rooms, history_summary_index as summary
+        from tests.test_history_companions import combined
+        from tests.test_history_summary_index import catalog
+        full = combined(650)
+        for ordinal, moment in enumerate(full['frames']):
+            moment['seq'] = ordinal + 1
+        files = {}
+        for kind, module in [('rooms', rooms), ('summary', summary)]:
+            seal, body = module.seal(module.build(full))
+            files[kind + '.json'] = base64.b64encode(json.dumps(seal).encode()).decode()
+            files[seal['path']] = base64.b64encode(body).decode()
+        queries = [{'end': i, 'at': full['frames'][i]['at'], 'limit': 6, 'catalog': catalog(),
+                    'labels': [['t-0', max(0, i-1)]]} for i in [0, 310, 649]]
+        # The unselected legacy path in the actual renderer remains the independent oracle.
+        expected_rooms = rooms.javascript_oracle(full, queries, ROOT / 'site/house.js')
+        expected_summary = summary.javascript_oracle(full, queries, ROOT / 'site/house.js')
+        fixture = {'full': full, 'files': files, 'catalog': catalog(),
+                   'expected': [{'room': a, 'summary': b} for a, b in zip(expected_rooms, expected_summary)]}
+        script = r"""
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
+const root=process.argv[1],input=JSON.parse(fs.readFileSync(process.argv[2])),nodes={};
+function node(id){return nodes[id]??={id,textContent:'',value:'',setAttribute(){},addEventListener(){},focus(){document.activeElement=this;}};}
+const document={getElementById:node,activeElement:node('event-number')};
+const full=input.full,last=full.frames.length;
+const project=seq=>({...full,version:1,frames:[full.frames[seq-1]],history:{current_only:true,total_frames:last,last_sequence:last}});
+class Reader{constructor(){this.identity=null;this.listingBytes=5;this.listing={metadata:{bytes:3},portions:[{bytes:4}]};}
+ cancel(){} async fetchListing(id){this.identity=id;}async visit(seq){return {identity:this.identity,projection:project(seq)};}}
+const files=Object.fromEntries(Object.entries(input.files).map(([p,b])=>[p,Buffer.from(b,'base64')]));
+const ctx=vm.createContext({document,console,Promise,TextEncoder,TextDecoder,Response,Blob,DecompressionStream,AbortSignal,AbortController,
+ setTimeout,clearTimeout,crypto:require('crypto').webcrypto,
+ fetch:async path=>files[path]?new Response(files[path]):new Response('',{status:404}),
+ EmberhallHistoryCompanions:require(root+'/site/history-companions.js'),
+ EmberhallHistoryNavigation:require(root+'/site/history-navigation.js'),EmberhallHistoryReader:{HistoryReader:Reader}});
+// The loader must bind to this context's fetch, not Node's network fetch.
+vm.runInContext(fs.readFileSync(root+'/site/history-companion-loader.js','utf8'),ctx);
+const source=fs.readFileSync(root+'/site/house.js','utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
+vm.runInContext(source.slice(0,-tail.length),ctx);Object.assign(ctx,{project,input,assert});
+vm.runInContext(`(async()=>{
+ refreshView=()=>{frame=data.frames[index];};observationTime=()=>frame.at;
+ data=project(${last});frame=data.frames[0];catalog=input.catalog;
+ boundedPresentCompanions=await prepareHistoryCompanions(publicationIdentity(data));
+ boundedSelectedCompanions=boundedPresentCompanions;installBoundedNavigation(data);
+ // An unchanged poll must reuse the verified indexes without cancelling a
+ // different UI operation through another loader.load call.
+ const savedLoad=boundedCompanionLoader.load;
+ boundedCompanionLoader.load=()=>{throw Error('unchanged poll cancelled a load');};
+ assert.equal(await prepareHistoryCompanions(publicationIdentity(data)),boundedPresentCompanions);
+ boundedCompanionLoader.load=savedLoad;
+
+ for(const [j,seq] of [1,311,650].entries()){
+  assert.equal(await jumpToSequence(seq),true);assert.equal(data.frames.length,1);
+  const actual={room:{tasks:workshopTasks(data.frames,frame,frame.at),titles:[taskTitleAt('t-0',Math.max(0,seq-2))]},
+   summary:{activity:latelyEvents(6),growth:recentGrowth(data.frames,index,frame.at),catalog:completedCatalog()}};
+  assert.deepEqual(JSON.parse(JSON.stringify(actual)),JSON.parse(JSON.stringify(input.expected[j])));
+ }
+ await jumpToSequence(311);const retained=data,answers=boundedSelectedCompanions,focus=document.activeElement;
+ boundedReader.listing.metadata.bytes=4000000;
+ assert.equal(await jumpToSequence(1),false);assert.equal(data,retained);assert.equal(frame.seq,311);
+ assert.equal(boundedSelectedCompanions,answers);assert.equal(document.activeElement,focus);
+ assert.match($('event-number-result').textContent,/budget/);
+ boundedReader.listing.metadata.bytes=3;
+ const originalFetch=fetch,newer={...project(650),journal_head:'unmatched-publication'};
+ fetch=async path=>path==='current.json'?new Response(JSON.stringify(newer)):originalFetch(path);
+ recoveryReady=true;controlsReady=true;
+ assert.equal(await refresh(false),false);assert.equal(data,retained);assert.equal(frame.seq,311);
+ assert.equal(boundedSelectedCompanions,answers);assert.equal(document.activeElement,focus);
+ assert.equal(boundedNavigation.present.identity.journal_head,input.full.journal_head);
+ fetch=originalFetch;assert.equal(await jumpToSequence(1),true);
+})()`,ctx).catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'fixture.json'
+            path.write_text(json.dumps(fixture))
+            result = subprocess.run(['node', '-e', script, str(ROOT), str(path)],
+                                    capture_output=True, text=True, timeout=25)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_bounded_ledger_keeps_finished_task_labels_and_exact_handoff_links(self):
+        from tests.test_counting_work_trail import CountingWorkTrailTests
+        CountingWorkTrailTests.run_js(self, r'''
+data.frames=[frame];data.history={current_only:true,total_frames:20,last_sequence:20};index=0;
+boundedNavigation={};
+workshopTasks=()=>[{id:'build',title:'Historic completed wording',status:'done',state:'done',events:[],finishedSeq:2}];
+countingState.page=1;draw();
+assert.match(text(root),/Historic completed wording/);
+assert(get('counting-finish-2'),'The verified old handoff should remain navigable');
+''')
+
+    def test_workshop_present_uses_newest_present_and_waits_for_success(self):
+        from tests.test_event_navigation import EventNavigationTests
+        EventNavigationTests.run_js(self, r'''
+(async()=>{
+ seed();data.frames=[{seq:10}];data.history={current_only:true,total_frames:50,last_sequence:50};
+ frame=data.frames[0];index=0;current=false;
+ const stop=Error('stop after the return control'),calls=[],focus=[];let action,release;
+ workshopTasks=()=>[{id:'t',state:'unassigned'}];observationTime=()=>100;
+ html=(tag,cls)=>{if(cls==='workshop-filters')throw stop;return get('draw-'+tag+cls);};
+ workshopButton=(host,label,handler)=>{if(label==='Return to present')action=handler;return get('return');};
+ workshopFocus=id=>focus.push(id);
+ boundedNavigation={latest:async()=>{calls.push(80);await new Promise(resolve=>release=resolve);return {sequence:80};}};
+ try{renderWorkshopTasks(get('content'));}catch(error){if(error!==stop)throw error;}
+ assert.equal(typeof action,'function');action();
+ assert.deepEqual(calls,[80]);assert.deepEqual(focus,[]);
+ release();for(let i=0;i<8;i++)await Promise.resolve();assert.deepEqual(focus,['workshop-detail']);
+})();
+''')
 
     def test_valid_event_load_failure_does_not_mark_the_number_invalid(self):
         from tests.test_event_navigation import EventNavigationTests
@@ -63,6 +175,8 @@ ctx.fail=value=>failure=value;
 (async()=>{await vm.runInContext(`(async()=>{
  let renders=0,renderFailure=null;refreshView=()=>{frame=data.frames[index];renders++;if(frame.seq===renderFailure)throw Error("render failed");};
  data=projection(10);frame=data.frames[0];selected='hearth';
+ prepareHistoryCompanions=async()=>({identity:publicationIdentity(data),values:{},transferBytes:100});
+ boundedPresentCompanions=await prepareHistoryCompanions();boundedSelectedCompanions=boundedPresentCompanions;
  installBoundedNavigation(data);assert.equal(await ensureHistory(),false);
  assert.equal(await jumpToSequence(1),true);assert.equal(frame.seq,1);assert.equal(current,false);
  assert.equal(data.frames.length,1);assert.equal(lastHistorySequence(),10);
@@ -184,7 +298,7 @@ vm.runInContext(source.slice(0,-tail.length),ctx);ctx.fixture=fixture;ctx.assert
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
-def prepare_native_fixture(portions, changes, destination, missing_middle=False):
+def prepare_native_fixture(portions, changes, destination, missing_middle=False, companions=None, archive=None, memory_only=False):
     """Copy a retained public prefix into a disposable, offline native trial.
 
     No journal access, exporter activation, network requests or new dependencies.
@@ -229,6 +343,9 @@ def prepare_native_fixture(portions, changes, destination, missing_middle=False)
     manifest = {'version': 1, 'gzip': path, 'journal_head': identity['journal_head'],
                 'source_head': identity['source_head'], 'history': present['history']}
     write('current.json', json.dumps(manifest).encode())
+    # This history-only fixture has no journal-derived work-outcomes report.
+    # The normal validator must display it as unavailable, never invented counts.
+    write('craft.json', b'{"fixture_unavailable":true}')
     write('head.json', json.dumps({'journal_head': identity['journal_head'], 'source_head': identity['source_head'],
                                  'seq': last, 'history_portions_version': 1}).encode())
     change_listing_bytes = (changes / 'changes.json').read_bytes()
@@ -237,14 +354,40 @@ def prepare_native_fixture(portions, changes, destination, missing_middle=False)
     open_index(change_listing, companion, identity['journal_head'], identity['source_head'])
     write('changes.json', change_listing_bytes)
     write(change_listing['path'], companion)
+    if companions is None:
+        raise ValueError('The connected renderer requires matching room and summary companions')
+    from house import history_room_index as rooms, history_summary_index as summaries
+    for kind, module in [('rooms', rooms), ('summary', summaries)]:
+        seal_bytes = (companions / (kind + '.json')).read_bytes()
+        seal = json.loads(seal_bytes)
+        sealed = (companions / seal['path']).read_bytes()
+        if kind == 'rooms':
+            module.open_index(seal, sealed, identity['journal_head'], identity['source_head'], identity['house_id'])
+        else:
+            module.open_index(seal, sealed, identity)
+        write(kind + '.json', seal_bytes)
+        write(seal['path'], sealed)
+    if archive is not None:
+        from house import history_archive_index as archive_api
+        listing_body = (archive / 'archive.json').read_bytes()
+        archive_listing = archive_api.validate_listing(json.loads(listing_body), identity)
+        write('archive.json', listing_body)
+        for entry in archive_listing['lessons']:
+            name = f'history/archive-{entry[1]}.json.gz'
+            sealed = (archive / name).read_bytes()
+            archive_api.open_trail(archive_listing, entry[0], sealed, identity)
+            write(name, sealed)
     for name in ('house.js', 'house.css', 'projects.json'):
         write(name, (ROOT / 'site' / name).read_bytes())
     source_hash = hashlib.sha256((destination / 'house.js').read_bytes()).hexdigest()
     probe = NATIVE_PROBE.replace('__SOURCE_SHA__', source_hash).replace('__SEQUENCES__', json.dumps(sequences))
     page = (ROOT / 'site/index.html').read_text().replace('<head>',
             '<head>\n<script>globalThis.EmberhallBoundedHistoryEnabled=true;</script>')
-    write('index.html', page.replace('</body>', probe + '</body>').encode())
-    steps = [{'wait': 2000}, {'wait': 1500}, {'click': '#trial-run'}] + [{'wait': 2000}] * 5 + [{'wait': 1500}]
+    if memory_only:
+        page = page.replace('<head>', '<head><script>globalThis.EmberhallHistoryMemoryOnly=true;</script>')
+    write('index.html', page.replace('</body>', probe + NATIVE_RETRY_PROBE.replace('__MIDDLE__', str(sequences[1])) + '</body>').encode())
+    write('steps-retry.json', json.dumps([{'wait': 2000}, {'wait': 1500}, {'click': '#trial-failure'}, {'wait': 2000}, {'wait': 2000}, {'wait': 1000}]).encode())
+    steps = [{'wait': 2000}, {'click': '#trial-run'}] + [{'wait': 2000}] * 4 + [{'wait': 1000}]
     write('steps-twenty.json', json.dumps(steps).encode())
     steps = [{'wait': 2000}, {'wait': 1500}, {'fill': ['#event-number', '1']}, {'press': 'Enter'}, {'wait': 1200},
              {'fill': ['#event-number', str(sequences[1])]}, {'press': 'Enter'}, {'wait': 1500}]
@@ -259,10 +402,12 @@ NATIVE_PROBE = r'''
 <script>
 window.addEventListener('DOMContentLoaded',()=>{
  const button=document.createElement('button');button.id='trial-run';button.textContent='Run retained history trial';document.body.prepend(button);
- const probe=document.createElement('pre');probe.id='trial-measurement';probe.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;';document.body.prepend(probe);
+ const probe=document.createElement('pre');probe.id='trial-measurement';probe.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;';document.body.append(probe);
  const report={sourceSHA:'__SOURCE_SHA__',samples:[],peakHeap:0,room:null};
  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
- const sample=()=>({event:frame.seq,current,frames:data.frames.length,identity:[data.journal_head,data.source_head],heap:performance.memory?.usedJSHeapSize,cache:boundedReader?.stats()});
+ const sample=()=>({event:frame.seq,current,frames:data.frames.length,identity:[data.journal_head,data.source_head],heap:performance.memory?.usedJSHeapSize,cache:boundedReader?.stats(),companions:boundedSelectedCompanions?.transferBytes,
+   tasks:workshopTasks(data.frames,frame,observationTime()).length,activity:latelyEvents(6).length,
+   growth:recentGrowth(data.frames,index,observationTime()).length,gallery:completedCatalog().length});
  const draw=()=>{report.requests=performance.getEntriesByType('resource').filter(e=>/history-portions/.test(e.name)).map(e=>({path:e.name.split('/').at(-1),bytes:e.encodedBodySize,transfer:e.transferSize}));probe.textContent='NATIVE TRIAL '+JSON.stringify(report);};
  setInterval(()=>{report.peakHeap=Math.max(report.peakHeap,performance.memory?.usedJSHeapSize||0);},50);
  button.addEventListener('click',async()=>{
@@ -272,23 +417,87 @@ window.addEventListener('DOMContentLoaded',()=>{
    for(let i=0;i<20;i++){
     const sequence=__SEQUENCES__[i%5];
     if(!await jumpToSequence(sequence))throw Error('visit failed '+sequence);
-    await wait(300);report.samples.push(sample());draw();
+    await wait(50);report.samples.push(sample());draw();
    }
-   await boundedVisit(()=>boundedNavigation.latest());choose('hearth');
-   const origin=frame.seq,link=document.querySelector('[id^="hearth-visit-"]');
+   if(globalThis.EmberhallHistoryMemoryOnly){
+    await wait(600);report.samples.push(sample());report.seconds=(performance.now()-start)/1000;report.done=true;draw();return;
+   }
+   report.phase='returning to Latest';draw();await boundedVisit(()=>boundedNavigation.latest());choose('hearth');report.phase='opening Hearth message';draw();
+   const origin=frame.seq,link=[...document.querySelectorAll('[id^="hearth-visit-"]')].find(item=>item.id!==`hearth-visit-${origin}`);
    if(!link)throw Error('room link missing');const reading=link.closest('details.room-reading');if(reading&&!reading.open){reading.querySelector('summary').click();await wait(100);}link.focus();link.click();
    for(let i=0;i<60&&frame.seq===origin;i++)await wait(50);
-   const visited=frame.seq,back=document.getElementById('hearth-return');
+   report.phase='returning from Hearth';draw();const visited=frame.seq,back=document.getElementById('hearth-return');
    if(!back)throw Error('room return missing');back.click();
    for(let i=0;i<60&&frame.seq!==origin;i++)await wait(50);
    await wait(600);report.room={origin,visited,returned:frame.seq,selected,focus:document.activeElement?.id,target:link.id};if(frame.seq!==origin||document.activeElement?.id!==link.id)throw Error('room origin or focus was not restored');
-   choose('parlor');await loadBoundedCatchup(document.getElementById('catchup-load'),document.getElementById('catchup-load-status'));await wait(600);report.catchup={loaded:Boolean(catchupForMoment()),answer:catchupForMoment()?queryCatchupIndex(catchupForMoment(),frame.seq,null):null};report.samples.push(sample());report.seconds=(performance.now()-start)/1000;report.done=true;draw();
+   report.phase='loading catch-up';draw();choose('parlor');await loadBoundedCatchup(document.getElementById('catchup-load'),document.getElementById('catchup-load-status'));await wait(600);report.catchup={loaded:Boolean(catchupForMoment()),answer:catchupForMoment()?queryCatchupIndex(catchupForMoment(),frame.seq,null):null};report.samples.push(sample());report.seconds=(performance.now()-start)/1000;report.done=true;draw();
   }catch(error){report.error=error.message;draw();}
  });
 });
 </script>
 '''
 
+
+NATIVE_RETRY_PROBE = r'''
+<script>
+window.addEventListener('DOMContentLoaded',()=>{
+ const button=document.createElement('button');button.id='trial-failure';button.textContent='Try a failed visit and retry';document.body.prepend(button);
+ const output=document.createElement('pre');output.id='trial-failure-result';output.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%';document.body.append(output);
+ button.onclick=async()=>{
+  const report={};let fetcher;
+  try {
+   if(!await jumpToSequence(1))throw Error('First event did not load');
+   const prior=data,answers=boundedSelectedCompanions,input=document.getElementById('event-number');input.focus();
+   const sequence=__MIDDLE__,entry=boundedReader.listing.portions.find(e=>e.first<=sequence&&e.last>=sequence);
+   fetcher=boundedReader.fetchImpl;let refused=false;
+   boundedReader.fetchImpl=async(path,options)=>{if(path===entry.path&&!refused){refused=true;return new Response('',{status:404});}return fetcher(path,options);};
+   const opened=await jumpToSequence(sequence);
+   report.failure={opened,refused,sequence:frame.seq,sameData:data===prior,sameAnswers:boundedSelectedCompanions===answers,sameFocus:document.activeElement===input,message:document.getElementById('event-number-result').textContent};
+   if(opened||!refused||data!==prior||frame.seq!==1||boundedSelectedCompanions!==answers||document.activeElement!==input)throw Error('Failure changed the visible selection');
+   report.retry=await jumpToSequence(sequence);report.retriedSequence=frame.seq;
+   if(!report.retry||frame.seq!==sequence)throw Error('Retry did not open exact middle');
+   boundedReader.fetchImpl=fetcher;
+   await boundedVisit(()=>boundedNavigation.latest());report.latest=frame.seq;
+   choose('workshop');report.workshopTasks=workshopTasks(data.frames,frame,observationTime()).length;
+   report.done=true;
+  }catch(error){report.error=error.message;}
+  finally{if(fetcher)boundedReader.fetchImpl=fetcher;output.textContent='FAILURE RETRY '+JSON.stringify(report);}
+ };
+});
+</script>
+'''
+
+
+def prepare_native_hearth_trial(destination):
+    """Check one native room trip separately from the longer memory stress run."""
+    import json
+    page = destination / 'index.html'
+    probe = r'''<script>
+window.addEventListener('DOMContentLoaded',()=>{
+ const button=document.createElement('button');button.id='trial-hearth';button.textContent='Try Hearth visit and return';document.body.prepend(button);
+ const output=document.createElement('pre');output.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%';document.body.append(output);
+ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ const until=async check=>{for(let i=0;i<80&&!check();i++)await wait(50);if(!check())throw Error('Room navigation did not finish');};
+ button.onclick=async()=>{
+  const report={};
+  try{
+   const origin=frame.seq;choose('hearth');
+   const link=[...document.querySelectorAll('[id^="hearth-visit-"]')].find(item=>item.id!==`hearth-visit-${origin}`);if(!link)throw Error('Message link missing');
+   const disclosure=link.closest('details.room-reading');if(disclosure&&!disclosure.open){disclosure.querySelector('summary').click();await wait(100);}
+   report.origin=origin;report.target=link.id;link.focus();link.click();await until(()=>frame.seq!==origin);
+   report.visited=frame.seq;report.frames=data.frames.length;
+   const back=document.getElementById('hearth-return');if(!back)throw Error('Return control missing');back.click();await until(()=>frame.seq===origin);
+   await wait(600);report.returned=frame.seq;report.focus=document.activeElement?.id;report.heap=performance.memory?.usedJSHeapSize;
+   if(report.focus!==report.target)throw Error('Keyboard place was not restored');report.done=true;
+  }catch(error){report.error=error.message;}
+  output.textContent='HEARTH TRIAL '+JSON.stringify(report);
+ };
+});
+</script>'''
+    page.write_text(page.read_text().replace('</body>', probe+'</body>'))
+    (destination / 'steps-hearth.json').write_text(json.dumps([
+        {'wait': 2000}, {'wait': 1500}, {'click': '#trial-hearth'},
+        *[{'wait': 2000}] * 4]))
 
 if __name__ == '__main__':
     import sys
@@ -300,7 +509,10 @@ if __name__ == '__main__':
         parser.add_argument('--changes', type=Path, required=True)
         parser.add_argument('--output', type=Path, required=True)
         parser.add_argument('--missing-middle', action='store_true')
+        parser.add_argument('--companions', type=Path, required=True)
+        parser.add_argument('--archive', type=Path)
+        parser.add_argument('--memory-only', action='store_true')
         args = parser.parse_args()
-        prepare_native_fixture(args.portions, args.changes, args.output, args.missing_middle)
+        prepare_native_fixture(args.portions, args.changes, args.output, args.missing_middle, args.companions, args.archive, args.memory_only)
     else:
         unittest.main()
