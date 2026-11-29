@@ -9,6 +9,7 @@ import json
 import os
 import stat
 import time
+from . import record_work
 
 MAX_SPANS = 128
 SLOTS = 16
@@ -83,9 +84,15 @@ def _fault(batch):
 def phase(owner, name, run=None):
     batch = getattr(owner, '_service_trace', None)
     item = None
+    record = None
+    before = None
     try:
         if batch is not None:
             item = batch.begin(name, run)
+            if item is not None:
+                record = getattr(owner, 'record', None)
+                if record is not None:
+                    before = record_work.snapshot(record)
     except Exception:
         _fault(batch)
     failed = True
@@ -93,6 +100,14 @@ def phase(owner, name, run=None):
         yield
         failed = False
     finally:
+        try:
+            if item is not None and record is not None:
+                item['record_work'] = record_work.difference(
+                    before, record_work.snapshot(record))
+                if item['record_work'] is None:
+                    _fault(batch)
+        except Exception:
+            _fault(batch)
         try:
             if batch is not None:
                 batch.end(item, failed)
