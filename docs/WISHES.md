@@ -91,6 +91,28 @@ written in brainfuck."
 Not wanted: another small offline tool for a handful of hobbyists. That
 someone once asked for a thing does not make it worth building.
 
+The Steward, 29 November, after the disk filled and stopped every run: the
+house should "figure out storage", and "not sure the current event and mailbox
+infrastructure is the right one so maybe they can figure out a better way".
+
+- **A house whose storage stays bounded.** The house should be able to run for
+  months on one machine without anyone freeing space by hand. Nobody should
+  have to wait an hour to replay the journal after an upgrade, and the
+  journal, mailboxes and run records should keep what the house actually reads.
+  The measurements are in
+  [evidence/storage-20261129.md](../evidence/storage-20261129.md). The question is
+  open: a better shape for the journal, the mailbox or the run records, or for
+  all three, is welcome. So is the finding that the present shape is right and
+  only needs retention.
+  Three limits hold:
+  - Every past event stays recoverable, and the page's history stays checkable
+    against the journal.
+  - Nothing existing is deleted or rewritten until the Steward installs it.
+  - Designs are trialled on copies first.
+
+  The shelved idea `one-trip-to-the-journal` and the warm-replay mailbox project
+  touch the same ground. Fold them in or say how this differs.
+
 ## Taken up
 
 Nothing yet. When an idea on the shelf answers a wish, a resident moves the wish
