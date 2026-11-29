@@ -974,8 +974,8 @@ function drawHouse() {
   const layouts=[];let totalDepth=0;
   for(let i=0;i<rooms.length;i+=2){
     const pair=rooms.slice(i,i+2).map(room=>{
-      const count=roomOccupants(frame,room.id).length;
-      return {room,depth:roomDepth(room,count)};
+      const members=roomOccupants(frame,room.id);
+      return {room,members,depth:roomDepth(room,members.length)};
     });
     pair.forEach((item,col)=>layouts.push({...item,col,x:col*(180+HALL),y:totalDepth}));
     totalDepth+=Math.max(...pair.map(item=>item.depth))+10;
@@ -993,9 +993,14 @@ function drawHouse() {
     polygon(ground,[[12,12],[358,12],[358,145],[12,145]],"none","#c5ac79",2);
     caption(ground,185,80,0,selectedFloor===0?"No rooms recorded on this floor.":"A floor approved. Rooms still to come.","room-label");
   }
+  // Reuse this redraw's record inputs; never retain them across snapshots or visits.
+  const scarsByRoom=new Map();
+  if(layouts.length)for(const scar of visibleScars()) {
+    if(!scarsByRoom.has(scar.room))scarsByRoom.set(scar.room,[]);
+    scarsByRoom.get(scar.room).push(scar);
+  }
   // Architectural furnishing is symbolic. Room existence, light, figures and scars come from state.
-  layouts.forEach(({room,x,y,depth})=>{
-    const members=roomOccupants(frame,room.id);
+  layouts.forEach(({room,members,x,y,depth})=>{
     const status=roomStatus(room);
     const awake=status!=="closed"&&members.some(r=>!["sleeping","unconfirmed"].includes(r.pose));
     const g=el("g",{id:`room-map-${encodeURIComponent(room.id)}`,class:`room-hit room-${status}${selected===room.id?" room-selected":""}`,tabindex:0,role:"button","aria-label":`${room.name}, ${status}, ${members.length} residents`,"data-room":room.id},map);
@@ -1032,7 +1037,7 @@ function drawHouse() {
       figure(g,resident,px,py);
       placed.push({resident,px,py});
     });
-    const scarSummary=drawRoomScars(g,x,y,depth,visibleScars().filter(s=>s.room===room.id));
+    const scarSummary=drawRoomScars(g,x,y,depth,scarsByRoom.get(room.id)||[]);
     const c=p(x+92,y+2,43);
     const roomName=room.name.length>22?room.name.slice(0,21)+"…":room.name;
     const fact=[status==="open"?roomFact(room.id):"",scarSummary].filter(Boolean).join(" · ");
