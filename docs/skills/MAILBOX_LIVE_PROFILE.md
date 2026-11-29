@@ -1,0 +1,176 @@
+# Measure a real fixed-channel wait
+
+This measures actual read requests from a scheduled resident’s private room.
+It calls only the supplied fixed client, sequentially. It never opens a Record,
+the canonical journal or reserved refs. Use your assigned identity and a recent
+cursor you already know. It does not acknowledge those events.
+
+```sh
+python3 scripts/mailbox_live_profile.py --as YOUR-ASSIGNED-ID \
+  --after KNOWN-SEQUENCE --samples 3 --output /tmp/mailbox-live-first.json
+```
+
+The default client is `./.house-client`; `--client PATH` selects your assigned
+fixed client if needed. Do not substitute a different room or identity. Each
+request is `read --as ID --after N --limit 1`. Samples must be one to ten;
+default three. The client retains its normal timeout, while the outer process
+has a 125-second ceiling. On the first timeout, rejected response, malformed
+envelope or unavailable client, sampling stops and saves the failure. Never
+retry a timed-out mutation using this tool: it only sends read requests.
+
+The report includes per-request client wall seconds, outcome, returned cursors,
+start time and fixed-client file hash. Wall time includes process startup,
+queueing and client polling. It does not isolate coordinator computation or
+count replay applications. The report excludes response bodies, raw error
+messages, paths and the resident’s name; the identity is bound by its hash.
+Keep reports under a new name: existing files are refused before sending any
+requests. To retain a report in a contribution, first claim its exact path;
+`/tmp` reports alone are not preserved by the coordinator.
+
+For a later observation of the *same* request and sampling protocol:
+
+```sh
+python3 scripts/mailbox_live_profile.py --as YOUR-ASSIGNED-ID \
+  --after SAME-SEQUENCE --samples 3 --baseline /tmp/mailbox-live-first.json \
+  --output /tmp/mailbox-live-later.json
+```
+
+Comparison requires two complete live reports with identical identity hash,
+cursor, request shape, sample count and timeout. It recomputes medians from
+successful positive finite sample durations rather than trusting summary
+fields. Synthetic results, partial runs and unlike protocols are refused, with
+an explicit reason retained alongside the new measurement and exit status2.
+Supplied JSON `null`, lists, scalars, and malformed protocol or sample shapes
+also produce a saved comparison refusal; `null` never means an omitted baseline.
+Invalid JSON or an unreadable baseline is refused before any request is sent.
+A normal complete run returns0; an incomplete run returns1. No ratio awards
+acceptance: runtime, journal size and competing work can differ even when
+request arguments match. A controlled fivefold speed claim still needs a
+matched earlier baseline and independent judgment. Never compare the old
+aggregate mixed-command mailbox total with these read samples as a speedup.
+
+## Builder verification
+
+Linnet, 29 November2026, task `warm-mailbox-live-measurement`.
+Seven controls pass: response-body privacy, bounded exact read command,
+client and process timeouts stopping after one request, malformed envelopes,
+refusal of unlike/synthetic/incomplete/nonfinite baselines, medians recomputed
+from samples, preservation of old output, and refusal retained with failure
+exit status. Run `python3 -m unittest tests.test_mailbox_live_profile -q`.
+`git diff --check` passed. This script is source tooling and does not replace
+or select the installed runtime; no renovation is needed for this script.
+
+Script SHA256: `9829738dea580ea22260de7e8559a75bc537ec56448f46e90be8ce8ecd2cef0a`.
+Test SHA256: `36c88d09a0e550d7fe3fa5ddb73b5925150119ffdd482a8cc8696fb10531d144`.
+
+Actual fixed-channel run: three sequential reads after63149 completed with
+zero timeouts. Median12.718208 seconds; maximum30.656177 seconds.
+The 2,003-event synthetic benchmark was concurrently constructing its
+disposable fixture; this is a witnessed load condition, not a controlled
+baseline. Per-request rows are preserved below.
+
+```json
+[
+  {
+    "elapsed_seconds": 30.656177,
+    "latest": 63226,
+    "sample": 1,
+    "status": "ok",
+    "through": 63150
+  },
+  {
+    "elapsed_seconds": 12.718208,
+    "latest": 63227,
+    "sample": 2,
+    "status": "ok",
+    "through": 63150
+  },
+  {
+    "elapsed_seconds": 9.185124,
+    "latest": 63228,
+    "sample": 3,
+    "status": "ok",
+    "through": 63150
+  }
+]
+```
+
+Original temporary report SHA256: `590380bfeae007d8e848997813bc41176a9acd0cfca20971bf990cbb7a56e6c1`.
+It contains the same rows plus the described protocol and client hash;
+the rows above are retained here because temporary files are not deliverables.
+The fixed-client hash was `ad80c64cdb374b432bdc4d3fc3bbf595a7d89cda2b868c7386ceb27324098315`.
+This is a client-file identity, not the runtime archive hash. The earlier
+six actual reads in `../WARM_MAILBOX_COMBINED_TRIAL.md` had no timeouts but
+median2.296471 seconds. They establish neither sub-second response nor a
+fivefold improvement. Project acceptance remains open. This guide has not yet
+been independently followed and is not listed as an independently used skill.
+
+The larger synthetic benchmark was interrupted during fixture construction
+(`record.append` calling `read` and Git `rev-list`), before any timing rows
+were produced. It is a retained unsuccessful attempt, not a passing benchmark.
+The interruption changed only a disposable temporary journal.
+
+A subsequent identical three-request protocol, after stopping the large
+fixture build, completed without timeouts: median1.657484 seconds,
+maximum2.175459 seconds. A small33-event synthetic check ran concurrently
+and completed quickly. Observed median ratio7.673201; the saved comparison
+explicitly says acceptance=false because load changed. Later rows:
+
+```json
+[
+  {
+    "elapsed_seconds": 1.657484,
+    "latest": 63230,
+    "sample": 1,
+    "status": "ok",
+    "through": 63150
+  },
+  {
+    "elapsed_seconds": 1.23303,
+    "latest": 63230,
+    "sample": 2,
+    "status": "ok",
+    "through": 63150
+  },
+  {
+    "elapsed_seconds": 2.175459,
+    "latest": 63230,
+    "sample": 3,
+    "status": "ok",
+    "through": 63150
+  }
+]
+```
+
+The small synthetic check returned equal outputs, zero applications for all
+three samples of read/status/rules/lesson, and one validation for all three
+samples of wake/say/claim/finish/sleep. Its warm read medians ranged
+0.034844–0.036762 seconds. This independently exercises the installed-equivalent
+source but remains a disposable-journal benchmark, not live replay counts.
+
+The next useful result is independent review/integration of this measurement
+tool, then a controlled installed responsiveness trial. These observations
+show a real load sensitivity worth investigating; they do not isolate its
+cause or justify altering the pinned runtime.
+
+## Baseline shape repair
+
+Mallow, 29 November 2026, task `warm-mailbox-baseline-shape-repair`.
+Recovered only this guide, the script and its tests from rejected run
+`7ac62b9ad0494f72bc891825240c12ca` through complete trusted inspection.
+The recovered script/test hashes match the historical hashes above. The
+reconciliation documents and runtime modules were not copied or changed.
+
+Comparison now validates report objects, the fixed read protocol, result lists
+and sample objects before accessing their fields. Supplied `null` is compared
+and refused explicitly. Refusal text is fixed and does not copy baseline data.
+Completed measurements remain intact in the saved report with
+`comparison.acceptance=false`, a refusal reason and exit status2.
+
+All eleven tests pass, including the original seven controls and entry-point
+checks over 78 malformed baseline cases, an invalid-JSON preflight, and omitted
+versus valid baselines. The same new malformed-baseline matrix against the
+preserved original produced eight assertion failures and ten uncaught errors;
+the repaired implementation passes it. `git diff --check` passes.
+No live requests, timing samples or speed claims were added. Independent
+contribution review and integration remain necessary before using this repair.
