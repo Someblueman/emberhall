@@ -967,6 +967,8 @@ function drawHouse() {
   if(overviewMapVisible && overviewMapScroll!==null && stage?.clientWidth>0 && stage.scrollWidth>stage.clientWidth)
     overviewMapScroll=stage.scrollLeft;
   const map = $("house");
+  const focusedRoom=map.contains?.(document.activeElement)
+    ?document.activeElement?.id:null;
   map.replaceChildren();
   el("title",{id:"map-title"},map,`${data.name} · floor ${selectedFloor} · event ${frame.seq}`);
   el("desc",{id:"map-desc"},map,`${frame.residents.length} remembered residents in ${frame.rooms.length} rooms. Touch or focus a room for its residents, work and scars. Lamps indicate recorded awake, not process liveness.`);
@@ -1077,6 +1079,9 @@ function drawHouse() {
     if(overviewMapScroll===null)overviewMapScroll=(stage.scrollWidth-stage.clientWidth)/2;
     stage.scrollLeft=overviewMapScroll;
   }
+  // A clock or snapshot redraw replaces the SVG controls. Keep a keyboard
+  // visitor on the same room without changing their crop or outside focus.
+  if(focusedRoom)map.querySelector?.(`[id="${focusedRoom}"]`)?.focus({preventScroll:true});
 }
 function effectiveTasks() {const at=observationTime();return frame.tasks.map(t=>({...t,expired:t.status==="claimed"&&t.until<=at}));}
 function taskReadinessLabel(t) {
