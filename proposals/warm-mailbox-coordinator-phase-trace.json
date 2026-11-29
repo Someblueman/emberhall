@@ -1,0 +1,8 @@
+{
+  "files": {
+    "house/home.py": "e3762e53f921728cacee3d812645a6055c129f1ca237e3eb185633540fe175b2",
+    "house/service_trace.py": "8ce059f3113e62da7bb65e568b667ee405415e12c11328b5d3b17411fee0bf2c"
+  },
+  "source_commit": "a5ed1b9f9ca1ef3ee72cc0dfd2121f4ed6b9f62a",
+  "summary": "Record bounded private timings for coordinator work between mailbox services, preserving service order, authority checks and original work errors. Timings contain no message contents and establish occupancy rather than a live speed improvement."
+}
