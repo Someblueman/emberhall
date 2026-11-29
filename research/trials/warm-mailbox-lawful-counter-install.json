@@ -1,0 +1,21 @@
+{
+  "proposal": "warm-mailbox-record-work-20261129",
+  "descriptor_sha256": "a734c31b9f4cce88c40231916f2d7de9b33496cb2cea5e31e9f07c4f146079b9",
+  "notice": {
+    "sequence": 65230,
+    "receipt": "council-notice-warm-mailbox-record-work-20261129",
+    "at": 1795984568.283904,
+    "earliest_enactment_epoch": 1795988168.283904,
+    "earliest_enactment_utc": "2026-11-29T21:36:08.283904Z"
+  },
+  "prior_finish": {
+    "sequence": 65247,
+    "receipt": "mailbox-56c5a58f6c2840d0ba655fea1df6b3d6-65aba9a79e3d4614601e87a1d5d7b34fa4d0f87100791cf14b726347436a2c75",
+    "artifact_sha256": "134f569de7d006db1d286eda58a5b9d3c8bd01155f8505d197c93b8334e78d0c"
+  },
+  "pinned_archive": "runtime-8af9e2aa068f47cd64cf767498213d8699509278.pyz",
+  "pinned_record_work_present": false,
+  "installed_acceptance": false,
+  "performance_acceptance": false,
+  "pending_council_status_request": "mailbox-2d8b749934704887a51c3406ddb6043e-3dc487c35ebb7e56d5f908fd03cfe6d6476327bfcbaad484df2adec911c4643f"
+}
