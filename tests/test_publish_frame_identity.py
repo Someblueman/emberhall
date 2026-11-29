@@ -1,0 +1,109 @@
+"""The history cache survives code changes that do not change a frame (29 November)."""
+from __future__ import annotations
+
+import marshal
+import tempfile
+import time
+from pathlib import Path
+from unittest.mock import patch
+
+from house import publish as publisher
+from tests.support import HouseCase
+
+
+def sources(**changed):
+    base = {name: name.encode() for name in publisher.FRAME_MODULES + ("home.py", "mailbox_jobs.py")}
+    return sorted((base | {name: body.encode() for name, body in changed.items()}).items())
+
+
+class FrameIdentityTests(HouseCase):
+    def test_only_frame_modules_and_the_format_change_the_identity(self):
+        with patch("house.publish._house_sources", return_value=sources()):
+            base, full = publisher.code_identity(), publisher.full_code_identity()
+        with patch("house.publish._house_sources", return_value=sources(**{"home.py": "x", "mailbox_jobs.py": "y"})):
+            self.assertEqual(base, publisher.code_identity(), "coordinator and mailbox changes keep the history")
+            self.assertNotEqual(full, publisher.full_code_identity())
+        with patch("house.publish._house_sources", return_value=sources(**{"body.py": "changed"})):
+            self.assertNotEqual(base, publisher.code_identity())
+        with patch("house.publish._house_sources", return_value=sources()), \
+                patch("house.publish.CACHE_FORMAT", publisher.CACHE_FORMAT + 1):
+            self.assertNotEqual(base, publisher.code_identity())
+
+    def test_the_installed_runtime_archive_is_read_when_running_from_it(self):
+        import zipfile
+        archive = Path(tempfile.mkdtemp(dir=self.root)) / "runtime-x.pyz"
+        with zipfile.ZipFile(archive, "w") as zipped:
+            zipped.writestr("house/body.py", b"one")
+            zipped.writestr("house/sub/skip.py", b"no")
+            zipped.writestr("__main__.py", b"no")
+        with patch("house.watch_recovery.RUNTIME", archive):
+            self.assertEqual([("body.py", b"one")], publisher._house_sources())
+
+
+class FrameCheckTests(HouseCase):
+    def setUp(self):
+        super().setUp()
+        self.private = Path(tempfile.mkdtemp(dir=self.root))
+        for number in range(6):
+            self.record.append("say", "alice", {"text": f"said {number}"})
+
+    def build(self, full, notes=None):
+        with patch("house.publish.code_identity", return_value="frames"), \
+                patch("house.publish.full_code_identity", return_value=full):
+            return publisher._history_with_cache(self.record, self.private, 1_800_000_000.0, notes=notes)
+
+    def cached(self, name=publisher.HISTORY_CACHE):
+        return marshal.loads((self.private / name).read_bytes())
+
+    def test_other_code_changes_keep_the_cache_once_its_first_frames_agree(self):
+        self.build("code-1")
+        self.assertEqual("code-1", self.cached()["checked"])
+        self.record.append("say", "bob", {"text": "after the upgrade"})
+        notes = {}
+        with patch("house.publish.frames_agree", wraps=publisher.frames_agree) as agree:
+            _, summary, _, _ = self.build("code-2", notes)
+            self.build("code-2")
+        self.assertFalse(notes["stale"], "no rebuild for a change that leaves the frames alone")
+        self.assertEqual(1, agree.call_count, "checked once per code change, then remembered")
+        self.assertEqual("code-2", self.cached()["checked"])
+        self.assertEqual(len(self.record.read()[1]), summary["seq"])
+
+    def test_first_frames_that_differ_make_the_cache_stale_until_the_rebuild_replaces_it(self):
+        self.build("code-1")
+        notes = {}
+        with patch("house.publish.frames_agree", return_value=False) as agree:
+            self.build("code-2", notes)
+            self.assertTrue(notes["stale"])
+            self.assertEqual("frames-differ:frames", self.cached()["code"])
+            notes = {}
+            self.build("code-2", notes)
+        self.assertTrue(notes["stale"])
+        self.assertEqual(1, agree.call_count, "a failed check is not repeated on every publication")
+        with patch("house.publish.code_identity", return_value="frames"), \
+                patch("house.publish.full_code_identity", return_value="code-2"):
+            result = publisher.advance_rebuild(self.record, self.private, time.monotonic() + 60)
+        self.assertTrue(result["promoted"])
+        self.assertEqual(("frames", "code-2"), (self.cached()["code"], self.cached()["checked"]))
+
+    def test_a_rebuild_whose_first_frames_differ_starts_again(self):
+        self.build("code-1")
+        partial = self.cached() | {"checked": "code-1"}
+        self.record.append("say", "bob", {"text": "after"})
+        (self.private / publisher.REBUILD_CACHE).write_bytes(marshal.dumps(partial))
+        with patch("house.publish.code_identity", return_value="frames"), \
+                patch("house.publish.full_code_identity", return_value="code-2"), \
+                patch("house.publish.frames_agree", return_value=False) as agree, \
+                patch("house.publish.new_cache", wraps=publisher.new_cache) as fresh:
+            result = publisher.advance_rebuild(self.record, self.private, time.monotonic() + 60)
+        self.assertEqual(1, agree.call_count)
+        self.assertEqual(1, fresh.call_count, "the partial rebuild is discarded")
+        self.assertTrue(result["promoted"])
+        self.assertEqual("code-2", self.cached()["checked"])
+
+    def test_frames_agree_finds_a_changed_frame(self):
+        self.build("code-1")
+        _, events, *_ = publisher.export_inputs(self.record)
+        cache = self.cached()
+        self.assertTrue(publisher.frames_agree(cache, events))
+        cache["frames"][0] = "tampered"
+        self.assertFalse(publisher.frames_agree(cache, events))
