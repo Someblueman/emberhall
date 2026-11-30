@@ -557,11 +557,13 @@ def render_html(
             links_html = (f'<a class="launch" href="{html.escape(href)}">'
                           f'{action} {html.escape(title)} →</a> ' + links_html)
         rows_html.append(
-            f'<article class="entry entry-{html.escape(item["category_key"])}{" earlier-entry" if position >= 8 else ""}">\n'
+            f'<article id="milestone-{item["sequence"]}" class="entry entry-{html.escape(item["category_key"])}{" earlier-entry" if position >= 8 else ""}">\n'
+            f'  <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>\n'
             f'  <div class="meta"><span class="badge">{html.escape(item["category"])}</span> '
             f'<span class="time">{html.escape(item["timestamp"])}</span></div>\n'
             f'  <h3>{html.escape(title)}</h3>\n'
-            f'  <div class="links">{links_html}</div>\n'
+            f'  <div class="links">{links_html} <a href="#milestone-{item["sequence"]}" '
+            f'aria-label="Link to this milestone: {html.escape(title, quote=True)}">Link to this milestone</a></div>\n'
             f'  <details class="record"><summary>View record</summary>\n'
             f'    <p>{html.escape(item["title"])} · event {item["sequence"]}</p>\n'
             f'    <p>{html.escape(item["summary"])}</p>\n'
@@ -592,7 +594,7 @@ def render_html(
     entries_block = "\n".join(rows_html)
     # Without :has support, show the entire record and no inert controls.
     browse_css = "\n".join(
-        f'main:has(#chronicle-{key}:checked) .entry:not(.entry-{key}), '
+        f'main:has(#chronicle-{key}:checked) .entry:not(.entry-{key}):not(:target), '
         f'main:has(#chronicle-{key}:checked) .heading-all, '
         f'main:has(#chronicle-{key}:checked) .empty-all, '
         f'main:has(#chronicle-{key}:checked) .earlier-control, '
@@ -698,7 +700,7 @@ def render_html(
       .browse-controls, .earlier-control, .recent-note {{ display: block; }}
       .earlier-control {{ box-sizing: border-box; min-height: 44px; padding: 0.65rem 0; cursor: pointer; }}
       .browse-options label:has(input:checked) {{ border-color: var(--accent); background: var(--accent-wash); }}
-      main:has(#chronicle-all:checked):not(:has(#chronicle-earlier:checked)) .earlier-entry {{ display: none; }}
+      main:has(#chronicle-all:checked):not(:has(#chronicle-earlier:checked)) .earlier-entry:not(:target) {{ display: none; }}
       main:has(#chronicle-earlier:checked) .recent-note {{ display: none; }}
       {browse_css}
     }}
@@ -710,6 +712,10 @@ def render_html(
       margin-bottom: 0.9rem;
       border-radius: 4px;
     }}
+    .entry {{ scroll-margin-block: 1rem; }}
+    .entry:target {{ border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 3px; }}
+    .linked-note {{ display: none; }}
+    .entry:target .linked-note {{ display: block; }}
     .meta {{
       display: flex;
       gap: 0.75rem;
@@ -787,7 +793,7 @@ def render_html(
         the source record. Only public milestone fields are shown.</p>
       </details>
     </header>
-    <fieldset class="browse-controls">
+    <fieldset id="chronicle-browse" class="browse-controls" tabindex="-1">
       <legend>Browse milestones</legend>
       <div class="browse-options">{controls}</div>
     </fieldset>
