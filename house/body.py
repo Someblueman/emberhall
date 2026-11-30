@@ -692,10 +692,10 @@ def replay(events: list, context: dict) -> list:
         if quota_rest(state):
             # Models resting on a quota: when the house looks again, and when the provider said it returns.
             from .life import open_models
-            from .providers import ROTATION
+            from .providers import rotation
             frame["model_rests"] = [
                 {"agent": agent, "model": label(model, 80), "until": rest["until"],
-                 "open_routes": len(open_models(state, agent, at)), "routes": len(ROTATION[agent]),
+                 "open_routes": len(open_models(state, agent, at)), "routes": len(rotation(state, agent)),
                  **({"resets_at": rest["resets_at"]} if "resets_at" in rest else {})}
                 for agent, rests in sorted(state.get("life", {}).get("model_budgets", {}).items())
                 for model, rest in sorted(rests.items()) if rest["until"] > at]

@@ -55,10 +55,12 @@ RETIRED = "upgrade-20261119-astra-retired"
 
 def lived(state: dict, agent: str | None, model: str | None) -> str | None:
     """The route a resident of this route lives on now: its successor if the route was retired."""
-    if RETIRED not in state.get("maintenance", {}).get("migrations", {}):
-        return model
-    from .providers import RETIRED as successors
-    return successors.get(agent, {}).get(model, model)
+    from .providers import RETIRED as successors, ROUTES_RETIRED, routes_changed
+    if RETIRED in state.get("maintenance", {}).get("migrations", {}):
+        model = successors.get(agent, {}).get(model, model)
+    if routes_changed(state):    # the Steward's routes of 30 November: Astra 6.2 to Sol 6.1 to Sol 6.2
+        model = ROUTES_RETIRED.get(agent, {}).get(model, model)
+    return model
 
 
 def return_eligible(state: dict, resident: str, agent: str, model: str, at: float) -> bool:
@@ -105,8 +107,8 @@ def model_available(state: dict, agent: str, model: str, at: float) -> bool:
 
 def open_models(state: dict, agent: str, at: float) -> list[str]:
     """This family's ordinary routes that are not resting on a quota."""
-    from .providers import ROTATION
-    return [model for model in ROTATION[agent] if model_available(state, agent, model, at)]
+    from .providers import rotation
+    return [model for model in rotation(state, agent) if model_available(state, agent, model, at)]
 
 
 # A limit whose return time the house cannot read (Steward, 18 November, night). Muse names a moment

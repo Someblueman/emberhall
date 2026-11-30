@@ -141,7 +141,7 @@ def provider_shares(state: dict, now: float) -> dict:
         rests = state.get("life", {}).get("model_budgets", {}).get(kind)
         if kind == "codex" or not rests:
             continue
-        open_now = len(open_models(state, kind, now)) / len(providers.ROTATION[kind])
+        open_now = len(open_models(state, kind, now)) / len(providers.rotation(state, kind))
         share[kind] = open_now
         share["codex"] += 1 - open_now
     return share
@@ -1731,7 +1731,7 @@ class Coordinator:
         repairing = shelf_model.house_only(state)
         if repairing and not shelf_model.house_research(state):
             explore_generation = None
-        model = request.get("model", providers.DEFAULTS[kind]) if request.get("agent") == kind else providers.DEFAULTS[kind]
+        model = request.get("model", providers.default(state, kind)) if request.get("agent") == kind else providers.default(state, kind)
         if helper_model is not None:
             if kind != "codex" or helper_model not in staffing.HELPER_MODELS:
                 raise ValueError("invalid helper route")

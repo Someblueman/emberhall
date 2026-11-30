@@ -25,6 +25,11 @@ MODELS = {
 }
 DEFAULTS = {kind: models[0] for kind, models in MODELS.items()}
 DEFAULTS["opencode"] = "opencode-go/deepseek-v4.1-flash"
+# Routes the Steward added on 30 November (ROUTES below). They are appended, never put in front, so the
+# defaults above and every model the journal already names stay valid.
+MODELS["codex"] += ("gpt-6.2-sol",)
+MODELS["opencode"] += ("opencode-go/mimo-v2.6-flash",)
+MODELS["agy"] += ("gemini-4-neon-high",)
 # Steward course correction (15 November): ordinary runs rotate across these
 # routes instead of always taking the default. No route defaults to the lowest
 # effort. Helpers keep their own Codex routes in staffing.HELPER_MODELS.
@@ -59,6 +64,56 @@ WEIGHTS = {"gpt-6.1-sol": 2, "gpt-6.2-astra": 1}
 # MODELS and ROTATION only so that the journal before the migration replays; Sol is the one ordinary
 # Codex route from then on.
 RETIRED = {"codex": {"gpt-6.2-astra": "gpt-6.1-sol"}}
+
+# Steward, 30 November: "We should also add 6.2-sol as a model, and also add gemini-4-neon as the only
+# agy model for now, and also trim the opencode versions to only use deepseek v4.1-flash as well as
+# similarly prized, cheap models". Sol 6.2 is listed at the same price as Sol 6.1 and replaces it. In
+# OpenCode Kimi K3.1 Pro cost about 26 times what DeepSeek v4.1 Flash costs for the same work (the
+# Steward's own usage table: $25.49 for 544 runs against $4.48 for 4,099), so it goes; MiMo v2.6 Flash
+# (about DeepSeek's price) joins, and MiniMax m3.1 Flash (about twice it) stays. Gemini 4 Neon at high
+# effort is the one Antigravity route, in place of Hydrogen and Argon.
+#
+# From the owner migration ROUTES the house uses the lists below: no run starts on a route retired here
+# (life.model_available), and each resident who lived on one returns on its successor (life.lived), so
+# the residents who came to Sol 6.1 from Astra 6.2 go on to Sol 6.2. Before the migration
+# every list above is used unchanged, so the journal replays exactly as before. Explorers and great
+# works on OpenCode take DeepSeek, the cheapest route with the longest record in the house.
+ROUTES = "upgrade-20261130-new-routes"
+ROUTES_ROTATION = {
+    "codex": ("gpt-6.2-sol",),
+    "opencode": ("opencode-go/deepseek-v4.1-flash", "opencode-go/mimo-v2.6-flash",
+                 "opencode-go/minimax-m3.1-flash"),
+    "muse": ROTATION["muse"],
+    "agy": ("gemini-4-neon-high",),
+}
+ROUTES_STRONG = {"codex": "gpt-6.2-sol", "opencode": "opencode-go/deepseek-v4.1-flash",
+                 "muse": STRONG["muse"], "agy": "gemini-4-neon-high"}
+ROUTES_DEFAULTS = {"codex": "gpt-6.2-sol", "opencode": "opencode-go/deepseek-v4.1-flash",
+                   "muse": DEFAULTS["muse"], "agy": "gemini-4-neon-high"}
+ROUTES_RETIRED = {
+    "codex": {"gpt-6.1-sol": "gpt-6.2-sol"},
+    "opencode": {"opencode-go/kimi-k3.1-pro": "opencode-go/deepseek-v4.1-flash"},
+    "agy": {model: "gemini-4-neon-high" for model in MODELS["agy"] if model != "gemini-4-neon-high"},
+}
+
+
+def routes_changed(state: dict) -> bool:
+    return ROUTES in state.get("maintenance", {}).get("migrations", {})
+
+
+def rotation(state: dict, kind: str) -> tuple:
+    """This family's ordinary routes, as the house's state has them."""
+    return (ROUTES_ROTATION if routes_changed(state) else ROTATION)[kind]
+
+
+def strong(state: dict, kind: str) -> str:
+    """The route Explorers and great-work builders of this family take."""
+    return (ROUTES_STRONG if routes_changed(state) else STRONG)[kind]
+
+
+def default(state: dict, kind: str) -> str:
+    """The route a request that names none starts on."""
+    return (ROUTES_DEFAULTS if routes_changed(state) else DEFAULTS)[kind]
 
 
 def validate_model(kind, model):
