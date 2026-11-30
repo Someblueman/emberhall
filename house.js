@@ -3373,14 +3373,14 @@ function renderStudyDesk(content, dataShelf) {
 }
 // Frozen, invented Blackout Kit recovery drill; these are practice choices, not journal facts.
 const salvageCases = [
-  {target:"family/winter.txt", hash:"a77bdfb520c2", status:"missing", candidates:["family/renamed-winter.txt"], decoy:"family/summer.txt", decoyHash:"242f2ce08c25", lesson:"The winter bytes survived a rename. Copy to a fresh destination under the expected name; preserve the surviving archive."},
-  {target:"records/invoice.txt", hash:"963c25725b0c", status:"changed", candidates:["spares/invoice-copy.txt"], decoy:"records/invoice.txt", decoyHash:"65d876c61e46", lesson:"The invoice at its old name has changed from 173 to 999 units. The spare matches the original bytes; the familiar name does not."},
-  {target:"records/copy-a.txt", hash:"fc7f99045789", status:"missing", candidates:["records/copy-b.txt","spares/duplicate.txt"], decoy:"records/invoice.txt", decoyHash:"65d876c61e46", lesson:"Both candidates have identical bytes. Either can reproduce the content, but the hash cannot tell which origin is right. Preserve both and record that uncertainty."},
-  {target:"photos/Report.txt", hash:"165c35adc958", status:"missing", candidates:["photos/report.txt"], decoy:"photos/snow ☃.dat", decoyHash:"40aff2e9d2d8", lesson:"Only the capitalisation changed. Keep the exact expected name in a separate destination; do not flatten case-sensitive names together."},
-  {target:"family/summer.txt", hash:"589ad252cb46", status:"changed", candidates:[], decoy:"family/summer.txt", decoyHash:"242f2ce08c25", lesson:"The damaged summer file is still the same size. No surviving bytes match. Leave it missing in the recovery destination and preserve the damaged file."},
-  {target:"letters/lost.txt", hash:"8a6682bb4b78", status:"missing", candidates:[], decoy:"letters/empty.txt", decoyHash:"e3b0c44298fc", lesson:"The unique letter has disappeared. An empty file cannot replace it. Record the loss; a checker cannot invent the missing bytes."}
+  {target:"family/winter.txt", hash:"a77bdfb520c26056569e8fd3ace47af4c004b25e24e3f7c04daad94da948a0cb", status:"missing", candidates:["family/renamed-winter.txt"], decoy:"family/summer.txt", decoyHash:"242f2ce08c25b2a5cdc68b0d80b903d444d8c83521fe385d425edf154b1c729c", lesson:"The winter bytes survived a rename. Copy to a fresh destination under the expected name; preserve the surviving archive."},
+  {target:"records/invoice.txt", hash:"963c25725b0c7ed9120cb5456380e62a2dcc3484c22e4d1aef772348c3d27b4b", status:"changed", candidates:["spares/invoice-copy.txt"], decoy:"records/invoice.txt", decoyHash:"65d876c61e46341cc86c9874ed3615adf270968ba2c8e9b0bd59dad4226a2b87", lesson:"The invoice at its old name has changed from 173 to 999 units. The spare matches the original bytes; the familiar name does not."},
+  {target:"records/copy-a.txt", hash:"fc7f99045789bbc3055686b5a460ab962153ed70812e9902bad136ab83095ddf", status:"missing", candidates:["records/copy-b.txt","spares/duplicate.txt"], decoy:"records/invoice.txt", decoyHash:"65d876c61e46341cc86c9874ed3615adf270968ba2c8e9b0bd59dad4226a2b87", lesson:"Both candidates have identical bytes. Either can reproduce the content, but the hash cannot tell which origin is right. Preserve both and record that uncertainty."},
+  {target:"photos/Report.txt", hash:"165c35adc958d1ea1998969b61b0eac275d6d3c871d9ba7be4ece1fd451a85cf", status:"missing", candidates:["photos/report.txt"], decoy:"photos/snow ☃.dat", decoyHash:"40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880", lesson:"Only the capitalisation changed. Keep the exact expected name in a separate destination; do not flatten case-sensitive names together."},
+  {target:"family/summer.txt", hash:"589ad252cb4602f0e12493445e335feb4d7e49044be096dea3ab94976b4357cd", status:"changed", candidates:[], decoy:"family/summer.txt", decoyHash:"242f2ce08c25b2a5cdc68b0d80b903d444d8c83521fe385d425edf154b1c729c", lesson:"The damaged summer file is still the same size. No surviving bytes match. Leave it missing in the recovery destination and preserve the damaged file."},
+  {target:"letters/lost.txt", hash:"8a6682bb4b78f11b97476b694e60090b8195dea3545598fc2e5d67657a08c06b", status:"missing", candidates:[], decoy:"letters/empty.txt", decoyHash:"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", lesson:"The unique letter has disappeared. An empty file cannot replace it. Record the loss; a checker cannot invent the missing bytes."}
 ];
-let salvagePractice = {index:0, answers:{}};
+let salvagePractice = {index:0, answers:{}, fingerprintsOpen:false};
 const toolShedTools=[
   ["mailbox_runtime_pair_profile","docs/WARM_MAILBOX_RUNTIME_PAIR_PROFILE.md","Compare actual coordinator ticks and count hidden reader work in disposable fixtures.","Mallow, Mica and Tern; independently exercised by Rook; fixture results are not live speed evidence"],
   ["build_cold_archive","docs/WARM_MAILBOX_COLD_ARCHIVE.md","Build a cold-dispatch fixture for a matched reader comparison.","Wren and Mica; independently exercised by Tern and Rook; not an installed runtime"],
@@ -3747,19 +3747,34 @@ function renderSalvageRoom(content) {
       button.addEventListener("click",()=>{salvagePractice.index=i;draw();$(button.id)?.focus({preventScroll:true});});
     });
     html("h4","salvage-target",item.target,detail);
-    html("p","small",`${item.status==="missing"?"Missing at its expected name":"Bytes changed at its expected name"} · expected fingerprint ${item.hash}…`,detail);
+    html("p","small",`${item.status==="missing"?"Missing at its expected name":"Bytes changed at its expected name"} · expected fingerprint ${item.hash.slice(0,12)}…`,detail);
     html("p","small","Which surviving file has matching bytes?",detail);
     const choices=html("div","salvage-choices",undefined,detail);
     [...item.candidates,item.decoy,null].forEach((candidate,i)=>{
       const button=html("button","salvage-choice",undefined,choices);button.type="button";button.id=`salvage-choice-${i}`;
       html("strong","",candidate===null?"No matching copy survives":candidate,button);
-      if(candidate!==null)html("span","small",`Fingerprint ${item.candidates.includes(candidate)?item.hash:item.decoyHash}…`,button);
+      if(candidate!==null)html("span","small",`Fingerprint ${(item.candidates.includes(candidate)?item.hash:item.decoyHash).slice(0,12)}…`,button);
       button.setAttribute("aria-pressed",String(answer?.choice===candidate));
       button.addEventListener("click",()=>{
         const correct=candidate===null?item.candidates.length===0:item.candidates.includes(candidate);
         salvagePractice.answers[item.target]={choice:candidate,correct};draw();$(button.id)?.focus({preventScroll:true});
       });
     });
+    const comparison=html("details","salvage-fingerprints",undefined,detail);
+    comparison.id="salvage-fingerprints";comparison.open=salvagePractice.fingerprintsOpen===true;
+    const compareToggle=html("summary","","Compare complete fingerprints",comparison);
+    compareToggle.id="salvage-fingerprints-toggle";
+    html("p","small","Short fingerprints above are previews. Compare every character of these complete SHA-256 fingerprints. These values come from the invented recovery worksheet; no files are read from your device.",comparison);
+    const fingerprints=html("dl","salvage-fingerprint-list",undefined,comparison);
+    for(const [label,fingerprint] of [
+      [`Expected: ${item.target}`,item.hash],
+      ...item.candidates.map(path=>[`Surviving: ${path}`,item.hash]),
+      [`Surviving: ${item.decoy}`,item.decoyHash]
+    ]) {
+      html("dt","small",label,fingerprints);
+      const value=html("dd","",undefined,fingerprints);html("code","",fingerprint,value);
+    }
+    comparison.addEventListener("toggle",()=>{salvagePractice.fingerprintsOpen=comparison.open;});
     result.textContent=answer?(answer.correct?`✓ ${item.lesson}`:item.candidates.length?"Look again: matching bytes survive. Compare the fingerprints, not just the names.":"Look again: these bytes do not match the inventory. Admitting the loss is safer than calling damaged or empty bytes recovered."):"Compare the fingerprints, then choose. The exercise keeps your decision only while this page stays open.";
     if(completed===6)result.textContent+=" You matched all six: 7 of 9 files can match in a fresh destination; 2 remain missing. That is an incomplete recovery, honestly reported.";
     decisions.replaceChildren();
@@ -3779,7 +3794,7 @@ function renderSalvageRoom(content) {
     });
   }
   next.addEventListener("click",()=>{salvagePractice.index=(salvagePractice.index+1)%salvageCases.length;draw();$("salvage-file-"+salvagePractice.index)?.focus({preventScroll:true});});
-  reset.addEventListener("click",()=>{salvagePractice={index:0,answers:{}};draw();reset.focus({preventScroll:true});});
+  reset.addEventListener("click",()=>{salvagePractice={index:0,answers:{},fingerprintsOpen:false};draw();reset.focus({preventScroll:true});});
   draw();
 }
 
