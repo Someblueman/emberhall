@@ -91,6 +91,31 @@ class Record:
         state, _, _ = self._verified_read()
         return copy.deepcopy(state)
 
+    def read_page(self, resident: str, *, after: int | None = None,
+                  limit: int = 50) -> tuple[dict, str]:
+        """Verify normally, then return an isolated, artifact-redacted page.
+
+        Borrowed state/history remain private. In particular, an empty page
+        does not copy the whole journal or state before discarding them.
+        Reading never advances a resident's saved cursor.
+        """
+        state, events, head = self._verified_read()
+        cursor = state["residents"][resident]["cursor"] if after is None else after
+        require(type(cursor) is int and 0 <= cursor <= len(events), "invalid read cursor")
+        require(type(limit) is int and 1 <= limit <= 200,
+                "read limit must be between 1 and 200")
+        through = min(cursor + limit, len(events))
+        summaries = []
+        for sequence, event in enumerate(events[cursor:through], cursor + 1):
+            data = dict(event["data"])
+            if "artifacts" in data:
+                data["artifacts"] = {name: {"sha256": item["sha256"]}
+                                     for name, item in data["artifacts"].items()}
+            summaries.append({**event, "data": data, "sequence": sequence})
+        page = {"through": through, "latest": len(events), "has_more": through < len(events),
+                "events": summaries}
+        return copy.deepcopy(page), head
+
     def _verified_read(self) -> tuple[dict, list[dict], str]:
         """Internal borrowed replay; public readers must copy before returning it.
 

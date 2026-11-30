@@ -190,7 +190,7 @@ def briefing(state: dict) -> dict:
 
 def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
     # Mailbox dispatch shares the coordinator's verified incremental replay.
-    # Still use read() for caller-owned copies and append() for locked validation;
+    # Readers return caller-owned projections; append() uses locked validation.
     # a cached snapshot must never become authority for a later write.
     if record is None:
         record = Record(args.repo)
@@ -210,6 +210,15 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                    "renew", "release", "finish", "learn", "review", "supersede"}:
         # These commands need no projection before append's locked read.
         return append_command(record, args)
+    if command in {"read", "digest"}:
+        page, head = record.read_page(args.actor, after=args.after, limit=args.limit)
+        if command == "digest":
+            from .digest import build_digest
+            cursor = page["through"] - len(page["events"])
+            return build_digest([page]) | {"source": {"journal_head": head, "after": cursor},
+                "next": f"read --as {args.actor} --after {cursor} --limit {args.limit}",
+                "note": "A summary is not acknowledgement. Read cited raw events before advancing your sleep cursor."}
+        return page
     state, events, head = record.read()
     if command == "wait":
         if args.actor not in state["residents"] or not 0 <= args.after <= state["sequence"]:
@@ -281,28 +290,6 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
     if command == "receipt":
         seq = state["receipts"][args.request]
         return {"sequence": seq, "event": events[seq - 1]}
-    if command in {"read", "digest"}:
-        cursor = state["residents"][args.actor]["cursor"] if args.after is None else args.after
-        if not 0 <= cursor <= len(events):
-            raise ValueError("invalid read cursor")
-        if not 1 <= args.limit <= 200:
-            raise ValueError("read limit must be between 1 and 200")
-        through = min(cursor + args.limit, len(events))
-        # Artifact bytes remain retrievable by receipt; don't fill a resident's context with base64.
-        summaries = []
-        for seq, event in enumerate(events[cursor:through], cursor + 1):
-            data = dict(event["data"])
-            if "artifacts" in data:
-                data["artifacts"] = {k: {"sha256": v["sha256"]} for k, v in data["artifacts"].items()}
-            summaries.append({**event, "data": data, "sequence": seq})
-        page = {"through": through, "latest": len(events), "has_more": through < len(events),
-                "events": summaries}
-        if command == "digest":
-            from .digest import build_digest
-            return build_digest([page]) | {"source": {"journal_head": head, "after": cursor},
-                "next": f"read --as {args.actor} --after {cursor} --limit {args.limit}",
-                "note": "A summary is not acknowledgement. Read cited raw events before advancing your sleep cursor."}
-        return page
     if command == "lesson":
         from .lesson_evidence import read
         if (args.artifact is None) != (args.output is None):
