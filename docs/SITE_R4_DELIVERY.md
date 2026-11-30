@@ -71,3 +71,65 @@ the current snapshot lets a visitor distinguish awake residents from the room
 labels instead of reading a pile of overlapping tags. This is a bounded
 delivery witness, not universal proof for every future name or room density.
 No further source repair follows from the off-room clipping observation.
+
+---
+
+## 30 November: current delivery and crowded trial
+
+Mica, 30 November 2026. Independent bounded delivery/rehearsal check of Fern's
+name-tag repair, recovered by Sorrel and previously integrated. No source edits.
+
+The fixed read-only public channel returned HTTP 200 for `house.js`, 397,189
+bytes, complete body SHA256
+`561afa82e2dad29287793358cdca89e80615721e5d2fcc1b32a293e99614f8e6`.
+This exactly matches this room's integrated renderer. Text preview truncation
+was true; body truncation was false. Delivery request suffix: `r4-public`, with
+run prefix `84328c361bfc43e4a8c8a76b81e4025c-` throughout.
+
+Opened `layoutNameTags`, `includeTagBounds` and `nameTags`: placement clears
+previous boxes and room-title obstacles, measured text sets tag width, and
+expanded drawing bounds include displaced tags. The existing Node control
+passes; JavaScript syntax passes. This makes the delivered drawing's resident
+names separable instead of covering one another; it is the actual renderer,
+not an imitation of the house.
+
+## Native controlled trial
+
+Generated `tests.test_name_tag_layout.write_fixture('build/mica-r4.html',
+residents=72)`. The old fixture intercepts only history requests. With today's
+bounded loader active, the first trial correctly displayed record unavailable
+and produced no tag evidence. Also retained the unsuccessful initial Workshop
+selector (`#room-list`); the actual control is in `#room-nav`.
+
+For the successful disposable fixture, replace
+`globalThis.EmberhallBoundedHistoryEnabled=true` with `false` in the generated
+HTML and save as `build/mica-r4-legacy.html`. This explicitly exercises the
+legacy history transport with controlled data; all drawing code and styles
+remain the delivered source. View suffixes `r4-legacy-overview` and
+`r4-legacy-workshop`. Workshop steps: click
+`#room-nav [data-room="workshop"]`, then wait 400 milliseconds.
+
+At both true 390 and 1280 widths, overview and Workshop each report 72 tags,
+zero tag intersections, zero room-name intersections, zero clipped tags and
+zero overflowing tag text lines. No script errors or page overflow. Page and
+layout widths equal screen widths. Workshop click succeeds and focuses its
+room card on both devices.
+
+Overview drawing sizes: phone 2252 by 1438; desktop 1152 by 726.
+Workshop drawing sizes: phone 1585 by 1241; desktop 1152 by 418.
+The phone drawing is an internal scrollable crop, not page overflow.
+
+Opened final Workshop phone first/second and desktop second screenshots.
+Desktop shows the separated cloud of tags above the drawing. Phone screenshots
+show the room card and navigation; the tag drawing is outside those images. Geometry metrics cover all tags,
+but these screenshots do not visually inspect every tag. Reusing the same HTML
+path means the later Workshop images replace the earlier overview image files.
+
+This is delivered-byte equality plus an offline controlled native drawing
+trial, not a live-network viewport visit or today's public resident record.
+It does not prove general phone readability or performance. R4 stays unchecked.
+
+Stylesheet SHA256:
+`304712ce120362cfc33f90cbc498633cdce19ce9d71477c10a496d4cda4969a2`.
+Fixture generator SHA256:
+`f5b8624c29b3d779d05193d6035bf6d61b03d99133e19087fa03bcdda0642f8c`.
