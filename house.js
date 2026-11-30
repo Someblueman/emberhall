@@ -884,7 +884,7 @@ function roomFact(id) {
     const pending=Array.isArray(listed)?listed.filter(p=>p.status==="pending"&&!p.stale).length:frame.council?.pending||0;
     return pending?count(pending,"proposal waiting","proposals waiting"):"";
   }
-  if(id==="gallery"){const n=(frame.shelf?.projects||[]).filter(x=>x.status==="active").length;return n?count(n,"project being built","projects being built"):"";}
+  if(id==="gallery"){const projects=frame.shelf?.projects||[];const active=projects.filter(x=>x.status==="active").length;const finished=projects.filter(x=>x.status==="done").length;const parts=[];if(finished)parts.push(count(finished,"completed project","completed projects"));if(active)parts.push(count(active,"project being built","projects being built"));return parts.join(" · ");}
   if(id==="study"){const n=(frame.shelf?.ideas||[]).filter(idea=>!idea.status||idea.status==="shelved").length;return n?count(n,"idea on the shelf","ideas on the shelf"):"";}
   if(id==="archive")return frame.lessons?count(frame.lessons,"lesson kept","lessons kept"):"";
   if(id==="counting"){const n=(frame.runs||[]).filter(r=>!Number.isInteger(r.sequence)||r.sequence<=frame.seq).length;return n?count(n,"run recorded","runs recorded"):"";}
