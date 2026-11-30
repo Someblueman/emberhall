@@ -1396,6 +1396,7 @@ class Coordinator:
                     home_work.contribution(workspace, item["source_head"],
                                            self.private / run / "contribution.json",
                                            journal_artifacts=home_work.finished_reports(events, item),
+                                           wide_reports=providers.routes_changed(state),
                                            message=home_work.contribution_message(
                                                home_work.finished_titles(state, events, item)))
                 except (OSError, ValueError, subprocess.SubprocessError) as contribution_error:
@@ -2140,13 +2141,13 @@ class Coordinator:
             self.stopping = True
         return True
 
-    def reclassify_recorded(self) -> dict:
+    def reclassify_recorded(self) -> dict | None:
         """Once, after the Steward's migration of 30 November: contributions already waiting for review that
         only add reports this run recorded in the journal are recorded instead (home_work.RECORDED_REPORT).
         A contribution with a review open is left alone."""
         state, events, _ = self.record.read()
         if not providers.routes_changed(state):
-            return {"recorded": [], "errors": {}}
+            return None    # not yet: checked again next round, until the migration is recorded
         from .source_delivery import review_result
         requests, runs = state["life"]["requests"], state["life"]["runs"]
         recorded, errors = [], {}
@@ -2156,15 +2157,16 @@ class Coordinator:
                 item = json.loads(path.read_text())
                 if not isinstance(item, dict) or item.get("status") != "pending-review" or run not in runs:
                     continue
-                if review_result(self.private, run) or requests.get("source-review-" + run, {}).get(
-                        "status") in {"pending", "assigned"}:
-                    continue
+                if review_result(self.private, run) or any(
+                        request.get("review_run") == run and request["status"] in {"pending", "assigned"}
+                        for request in requests.values()):
+                    continue    # a review is open, under whichever request id
                 source = path.parent / ("source-" + item["commit"] + ".git")
                 if not source.is_dir():
                     continue
                 found = home_work.recorded_report_changes(source, item["base"], item["commit"],
-                                                          home_work.finished_reports(events, runs[run]))
-                if found:
+                                                          home_work.finished_reports(events, runs[run]), True)
+                if found and not review_result(self.private, run):    # a reviewer may have finished meanwhile
                     write_private(path, item | {"status": "journal-recorded", "journal_artifacts": found,
                                                 "reclassified_at": time.time()})
                     recorded.append(run)
@@ -2221,7 +2223,9 @@ class Coordinator:
             self.recorded_checked = True
             try:
                 report = self.reclassify_recorded()
-                if report["recorded"] or report["errors"]:
+                if report is None:
+                    self.recorded_checked = False
+                elif report["recorded"] or report["errors"]:
                     write_private(self.private / "reclassified-reports.json", report | {"at": time.time()})
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 write_private(self.private / "reclassified-reports.json",

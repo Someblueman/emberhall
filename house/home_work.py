@@ -116,15 +116,16 @@ def contribution_message(titles: list[str]) -> str:
 # so a contribution made only of those is recorded, not sent to review or into source. An edit to an
 # existing file, or anything else alongside, still goes to review.
 RECORDED_REPORT = re.compile(r"(?:docs|evidence)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.(?:md|json)")
+NATIVE_REPORT = re.compile(r"evidence/native-residents/[A-Za-z0-9_-]+\.(md|json)")    # before the migration
 
 
 def recorded_report_changes(workspace: Path, base: str, head: str,
-                            journal_artifacts: dict[str, dict]) -> dict[str, dict]:
+                            journal_artifacts: dict[str, dict], wide: bool = False) -> dict[str, dict]:
     """Classify scheduling only; never approve a report's claims or publish it."""
     changes = git(workspace, "diff", "--name-status", "--no-renames", "-z", base, head).split("\0")
     result = {}
     for status, name in zip(changes[0:-1:2], changes[1:-1:2]):
-        if (status != "A" or not RECORDED_REPORT.fullmatch(name) or ".." in name
+        if (status != "A" or not (RECORDED_REPORT if wide else NATIVE_REPORT).fullmatch(name) or ".." in name
                 or name not in journal_artifacts):
             return {}
         entry = git(workspace, "ls-tree", head, "--", name).split("\t", 1)[0].split()
@@ -308,7 +309,8 @@ def retain_source(workspace: Path, base: str, head: str, destination: Path) -> N
 
 
 def contribution(workspace: Path, base: str, destination: Path, *,
-                 journal_artifacts: dict[str, dict], message: str = FALLBACK_MESSAGE) -> dict:
+                 journal_artifacts: dict[str, dict], message: str = FALLBACK_MESSAGE,
+                 wide_reports: bool = False) -> dict:
     """Capture a standalone candidate commit without changing source or losing work.
 
     Safe finished bytes are queued even when unrelated worktree state is
@@ -346,7 +348,7 @@ def contribution(workspace: Path, base: str, destination: Path, *,
         report["excluded"] = excluded
     if scan_error:
         report["error"] = scan_error
-    recorded = recorded_report_changes(workspace, base, head, journal_artifacts)
+    recorded = recorded_report_changes(workspace, base, head, journal_artifacts, wide_reports)
     if recorded:
         report.update(status="journal-recorded", journal_artifacts=recorded)
     if paths:

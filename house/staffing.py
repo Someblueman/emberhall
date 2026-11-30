@@ -53,12 +53,13 @@ REVIEW_SLOTS = 3
 
 def review_room(state: dict) -> int:
     """Extra places for source reviews waiting or under way (none before the migration)."""
+    from .life import CONTROLLER
     from .providers import routes_changed
     if not routes_changed(state):
         return 0
     life = state.get("life", {})
     runs = life.get("runs", {})
-    open_reviews = sum(1 for request in life.get("requests", {}).values() if "review_run" in request and (
+    open_reviews = sum(1 for request in life.get("requests", {}).values() if "review_run" in request and request.get("resident") == CONTROLLER and (
         request["status"] == "pending"
         or (request["status"] == "assigned" and runs.get(request.get("run"), {}).get("status") == "active")))
     return min(REVIEW_SLOTS, open_reviews)
