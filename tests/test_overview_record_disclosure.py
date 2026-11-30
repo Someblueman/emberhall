@@ -13,12 +13,13 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 class Element {
   constructor(tag){this.tag=tag;this.children=[];this.textContent='';this.attrs={};this.style={};this.listeners={};}
   appendChild(n){this.children.push(n);}
-  replaceChildren(){this.children=[];}
+  replaceChildren(){if(this.children.some(n=>all(n).includes(document.activeElement)))document.activeElement=document.body;this.children=[];}
+  focus(){document.activeElement=this;}
   setAttribute(k,v){this.attrs[k]=String(v);}
   addEventListener(type,handler){this.listeners[type]=handler;}
 }
-const nodes={},get=id=>(nodes[id]||(nodes[id]=new Element('div')));
-const document={getElementById:get,createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag)};
+const nodes={},get=id=>Object.values(nodes).flatMap(all).find(n=>n.id===id)||(id==='room-reader-overview'?null:(nodes[id]||(nodes[id]=Object.assign(new Element('div'),{id}))));
+const document={body:new Element('body'),activeElement:null,getElementById:get,createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag)};
 const text=n=>[n.textContent,...n.children.map(text)].join(' ');
 const all=n=>[n,...n.children.flatMap(all)];
 const context=vm.createContext({assert,document,nodes,text,all});
@@ -86,6 +87,25 @@ voice.listeners.click();assert.equal(target,'hearth-messages');assert(openRoomRe
 const conversation=all(nodes['room-content']).find(n=>n.className==='room-reading');
 assert(conversation.open);assert.match(text(conversation),/Read this original message in full/);
 assert(all(conversation).some(n=>n.id==='hearth-messages'));
+
+// A normal refresh replaces the overview record. Keep its native keyboard target.
+selected=null;overviewRecordOpen=false;
+lighting=()=>{};drawHouse=()=>{};renderViewContext=()=>{};renderAuxiliaryViews=()=>{};
+renderRecentGrowth=()=>{};renderLately=()=>{};render=()=>roomPanel();
+roomPanel();
+for(const changed of [false,true,false]) {
+  const summary=all(nodes['room-content']).find(n=>n.tag==='summary');
+  summary.focus();refreshView(changed);
+  const mounted=all(nodes['room-content']).find(n=>n.tag==='summary');
+  assert.notEqual(mounted,summary);assert.equal(document.activeElement,mounted,'refresh keeps the overview control usable');
+}
+const outside=$('outside-control');outside.focus();refreshView();
+assert.equal(document.activeElement,outside,'outside focus stays outside');
+all(nodes['room-content']).find(n=>n.tag==='summary').focus();selected='hearth';refreshView(true);
+assert.equal(document.activeElement,document.body,'a disappeared overview target does not redirect focus');
+selected='door';roomPanel();outside.focus();refreshView(true);
+assert.equal(document.activeElement,outside,'room changes do not pull outside focus');
+
 `,context);
 '''
         result = subprocess.run(

@@ -3644,7 +3644,8 @@ function roomPanel() {
     if(linkedRoom()!==null)html("p","empty-note","This room is not recorded at this moment. Choose another room or return to Latest to look again.",content);
     const overview=html("details","overview-record",undefined,content);
     overview.open=overviewRecordOpen;
-    html("summary","","Residents and unfinished work",overview);content=overview;
+    const summary=html("summary","","Residents and unfinished work",overview);
+    summary.id="room-reader-overview";content=overview;
   }
   $("room-kicker").textContent=room?"INSIDE THE HOUSE":"COME INSIDE";
   $("room-title").textContent=room?room.name:floorsAt(frame).find(f=>f.level===selectedFloor).name;
