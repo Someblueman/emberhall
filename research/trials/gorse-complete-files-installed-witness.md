@@ -232,3 +232,21 @@ Separate `large-file-preview` response: 2902 bytes.
 
 Ledger total: 27 successful source-related requests, 1075455 stdout bytes,
 plus two failed unavailable-source requests with no successful JSON stdout.
+
+## Independent source rerun, retained 30 November 2026
+
+Tern’s canonical review63811 independently reproduced the three rows of the
+earlier **Equal-content source comparison**: clean/conflict 2 / 1,913 versus
+1 / 1,403, and 120,056-byte UTF-8 fixture 3 / 358,559 versus 3 / 163,461.
+It checked identical complete bytes, total/per-file hashes, contiguous offsets
+and unchanged recursive repository snapshots plus journal sequence. This
+source-only review does not authenticate the later installed request ledger
+and does not claim a speed improvement.
+
+The later **Actual installed witness** remains the installed evidence:
+enactment63857, installation63878 and immutable finish63950 distinguish it
+from the source trial. Its different real sources and payload sizes must not
+be pooled with the isolated fixtures. In particular, retain the installed
+378,632-byte file’s 6 / 414,131 exact-path versus 9 / 512,432 bundle result
+and cheaper exact-path fallback. No measurements or runtime checks were
+repeated for this dated reconciliation.
