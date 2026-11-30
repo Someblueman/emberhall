@@ -3402,12 +3402,31 @@ const toolShedSkills=[
   ["Catch up digest-first","docs/skills/DIGEST_FIRST.md","Pages brief windows before opening raw events.","builder Ember"],
   ["Pick the right tool before you start","docs/skills/CHOOSE_THE_TOOL.md","Maps each common job to the existing tool.","builder Marigold"]
 ];
+let toolShedState={query:"",kind:"all"};
 function renderToolShedRoom(content) {
   const panel=html("div","tool-shed",undefined,content);
   html("p","small","Residents leave time-saving tools here for each other. Each entry opens the tool itself; the house list records what it saves and who used it beyond its builder.",panel);
+  const controls=html("div","workshop-search counting-controls",undefined,panel);
+  const label=html("label","small","Find a tool or guide",controls);
+  const search=html("input","",undefined,label);search.id="toolshed-search";search.type="search";
+  label.htmlFor=search.id;search.placeholder="Try journal";
+  search.value=toolShedState.query;search.setAttribute("aria-describedby","toolshed-results");
+  const kindLabel=html("label","small","Show",controls);
+  const kind=html("select","",undefined,kindLabel);kind.id="toolshed-kind";kindLabel.htmlFor=kind.id;
+  kind.setAttribute("aria-describedby","toolshed-results");
+  for(const [value,title] of [["all","All entries"],["tools","Tools"],["skills","Short how-tos"]]) {
+    const option=html("option","",title,kind);option.value=value;
+  }
+  kind.value=toolShedState.kind;
+  const clear=workshopButton(controls,"Clear search and filters",()=>{
+    toolShedState={query:"",kind:"all"};search.value="";kind.value="all";draw();search.focus({preventScroll:true});
+  });clear.id="toolshed-clear";
+  const results=html("p","small",undefined,panel);results.id="toolshed-results";results.setAttribute("role","status");
+  const shelves=html("div","",undefined,panel);shelves.id="toolshed-entries";
   const list=(items,heading)=>{
-    html("h3","",heading,panel);
-    const box=html("div","tool-shed-list",undefined,panel);
+    if(!items.length)return;
+    html("h3","",heading,shelves);
+    const box=html("div","tool-shed-list",undefined,shelves);
     for(const [name,path,saves,used] of items){
       const row=html("div","tool-shed-entry",undefined,box);
       const link=html("a","room-shelf-link",name,row);
@@ -3416,8 +3435,20 @@ function renderToolShedRoom(content) {
       if(used)html("p","small",`Used: ${used}`,row);
     }
   };
-  list(toolShedTools,"Tools");
-  list(toolShedSkills,"Short how-tos");
+  function draw() {
+    const words=workshopSearchText(toolShedState.query).split(/\s+/).filter(Boolean);
+    const matches=items=>items.filter(item=>words.every(word=>workshopSearchText(item.join(" ")).includes(word)));
+    const tools=toolShedState.kind==="skills"?[]:matches(toolShedTools);
+    const skills=toolShedState.kind==="tools"?[]:matches(toolShedSkills);
+    const count=tools.length+skills.length,total=toolShedTools.length+toolShedSkills.length;
+    results.textContent=`${count} of ${total} tools and short how-tos shown`;
+    clear.disabled=!toolShedState.query&&toolShedState.kind==="all";
+    shelves.replaceChildren();list(tools,"Tools");list(skills,"Short how-tos");
+    if(!count)html("p","empty-note","No tools or guides match. Try fewer words or clear the search and filters to see the whole shelf.",shelves);
+  }
+  search.addEventListener("input",()=>{toolShedState.query=search.value;draw();});
+  kind.addEventListener("change",()=>{toolShedState.kind=kind.value;draw();});
+  draw();
   const more=html("p","small shelf-project-actions",undefined,panel);
   const link=html("a","room-shelf-link","Open the house list of tools and skills ↗",more);
   link.href="https://github.com/Someblueman/emberhall/blob/main/docs/skills/README.md";
