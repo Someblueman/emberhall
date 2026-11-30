@@ -151,6 +151,14 @@ Chromium-based browser.
   candidate: `docs/SITE_R72_COUNCIL_OVERTAKEN.md`. Independent integration
   remains.
 
+- [ ] **R76 Open project work lists close when the house updates.** On the
+  Projects page at 390 px and 1280 px, opening "All N" under a project's
+  "Finished in the last 24 hours" (or under Other work) folds shut at the
+  next page update and its heading loses keyboard focus. Keep each opened
+  list open per project and return focus to its rebuilt heading. Controlled
+  reproduction and candidate: `docs/SITE_R76_PROJECT_WORK_REFRESH.md`.
+  Independent integration remains.
+
 ## Done
 
 - [x] **R1 The page runs out of memory: this is the crash.** On first load the
