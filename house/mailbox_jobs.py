@@ -413,14 +413,28 @@ def save_worker_work(record: Record, path: Path, item: dict, response: dict,
         pass
 
 
-def worker_work(record: Record, job: str) -> dict | None:
+def worker_work(record: Record, job: str, run: str | None = None,
+         runtime_sha256: str | None = None) -> dict | None:
     """Read only a successful completed attempt's matching private observation.
 
-    This validates provenance fields, not installation or whole-system coverage.
-    Missing, stale, failed or malformed evidence stays unavailable.
+    This is the archived evidence path: it reads only durable job/result/
+    observation files and never inspects live host processes, so it is
+    readable under the native sandbox where ``ps`` is denied. It validates
+    the stored run/job/runtime identities: the job id must be the hash of
+    its stored requestid, the run must be the caller's expected run when
+    one is given, and both stored hashes must match the expected runtime
+    when one is given. This validates provenance fields, not installation
+    or whole-system coverage. Missing, stale, failed, oversized or
+    malformed evidence stays unavailable (``None``).
     """
     try:
         if not isinstance(job, str) or not ID.fullmatch(job):
+            return None
+        if run is not None and (not isinstance(run, str) or len(run) != 32
+                                or any(c not in "0123456789abcdef" for c in run)):
+            return None
+        if (runtime_sha256 is not None and
+                (not isinstance(runtime_sha256, str) or not ID.fullmatch(runtime_sha256))):
             return None
         path = record.common / "house-home" / "jobs" / job
         item = read(path / "job.json")
@@ -429,6 +443,16 @@ def worker_work(record: Record, job: str) -> dict | None:
             value = read_json(parent, "record-work.json", 4096)
         fields = {"format", "job", "pid", "started_at", "runtime_sha256",
                   "runtime_verified", "action_ok", "record_work"}
+        if (not isinstance(item.get("run"), str) or len(item["run"]) != 32
+                or any(c not in "0123456789abcdef" for c in item["run"])
+                or not isinstance(item.get("requestid"), str)
+                or hashlib.sha256(item["requestid"].encode()).hexdigest() != job):
+            return None
+        if run is not None and item["run"] != run:
+            return None
+        if (runtime_sha256 is not None
+                and item.get("runtime_sha256") != runtime_sha256):
+            return None
         if (not isinstance(value, dict) or set(value) != fields
                 or value["format"] != "house-worker-record-work-v1"
                 or item.get("id") != job or item.get("status") != "done"
@@ -451,7 +475,7 @@ def worker_work(record: Record, job: str) -> dict | None:
             return None
         if read(path / "job.json") != item or read(path / "result.json") != response:
             return None
-        return value
+        return copy.deepcopy(value)
     except Exception:
         return None
 
