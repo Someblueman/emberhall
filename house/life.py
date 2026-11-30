@@ -63,6 +63,14 @@ def lived(state: dict, agent: str | None, model: str | None) -> str | None:
     return model
 
 
+def requested(state: dict, agent: str | None, model: str | None) -> str | None:
+    """The route a help request that named `model` asks for: since the Steward's routes of 30 November,
+    a retired route's successor, so help for a resident who lived on it is not stranded. Before that
+    migration the exact route, as before."""
+    from .providers import routes_changed
+    return lived(state, agent, model) if model is not None and routes_changed(state) else model
+
+
 def return_eligible(state: dict, resident: str, agent: str, model: str, at: float) -> bool:
     """A stopped supervised mind may return; its run and workspace never do."""
     if state.get("maintenance", {}).get("resident_returns") is not True:
@@ -102,6 +110,9 @@ def quota_rest(state: dict) -> bool:
 def model_available(state: dict, agent: str, model: str, at: float) -> bool:
     if lived(state, agent, model) != model:
         return False    # a retired route: nothing starts on it again
+    from .providers import ADDED, routes_changed
+    if model in ADDED.get(agent, ()) and not routes_changed(state):
+        return False    # a route the Steward added on 30 November: nothing starts on it before then
     return state.get("life", {}).get("model_budgets", {}).get(agent, {}).get(model, {}).get("until", 0) <= at
 
 
@@ -240,7 +251,7 @@ def targeted_pending_eligible(state: dict, request: dict, at: float) -> bool:
         if TARGETED_SCOPE not in state.get("maintenance", {}).get("migrations", {}):
             return False
     agent = request.get("agent")
-    model = request.get("model")
+    model = requested(state, agent, request.get("model"))
     if agent is None or model is None:
         return False
     if not return_eligible(state, target, agent, model, at):
@@ -480,7 +491,8 @@ def apply(state, event):
                                 "targeted help requires activation migration")
                     require(resident == target,
                             "targeted admission resident mismatch")
-                    require((data["agent"], data["model"]) == (request.get("agent"), request.get("model")),
+                    require((data["agent"], data["model"]) == (request.get("agent"),
+                                                                requested(state, request.get("agent"), request.get("model"))),
                             "targeted admission route mismatch")
                     require(return_eligible(state, resident, data["agent"], data["model"], at),
                             "targeted resident is not eligible")

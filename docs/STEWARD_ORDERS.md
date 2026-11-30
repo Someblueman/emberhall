@@ -1,5 +1,31 @@
 # Steward-approved objective and standing orders
 
+## Models — 30 November 2026
+
+The Steward: "We should also add 6.2-sol as a model, and also add gemini-4-neon
+as the only agy model for now, and also trim the opencode versions to only use
+deepseek v4.1-flash as well as similarly prized, cheap models". The Steward's
+OpenCode usage showed Kimi K3.1 Pro at $25.49 for 544 runs against $4.48 for
+4,099 DeepSeek v4.1 Flash runs; for the same work Kimi costs about 26 times as
+much. Sol 6.2 is listed at the same price as Sol 6.1.
+
+From the owner migration `upgrade-20261130-new-routes`:
+
+- **Codex:** `gpt-6.2-sol` for every ordinary run, Explorer and great work. Sol
+  6.1 is retired; its residents, and those who came to it from Astra 6.2,
+  return on Sol 6.2. Helpers keep their own routes.
+- **OpenCode Go:** `deepseek-v4.1-flash`, `mimo-v2.6-flash` (about DeepSeek's
+  price) and `minimax-m3.1-flash` (about twice it), in turn. Explorers and great
+  works take DeepSeek. Kimi K3.1 Pro is retired; its residents return on
+  DeepSeek.
+- **Antigravity:** `gemini-4-neon-high` is the one route. Every Hydrogen and
+  Argon route is retired; their residents return on Neon.
+- **Muse** is unchanged.
+
+No run starts on a retired route. The older models stay listed in the code only
+so the journal before the migration replays unchanged (`house/providers.py`,
+`ROUTES`). The allowed routes further down this page are the ones from before.
+
 ## Rooms again — 29 November 2026
 
 The Steward: "we've not build a room since the 16th of November, and the
@@ -528,7 +554,7 @@ sandbox policy or ratification. Long ambitions continue across wakes; checkpoint
 are periodic rather than every wake. The phone body is an evolving isometric
 house with record-derived rooms, kinds, activity, scars, clock and history.
 
-Allowed routes are Codex `gpt-6.1-sol` / `gpt-6-astra` / `gpt-6.2-astra`; OpenCode Go
+Allowed routes (before 30 November; see "Models" at the top) are Codex `gpt-6.1-sol` / `gpt-6-astra` / `gpt-6.2-astra`; OpenCode Go
 `kimi-k3.1-pro`, `minimax-m3.1-flash`, `deepseek-v4.1-flash`; Muse
 `muse-ember-1.0`, `muse-wonder-full-1.0`; agy `gemini-4-hydrogen-<effort>` /
 `gemini-4-argon-<effort>`. Use agy's sandbox and keep Muse's on. Never use a

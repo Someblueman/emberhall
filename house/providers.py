@@ -27,9 +27,9 @@ DEFAULTS = {kind: models[0] for kind, models in MODELS.items()}
 DEFAULTS["opencode"] = "opencode-go/deepseek-v4.1-flash"
 # Routes the Steward added on 30 November (ROUTES below). They are appended, never put in front, so the
 # defaults above and every model the journal already names stay valid.
-MODELS["codex"] += ("gpt-6.2-sol",)
-MODELS["opencode"] += ("opencode-go/mimo-v2.6-flash",)
-MODELS["agy"] += ("gemini-4-neon-high",)
+ADDED = {"codex": ("gpt-6.2-sol",), "opencode": ("opencode-go/mimo-v2.6-flash",), "agy": ("gemini-4-neon-high",)}
+for _kind, _models in ADDED.items():
+    MODELS[_kind] += _models
 # Steward course correction (15 November): ordinary runs rotate across these
 # routes instead of always taking the default. No route defaults to the lowest
 # effort. Helpers keep their own Codex routes in staffing.HELPER_MODELS.
@@ -74,8 +74,9 @@ RETIRED = {"codex": {"gpt-6.2-astra": "gpt-6.1-sol"}}
 # effort is the one Antigravity route, in place of Hydrogen and Argon.
 #
 # From the owner migration ROUTES the house uses the lists below: no run starts on a route retired here
-# (life.model_available), and each resident who lived on one returns on its successor (life.lived), so
-# the residents who came to Sol 6.1 from Astra 6.2 go on to Sol 6.2. Before the migration
+# (life.model_available), each resident who lived on one returns on its successor (life.lived), so
+# the residents who came to Sol 6.1 from Astra 6.2 go on to Sol 6.2, and a request that named a retired
+# route asks for its successor (life.requested). The added routes start nothing before the migration. Before the migration
 # every list above is used unchanged, so the journal replays exactly as before. Explorers and great
 # works on OpenCode take DeepSeek, the cheapest route with the longest record in the house.
 ROUTES = "upgrade-20261130-new-routes"
@@ -91,7 +92,7 @@ ROUTES_STRONG = {"codex": "gpt-6.2-sol", "opencode": "opencode-go/deepseek-v4.1-
 ROUTES_DEFAULTS = {"codex": "gpt-6.2-sol", "opencode": "opencode-go/deepseek-v4.1-flash",
                    "muse": DEFAULTS["muse"], "agy": "gemini-4-neon-high"}
 ROUTES_RETIRED = {
-    "codex": {"gpt-6.1-sol": "gpt-6.2-sol"},
+    "codex": {"gpt-6.1-sol": "gpt-6.2-sol", "gpt-6.2-astra": "gpt-6.2-sol"},
     "opencode": {"opencode-go/kimi-k3.1-pro": "opencode-go/deepseek-v4.1-flash"},
     "agy": {model: "gemini-4-neon-high" for model in MODELS["agy"] if model != "gemini-4-neon-high"},
 }

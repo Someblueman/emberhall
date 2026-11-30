@@ -19,7 +19,7 @@ import uuid
 
 from . import home_work, inbox, mailbox, mailbox_jobs, project_work, providers, staffing, work_metrics
 from . import service_trace
-from .life import (CONTROLLER, NOTES, waiting_notes, PROBE_SECONDS, latest_run, lived, model_available, open_models, provider_available,
+from .life import (CONTROLLER, NOTES, waiting_notes, PROBE_SECONDS, latest_run, lived, model_available, open_models, provider_available, requested,
                    quota_rest, return_eligible, unknown_rest, workload)
 from .record import Record
 from .wake_policy import active_policy, active_prompt
@@ -1731,7 +1731,7 @@ class Coordinator:
         repairing = shelf_model.house_only(state)
         if repairing and not shelf_model.house_research(state):
             explore_generation = None
-        model = request.get("model", providers.default(state, kind)) if request.get("agent") == kind else providers.default(state, kind)
+        model = requested(state, kind, request.get("model", providers.default(state, kind))) if request.get("agent") == kind else providers.default(state, kind)
         if helper_model is not None:
             if kind != "codex" or helper_model not in staffing.HELPER_MODELS:
                 raise ValueError("invalid helper route")
@@ -1753,7 +1753,7 @@ class Coordinator:
         # An untargeted request that names a resting model takes another open route of its kind.
         named = (request.get("agent") == kind and "model" in request and (
             "target_resident" in request
-            or model_available(state, kind, request["model"], max(time.time(), state["at"]))))
+            or model_available(state, kind, requested(state, kind, request["model"]), max(time.time(), state["at"]))))
         if course.enabled(state) and helper_model is None and not named:
             # Course correction: rotate ordinary routes; stronger routes for
             # Explorers and great-work builders. Explicit requests are kept.
@@ -1786,7 +1786,7 @@ class Coordinator:
         # Targeted help must use its exact resident/route; never substitute an older eligible or new identity.
         if "target_resident" in request:
             target = request["target_resident"]
-            if kind != request.get("agent") or model != request.get("model"):
+            if kind != request.get("agent") or model != requested(state, kind, request.get("model")):
                 return None
             if target in authors or not ballot_work.eligible(state, bound_task, target):
                 return None

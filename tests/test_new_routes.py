@@ -2,7 +2,7 @@
 import unittest
 
 from house import course, providers
-from house.life import RETIRED, lived, model_available, open_models
+from house.life import RETIRED, lived, model_available, open_models, requested, targeted_pending_eligible
 
 
 def state(*scopes, runs=None, budgets=None) -> dict:
@@ -86,6 +86,31 @@ class NewRoutesTests(unittest.TestCase):
         current = state(RETIRED, providers.ROUTES, budgets=budgets)
         self.assertIn(course.route(current, "opencode", at=1000.0, strong=True),
                       {"opencode-go/mimo-v2.6-flash", "opencode-go/minimax-m3.1-flash"})
+
+    def test_added_routes_start_nothing_before_the_migration(self):
+        for kind, model in (("codex", "gpt-6.2-sol"), ("opencode", "opencode-go/mimo-v2.6-flash"),
+                            ("agy", "gemini-4-neon-high")):
+            self.assertFalse(model_available(BEFORE, kind, model, 1000.0))
+            self.assertTrue(model_available(AFTER, kind, model, 1000.0))
+
+    def test_a_request_naming_a_retired_route_asks_for_its_successor(self):
+        self.assertEqual("opencode-go/kimi-k3.1-pro", requested(BEFORE, "opencode", "opencode-go/kimi-k3.1-pro"))
+        self.assertEqual("opencode-go/deepseek-v4.1-flash", requested(AFTER, "opencode", "opencode-go/kimi-k3.1-pro"))
+        self.assertEqual("gpt-6.2-sol", requested(AFTER, "codex", "gpt-6.2-astra"))
+        self.assertIsNone(requested(AFTER, "codex", None))
+
+    def test_targeted_help_for_a_resident_of_a_retired_route_is_still_served(self):
+        def house(*scopes):
+            current = state(*scopes, runs={"r1": {"agent": "opencode", "model": "opencode-go/kimi-k3.1-pro",
+                                                  "resident": "kim", "started_sequence": 1, "ended_sequence": 2,
+                                                  "status": "completed"}})
+            current["residents"]["kim"] = {"awake": False, "agent": "opencode", "model": "opencode-go/kimi-k3.1-pro"}
+            current["maintenance"]["resident_returns"] = True
+            return current
+        request = {"status": "pending", "target_resident": "kim", "agent": "opencode",
+                   "model": "opencode-go/kimi-k3.1-pro", "task": "t1"}
+        self.assertTrue(targeted_pending_eligible(house(RETIRED), request, 1000.0))
+        self.assertTrue(targeted_pending_eligible(house(RETIRED, providers.ROUTES), request, 1000.0))
 
 
 if __name__ == "__main__":
