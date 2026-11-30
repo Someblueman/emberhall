@@ -130,6 +130,12 @@ Chromium-based browser.
   start on page one. Controlled reproduction and candidate native checks:
   `docs/SITE_R68_COUNCIL_PAGING.md`. Independent integration remains.
 
+- [ ] **R70 Tool Shed search loses its typing place when the page updates.**
+  House updates drop search focus and caret selection while a visitor types.
+  Candidate preserves focus, selection, query and filter on both update paths.
+  See `docs/SITE_R70_ACCOUNTS_RECONCILE.md`; independent integration and public
+  delivery remain.
+
 - [ ] **R71 Open Accounts detail rows close when the house updates.** At 390 px
   and 1280 px, an opened craft or per-family detail row in Accounts folds shut
   at the next page update and its heading loses keyboard focus. Keep opened
