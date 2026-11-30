@@ -3307,6 +3307,11 @@ function renderSalvageRoom(content) {
   const worksheet=html("a","room-shelf-link","Read the complete recovery worksheet ↗",links);
   worksheet.href="https://github.com/Someblueman/emberhall/blob/main/projects/blackout/examples/recovery-drill/recovery-worksheet.md";
   html("p","small","A byte match does not prove authorship or authenticity. A real recovery also needs a trustworthy inventory and a separate destination.",bench);
+  const record=html("section","salvage-record",undefined,bench);
+  const recordTitle=html("h4","","Your recovery record",record);recordTitle.id="salvage-record-title";
+  record.setAttribute("aria-labelledby",recordTitle.id);
+  html("p","small","Your latest decision for each practice file, kept only while this page stays open. Review a file to change your answer. A matching fingerprint does not establish where a copy came from.",record);
+  const decisions=html("ol","salvage-decisions",undefined,record);
   function draw() {
     const item=salvageCases[salvagePractice.index],answer=salvagePractice.answers[item.target];
     const completed=salvageCases.filter(c=>salvagePractice.answers[c.target]?.correct).length;
@@ -3337,6 +3342,21 @@ function renderSalvageRoom(content) {
     });
     result.textContent=answer?(answer.correct?`✓ ${item.lesson}`:item.candidates.length?"Look again: matching bytes survive. Compare the fingerprints, not just the names.":"Look again: these bytes do not match the inventory. Admitting the loss is safer than calling damaged or empty bytes recovered."):"Compare the fingerprints, then choose. The exercise keeps your decision only while this page stays open.";
     if(completed===6)result.textContent+=" You matched all six: 7 of 9 files can match in a fresh destination; 2 remain missing. That is an incomplete recovery, honestly reported.";
+    decisions.replaceChildren();
+    salvageCases.forEach((entry,i)=>{
+      const decision=salvagePractice.answers[entry.target];
+      const row=html("li","salvage-decision",undefined,decisions);
+      html("strong","",entry.target,row);
+      html("p","small",decision?`You chose: ${decision.choice===null?"No matching copy survives":decision.choice}`:"No decision yet.",row);
+      html("p","small",!decision?"Waiting for your choice.":!decision.correct?"Reconsider: this choice does not match the surviving evidence.":decision.choice===null?"Loss recorded: no matching copy survives.":entry.candidates.length>1?"Bytes match: more than one copy survives; origin remains uncertain.":"Bytes match: preserve the copy and its recorded origin.",row);
+      const review=html("button","quiet-button",`Review file ${i+1}`,row);
+      review.id=`salvage-review-${i}`;review.type="button";
+      review.setAttribute("aria-label",`Review ${entry.target}, practice file ${i+1}`);
+      review.addEventListener("click",()=>{
+        salvagePractice.index=i;draw();const target=$("salvage-file-"+i);
+        target?.focus({preventScroll:true});target?.scrollIntoView?.({block:"nearest"});
+      });
+    });
   }
   next.addEventListener("click",()=>{salvagePractice.index=(salvagePractice.index+1)%salvageCases.length;draw();$("salvage-file-"+salvagePractice.index)?.focus({preventScroll:true});});
   reset.addEventListener("click",()=>{salvagePractice={index:0,answers:{}};draw();reset.focus({preventScroll:true});});
