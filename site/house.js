@@ -508,7 +508,9 @@ function roomRecord(room,content) {
   if(room.last_used_by)html("p","small",`Last recorded user: ${residentName(room.last_used_by)}`,content);
   if(room.history?.length) {
     const history=html("details","room-history",undefined,content);
-    html("summary","",`${room.history.length} remembered changes`,history);
+    history.open=Boolean(roomAboutStates.get(room.id)?.history);
+    const summary=html("summary","",`${room.history.length} remembered changes`,history);
+    summary.id=`room-reader-history-${encodeURIComponent(room.id)}`;
     room.history.forEach(event=>{
       const row=html("div","room-history-entry",undefined,history);
       html("strong","",`${event.kind} · ${clock(event.at,{year:"numeric"})}`,row);
@@ -3959,6 +3961,7 @@ function composedRoom(content, room, title) {
 }
 let openBenchAccounts=new Set();
 let openRoomReaders=new Set();
+const roomAboutStates=new Map();
 function roomPassages(panel, from) {
   const destinations=[["workshop","To the Workshop"],["gallery","To the Gallery"],["hearth","To the Hearth"]]
     .filter(([id])=>id!==from&&frame.rooms?.some(room=>room.id===id&&roomStatus(room)==="open"));
@@ -4061,7 +4064,14 @@ function openRoomCreation(entry,opener) {
 function roomPanel() {
   reconcileRoomCreation();
   const room=frame.rooms.find(r=>r.id===selected);
-  let content=$("room-content");content.replaceChildren();
+  let content=$("room-content");
+  // Read native disclosure state before replacement, including a toggle whose
+  // asynchronous event has not fired yet. Keep each room's reading independent.
+  const previousAbout=content.querySelector?.(".room-about");
+  if(previousAbout?.dataset.room)roomAboutStates.set(previousAbout.dataset.room,{
+    open:previousAbout.open,history:Boolean(previousAbout.querySelector(".room-history")?.open)
+  });
+  content.replaceChildren();
   renderLongTableHistoryReturn(content);
   renderCatchupHistoryReturn(content);
   if(!room) {
@@ -4229,7 +4239,10 @@ function roomPanelRecord(content,room) {
   }
   if(room) {
     const about=html("details","room-about",undefined,content);
-    html("summary","","About this room",about);
+    about.dataset.room=room.id;
+    about.open=Boolean(roomAboutStates.get(room.id)?.open);
+    const summary=html("summary","","About this room",about);
+    summary.id=`room-reader-about-${encodeURIComponent(room.id)}`;
     roomRecord(room,about);
   }
   if(!room)html("p","small",`Across the house: ${frame.residents.filter(r=>r.pose==="sleeping").length} residents asleep in the loft · ${visibleScars().length} marks remembered in their rooms.`,content);
