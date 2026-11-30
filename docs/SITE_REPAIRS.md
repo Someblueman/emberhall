@@ -39,6 +39,10 @@ Chromium-based browser.
   front page; the house drawing alone is about 3,300 SVG elements. After R1,
   check that scrolling and opening rooms stay smooth on a phone, and reduce the
   drawing's element count if not.
+  Element count reduced: exact-arc batching (shadows, hands, tag dots, dust)
+  cuts a crowded drawing 1,242 -> 1,136 nodes with identical tag geometry and
+  the pinned empty scene still at 810. See `docs/SITE_R5_DRAWING_WEIGHT.md`.
+  Phone scroll-smoothness and live-network viewport checks remain.
 - [ ] **R6 Wrapped links in "Changed in the last 12 hours" (phone).** At 375 px,
   long entries such as "Project dropped: Almost Halving a Three-Branched Tree"
   wrap so the link underline and the list's left rule crowd the text. Check the
