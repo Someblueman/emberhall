@@ -64,6 +64,43 @@ assert(!all(root).some(n=>['script','img'].includes(n.tag)));
 assert.equal(roomFact('steward'),'1 ask waiting');
 ''')
 
+    def test_wish_attempt_counts_match_door_grouping(self):
+        self.run_js(r'''
+frame.shelf={enabled:true,needs:[],ideas:[
+ {id:'i-math',status:'chosen',brief:{field:'mathematics',for:'field'}},
+ {id:'i-play',status:'shelved',brief:{for:'play'}},
+ {id:'i-bio',status:'shelved',brief:{field:'biology',for:'field'}}
+],projects:[
+ {id:'p-art',idea:'i-art',status:'done',brief:{field:'art'}},
+ {id:'p-math',idea:'i-math',status:'active'},
+ {id:'p-house',idea:'i-house',status:'dropped',brief:{for:'house'}},
+ {id:'p-none',idea:'i-gone',status:'done'}
+]};
+renderStewardDesk(root);
+const counts=all(root).filter(n=>n.className==='small steward-wish-count').map(text);
+assert.equal(counts.length,6);
+assert.match(counts[0],/1 related attempt recorded: 1 finished/);
+assert.match(counts[1],/1 related attempt recorded: 1 in progress/);
+assert.match(counts[2],/No related attempt recorded at this moment/);
+assert.match(counts[3],/1 related attempt recorded: 1 proposed/);
+assert.match(counts[4],/1 related attempt recorded: 1 stopped/);
+assert.match(counts[5],/1 related attempt recorded: 1 proposed/);
+for(let i=0;i<6;i++){
+ const link=nodes[`steward-wish-door-${i}`];
+ assert(link&&link.tag==='a');assert.equal(link.href,'#room/door');
+}
+// The Door groups with the same shared matching, so its totals agree.
+const {attempts,stopped}=wishAttempts(frame.shelf);
+const doorTotals=WISH_MATCHES.map(m=>attempts.filter(a=>a.brief&&m(a.brief)).length
+ +stopped.filter(a=>a.brief&&m(a.brief)).length);
+assert.deepEqual(doorTotals,[1,1,0,1,1,1]);
+// Without a recorded shelf the desk keeps the plain static wishes.
+frame.shelf={needs:[]};
+root.replaceChildren();renderStewardDesk(root);
+assert.match(text(root),/Make art/);
+assert.equal(all(root).filter(n=>n.className==='small steward-wish-count').length,0);
+''')
+
     def test_history_isolation_and_empty(self):
         self.run_js(r'''
 frame.shelf={enabled:true,needs:[needs[0]]};
