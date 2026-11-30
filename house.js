@@ -2553,7 +2553,13 @@ function renderLessons(content) {
   }
   renderPage();
 }
-let countingState={agent:"all",lane:"all",handoffs:"all",query:"",page:0};
+let countingState={agent:"all",lane:"all",handoffs:"all",outcome:"all",query:"",page:0};
+function countingOutcome(run) {
+  return typeof run.outcome==="string"&&run.outcome.trim()?`recorded:${run.outcome}`:"unrecorded";
+}
+function countingOutcomeLabel(key) {
+  return key==="unrecorded"?"Outcome unrecorded":`Outcome: ${key.slice(9)}`;
+}
 const countingHandoffsOpen=new Set();
 let countingWorkTrail=null;
 let countingHistoryTrail=null;
@@ -2674,14 +2680,19 @@ function renderCountingRoom(content) {
     html("span","small",countingBackoffLabel(backoff,now),card);
   }
   const controls=html("div","counting-controls",undefined,panel);
+  const outcomes=[...new Set(allRuns.map(countingOutcome))].sort();
+  // Keep an absent selection visible when visiting an earlier moment.
+  if(countingState.outcome&&countingState.outcome!=="all"&&!outcomes.includes(countingState.outcome))outcomes.push(countingState.outcome);
   for(const [key,label,options] of [
     ["agent","Agent family",[["all","All agent families"],["codex","Codex"],["opencode","OpenCode"],["muse","Muse"],["agy","Gemini"]]],
     ["lane","Routing lane",[["all","All routing lanes"],["work","Work (building)"],["review","Review (integration)"],["explore","Explore (research)"],["unrecorded","Unrecorded lane"]]],
-    ["handoffs","Task handoffs",[["all","With or without handoffs"],["with","With recorded handoffs"],["without","Without recorded handoffs"]]]
+    ["handoffs","Task handoffs",[["all","With or without handoffs"],["with","With recorded handoffs"],["without","Without recorded handoffs"]]],
+    ["outcome","Recorded outcome",[["all","All recorded outcomes"],...outcomes.map(key=>[key,countingOutcomeLabel(key)])]]
   ]) {
     const wrapper=html("label","small",label,controls),select=html("select","",undefined,wrapper);
     select.id=`counting-${key}`;
     if(key==="handoffs")select.setAttribute("aria-describedby","counting-handoff-help");
+    if(key==="outcome")select.setAttribute("aria-describedby","counting-outcome-help");
     wrapper.setAttribute("for",select.id);
     for(const [value,title] of options){const opt=html("option","",title,select);opt.value=value;}
     select.value=countingState[key]||"all";
@@ -2695,6 +2706,7 @@ function renderCountingRoom(content) {
   searchLabel.setAttribute("for",search.id);search.placeholder="Resident, model, run or handed-on work";
   search.value=countingState.query;search.setAttribute("aria-describedby","counting-results");
   html("p","small","A handoff means a finished task receipt was recorded by this moment. It does not mean the source was accepted or delivered; a successful process can have no handoffs.",panel).id="counting-handoff-help";
+  html("p","small","Outcomes are the process results recorded here. An unrecorded outcome is unknown; task handoffs and source acceptance are separate.",panel).id="counting-outcome-help";
   search.addEventListener("input",()=>{countingState.query=search.value;countingState.page=0;renderPage();});
   const clear=workshopButton(searchRow,"Clear search",()=>{
     countingState.query="";search.value="";countingState.page=0;renderPage();search.focus({preventScroll:true});
@@ -2705,6 +2717,7 @@ function renderCountingRoom(content) {
       const lane=r.assignment?.lane||"unrecorded";
       return (countingState.agent==="all"||r.agent===countingState.agent)&&
       (countingState.lane==="all"||lane===countingState.lane)&&
+      (!countingState.outcome||countingState.outcome==="all"||countingOutcome(r)===countingState.outcome)&&
       (!countingState.handoffs||countingState.handoffs==="all"||(countingState.handoffs==="with") === (finishesOf(r).length>0))&&
       (!query||workshopSearchText([r.id,r.resident,residentName(r.resident),r.model,
         ...finishesOf(r).flatMap(receipt=>[receipt.task,taskNames.get(receipt.task)])].filter(Boolean).join(" ")).includes(query));
