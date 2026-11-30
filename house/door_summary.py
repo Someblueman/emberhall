@@ -293,7 +293,9 @@ def _room_destination(room: dict) -> dict:
 def _featured_creation(catalog_entries: list[dict], projects: list[dict]) -> tuple[dict | None, list[dict]]:
     playable = []
     for entry in catalog_entries:
-        if entry.get("category") != "creation" or entry.get("action") == "Read guide":
+        if (entry.get("category") != "creation" or entry.get("display") == "archive"
+                or (entry.get("action") == "Read guide"
+                    and not (entry.get("display") == "exhibit" and entry.get("native")))):
             continue
         # An optional catalogue link must stay whole. Its full entry remains in the Gallery.
         if len(entry["id"]) > 100 or len(entry["href"]) > 512:
@@ -307,6 +309,7 @@ def _featured_creation(catalog_entries: list[dict], projects: list[dict]) -> tup
             "action": entry["action"],
             "href": entry["href"],
             **({"preview": preview} if preview else {}),
+            **({"native": dict(entry["native"])} if entry.get("native") else {}),
         }
         playable.append(item)
     if not playable:
