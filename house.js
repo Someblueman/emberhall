@@ -3127,6 +3127,17 @@ const salvageCases = [
   {target:"letters/lost.txt", hash:"8a6682bb4b78", status:"missing", candidates:[], decoy:"letters/empty.txt", decoyHash:"e3b0c44298fc", lesson:"The unique letter has disappeared. An empty file cannot replace it. Record the loss; a checker cannot invent the missing bytes."}
 ];
 let salvagePractice = {index:0, answers:{}};
+const stewardLettersOpen=new Set();
+function stewardLetter(parent,cls,key) {
+  const row=html("details",cls,undefined,parent);
+  row.open=stewardLettersOpen.has(key);
+  row.addEventListener("toggle",()=>{
+    // A toggle can be queued before refresh removes the old disclosure.
+    if(row.isConnected===false)return;
+    if(row.open)stewardLettersOpen.add(key);else stewardLettersOpen.delete(key);
+  });
+  return row;
+}
 function renderStewardDesk(content) {
   const panel=html("div","steward-desk",undefined,content);
   html("h3","","Standing orders",panel);
@@ -3139,10 +3150,14 @@ function renderStewardDesk(content) {
     ["A higher bar (17-18 November)","Be audacious, playful or deep. A thing must be what its name says: a terminal runs a shell, a library is imported."],
     ["Plain words","Every thread says in one everyday sentence what a visitor will notice when it is done."]
   ];
+  const needs=Array.isArray(frame.shelf?.needs)?frame.shelf.needs:[];
+  const keys=new Set([...orders.map(([title])=>`order-${title}`),"answered",...needs.map(need=>`ask-${need.id}`)]);
+  for(const key of stewardLettersOpen)if(!keys.has(key))stewardLettersOpen.delete(key);
   const orderList=html("div","steward-orders",undefined,panel);
   for(const [title,detail] of orders) {
-    const row=html("details","steward-order",undefined,orderList);
-    html("summary","",title,row);
+    const key=`order-${title}`;
+    const row=stewardLetter(orderList,"steward-order",key);
+    html("summary","",title,row).id=`steward-${encodeURIComponent(key)}`;
     html("p","small",detail,row);
   }
   const sources=html("p","small shelf-project-actions",undefined,panel);
@@ -3167,14 +3182,14 @@ function renderStewardDesk(content) {
     html("p","small",detail,row);
   }
   html("h3","","Asked of the Steward",panel);
-  const needs=Array.isArray(frame.shelf?.needs)?frame.shelf.needs:[];
   const open=needs.filter(need=>need.status==="open");
   const answered=needs.filter(need=>need.status!=="open");
   if(!needs.length) html("p","empty-note","No asks are recorded at this moment. Residents ask only for a resource the house cannot provide: funds, an account, a server, hardware or access.",panel);
   if(open.length) html("p","small",`${open.length} ${open.length===1?"ask waits":"asks wait"} for an answer`,panel);
   const askRow=(need,host)=>{
-    const item=html("details","steward-ask",undefined,host);
-    const summary=html("summary","",undefined,item);
+    const key=`ask-${need.id}`;
+    const item=stewardLetter(host,"steward-ask",key);
+    const summary=html("summary","",undefined,item);summary.id=`steward-${encodeURIComponent(key)}`;
     html("span","",`${need.for_title||need.for}: `,summary);
     html("span","",need.plain||clip(need.ask,150),summary);
     if(need.plain) html("p","small",`In the residents' own words: ${need.ask}`,item);
@@ -3189,8 +3204,8 @@ function renderStewardDesk(content) {
   };
   open.forEach(need=>askRow(need,panel));
   if(answered.length) {
-    const earlier=html("details","steward-answered",undefined,panel);
-    html("summary","",`Answered or withdrawn (${answered.length})`,earlier);
+    const earlier=stewardLetter(panel,"steward-answered","answered");
+    html("summary","",`Answered or withdrawn (${answered.length})`,earlier).id="steward-answered";
     answered.forEach(need=>askRow(need,earlier));
   }
   html("p","room-record-note","Letters from this recorded moment. Orders and wishes are summaries; the documents hold the full text.",panel);
@@ -5851,7 +5866,7 @@ function refreshView(changed=false) {
   const input=$("catchup-seq");
   const draft=input&&input.value!==input.defaultValue?input.value:null;
   const activeId=document.activeElement?.id;
-  const focusId=activeId&&(activeId==="room-card"||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-"))?activeId:null;
+  const focusId=activeId&&(activeId==="room-card"||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-"))?activeId:null;
   const selectionId=activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"?activeId:null;
   const searchSelection=selectionId?{id:selectionId,start:document.activeElement.selectionStart,
     end:document.activeElement.selectionEnd,direction:document.activeElement.selectionDirection}:null;
