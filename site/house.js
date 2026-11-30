@@ -1584,6 +1584,48 @@ function bedsDirectory(moment, state) {
 }
 const BEDS_RUN_PAGE_SIZE=6;
 const bedsRunPages=new Map();
+let bedsHistoryTrail=null;
+function bedsHistoryOrigin() {
+  return data.frames.find(moment=>moment.seq===bedsHistoryTrail?.sequence&&
+    moment.rooms?.some(room=>room.id==="bedroom"&&roomStatus(room)==="open"));
+}
+function restoreBedsTrail(trail) {
+  bedsState={...trail.state};bedsRunPages.clear();
+  trail.pages.forEach((page,id)=>bedsRunPages.set(id,page));bedsHistoryTrail=null;
+}
+function visitBedsMoment(sequence,target,summaryId) {
+  const focusDestination=()=>($(summaryId)||$("beds-list"))?.focus({preventScroll:true});
+  if(sequence===frame.seq){focusDestination();return;}
+  if(!hasPublishedSequence(sequence))return;
+  const origin={sequence:frame.seq,identity:boundedNavigation?publicationIdentity(data):null,current,target,
+    state:{...bedsState},pages:new Map(bedsRunPages)};
+  return jumpToSequence(sequence,()=>{
+    const stale=bedsHistoryTrail&&(boundedNavigation?
+      Object.keys(origin.identity).some(key=>origin.identity[key]!==bedsHistoryTrail.identity?.[key]):!bedsHistoryOrigin());
+    if(!bedsHistoryTrail||stale)bedsHistoryTrail=origin;
+    // The first paint may clamp run pages to the older record. The saved origin
+    // was copied before navigation, so returning can restore the visitor's place.
+    roomPanel();focusDestination();
+  });
+}
+function renderBedsHistoryReturn(content) {
+  const trail=bedsHistoryTrail;
+  if(!trail)return;
+  if(boundedRoomReturn(content,trail,"bedroom","Back to my resident directory","beds-history-return",()=>restoreBedsTrail(trail)))return;
+  if(!bedsHistoryOrigin()) {
+    html("p","small","The directory’s original moment is absent from this publication; it cannot be restored.",content);
+    return;
+  }
+  const back=workshopButton(content,"Back to my resident directory",()=>{
+    const source=bedsHistoryOrigin();
+    if(!source){roomPanel();workshopFocus("beds-list",true);return;}
+    index=data.frames.indexOf(source);frame=source;
+    current=trail.current&&index===data.frames.length-1;
+    restoreBedsTrail(trail);selectedFloor=source.rooms.find(room=>room.id==="bedroom").floor??0;
+    choose("bedroom");render();workshopFocus(trail.target,true);
+  });back.id="beds-history-return";
+  html("p","small",`Return to your search, resident and run pages at event ${trail.sequence}.`,content);
+}
 function renderBedsRuns(card,resident,summaryId) {
   const runs=(frame.runs||[]).filter(run=>run.resident===resident.id&&run.sequence<=frame.seq)
     .sort((a,b)=>b.sequence-a.sequence);
@@ -1624,7 +1666,7 @@ function renderBedsRuns(card,resident,summaryId) {
         if(Number.isInteger(seq)&&seq<=frame.seq&&hasPublishedSequence(seq)) {
           const jump=html("button","quiet-button",`Visit ${label} event ${seq}`,entry);
           jump.id=`beds-event-${label}-${run.id}`;jump.type="button";
-          jump.addEventListener("click",()=>jumpToSequence(seq,()=>($(summaryId)||$("beds-list"))?.focus({preventScroll:true})));
+          jump.addEventListener("click",()=>visitBedsMoment(seq,jump.id,summaryId));
         }
       }
     });
@@ -1632,6 +1674,7 @@ function renderBedsRuns(card,resident,summaryId) {
   draw();
 }
 function renderBedsDirectory(content) {
+  renderBedsHistoryReturn(content);
   const panel=html("section","beds-directory",undefined,content);
   const heading=html("h3","","Find a resident",panel);heading.id="beds-title";
   panel.setAttribute("aria-labelledby",heading.id);
