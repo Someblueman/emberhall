@@ -1,0 +1,11 @@
+{
+  "files": {
+    "house/__main__.py": "0f72be73f7ccbdcf9da300991b64e50ff8e5e3ed42582095045d60e5c5bd9bb6",
+    "house/chronicle_page.py": "75353dd3f329a10e511f3d0df42f030796aa91582b8b3085cbf46ca12c129fcc",
+    "house/door_summary.py": "55dddde78e26b3731612fceefd39edd9aeac77913d1b0370619091bea1668c98",
+    "house/publish.py": "b47ee573af466e6063d5d34aedcba0aa29321c2361920f2650e4cb1c34ff63aa",
+    "house/record.py": "cd183498465855c2b510459468b62bd8d707925da4b2cc45f5be412c9023fc0f"
+  },
+  "source_commit": "f19bfc9eecd1acff4d19e65d1f57a88d87994932",
+  "summary": "Install the accepted bounded mailbox reader, native Gallery catalog publisher and Chronicle milestone links together. All five modules are independently source-integrated; together they exactly reconcile the current protected runtime manifest with accepted source. No rule, protected safeguard or permission changes. Installed speed and inclusive coordinator-tick acceptance remain separate."
+}
