@@ -130,6 +130,13 @@ Chromium-based browser.
   start on page one. Controlled reproduction and candidate native checks:
   `docs/SITE_R68_COUNCIL_PAGING.md`. Independent integration remains.
 
+- [ ] **R71 Open Accounts detail rows close when the house updates.** At 390 px
+  and 1280 px, an opened craft or per-family detail row in Accounts folds shut
+  at the next page update and its heading loses keyboard focus. Keep opened
+  rows open and return focus to the rebuilt heading. Controlled reproduction
+  and actual-renderer regression checks: `docs/SITE_R71_ACCOUNTS_DISCLOSURES.md`.
+  Independent integration remains.
+
 ## Done
 
 - [x] **R1 The page runs out of memory: this is the crash.** On first load the
