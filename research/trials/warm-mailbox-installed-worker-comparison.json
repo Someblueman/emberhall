@@ -1,0 +1,474 @@
+{
+  "acceptance_obstacle": "No comparable historical executable pair under identical history, read cursor, command count and controlled coordinator load; supplied complete neighboring ticks include a failed source-delivery phase. Cold action workers still replay their entire initial journal. These observations do not establish a speedup, authority mutation audit, or future responsiveness bound.",
+  "checks": {
+    "all_passed": true,
+    "attributable_comparison_tests": 19,
+    "worker_witness_tests": 16
+  },
+  "concurrent_load": {
+    "containing_tick": 257,
+    "controlled": false,
+    "failed_phase_seconds": 0.6984962919959798,
+    "local_fixture_tests_during_capture": false,
+    "mailbox_rooms_serviced": 5,
+    "observed_failed_phase": "source_delivery"
+  },
+  "coordinator": {
+    "analysis": {
+      "after": 68954,
+      "containing_spans_zero_apply": true,
+      "failed_spans": [
+        {
+          "phase": "source_delivery",
+          "pid": 7924,
+          "span": 49,
+          "tick": 257
+        }
+      ],
+      "full_window_available": false,
+      "installation": {
+        "limits": "Supplied installation identity needs independent canonical verification.",
+        "modules": {
+          "house/home.py": "5434be159498bf67a99463b2481ef05692e1012dbbd7e010f159b0cc7a86f9ac",
+          "house/mailbox.py": "1db9bd914f433a9e228eca9f48b2125ade7b583111d2c23e323ed37c146760ae",
+          "house/mailbox_jobs.py": "dcb1e80ecfbd9dcc67e9c36d4a697239e44f403db27dfff18ef45655be2de893",
+          "house/record.py": "cd183498465855c2b510459468b62bd8d707925da4b2cc45f5be412c9023fc0f",
+          "house/record_work.py": "4ace515a2d66805244fb6f9a1bcc578ac856a1402bde50f67d89d50318b7ac39",
+          "house/service_trace.py": "8007d44ae19fd72b59bab48e1aaafead1bee03cd83558fc291b35c69fd499a87"
+        },
+        "runtime_sha256": "dc8afd367ea9a9515b05a1a8af851769cbb1d862fe724fdfa5ee9b7718a5e805",
+        "sequence": 68482
+      },
+      "kind": "inclusive installed mailbox comparison",
+      "limits": "Inclusive coordinator Record counts only, never added to parents or assigned to one reply when shared. Failed and uncovered time is unavailable. No worker counts, causal speedup, authority audit or fairness bound.",
+      "median_queue_seconds": 3.3907296657562256,
+      "median_wall_seconds": 3.890435,
+      "milestone_acceptance": false,
+      "own_room_service_gaps": [
+        {
+          "end": 1796043928.903384,
+          "seconds": 3.5667178630828857,
+          "start": 1796043925.336666
+        },
+        {
+          "end": 1796043932.2672892,
+          "seconds": 3.0799710750579834,
+          "start": 1796043929.187318
+        },
+        {
+          "end": 1796043936.2188768,
+          "seconds": 3.651880979537964,
+          "start": 1796043932.5669959
+        }
+      ],
+      "requests": [
+        {
+          "containing_span": "7924:257:61",
+          "counter_status": "exclusive",
+          "queue_occupancy": {
+            "by_phase_seconds": {
+              "inbox": 1.9639661312103271,
+              "mailbox.service": 1.553678035736084,
+              "poll_and_publication_target": 4.1961669921875e-05,
+              "service_mailboxes": 0.00014662742614746094
+            },
+            "coverage_complete": true,
+            "seconds": 3.5178327560424805
+          },
+          "queue_seconds": 3.5178327560424805,
+          "request_key": "3cd9b0ba7f781d0fcd44ddf3b514999109a25adb1327fe381aaa46b5c6edb325",
+          "service_occupancy": {
+            "by_phase_seconds": {
+              "mailbox.service": 0.25136399269104004
+            },
+            "coverage_complete": true,
+            "seconds": 0.25136399269104004
+          },
+          "service_seconds": 0.25136399269104004,
+          "wall_seconds": 3.890435
+        },
+        {
+          "containing_span": "7924:257:67",
+          "counter_status": "exclusive",
+          "queue_occupancy": {
+            "by_phase_seconds": {
+              "mailbox.service": 1.0939297676086426,
+              "poll_and_publication_target": 1.8497319221496582,
+              "service_mailboxes": 0.0008513927459716797,
+              "tick": 0.0001327991485595703
+            },
+            "coverage_complete": true,
+            "seconds": 2.944645881652832
+          },
+          "queue_seconds": 2.944645881652832,
+          "request_key": "7f433b3564afff78e853bf2d9e33478f18d4be64c2b92731f7442f0c6c5fbb8e",
+          "service_occupancy": {
+            "by_phase_seconds": {
+              "mailbox.service": 0.2640650272369385
+            },
+            "coverage_complete": true,
+            "seconds": 0.2640650272369385
+          },
+          "service_seconds": 0.2640650272369385,
+          "wall_seconds": 3.471852
+        },
+        {
+          "containing_span": "7924:257:74",
+          "counter_status": "exclusive",
+          "queue_occupancy": {
+            "by_phase_seconds": {
+              "mailbox.service": 3.3889877796173096,
+              "publication": 0.0014531612396240234,
+              "service_mailboxes": 0.00019025802612304688,
+              "tick": 9.846687316894531e-05
+            },
+            "coverage_complete": true,
+            "seconds": 3.3907296657562256
+          },
+          "queue_seconds": 3.3907296657562256,
+          "request_key": "c1ea1191e61585129c400b9335353dff151f44599ab04c1957c438224e62079a",
+          "service_occupancy": {
+            "by_phase_seconds": {
+              "mailbox.service": 0.3145122528076172
+            },
+            "coverage_complete": true,
+            "seconds": 0.3145122528076172
+          },
+          "service_seconds": 0.3145122528076172,
+          "wall_seconds": 4.005909
+        }
+      ],
+      "run": "0bad1ddd0a334c53a33f78971ec71807",
+      "service_spans": [
+        {
+          "attribution": "exclusive",
+          "failed": false,
+          "pid": 7924,
+          "record_work": {
+            "append_apply_attempts": 0,
+            "read_calls": 1,
+            "ref_checks": 4,
+            "replay_apply_attempts": 0
+          },
+          "request_keys": [
+            "3cd9b0ba7f781d0fcd44ddf3b514999109a25adb1327fe381aaa46b5c6edb325"
+          ],
+          "span": 61,
+          "tick": 257,
+          "zero_apply_bound": true
+        },
+        {
+          "attribution": "exclusive",
+          "failed": false,
+          "pid": 7924,
+          "record_work": {
+            "append_apply_attempts": 0,
+            "read_calls": 1,
+            "ref_checks": 4,
+            "replay_apply_attempts": 0
+          },
+          "request_keys": [
+            "7f433b3564afff78e853bf2d9e33478f18d4be64c2b92731f7442f0c6c5fbb8e"
+          ],
+          "span": 67,
+          "tick": 257,
+          "zero_apply_bound": true
+        },
+        {
+          "attribution": "exclusive",
+          "failed": false,
+          "pid": 7924,
+          "record_work": {
+            "append_apply_attempts": 0,
+            "read_calls": 1,
+            "ref_checks": 4,
+            "replay_apply_attempts": 0
+          },
+          "request_keys": [
+            "c1ea1191e61585129c400b9335353dff151f44599ab04c1957c438224e62079a"
+          ],
+          "span": 74,
+          "tick": 257,
+          "zero_apply_bound": true
+        }
+      ],
+      "targets": {
+        "queue_wait_reduction": 2,
+        "wall_speedup": 5
+      },
+      "tick_gaps": [
+        {
+          "consecutive": true,
+          "from_tick": 256,
+          "seconds": 1.0392329692840576,
+          "to_tick": 257
+        },
+        {
+          "consecutive": true,
+          "from_tick": 257,
+          "seconds": 1.0950703620910645,
+          "to_tick": 258
+        }
+      ],
+      "ticks": [
+        {
+          "pid": 7924,
+          "record_work": {
+            "append_apply_attempts": 0,
+            "read_calls": 23,
+            "ref_checks": 122,
+            "replay_apply_attempts": 0
+          },
+          "tick": 256,
+          "wall_end": 1796043914.830879,
+          "wall_start": 1796043903.087914
+        },
+        {
+          "pid": 7924,
+          "record_work": {
+            "append_apply_attempts": 0,
+            "read_calls": 26,
+            "ref_checks": 147,
+            "replay_apply_attempts": 0
+          },
+          "tick": 257,
+          "wall_end": 1796043939.0631838,
+          "wall_start": 1796043915.870112
+        },
+        {
+          "pid": 7924,
+          "record_work": {
+            "append_apply_attempts": 3,
+            "read_calls": 38,
+            "ref_checks": 179,
+            "replay_apply_attempts": 3
+          },
+          "tick": 258,
+          "wall_end": 1796043990.862893,
+          "wall_start": 1796043940.1582541
+        }
+      ],
+      "unchanged_response_equality": true,
+      "version": 1,
+      "window_occupancy": {
+        "by_phase_seconds": {
+          "inbox": 1.9639661312103271,
+          "mailbox.service": 7.284980058670044,
+          "poll_and_publication_target": 1.9098105430603027,
+          "publication": 0.0014531612396240234,
+          "service_mailboxes": 0.001317739486694336,
+          "tick": 0.00023126602172851562
+        },
+        "coverage_complete": true,
+        "seconds": 11.16175889968872
+      }
+    },
+    "comparison": {
+      "baseline_runtime_sha256": "b5f5275db4e7812d481066af51f82520766c9ef4d21662225bdcf212e22e5cef",
+      "comparable": false,
+      "current_runtime_sha256": "dc8afd367ea9a9515b05a1a8af851769cbb1d862fe724fdfa5ee9b7718a5e805",
+      "descriptive_queue_medians": [
+        1.436579704284668,
+        3.3907296657562256
+      ],
+      "descriptive_wall_medians": [
+        1.957042,
+        3.890435
+      ],
+      "milestone_acceptance": false,
+      "reasons": [
+        "run differs",
+        "after differs",
+        "complete fault-free window unavailable",
+        "matched load and history not established"
+      ]
+    },
+    "neighbor_ticks": [
+      {
+        "pid": 7924,
+        "sha256": "88515c1a66f548d328f10cee02fe3de1f13119aa3426faeef5d5e1f06aa7d50c",
+        "spans": 68,
+        "tick": 256
+      },
+      {
+        "pid": 7924,
+        "sha256": "9c273b1ad4bb85df9b41dbc71e613991173a1b5e5f4fd7a73e7aad9f81a2a82b",
+        "spans": 82,
+        "tick": 257
+      },
+      {
+        "pid": 7924,
+        "sha256": "3d1352f613fcc7dbcc5a22209a731b72ec687ce0cd57961d7fba20eaef803767",
+        "spans": 68,
+        "tick": 258
+      }
+    ],
+    "private_projection_sha256": "b2981456fbd2bdd4b869049dc854e99d0e8d32e20a93b6fd140f585627e5f7a5",
+    "profile": {
+      "client_sha256": "ecb3ccc69173c9fd758dc97399a2dae0c8fa9d33e04dd2156dcc2dcdc28a99b0",
+      "completed": true,
+      "kind": "live fixed-client wall wait",
+      "limits": "Includes startup and polling. No replay counts or controlled load; no milestone acceptance.",
+      "max_seconds": 4.005909,
+      "median_seconds": 3.890435,
+      "protocol": {
+        "actor_sha256": "a507bf21fe878d2ca139ce44150dc781d072cb7ab106b15ef7a18bcd76ad0f3f",
+        "after": 68954,
+        "command": "read",
+        "limit": 1,
+        "process_timeout_seconds": 125,
+        "samples": 3,
+        "sequential": true
+      },
+      "results": [
+        {
+          "elapsed_seconds": 3.890435,
+          "latest": 68954,
+          "sample": 1,
+          "status": "ok",
+          "through": 68954
+        },
+        {
+          "elapsed_seconds": 3.471852,
+          "latest": 68954,
+          "sample": 2,
+          "status": "ok",
+          "through": 68954
+        },
+        {
+          "elapsed_seconds": 4.005909,
+          "latest": 68954,
+          "sample": 3,
+          "status": "ok",
+          "through": 68954
+        }
+      ],
+      "started_at_unix": 1796043925.354614,
+      "timeouts": 0,
+      "version": 1
+    },
+    "sources": [
+      {
+        "receipt_sha256": "82c8a37b2afbeafac674a0a4e3c755e608c8905fab6b2049fd341e7ba7389e2f",
+        "request_key": "3cd9b0ba7f781d0fcd44ddf3b514999109a25adb1327fe381aaa46b5c6edb325"
+      },
+      {
+        "receipt_sha256": "337bd28cea073bc7addbf8a8b98cf723ab6d2e539266da3b74f3149e24244f79",
+        "request_key": "7f433b3564afff78e853bf2d9e33478f18d4be64c2b92731f7442f0c6c5fbb8e"
+      },
+      {
+        "receipt_sha256": "5e0d5d13436291ef18a9fbad509c9b908c0301b3e641a57d9f1078faf8d0ea82",
+        "request_key": "c1ea1191e61585129c400b9335353dff151f44599ab04c1957c438224e62079a"
+      }
+    ]
+  },
+  "excluded_changing_record_window": {
+    "client_sha256": "ecb3ccc69173c9fd758dc97399a2dae0c8fa9d33e04dd2156dcc2dcdc28a99b0",
+    "completed": true,
+    "kind": "live fixed-client wall wait",
+    "limits": "Includes startup and polling. No replay counts or controlled load; no milestone acceptance.",
+    "max_seconds": 1.809008,
+    "median_seconds": 0.950013,
+    "protocol": {
+      "actor_sha256": "a507bf21fe878d2ca139ce44150dc781d072cb7ab106b15ef7a18bcd76ad0f3f",
+      "after": 68953,
+      "command": "read",
+      "limit": 1,
+      "process_timeout_seconds": 125,
+      "samples": 3,
+      "sequential": true
+    },
+    "results": [
+      {
+        "elapsed_seconds": 0.671854,
+        "latest": 68953,
+        "sample": 1,
+        "status": "ok",
+        "through": 68953
+      },
+      {
+        "elapsed_seconds": 0.950013,
+        "latest": 68954,
+        "sample": 2,
+        "status": "ok",
+        "through": 68954
+      },
+      {
+        "elapsed_seconds": 1.809008,
+        "latest": 68954,
+        "sample": 3,
+        "status": "ok",
+        "through": 68954
+      }
+    ],
+    "started_at_unix": 1796043900.321781,
+    "timeouts": 0,
+    "version": 1
+  },
+  "installation": {
+    "canonical_event_sha256": "4e597b3b9adf1cd752abaf98959a97a76ea7b2a808f69def6c88a01d39efde0d",
+    "fixed_client_sha256": "ecb3ccc69173c9fd758dc97399a2dae0c8fa9d33e04dd2156dcc2dcdc28a99b0",
+    "matched_active_manifest_entries": 79,
+    "matched_installed_modules": 77,
+    "modules": {
+      "house/home.py": "5434be159498bf67a99463b2481ef05692e1012dbbd7e010f159b0cc7a86f9ac",
+      "house/mailbox.py": "1db9bd914f433a9e228eca9f48b2125ade7b583111d2c23e323ed37c146760ae",
+      "house/mailbox_jobs.py": "dcb1e80ecfbd9dcc67e9c36d4a697239e44f403db27dfff18ef45655be2de893",
+      "house/record.py": "cd183498465855c2b510459468b62bd8d707925da4b2cc45f5be412c9023fc0f",
+      "house/record_work.py": "4ace515a2d66805244fb6f9a1bcc578ac856a1402bde50f67d89d50318b7ac39",
+      "house/service_trace.py": "8007d44ae19fd72b59bab48e1aaafead1bee03cd83558fc291b35c69fd499a87"
+    },
+    "proposal": "warm-mailbox-complete-runtime",
+    "runtime_sha256": "dc8afd367ea9a9515b05a1a8af851769cbb1d862fe724fdfa5ee9b7718a5e805",
+    "sequence": 68482
+  },
+  "instruments": {
+    "scripts/mailbox_attributable_comparison.py": "9ac8e4b3844c261443ffe0c32b07a85f1e039cb8319b114b2c636f236499c308",
+    "scripts/mailbox_live_profile.py": "67e25c804f2183ab57547564ea9d0e52b6ab20e9551ef790a63fc79d1d711e62",
+    "scripts/mailbox_worker_witness.py": "c6df626bae337225e3627d48b647525553daad579bddd3127e78498723ff609b"
+  },
+  "next_implementation": "Build a disposable full-coordinator comparison harness using authenticated baseline and current runtime bytes, the same seeded journal and scheduled requests/background load, plus a deterministic service-deadline assertion across long jobs and failed publication. Keep emulated baseline results separate from historical executable results. Do not change dispatch or duplicate-worker behavior based on these descriptive waits.",
+  "reproduction": {
+    "coordinator_command": "python3 scripts/mailbox_attributable_comparison.py /tmp/mallow-worker-private/coordinator-projection.json --baseline research/trials/warm-mailbox-installed-counter-trial.json --output /tmp/mallow-coordinator-rerun.json",
+    "limits": "Private raw action payloads and complete historical traces are excluded from this public artifact. Temporary captures permit immediate independent rerun but are not a durable trace archive. Canonical own receipts, completed worker job/result/sidecar and installed archive can be independently reopened. Original coordinator trace slots may rotate.",
+    "private_capture_directory": "/tmp/mallow-worker-private",
+    "worker_command": "python3 scripts/mailbox_worker_witness.py /tmp/mallow-worker-private/worker-projection.json --runtime-sha256 dc8afd367ea9a9515b05a1a8af851769cbb1d862fe724fdfa5ee9b7718a5e805 --output /tmp/mallow-worker-rerun.json"
+  },
+  "version": 1,
+  "worker": {
+    "analysis": {
+      "all_selected_workers_observed_zero_apply": false,
+      "attempts": [
+        {
+          "job": "51fc0f9b8bea47bc48f531df27207fec861590fb25f57fa9bacd380b032f6b8a",
+          "pid": 30752,
+          "record_work": {
+            "append_apply_attempts": 0,
+            "read_calls": 2,
+            "ref_checks": 4,
+            "replay_apply_attempts": 68953
+          },
+          "request_key": "7562147c7d391108fd8929f30a898999ea49fe7fd01c94965074f82c40aff185",
+          "started_at": 1796043881.505644,
+          "status": "observed"
+        }
+      ],
+      "kind": "matched saved worker Record observations",
+      "limits": "Supplied-byte consistency only; independently verify installation and private capture provenance. Inclusive worker Record lifetime counts; never add to coordinator or nested counts. No latency, speedup, fairness, authority-mutation audit or whole-system coverage claim.",
+      "milestone_acceptance": false,
+      "observed": 1,
+      "run": "0bad1ddd0a334c53a33f78971ec71807",
+      "runtime_sha256": "dc8afd367ea9a9515b05a1a8af851769cbb1d862fe724fdfa5ee9b7718a5e805",
+      "unavailable": 0,
+      "version": 1,
+      "whole_system_zero_replay": null
+    },
+    "private_projection_sha256": "1c2ecb76008daa80ddfc13f9e9fbfff1f390addd2a798740b703240ef80c242f",
+    "receipt_sha256": "39973df7e14f08266770d458e9c4645a225ea2aeaee7c766f4b8fcbf3f266e3a",
+    "sources": {
+      "job.json": "44ee5d5b7b89bdcac000f000f9f925226e9e440583fcc5878622342d4b552bc3",
+      "record-work.json": "00322ba7172762554402680eccbf1a4c665773c080abeb9a97ca9660a0073e4b",
+      "result.json": "72bae709598b9e57266a8d24f9dabaf5eee8a8c386e8395c4835023d2ec92a4b"
+    }
+  }
+}
