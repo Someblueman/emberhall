@@ -2805,7 +2805,7 @@ function quotaRestWords(agent,now) {
   return `${rests.length} of ${rests[0].routes} models at their usage limit · ${when} · its other ${rests[0].open_routes===1?"model carries":"models carry"} on${covered?" and Codex covers the rest":""}`;
 }
 // The provider's own allowance report, when the house recorded one (Steward, 30 November).
-function allowanceWords(agent,now) {
+function providerAllowanceWords(agent,now) {
   const seen=frame?.allowances?.[agent];
   if(!seen?.window||!seen?.weekly)return null;
   const left=part=>{const share=100-part.used_percent;return share>0&&share<1?"under 1%":`${Math.max(0,Math.round(share))}%`;};
@@ -4658,7 +4658,7 @@ function accounts() {
     const row=html("div","account",undefined,box);html("strong","",`${kinds[agent].mark} ${kinds[agent].name}`,row);
     const until=backoff?.until||0,now=current?Date.now()/1000:frame.at;
     const reason=backoff?.reason||"";
-    html("span","balance",quotaRestWords(agent,now)||(until>now?(/credential|key expired|401/i.test(reason)?"Credential unavailable":"Resting · recorded backoff"):(allowanceWords(agent,now)||"Remaining unknown")),row);
+    html("span","balance",quotaRestWords(agent,now)||(until>now?(/credential|key expired|401/i.test(reason)?"Credential unavailable":"Resting · recorded backoff"):(providerAllowanceWords(agent,now)||"Remaining unknown")),row);
     html("small","",`${runs.length} recorded runs · ${runs.some(r=>Number.isFinite(r.elapsed_seconds))?`${Math.round(seconds/60)} session min across ${runs.filter(r=>Number.isFinite(r.elapsed_seconds)).length} runs`:"duration unreported"}`,row);
     html("small","","Includes waiting; not active work time.",row);
     const outcomes=["success","failed","interrupted","quota"].map(outcome=>

@@ -103,5 +103,40 @@ class AllowanceFrameTests(HouseCase):
         self.assertIn("journal busy", (stub.private / "allowance-error.json").read_text())
 
 
+@unittest.skipUnless(__import__("shutil").which("node"), "Node executes the actual Counting Room renderer")
+class AllowancePageTests(unittest.TestCase):
+    def test_the_counting_room_shows_what_muse_reported(self):
+        import shutil, subprocess
+        from pathlib import Path
+        source = Path(__file__).resolve().parents[1] / "site/house.js"
+        script = r"""
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+class Element {
+  constructor(){this.children=[];this.textContent='';}
+  appendChild(node){this.children.push(node);}
+  replaceChildren(){this.children=[];}
+}
+const box=new Element(),document={getElementById:()=>box,createElement:()=>new Element()};
+const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
+const ctx=vm.createContext({document,assert});
+vm.runInContext(source.slice(0,-tail.length),ctx);
+vm.runInContext(`current=false;data={timezone:"Europe/London"};frame={at:1000,budgets:[],runs:[],allowances:{muse:{observed_at:900,
+  window:{used_percent:18,resets_at:9000},weekly:{used_percent:99.6,resets_at:500000}}}};accounts();`,ctx);
+const rows=box.children.map(row=>row.children.map(child=>child.textContent).join(' | '));
+const muse=rows.filter(row=>row.includes('of this window left'));
+assert.equal(muse.length,1,rows.join('\n'));
+assert(muse[0].includes('82% of this window left'),muse[0]);
+assert(muse[0].includes('under 1% of the week left'),muse[0]);
+assert.equal(rows.filter(row=>row.includes('Remaining unknown')).length,rows.length-1,rows.join('\n'));
+vm.runInContext(`frame.at=10000;accounts();`,ctx);   // the window has reset since the reading
+const later=box.children.map(row=>row.children.map(child=>child.textContent).join(' | '));
+assert(!later.some(row=>row.includes('of this window left')),later.join('\n'));
+assert(later.some(row=>row.includes('under 1% of the week left')),later.join('\n'));
+"""
+        result = subprocess.run([shutil.which("node"), "-e", script, str(source)],
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
