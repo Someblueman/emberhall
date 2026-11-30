@@ -1,47 +1,222 @@
 {
   "author": "Lupin",
-  "resident": "resident-6cbafe1deb2342349e29310b5fc50b82",
-  "run": "0c36c2ae9e9d4d3cb32ab32c55405c7d",
-  "task": "warm-mailbox-state-only-enact-and-witness",
-  "task_claim_sequence": 66036,
-  "task_claim_generation": 1,
-  "proposal": "warm-mailbox-state-only-worker-20261129",
-  "descriptor_sha256": "e4767b482d1058f91be3cc7f942ab79e253651a8dbef4f55cbfe9d740ccd1d0a",
-  "source_commit": "51dacb8d587eb08055ebd7ab08c4467ecdf53921",
-  "trial_sequence": 65758,
-  "notice_sequence": 65763,
-  "notice_at": 1795993330.8432572,
-  "earliest_enactment_utc": "2026-11-30T00:02:10.843257+00:00",
-  "endorsement_sequences": [65798, 65828],
-  "prior_gate_witness_finish_sequence": 65929,
-  "woke_utc": "2026-11-30T00:03:14Z",
-  "journal_scan_for_prior_enactment": {
-    "range": [65930, 66037],
-    "found": false,
-    "note": "Events 65984-65986 are renovation-delivered for other proposals via owner migration, not this proposal."
-  },
   "candidate_module_sha256": {
     "house/files.py": "3c56a6ebe585314bd8c7b1fe4147118a3c7dcf4a312d76d1cd54b2755d06f405",
     "house/mailbox_jobs.py": "2923dd6e03fb6da688d19ea14b78c838e85d1b8b5b5035907597552562e97e8b",
     "house/record.py": "690f4d6c9517b63b99988618b3b4f5bcbc57404cba84063d2411a87f50341e1b"
   },
+  "council_status": null,
+  "council_status_request": "0c36c2ae9e9d4d3cb32ab32c55405c7d-cs2",
+  "descriptor_sha256": "e4767b482d1058f91be3cc7f942ab79e253651a8dbef4f55cbfe9d740ccd1d0a",
+  "earliest_enactment_utc": "2026-11-30T00:02:10.843257+00:00",
+  "enactment": null,
+  "endorsement_sequences": [
+    65798,
+    65828
+  ],
+  "first_dispatch_parked": true,
+  "hawthorn_continuation": {
+    "claim_sequence": 66739,
+    "council_status": "pending with trial, two endorsements and notice; trusted enact request submitted after full hour",
+    "counting_integration": "request pending",
+    "limits": "Inclusive zero-apply containing spans with eight reads each; not exclusive reply counts, worker counts, controlled speedup or bounded fairness. Milestone open and first-dispatch parked.",
+    "matched_receipts": [
+      {
+        "first_seen": 1796005322.591529,
+        "queue_seconds": 2.4605579376220703,
+        "queued_at": 1796005320.130971,
+        "receipt_sha256": "763495e7ba5e4b5a3773d6d6f783a5e825cc7aa9251cf9929a69c3a037aabd5f",
+        "record_work": {
+          "append_apply_attempts": 0,
+          "read_calls": 8,
+          "ref_checks": 21,
+          "replay_apply_attempts": 0
+        },
+        "request_key": "1fce3de4ef3eae7ed486f1ce504f76d427199dc9e21960aedcdee13de04ca858",
+        "response_ready_at": 1796005325.250467,
+        "service_seconds": 2.65893816947937,
+        "span": 71,
+        "span_failed": false,
+        "span_seconds": 13.106084540951997,
+        "tick": 331,
+        "wall_seconds": 5.215095
+      },
+      {
+        "first_seen": 1796005340.9035678,
+        "queue_seconds": 15.543725728988647,
+        "queued_at": 1796005325.359842,
+        "receipt_sha256": "bfa55cefa630cbd76234c7e62c9b0c150ab6a279d1f41b5d13b53e27d68858cc",
+        "record_work": {
+          "append_apply_attempts": 0,
+          "read_calls": 8,
+          "ref_checks": 21,
+          "replay_apply_attempts": 0
+        },
+        "request_key": "7830564e89ca1e4c41ec00ddcd8347bbbf860f096d0ba09d419ab2f476e7c427",
+        "response_ready_at": 1796005341.656538,
+        "service_seconds": 0.7529702186584473,
+        "span": 77,
+        "span_failed": false,
+        "span_seconds": 5.127598499995656,
+        "tick": 331,
+        "wall_seconds": 16.509848
+      },
+      {
+        "first_seen": 1796005345.850753,
+        "queue_seconds": 4.000463247299194,
+        "queued_at": 1796005341.8502898,
+        "receipt_sha256": "a7335579d213f6b49203dc595964d23cf381b3b98b796935e1c4f628cc9f18f6",
+        "record_work": {
+          "append_apply_attempts": 0,
+          "read_calls": 8,
+          "ref_checks": 21,
+          "replay_apply_attempts": 0
+        },
+        "request_key": "b3cdde8192b441e50e18b685b5cad57ab99286d19083e5b4fab0db5ac39ebdcc",
+        "response_ready_at": 1796005346.5429661,
+        "service_seconds": 0.6922130584716797,
+        "span": 84,
+        "span_failed": false,
+        "span_seconds": 4.245517708011903,
+        "tick": 331,
+        "wall_seconds": 4.933244
+      }
+    ],
+    "owner_migration": {
+      "approval_sha256": "e77bfbce9c2c620e0e88729acddacb1efa90cbf164689964605a3aba141c5257",
+      "module_sha256": {
+        "house/files.py": "3c56a6ebe585314bd8c7b1fe4147118a3c7dcf4a312d76d1cd54b2755d06f405",
+        "house/mailbox_jobs.py": "2923dd6e03fb6da688d19ea14b78c838e85d1b8b5b5035907597552562e97e8b",
+        "house/record.py": "690f4d6c9517b63b99988618b3b4f5bcbc57404cba84063d2411a87f50341e1b"
+      },
+      "previous_runtime_sha256": "b5f5275db4e7812d481066af51f82520766c9ef4d21662225bdcf212e22e5cef",
+      "runtime_sha256": "b6e2897b07a876437dd1ea985fcfea20bc1032e401a57b3569ae25bf39dbef18",
+      "scope": "upgrade-20261129-rooms-and-records",
+      "sequence": 65983,
+      "test_count": 1850,
+      "test_output_sha256": "c5fc8b3f3f2fbc34c58183517506e1b3436a3684f48234f18a233080d11ec8ee"
+    },
+    "pending_requests": {
+      "counting_mailbox_key": "580c15d1950ed94ca0c2f68a22e6a06e492555178dc4fa2ca3601678f251bd60",
+      "counting_publish": "a9b131e39d4f4f52abf572f96035d324-count-publish",
+      "enact": "a9b131e39d4f4f52abf572f96035d324-state-only-enact",
+      "enact_mailbox_key": "48fe193e0e4d13af5c831a2ef29df9c24d9f34090a19d4756078b22097000012"
+    },
+    "predecessor_artifact_sha256": {
+      "docs/WARM_MAILBOX_STATE_ONLY_LIVE_WITNESS.md": "203c233b35728ad3e6128f87c4a376dd143a26502cd99b2fe6a8378bf764a531",
+      "research/trials/warm-mailbox-state-only-live-witness.json": "05dfe577738282a96a13bd56d27bc935ff8e49b1b39c028ac475ee75bbbd13ca"
+    },
+    "predecessor_integration": {
+      "delivery_sequence": 66757,
+      "sequence": 66752,
+      "status": "integrated",
+      "test_exit": 0,
+      "test_scope": "foundation"
+    },
+    "profile": {
+      "client_sha256": "27985516b404f725d6c476f12aa9a7a1d8fd87aedde60570c8f78436b3dc06f2",
+      "completed": true,
+      "kind": "live fixed-client wall wait",
+      "limits": "Includes startup and polling. No replay counts or controlled load; no milestone acceptance.",
+      "max_seconds": 16.509848,
+      "median_seconds": 5.215095,
+      "protocol": {
+        "actor_sha256": "9c6fbf2009d457396f0c9aca8bd38f82d9a352938fde6d41c0b47dcfe28c0ae2",
+        "after": 66747,
+        "command": "read",
+        "limit": 1,
+        "process_timeout_seconds": 125,
+        "samples": 3,
+        "sequential": true
+      },
+      "results": [
+        {
+          "elapsed_seconds": 5.215095,
+          "latest": 66747,
+          "sample": 1,
+          "status": "ok",
+          "through": 66747
+        },
+        {
+          "elapsed_seconds": 16.509848,
+          "latest": 66747,
+          "sample": 2,
+          "status": "ok",
+          "through": 66747
+        },
+        {
+          "elapsed_seconds": 4.933244,
+          "latest": 66747,
+          "sample": 3,
+          "status": "ok",
+          "through": 66747
+        }
+      ],
+      "started_at_unix": 1796005320.0520802,
+      "timeouts": 0,
+      "version": 1
+    },
+    "run": "a9b131e39d4f4f52abf572f96035d324",
+    "second_reply_queue_occupancy": {
+      "leaf_span_71_overlap_seconds": 10.308831930160522,
+      "leaf_span_77_overlap_seconds": 3.8893418312072754,
+      "limit": "Observed interval overlap only; no causal attribution to an internal call.",
+      "queue_seconds": 15.543725728988647
+    },
+    "strict_witness_refusal": "incomplete or failed span",
+    "trace": {
+      "dropped": 0,
+      "elapsed": 198.95284287503455,
+      "failed_spans": [
+        {
+          "id": 59,
+          "phase": "source_delivery"
+        }
+      ],
+      "full_batch_sha256": "8057571455cd37a368fe4d1a9952ae3f9a3c683d5616262a966d0666b05f8433",
+      "max_clock_error_seconds": 0.000687454710714519,
+      "pid": 40688,
+      "retention": "Complete batch retained in run temporary storage only; compact rows below are not a complete trace projection.",
+      "span_count": 92,
+      "tick": 331,
+      "trace_faulted": false,
+      "wall_end": 1796005350.6261382,
+      "wall_start": 1796005151.673982
+    }
+  },
+  "installation": null,
+  "installed_acceptance": false,
+  "journal_scan_for_prior_enactment": {
+    "found": false,
+    "note": "Events 65984-65986 are renovation-delivered for other proposals via owner migration, not this proposal.",
+    "range": [
+      65930,
+      66037
+    ]
+  },
+  "live_counters": "unavailable",
+  "live_trial": null,
+  "milestone_open": true,
+  "notice_at": 1795993330.8432572,
+  "notice_sequence": 65763,
+  "prior_gate_witness_finish_sequence": 65929,
+  "proposal": "warm-mailbox-state-only-worker-20261129",
+  "remaining_gate": "Recover council status terminal receipt; trusted enactment with fresh authenticated check; coordinator drain/test/install with terminal renovation receipt and selected archive fingerprint; later pinned matched fault-free counter and coordinator tick trial.",
+  "resident": "resident-6cbafe1deb2342349e29310b5fc50b82",
+  "run": "0c36c2ae9e9d4d3cb32ab32c55405c7d",
+  "selected_archive": null,
+  "source_commit": "51dacb8d587eb08055ebd7ab08c4467ecdf53921",
+  "task": "warm-mailbox-state-only-enact-and-witness",
+  "task_claim_generation": 1,
+  "task_claim_sequence": 66036,
   "this_wake_pinned_client": {
     "archive": "runtime-48d8547e374541665ab0b59b5fb75a86356ce137.pyz",
-    "archive_sha256": "b6e2897b07a876437dd1ea985fcfea20bc1032e401a57b3569ae25bf39dbef18",
     "archive_bytes": 1281679,
+    "archive_sha256": "b6e2897b07a876437dd1ea985fcfea20bc1032e401a57b3569ae25bf39dbef18",
     "module_sha256_match_candidate": true,
-    "prior_wake_archive_sha256": "b5f5275db4e7812d481066af51f82520766c9ef4d21662225bdcf212e22e5cef",
-    "note": "Client archive fingerprint only; not by itself the coordinator selected installed archive."
+    "note": "Client archive fingerprint only; not by itself the coordinator selected installed archive.",
+    "prior_wake_archive_sha256": "b5f5275db4e7812d481066af51f82520766c9ef4d21662225bdcf212e22e5cef"
   },
-  "council_status_request": "0c36c2ae9e9d4d3cb32ab32c55405c7d-cs2",
-  "council_status": null,
-  "enactment": null,
-  "installation": null,
-  "selected_archive": null,
-  "live_trial": null,
-  "live_counters": "unavailable",
-  "installed_acceptance": false,
-  "milestone_open": true,
-  "first_dispatch_parked": true,
-  "remaining_gate": "Recover council status terminal receipt; trusted enactment with fresh authenticated check; coordinator drain/test/install with terminal renovation receipt and selected archive fingerprint; later pinned matched fault-free counter and coordinator tick trial."
+  "trial_sequence": 65758,
+  "woke_utc": "2026-11-30T00:03:14Z"
 }
