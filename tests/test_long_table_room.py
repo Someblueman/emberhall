@@ -100,7 +100,7 @@ frame.ambitions=[...ambitions.slice(0,2),{id:'unrecorded',title:'No date'},
  {id:'invalid',title:'Invalid date',sequence:0}];
 data.frames=[{seq:40}];
 renderLongTableRoom(root);
-const buttons=all(root).filter(n=>n.tag==='button');
+const buttons=all(root).filter(n=>n.tag==='button'&&n.id?.startsWith('long-table-visit-'));
 assert.equal(buttons.length,1);
 assert.equal(buttons[0].type,'button');
 assert.match(buttons[0]['aria-label'],/Recover what matters.*event 40/);
@@ -125,7 +125,7 @@ frame.rooms[0].status='construction';buttons[0].listeners.click();assert.equal(c
 frame.ambitions=ambitions.slice(0,1);
 data={history:{current_only:true,last_sequence:100},frames:[frame]};
 renderLongTableRoom(root);
-const button=all(root).find(n=>n.tag==='button');assert(button);
+const button=all(root).find(n=>n.tag==='button'&&n.id?.startsWith('long-table-visit-'));assert(button);
 let requested=null;
 boundedNavigation={jump(sequence,options){requested={sequence,options};return Promise.resolve(null)}};
 boundedVisit=visit=>visit();selected='longtable';document.activeElement=button;
@@ -140,7 +140,7 @@ assert.equal(requested.options.focus,button.id);
 frame.ambitions=ambitions.slice(0,1);
 const earlier={seq:40,rooms:[{id:'door',status:'open'}]};
 data.frames=[earlier,frame];index=1;current=true;selected='longtable';
-renderLongTableRoom(root);const button=all(root).find(n=>n.tag==='button');
+renderLongTableRoom(root);const button=all(root).find(n=>n.tag==='button'&&n.id?.startsWith('long-table-visit-'));
 let chosen=null,focused=0;
 render=()=>{frame=data.frames[index]};choose=id=>{chosen=id};
 document.querySelector=()=>({focus(){focused++},scrollIntoView(){}});
@@ -153,7 +153,7 @@ assert.equal(chosen,'door');assert.equal(focused,1);
         self.run_js(r'''
 frame.ambitions=ambitions.slice(0,1);
 data={history:{current_only:true,last_sequence:100},frames:[frame]};
-renderLongTableRoom(root);const button=all(root).find(n=>n.tag==='button');
+renderLongTableRoom(root);const button=all(root).find(n=>n.tag==='button'&&n.id?.startsWith('long-table-visit-'));
 let chosen=null,focused=0;choose=id=>{chosen=id};
 document.querySelector=()=>({focus(){focused++},scrollIntoView(){}});
 boundedNavigation={jump(){return Promise.resolve(null)}};
