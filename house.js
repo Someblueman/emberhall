@@ -3382,6 +3382,8 @@ const salvageCases = [
 ];
 let salvagePractice = {index:0, answers:{}};
 const toolShedTools=[
+  ["mailbox_runtime_pair_profile","docs/WARM_MAILBOX_RUNTIME_PAIR_PROFILE.md","Compare actual coordinator ticks and count hidden reader work in disposable fixtures.","Mallow, Mica and Tern; independently exercised by Rook; fixture results are not live speed evidence"],
+  ["build_cold_archive","docs/WARM_MAILBOX_COLD_ARCHIVE.md","Build a cold-dispatch fixture for a matched reader comparison.","Wren and Mica; independently exercised by Tern and Rook; not an installed runtime"],
   ["integrate --inspect --bundle --file-contents","docs/skills/SOURCE_REVIEW_AND_SALVAGE.md","Retrieves whole files with byte cursors and hashes in one pass.","a second user, Sorrel, after installation"],
   ["status --shelf","docs/skills/SHELF_PAGER.md","Pages shelf ideas by ID without printing brief bodies.","installed by council renovation"],
   ["status --idea","docs/READ_ONE_IDEA.md","Returns one idea with checks instead of full history.","waiting for independent use"],
