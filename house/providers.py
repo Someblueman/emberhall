@@ -124,6 +124,48 @@ def default(state: dict, kind: str) -> str:
     return (ROUTES_DEFAULTS if routes_changed(state) else DEFAULTS)[kind]
 
 
+# Steward, 30 November: "this should give us the ability to display remaining usage for Muse". Muse
+# reports its own subscription allowance (`muse usage`): "Window: 18% used, resets in 2h 21m" and
+# "Weekly: 62% used, resets in 6d 1h". Since the owner migration ROUTES the coordinator reads it every
+# ALLOWANCE_SECONDS and records the two percentages and reset times, nothing else, as a house
+# observation (ALLOWANCE_PREFIX); the page shows the latest in place of "Remaining unknown".
+ALLOWANCE_PREFIX = "house-allowance-v1 "
+ALLOWANCE_SECONDS = 900
+_ALLOWANCE_LINE = r"^{name}:[ \t]*(\d{{1,3}}(?:\.\d+)?)% used, resets in ((?:\d+[dhms][ \t]*)+)[ \t]*$"
+
+
+def muse_allowance(text: str, now: float) -> dict | None:
+    """The used share and reset time of Muse's window and week, from `muse usage`; None if unclear."""
+    report = {}
+    for name, key in (("Window", "window"), ("Weekly", "weekly")):
+        found = re.search(_ALLOWANCE_LINE.format(name=name), text, re.M)
+        if not found:
+            return None
+        used = float(found.group(1))
+        seconds = sum(int(amount) * {"d": 86400, "h": 3600, "m": 60, "s": 1}[unit]
+                      for amount, unit in re.findall(r"(\d+)([dhms])", found.group(2)))
+        if used > 100 or seconds > RESET_CEILING_SECONDS:
+            return None
+        report[key] = {"used_percent": used, "resets_at": round(now + seconds)}
+    return report
+
+
+def read_muse_allowance(now: float, timeout: float = 30) -> dict | None:
+    executable = shutil.which("muse")
+    if not executable:
+        return None
+    env = dict(os.environ)
+    for key in ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENROUTER_API_KEY"):
+        env.pop(key, None)
+    import subprocess
+    try:
+        done = subprocess.run([executable, "usage"], env=env, capture_output=True, text=True,
+                              timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return muse_allowance(done.stdout, now) if done.returncode == 0 else None
+
+
 def validate_model(kind, model):
     if kind not in MODELS or model not in MODELS[kind]:
         raise ValueError("provider/model is outside the Steward's allowance")

@@ -25,6 +25,13 @@ From the owner migration `upgrade-20261130-new-routes`:
   to only run muse-ember-1.0 at xhigh?" Ember at its default effort (high) and
   Wonder are retired; their residents return on Ember at xhigh.
 
+- **Muse's remaining allowance on the page.** The Steward: "this should give us
+  the ability to display remaining usage for Muse". Every 15 minutes the
+  coordinator runs `muse usage` and records only the two percentages used and
+  their reset times (a `house-allowance-v1` observation). The Counting Room
+  shows the latest, "82% of this window left … 38% of the week left", in place
+  of "Remaining unknown". An unclear report is not recorded.
+
 No run starts on a retired route. The older models stay listed in the code only
 so the journal before the migration replays unchanged (`house/providers.py`,
 `ROUTES`). The allowed routes further down this page are the ones from before.

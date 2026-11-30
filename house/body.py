@@ -19,6 +19,7 @@ ROOMS = {"door": "The door", "hearth": "Hearth", "workshop": "Workshop",
          "archive": "Archive", "council": "Council"}
 KINDS = {"codex", "opencode", "muse", "agy"}
 WATCH_PREFIX = "house-watch-v1 "
+from .providers import ALLOWANCE_PREFIX
 
 
 def label(value: object, limit: int = 180) -> str:
@@ -439,6 +440,27 @@ def export_inputs(record: Record, observed_at: float | None = None) -> tuple:
     return final, events, head, source_head, commits, observed_at
 
 
+def public_allowance(text: str) -> dict | None:
+    """A recorded allowance observation, reduced to numbers the page may show."""
+    try:
+        item = json.loads(text)
+    except ValueError:
+        return None
+    def number(value, top=None):
+        return type(value) in (int, float) and math.isfinite(value) and value >= 0 and (top is None or value <= top)
+    if not isinstance(item, dict) or item.get("agent") not in {"codex", "opencode", "muse", "agy"}:
+        return None
+    if not number(item.get("observed_at")):
+        return None
+    view = {"agent": item["agent"], "observed_at": item["observed_at"]}
+    for key in ("window", "weekly"):
+        part = item.get(key)
+        if not (isinstance(part, dict) and number(part.get("used_percent"), 100) and number(part.get("resets_at"))):
+            return None
+        view[key] = {"used_percent": part["used_percent"], "resets_at": part["resets_at"]}
+    return view
+
+
 def replay_context() -> dict:
     """Everything the frame replay carries from one event to the next (plain data only)."""
     return {"state": None, "rooms": dict(ROOMS), "places": {}, "identities": {}, "runs": {},
@@ -490,6 +512,10 @@ def replay(events: list, context: dict) -> list:
         event_times[seq] = at
         if op in {"propose", "council-propose"}:
             proposal_origins[data["proposal"]] = {"actor": actor, "at": at}
+        if op == "say" and actor == "watch-keeper" and data.get("text", "").startswith(ALLOWANCE_PREFIX):
+            allowance = public_allowance(data["text"][len(ALLOWANCE_PREFIX):])
+            if allowance is not None:
+                context.setdefault("allowances", {})[allowance.pop("agent")] = allowance
         if op == "say" and actor == "watch-keeper" and data.get("text", "").startswith("house-inbox-v1 "):
             try:
                 checked = json.loads(data["text"][len("house-inbox-v1 "):]).get("checked_through")
@@ -703,6 +729,8 @@ def replay(events: list, context: dict) -> list:
                 and not (routes_changed(state) and lived(state, agent, model) != model)]
         frame["voting"] = voting_view(state, identities, event_times, proposal_origins)
         frame["voting"]["inbox_checked_at"] = inbox_checked_at
+        if context.get("allowances"):    # only once one was observed, so earlier frames are unchanged
+            frame["allowances"] = context["allowances"]
         frame = copy.deepcopy(frame)
         frame["scars"] = [{k: v for k, v in scar.items()
                            if k in {"id", "mended", "reviews", "lesson_status"}}

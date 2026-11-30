@@ -2124,6 +2124,21 @@ class Coordinator:
         return True
 
     @service_trace.traced("tick", batch=True)
+    def observe_allowance(self) -> None:
+        """Record Muse's own allowance report every providers.ALLOWANCE_SECONDS (Steward, 30 November)."""
+        now = time.time()
+        if now - getattr(self, "allowance_at", 0) < providers.ALLOWANCE_SECONDS:
+            return
+        self.allowance_at = now
+        if not providers.routes_changed(self.record.read_state()):
+            return
+        report = providers.read_muse_allowance(now)
+        if report is None:
+            return
+        observation = {"agent": "muse", "observed_at": round(now), **report}
+        self.record.append("say", CONTROLLER, {"text": providers.ALLOWANCE_PREFIX + json.dumps(
+            observation, sort_keys=True)}, f"allowance-muse-{int(now)}")
+
     def tick(self, *, start: bool = True, poll: bool = True) -> dict:
         ended = service_trace.call(self, "reap", self.reap)
         service_trace.call(self, "help", self.resolve_completed_help)
@@ -2133,6 +2148,8 @@ class Coordinator:
         if start and not self.stopping and service_trace.call(self, "renovation", self.renovate):
             start = False
         self.service_mailboxes()
+        if start and not self.stopping:
+            service_trace.call(self, "allowance", self.observe_allowance)
         if start and not self.stopping:
             from .source_delivery import queue_review
             try:

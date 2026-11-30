@@ -1,0 +1,80 @@
+"""Muse's own allowance report on the page (Steward, 30 November)."""
+import json
+import unittest
+from unittest.mock import patch
+
+from house import providers
+from house.body import export, public_allowance
+from tests.support import HouseCase
+
+REPORT = "Tier: Muse Code Power Usage\nWindow: 18% used, resets in 2h 21m\nWeekly: 62% used, resets in 6d 1h\n"
+
+
+class AllowanceReadingTests(unittest.TestCase):
+    def test_reads_the_two_percentages_and_reset_times(self):
+        self.assertEqual({"window": {"used_percent": 18.0, "resets_at": 1000 + 2 * 3600 + 21 * 60},
+                          "weekly": {"used_percent": 62.0, "resets_at": 1000 + 6 * 86400 + 3600}},
+                         providers.muse_allowance(REPORT, 1000))
+        self.assertEqual(45 * 60, providers.muse_allowance(
+            REPORT.replace("2h 21m", "45m"), 0)["window"]["resets_at"])
+
+    def test_anything_unclear_is_not_reported(self):
+        for text in ("", "Window: 18% used, resets in 2h 21m\n", REPORT.replace("18%", "180%"),
+                     REPORT.replace("resets in 2h 21m", "resets soon"), REPORT.replace("6d 1h", "40d")):
+            self.assertIsNone(providers.muse_allowance(text, 0), text)
+
+    def test_only_numbers_reach_the_page(self):
+        observation = {"agent": "muse", "observed_at": 5, "note": "private",
+                       "window": {"used_percent": 18, "resets_at": 9, "raw": "x"},
+                       "weekly": {"used_percent": 62, "resets_at": 99}}
+        self.assertEqual({"agent": "muse", "observed_at": 5, "window": {"used_percent": 18, "resets_at": 9},
+                          "weekly": {"used_percent": 62, "resets_at": 99}},
+                         public_allowance(json.dumps(observation)))
+        for bad in ("not json", json.dumps({**observation, "agent": "other"}),
+                    json.dumps({**observation, "weekly": {"used_percent": -1, "resets_at": 1}})):
+            self.assertIsNone(public_allowance(bad))
+
+
+class AllowanceFrameTests(HouseCase):
+    def test_frames_show_the_latest_report_only_once_one_was_recorded(self):
+        self.record.append("arrive", "watch-keeper", {"name": "Watch keeper"})
+        before = export(self.record)["frames"][-1]
+        self.assertNotIn("allowances", before)
+        at = self.record.read()[0]["at"]
+        for used in (18, 25):
+            self.record.append("say", "watch-keeper", {"text": providers.ALLOWANCE_PREFIX + json.dumps({
+                "agent": "muse", "observed_at": at, "window": {"used_percent": used, "resets_at": at + 60},
+                "weekly": {"used_percent": 62, "resets_at": at + 600}})})
+        frames = export(self.record)["frames"]
+        self.assertNotIn("allowances", frames[-3])
+        self.assertEqual(18, frames[-2]["allowances"]["muse"]["window"]["used_percent"])
+        self.assertEqual(25, frames[-1]["allowances"]["muse"]["window"]["used_percent"])
+        self.assertNotIn("agent", frames[-1]["allowances"]["muse"])
+
+    def test_the_coordinator_records_a_report_only_after_the_migration(self):
+        from house.home import Coordinator
+
+        self.record.append("arrive", "watch-keeper", {"name": "Watch keeper"})
+
+        class Stub:
+            record = self.record
+        stub = Stub()
+        report = providers.muse_allowance(REPORT, 1000)
+        with patch.object(providers, "read_muse_allowance", return_value=report) as reader:
+            Coordinator.observe_allowance(stub)
+            reader.assert_not_called()
+            state = self.record.read()[0]
+            self.assertFalse(providers.routes_changed(state))
+            stub.allowance_at = 0
+            with patch.object(providers, "routes_changed", return_value=True):
+                Coordinator.observe_allowance(stub)
+                Coordinator.observe_allowance(stub)    # within ALLOWANCE_SECONDS: nothing more
+        said = [event for event in self.record.read()[1] if event["op"] == "say"
+                and event["data"]["text"].startswith(providers.ALLOWANCE_PREFIX)]
+        self.assertEqual(1, len(said))
+        self.assertEqual(report["weekly"], json.loads(
+            said[0]["data"]["text"][len(providers.ALLOWANCE_PREFIX):])["weekly"])
+
+
+if __name__ == "__main__":
+    unittest.main()

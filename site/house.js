@@ -2804,6 +2804,13 @@ function quotaRestWords(agent,now) {
   if(rests[0].open_routes===0)return `Usage limit reached · ${when}${covered?" · Codex covers its share until then":""}`;
   return `${rests.length} of ${rests[0].routes} models at their usage limit · ${when} · its other ${rests[0].open_routes===1?"model carries":"models carry"} on${covered?" and Codex covers the rest":""}`;
 }
+// The provider's own allowance report, when the house recorded one (Steward, 30 November).
+function allowanceWords(agent) {
+  const seen=frame?.allowances?.[agent];
+  if(!seen?.window||!seen?.weekly)return null;
+  const left=part=>`${Math.max(0,Math.round(100-part.used_percent))}%`;
+  return `${left(seen.window)} of this window left (resets ${clock(seen.window.resets_at)}) · ${left(seen.weekly)} of the week left (resets ${clock(seen.weekly.resets_at)}) · as its provider reported ${ago(seen.observed_at)}`;
+}
 function countingBackoffLabel(backoff,now) {
   const resting=quotaRestWords(backoff?.agent,now);
   if(resting)return resting;
@@ -4647,7 +4654,7 @@ function accounts() {
     const row=html("div","account",undefined,box);html("strong","",`${kinds[agent].mark} ${kinds[agent].name}`,row);
     const until=backoff?.until||0,now=current?Date.now()/1000:frame.at;
     const reason=backoff?.reason||"";
-    html("span","balance",quotaRestWords(agent,now)||(until>now?(/credential|key expired|401/i.test(reason)?"Credential unavailable":"Resting · recorded backoff"):"Remaining unknown"),row);
+    html("span","balance",quotaRestWords(agent,now)||(until>now?(/credential|key expired|401/i.test(reason)?"Credential unavailable":"Resting · recorded backoff"):(allowanceWords(agent)||"Remaining unknown")),row);
     html("small","",`${runs.length} recorded runs · ${runs.some(r=>Number.isFinite(r.elapsed_seconds))?`${Math.round(seconds/60)} session min across ${runs.filter(r=>Number.isFinite(r.elapsed_seconds)).length} runs`:"duration unreported"}`,row);
     html("small","","Includes waiting; not active work time.",row);
     const outcomes=["success","failed","interrupted","quota"].map(outcome=>
