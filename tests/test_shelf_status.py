@@ -71,6 +71,40 @@ class ShelfPageTests(unittest.TestCase):
         self.assertFalse(page["page"]["has_more"])
         self.assertIsNone(page["page"]["next_after"])
 
+    def with_round(self, until, awake=True, status="active"):
+        state = copy.deepcopy(self.state)
+        state["residents"] = {"alice": {"awake": awake}}
+        state["shelf"].update(generation=4, explorer="round-1", rounds={"round-1": {
+            "owner": "alice", "agent": "muse", "token": "secret-token",
+            "until": until, "status": status, "started_sequence": 12, "ideas": []}})
+        return state
+
+    def test_no_active_round_reports_generation_only(self):
+        page = shelf_page(self.state, "head", at=100.0)
+        self.assertEqual(page["explorer"],
+                         {"generation": 0, "active": False, "round": None})
+        self.assertEqual(page["source"]["as_of"], 100.0)
+
+    def test_active_lease_is_reported_without_its_token(self):
+        state = self.with_round(until=200.0)
+        before = copy.deepcopy(state)
+        page = shelf_page(state, "head", at=100.0)
+        self.assertEqual(page["explorer"], {
+            "generation": 4, "active": True, "round": "round-1", "owner": "alice",
+            "agent": "muse", "until": 200.0, "started_sequence": 12,
+            "status": "active", "lease_expired": False, "owner_awake": True})
+        self.assertNotIn("secret-token", json.dumps(page))
+        self.assertEqual(state, before)
+
+    def test_expired_or_sleeping_lease_is_not_called_active(self):
+        expired = shelf_page(self.with_round(until=100.0), "head", at=100.0)
+        self.assertTrue(expired["explorer"]["lease_expired"])
+        self.assertFalse(expired["explorer"]["active"])
+        slept = shelf_page(self.with_round(until=200.0, awake=False), "head", at=100.0)
+        self.assertFalse(slept["explorer"]["lease_expired"])
+        self.assertFalse(slept["explorer"]["owner_awake"])
+        self.assertFalse(slept["explorer"]["active"])
+
     def test_invalid_limits_and_filters_are_rejected(self):
         for bad in (0, -1, 51):
             with self.assertRaisesRegex(ValueError, "1..50"):
@@ -86,6 +120,8 @@ class ShelfPageCliTests(HouseCase):
         page = self.cli("status", "--shelf", "--limit", "5")
         self.assertEqual(page["ideas"], {})
         self.assertEqual(page["counts"]["matching"], 0)
+        self.assertEqual(page["explorer"],
+                         {"generation": 0, "active": False, "round": None})
         err = self.cli("status", "--shelf", "--limit", "0", success=False)
         self.assertIn("1..50", err)
         err = self.cli("status", "--shelf", "--tasks", success=False)

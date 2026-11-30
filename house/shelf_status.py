@@ -1,7 +1,36 @@
 """A read-only paged reader for the idea shelf and graveyard, without brief bodies."""
 from __future__ import annotations
 
+import time
+
 STANDINGS = ("shelved", "graveyard", "project")
+
+
+def _explorer(state: dict, at: float) -> dict:
+    """Current Explorer lease from the same verified state; never its token.
+
+    A stored round is only materialized as expired at the next house event
+    (shelf.advance), so expiry and the owner's awake flag are evaluated at
+    read time here, matching life.explorer_owner. This changes nothing.
+    """
+    shelf = state.get("shelf", {})
+    entry = {"generation": shelf.get("generation", 0), "active": False, "round": None}
+    key = shelf.get("explorer")
+    expedition = shelf.get("rounds", {}).get(key) if key is not None else None
+    if not isinstance(expedition, dict):
+        return entry
+    owner = expedition.get("owner")
+    resident = state.get("residents", {}).get(owner)
+    awake = resident.get("awake") if isinstance(resident, dict) else None
+    expired = expedition.get("until", 0) <= at
+    entry.update(round=key, owner=owner, agent=expedition.get("agent"),
+                 until=expedition.get("until"),
+                 started_sequence=expedition.get("started_sequence"),
+                 status=expedition.get("status"), lease_expired=expired,
+                 owner_awake=awake,
+                 active=expedition.get("status") == "active" and not expired
+                 and awake is True)
+    return entry
 
 
 def _entry(idea: dict, scale_of) -> dict:
@@ -16,7 +45,10 @@ def _entry(idea: dict, scale_of) -> dict:
 
 
 def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = None,
-               scale: str | None = None, standing: str | None = None) -> dict:
+               scale: str | None = None, standing: str | None = None,
+               at: float | None = None) -> dict:
+    if at is None:
+        at = time.time()
     if not 1 <= limit <= 50:
         raise ValueError("shelf page limit must be 1..50")
     from . import shelf as shelf_model
@@ -34,9 +66,10 @@ def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = N
     return {
         "house_id": state["house_id"],
         "name": state["name"],
-        "source": {"journal_head": head, "sequence": state["sequence"]},
+        "source": {"journal_head": head, "sequence": state["sequence"], "as_of": at},
         "scope": "Ideas on the shelf and in the graveyard, sorted by idea ID; "
                  "compact entries without brief bodies.",
+        "explorer": _explorer(state, at),
         "ideas": {key: _entry(ideas[key], shelf_model.scale) for key in shown},
         "page": {"after": after, "limit": limit, "shown": len(shown),
                  "has_more": more, "next_after": shown[-1] if more and shown else None},
@@ -52,5 +85,7 @@ def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = N
             "the cursor is an idea ID in this reply, not a saved position.",
             "Brief bodies and check findings are omitted; read one complete idea "
             "with status --idea ID --as YOUR-ID.",
+            "explorer describes the lease at as_of, not a reservation: claim a round "
+            "against explorer.generation; expiry is recorded at the next house event.",
         ],
     }
