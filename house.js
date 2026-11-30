@@ -3596,7 +3596,7 @@ function renderStewardDesk(content) {
   }
   html("p","room-record-note","Letters from this recorded moment. Orders and wishes are summaries; the documents hold the full text.",panel);
 }
-let repairBenchState={query:"",room:"all",doneOpen:false};
+let repairBenchState={query:"",room:"all",status:"all",doneOpen:false};
 function renderRepairBench(content) {
   const panel=html("div","repair-bench",undefined,content);
   const open=REPAIR_BENCH.filter(item=>item.open),done=REPAIR_BENCH.filter(item=>!item.open);
@@ -3616,8 +3616,16 @@ function renderRepairBench(content) {
     const option=html("option","",value==="all"?"All rooms":value,room);option.value=value;
   }
   room.value=repairBenchState.room;
+  const statusLabel=html("label","small","Repair status",controls);
+  const status=html("select","",undefined,statusLabel);status.id="repair-status";statusLabel.htmlFor=status.id;
+  status.setAttribute("aria-describedby","repair-results");
+  for(const [value,title] of [["all","Open and done"],["open","Open only"],["done","Done only"]]) {
+    const option=html("option","",title,status);option.value=value;
+  }
+  status.value=repairBenchState.status;
   const clear=workshopButton(controls,"Clear search and filters",()=>{
-    repairBenchState.query="";repairBenchState.room="all";search.value="";room.value="all";
+    repairBenchState.query="";repairBenchState.room="all";repairBenchState.status="all";
+    search.value="";room.value="all";status.value="all";
     draw();search.focus({preventScroll:true});
   });clear.id="repair-clear";
   const results=html("p","small",undefined,panel);results.id="repair-results";results.setAttribute("role","status");
@@ -3634,11 +3642,15 @@ function renderRepairBench(content) {
     const words=workshopSearchText(repairBenchState.query).split(/\s+/).filter(Boolean);
     const matches=item=>(repairBenchState.room==="all"||item.where===repairBenchState.room)&&
       words.every(word=>workshopSearchText([item.id,item.title,item.where,item.note,item.doc].join(" ")).includes(word));
-    const shownOpen=open.filter(matches),shownDone=done.filter(matches),count=shownOpen.length+shownDone.length;
+    const shownOpen=repairBenchState.status==="done"?[]:open.filter(matches);
+    const shownDone=repairBenchState.status==="open"?[]:done.filter(matches),count=shownOpen.length+shownDone.length;
     results.textContent=`${count} of ${REPAIR_BENCH.length} repairs match · ${shownOpen.length} open · ${shownDone.length} done`;
-    clear.disabled=!repairBenchState.query&&repairBenchState.room==="all";
+    clear.disabled=!repairBenchState.query&&repairBenchState.room==="all"&&repairBenchState.status==="all";
     list.replaceChildren();shownOpen.forEach(item=>rowFor(item,list));
-    if(shownDone.length) {
+    if(shownDone.length&&(words.length||repairBenchState.room!=="all"||repairBenchState.status==="done")) {
+      html("h4","",`Done (${shownDone.length})`,list);
+      shownDone.forEach(item=>rowFor(item,list));
+    } else if(shownDone.length) {
       const earlier=html("details","repair-done",undefined,list);
       earlier.open=repairBenchState.doneOpen;
       html("summary","",`Done (${shownDone.length})`,earlier);
@@ -3652,6 +3664,7 @@ function renderRepairBench(content) {
   }
   search.addEventListener("input",()=>{repairBenchState.query=search.value;draw();});
   room.addEventListener("change",()=>{repairBenchState.room=room.value;draw();});
+  status.addEventListener("change",()=>{repairBenchState.status=status.value;draw();});
   draw();
   html("p","room-record-note","Open here means the canonical list still marks it open; several are already fixed in the source and wait on the live-page check the note names.",panel);
 }
