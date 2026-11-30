@@ -14,12 +14,10 @@ TRIAL = r'''
 const candidate=run('drawHouse').toString();
 // Reconstruct the pre-repair repeated scans as the differential control.
 const legacy=candidate
- .replace('const members=roomOccupants(frame,room.id);\n      return {room,members,depth:roomDepth(room,members.length)};',
-          'const count=roomOccupants(frame,room.id).length;\n      return {room,depth:roomDepth(room,count)};')
+ .replace('houseScene(frame,selectedFloor,roomOccupants)',
+          'houseScene(frame,selectedFloor,(m,r)=>{roomOccupants(m,r);return roomOccupants(m,r)})')
  .replace(/  const scarsByRoom=new Map\(\);[\s\S]*?  \/\/ Architectural/,
           '  // Architectural')
- .replace('layouts.forEach(({room,members,x,y,depth})=>{',
-          'layouts.forEach(({room,x,y,depth})=>{\n    const members=roomOccupants(frame,room.id);')
  .replace('scarsByRoom.get(room.id)||[]','visibleScars().filter(s=>s.room===room.id)');
 assert.notEqual(candidate,legacy);context.legacy=legacy;context.candidate=candidate;
 run(`data={name:'Controlled drawing',frames:[],scars:{}};current=false;

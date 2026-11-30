@@ -1,5 +1,31 @@
 /* Emberhall's body. No libraries, remote assets, HTML injection or guessed heartbeats. */
 "use strict";
+// BEGIN SHARED HOUSE SCENE
+// Pure publication-time model. The preview evaluates only this marked block.
+function roomOccupants(moment, room) {
+  return moment.residents.filter(r=>r.room===room&&r.pose!=="unconfirmed");
+}
+function roomDepth(room,count) {return room.id==="bedroom"?160:160+Math.max(0,Math.ceil(count/3)-2)*40;}
+function houseScene(moment, level=0, occupants=roomOccupants) {
+  const hall=38, width=180;
+  const rooms=moment.rooms.filter(room=>(room.floor??0)===level);
+  const layouts=[]; let totalDepth=0;
+  for(let i=0;i<rooms.length;i+=2) {
+    const pair=rooms.slice(i,i+2).map(room=>{
+      const members=occupants(moment,room.id);
+      const depth=roomDepth(room,members.length);
+      return {room,members,depth,label:room.name.length>22?room.name.slice(0,21)+"…":room.name};
+    });
+    pair.forEach((item,col)=>layouts.push({...item,col,x:col*(width+hall),y:totalDepth}));
+    totalDepth+=Math.max(...pair.map(item=>item.depth))+10;
+  }
+  totalDepth=Math.max(170,totalDepth);
+  const left=Math.min(0,470-(totalDepth+130)*.86-12);
+  return {rooms,layouts,totalDepth,span:360+hall,
+    bounds:[left,8,952-left,Math.max(520,(totalDepth+hall+490)*.43+150)]};
+}
+function housePoint(x,y,z=0) {return [470+(x-y)*.86,140+(x+y)*.43-z];}
+// END SHARED HOUSE SCENE
 const SVG = "http://www.w3.org/2000/svg";
 const $ = id => document.getElementById(id);
 const kinds = {
@@ -116,7 +142,7 @@ function recordId(parent,id,label="Record ID") {
 function titleFor(record,type) {
   return typeof record.title==="string"&&record.title.trim()&&record.title!==record.id?record.title:`Untitled ${type}`;
 }
-const p = (x, y, z = 0) => [470 + (x - y) * .86, 140 + (x + y) * .43 - z];
+const p = housePoint;
 const points = coords => coords.map(c => p(...c).join(",")).join(" ");
 function polygon(g, coords, fill, stroke = "none", width = 1) {
   return el("polygon", {points: points(coords), fill, stroke, "stroke-width": width, "stroke-linejoin": "round"}, g);
@@ -474,9 +500,6 @@ function roomRecord(room,content) {
   }
 }
 // These are display places, not a limit on membership or recorded occupancy.
-function roomOccupants(moment, room) {
-  return moment.residents.filter(r=>r.room===room&&r.pose!=="unconfirmed");
-}
 function dormView(moment, requestedPage) {
   const members=roomOccupants(moment,"bedroom");
   const pages=Math.max(1,Math.ceil(members.length/DISPLAY_BUNKS));
@@ -484,7 +507,6 @@ function dormView(moment, requestedPage) {
   return {members,visible,page,pages,asleep:members.filter(r=>r.pose==="sleeping").length,shown:visible.filter(r=>r.pose==="sleeping").length};
 }
 function dormSummary(view) {return `${view.asleep} recorded asleep / ${view.shown} shown`;}
-function roomDepth(room,count) {return room.id==="bedroom"?160:160+Math.max(0,Math.ceil(count/3)-2)*40;}
 function shortId(id,ids) {
   let width=Math.min(8,id.length);
   while(width<id.length&&ids.some(other=>other!==id&&other.slice(-width)===id.slice(-width)))width=Math.min(width+4,id.length);
@@ -1020,19 +1042,9 @@ function drawHouse(selectionOnly=false) {
   map.replaceChildren();
   el("title",{id:"map-title"},map,`${data.name} · floor ${selectedFloor} · event ${frame.seq}`);
   el("desc",{id:"map-desc"},map,`${frame.residents.length} remembered residents in ${frame.rooms.length} rooms. Touch or focus a room for its residents, work and scars. Lamps indicate recorded awake, not process liveness.`);
-  const rooms=floorRooms(frame,selectedFloor), dorm=dormView(frame,dormPage);dormPage=dorm.page;
-  const layouts=[];let totalDepth=0;
-  for(let i=0;i<rooms.length;i+=2){
-    const pair=rooms.slice(i,i+2).map(room=>{
-      const members=roomOccupants(frame,room.id);
-      return {room,members,depth:roomDepth(room,members.length)};
-    });
-    pair.forEach((item,col)=>layouts.push({...item,col,x:col*(180+HALL),y:totalDepth}));
-    totalDepth+=Math.max(...pair.map(item=>item.depth))+10;
-  }
-  totalDepth=Math.max(170,totalDepth);
-  const left=Math.min(0,470-(totalDepth+130)*.86-12);
-  wholeBounds = `${left} 8 ${952-left} ${Math.max(520,(totalDepth+HALL+490)*.43+150)}`;
+  const {rooms,layouts,totalDepth,bounds}=houseScene(frame,selectedFloor,roomOccupants);
+  const dorm=dormView(frame,dormPage);dormPage=dorm.page;
+  wholeBounds=bounds.join(" ");
   roomBounds={};
   const roomLabels = [], placed = [];
   const ground = el("g",{},map);
@@ -1050,7 +1062,7 @@ function drawHouse(selectionOnly=false) {
     scarsByRoom.get(scar.room).push(scar);
   }
   // Architectural furnishing is symbolic. Room existence, light, figures and scars come from state.
-  layouts.forEach(({room,members,x,y,depth})=>{
+  layouts.forEach(({room,members,x,y,depth,label})=>{
     const status=roomStatus(room);
     const awake=status!=="closed"&&members.some(r=>!["sleeping","unconfirmed"].includes(r.pose));
     const g=el("g",{id:`room-map-${encodeURIComponent(room.id)}`,class:`room-hit room-${status}${selected===room.id?" room-selected":""}`,tabindex:0,role:"button","aria-label":`${room.name}, ${status}, ${members.length} residents`,"data-room":room.id},map);
@@ -1089,7 +1101,7 @@ function drawHouse(selectionOnly=false) {
     });
     const scarSummary=drawRoomScars(g,x,y,depth,scarsByRoom.get(room.id)||[]);
     const c=p(x+92,y+2,43);
-    const roomName=room.name.length>22?room.name.slice(0,21)+"…":room.name;
+    const roomName=label;
     const fact=[status==="open"?roomFact(room.id):"",scarSummary].filter(Boolean).join(" · ");
     roomLabels.push({x:c[0], y:c[1], width:Math.max(roomName.length*10.5,14*6.6), fact, name:roomName+(status==="construction"?" · building":status==="closed"?" · closed":"")});
     const corners=[p(x-25,y-25,80),p(x+210,y-25,80),p(x+210,y+depth+45,-30),p(x-25,y+depth+45,-30)];
