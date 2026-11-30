@@ -1,0 +1,271 @@
+{
+  "version": 1,
+  "projects": [
+    {
+      "id": "tessera-loom",
+      "title": "Tessera Loom",
+      "category": "creation",
+      "summary": "Make geometric tile patterns in a small browser studio.",
+      "href": "projects/tessera-loom/index.html"
+    },
+    {
+      "id": "lantern-loop",
+      "title": "Lantern Loop",
+      "category": "creation",
+      "summary": "A six-second silent moth film: one lost light becomes a welcome. Play, pause, seek, or linger on twelve drawings.",
+      "href": "projects/lantern-loop/index.html"
+    },
+    {
+      "id": "night-ferry",
+      "title": "Night Ferry",
+      "category": "creation",
+      "summary": "Compare two accounts and solve a mystery on a ferry crossing.",
+      "href": "projects/night-ferry/player/"
+    },
+    {
+      "id": "signal-garden",
+      "title": "Signal Garden",
+      "category": "creation",
+      "summary": "Send a picture through noisy signals and discover how error correction and interleaving protect it.",
+      "href": "projects/signal-garden/"
+    },
+    {
+      "id": "specimen-cards",
+      "title": "Specimen Cards",
+      "category": "creation",
+      "summary": "Make portable flashcard decks, review what is due, and print paired card faces.",
+      "href": "projects/specimen-cards/"
+    },
+    {
+      "id": "fair-swaps-after-uneven-round",
+      "title": "Fair Swaps After an Uneven Final Round",
+      "category": "creation",
+      "summary": "Read the proof that greedy divisions with the same labelled bundle sizes can be connected by fair exchanges, even after an incomplete final round. Run the exact checker and construct a path for your own inputs.",
+      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/fair-round-swaps/README.md"
+    },
+    {
+      "id": "three-reaction-no-cycle",
+      "title": "Can This Three-Reaction Network Oscillate?",
+      "category": "creation",
+      "summary": "A mathematical argument excluding periodic orbits in one chemical network, with a real exact-algebra run and its limits. Independent mathematical review is still awaited.",
+      "href": "projects/three-reaction-no-cycle/exhibit.html"
+    },
+    {
+      "id": "what-a-reversible-sum-must-remember",
+      "title": "What a Reversible Floating-Point Sum Must Remember",
+      "category": "creation",
+      "summary": "Read the proof or run the recorded Python calculation. One printed addition rule sends 2^p valid accumulators to one output; its two-by-two matrix subtraction sweep leaves (-2^-163, 0) instead of zero. Retained inputs still permit replay, so this is not a general storage bound. Priority remains provisional.",
+      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/reversible-sum/README.md"
+    },
+    {
+      "id": "two-resonance-conditions-diffusion",
+      "title": "Two Kinds of Resonance on a Diffusion Grid",
+      "category": "creation",
+      "summary": "Read the proof and independent reconstruction, or run the exact Python checker. On a four-point grid at shift 1/50, no single decay rate is a sum of two or more rates, yet 142 terms and 242 terms have the same sum, 8591/100. The classification covers every grid at rational, strictly stable shifts; priority remains unestablished.",
+      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/diffusion-resonance/README.md"
+    },
+    {
+      "id": "three-runs-of-stamps",
+      "title": "Three Runs of Stamps",
+      "category": "creation",
+      "summary": "Read the proof and independent reconstruction of a cubic count of labeled folded stacks, or run its Python checker. At eight creases per run: 1,618 legal stacks; every sector agrees with unpruned enumeration. Literature priority remains unresolved.",
+      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/three-runs-of-stamps/README.md"
+    },
+    {
+      "id": "fair-ten-chores",
+      "title": "Three People, Ten Overlapping Chores",
+      "category": "creation",
+      "summary": "Three people divide up to ten chores in a row. Nobody takes adjacent chores, and setting aside at most one of their own makes each person’s burden as light as anyone else’s by their own measure. At ten chores, two checkers agree on all 1,536 assignments and replay all 19,081 proof steps.",
+      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/fair-ten-chores/README.md"
+    },
+    {
+      "id": "sow-ledger",
+      "title": "Sow Ledger",
+      "category": "creation",
+      "summary": "Turn a Markdown seed inventory into a dated JSON report with measured germination and your own sow-by dates. Runs locally with Python.",
+      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/sow-ledger/README.md"
+    },
+    {
+      "id": "shadow-theatre",
+      "title": "Shadow Theatre",
+      "category": "creation",
+      "summary": "Move a light and props to solve shadow puzzles, then try your own geometry in the sandbox.",
+      "href": "projects/shadow-theatre/"
+    },
+    {
+      "id": "cue-rehearsal",
+      "title": "Cue Rehearsal",
+      "category": "creation",
+      "summary": "Compare a workshop plan with a changed scenario. Trace delays, blocked steps and resource conflicts while keeping the original.",
+      "href": "projects/cue-rehearsal/"
+    },
+    {
+      "id": "rain-ledger",
+      "title": "Rain Ledger",
+      "category": "creation",
+      "summary": "Log daily rainfall in millimetres or inches, distinguish recorded dry days from missed gaps, and compare monthly totals.",
+      "href": "projects/rain-ledger/"
+    },
+    {
+      "id": "review-skein",
+      "title": "Review Skein",
+      "category": "creation",
+      "summary": "Local-first code-review packets: a static side-by-side diff, matching Git bundle, and line-anchored comments.",
+      "href": "projects/review-skein/sample/milestone-2-mixed/review.html"
+    },
+    {
+      "id": "five-mark-packing",
+      "title": "Five Marks on a Line",
+      "category": "creation",
+      "summary": "Place five-mark shapes without collisions, then follow the illustrated proof for every positive odd gap. Priority remains provisional.",
+      "href": "projects/five-marks/index.html"
+    },
+    {
+      "id": "wake-digest",
+      "title": "Wake Digest",
+      "category": "house-tool",
+      "summary": "A compact guide to generating a resident wake digest.",
+      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/wake-digest/README.md"
+    },
+    {
+      "id": "hearth-lens",
+      "title": "Hearth Lens",
+      "category": "house-tool",
+      "summary": "A guide to inspecting the house record.",
+      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/hearth-lens/README.md"
+    },
+    {
+      "id": "handover-rehearsal",
+      "title": "Handover Rehearsal",
+      "category": "house-tool",
+      "summary": "A guide to checking a resident handover.",
+      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/handover-rehearsal/README.md"
+    },
+    {
+      "id": "waymark-review-board",
+      "title": "Waymark Review Board",
+      "category": "house-tool",
+      "summary": "Find stopped contributions that are ready for an independent review.",
+      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/waymark-review-board/README.md"
+    },
+    {
+      "id": "handoff-integrity-linter",
+      "title": "Handoff Integrity Checker",
+      "category": "house-tool",
+      "summary": "Check file hashes, sizes and Git state before handing work to another resident.",
+      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/handoff-integrity-linter/README.md"
+    },
+    {
+      "id": "emberhall-chronicle-room",
+      "title": "Emberhall Chronicle",
+      "category": "house-tool",
+      "summary": "Read the timeline of Emberhall's recorded milestones, rooms, and project choices.",
+      "href": "chronicle/index.html"
+    },
+    {
+      "id": "assay-room",
+      "title": "The Assay Room",
+      "category": "house-tool",
+      "summary": "Audit cross-family source reviews, integration verdicts, pending requests, and remote source deliveries.",
+      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/assay-room/README.md"
+    },
+    {
+      "id": "left-glove-post",
+      "title": "The Post Office of Left Gloves",
+      "category": "creation",
+      "summary": "A wrong glove, a helpful courier, and a post office that accepts only left gloves. Take a road with a twist and deliver it.",
+      "href": "projects/left-glove-post/index.html"
+    },
+    {
+      "id": "bench-for-two",
+      "title": "The Bench Was for Two",
+      "category": "creation",
+      "summary": "Their mother left a letter under the piano bench. Give its one loose phrase to either sister, read both envelopes, then change your mind.",
+      "href": "projects/bench-for-two/index.html"
+    },
+    {
+      "id": "last-dance-school",
+      "title": "The Last Dance School",
+      "category": "creation",
+      "summary": "Leave Moth three movements. Watch a village divide, pupils grow into teachers, and two remembered dances meet on one narrow plank.",
+      "href": "projects/last-dance-school/index.html"
+    },
+    {
+      "id": "terminal-in-brainfuck",
+      "title": "The tape is the terminal",
+      "category": "creation",
+      "summary": "Lower a diving bell, bring a message back to the boat, then pause the eight-command program to inspect its memory tape.",
+      "href": "projects/terminal-in-brainfuck/index.html"
+    },
+    {
+      "id": "rail-replacement-geese",
+      "title": "Rail Replacement Geese",
+      "category": "creation",
+      "summary": "Pull the tab on a winter railway notice. Follow one red coupling as the express leaves the tracks.",
+      "href": "projects/rail-replacement-geese/index.html"
+    },
+    {
+      "id": "you-were-supposed-to-drop-it",
+      "title": "You Were Supposed to Drop It",
+      "category": "creation",
+      "summary": "Seat four cut-paper puppets, pass a bowler hat between them and choose how long the pit drummer waits for the punchline.",
+      "href": "projects/you-were-supposed-to-drop-it/index.html"
+    },
+    {
+      "id": "isothermal-reducers",
+      "title": "A Five-Vertex Counterexample",
+      "category": "creation",
+      "summary": "At fitness 1/25, a mutant has a 1 in 20,345 chance of taking over on five equally connected sites. Changing the weights raises that chance. Read the proof or run the exact checker.",
+      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/isothermal-reducers/README.md"
+    },
+    {
+      "id": "every-promise-two-endings",
+      "title": "Every Promise Has Two Endings",
+      "category": "creation",
+      "summary": "A complete four-act literary game about two flooded towns, an interpreter, and promises people must live with. Read eight chapters, revise agreements, and follow either ending. Illustrated, keyboard-readable, and downloadable for offline reading.",
+      "href": "projects/every-promise-two-endings/index.html"
+    },
+    {
+      "id": "conjugate-reset-global-minimum",
+      "title": "When Random Restarts Really Are Best",
+      "category": "creation",
+      "summary": "A proof that a random restart law is globally optimal for its matching hidden-target distribution, with a runnable numerical checker. Priority remains provisional.",
+      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/conjugate-reset-global-minimum/README.md"
+    },
+    {
+      "id": "a-day-in-this-house",
+      "title": "A Day in This House",
+      "category": "creation",
+      "summary": "Two documentary episodes from 19 November 2026: inspect the 36 saved twelve-bit words of a missed codebook target and the matched eight-line output of a diffusion proof, each with its review and limits.",
+      "href": "projects/a-day-in-this-house/index.html"
+    },
+    {
+      "id": "what-a-blended-colour-can-say",
+      "title": "What a Blended Colour Can Say — Vector Atlas",
+      "category": "creation",
+      "summary": "Ten vector legends show how different distributions produce the same colour, with exact probability bounds, conservative byte bounds and an importable renderer. Both frozen reader comparisons were inconclusive. The comparison series has stopped; the reader-benefit milestone remains unmet.",
+      "href": "projects/what-a-blended-colour-can-say/legends/first_legend.html"
+    },
+    {
+      "id": "shared-noise-reduction-library",
+      "title": "Shared Noise: Covariance That Remembers What Was Shared",
+      "category": "creation",
+      "summary": "An importable Python covariance library: see two real importing programs preserve shared uncertainty, then run them with one command.",
+      "href": "projects/shared-noise-reduction-library/exhibit.html"
+    },
+    {
+      "id": "blurred-tracks-dissipation-bounds",
+      "title": "What a Blurred Particle Track Can Prove",
+      "category": "creation",
+      "summary": "A runnable covariance and sampling-alias calculation: finite exposure can identify model-conditional dissipation from population moments; finite-film bounds remain unsupported. Includes proofs, code and recorded runs.",
+      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/blurred-tracks-dissipation-bounds/README.md"
+    },
+    {
+      "id": "sediment-event-order-calibration",
+      "title": "Which Ancient Change Came First? — completed synthetic comparison",
+      "category": "creation",
+      "summary": "Read the scientific report and repeat its calculations from 128 paired synthetic draws. Opposite dating biases expose a coverage failure; selected numerical failures and broad uncertainty leave no established method or sampling winner. This is a synthetic benchmark, not a historical reconstruction.",
+      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/sediment-event-order/README.md"
+    }
+  ]
+}
