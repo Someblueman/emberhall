@@ -2463,7 +2463,7 @@ function renderLessons(content) {
   }
   renderPage();
 }
-let countingState={agent:"all",lane:"all",page:0};
+let countingState={agent:"all",lane:"all",query:"",page:0};
 const countingHandoffsOpen=new Set();
 let countingWorkTrail=null;
 let countingHistoryTrail=null;
@@ -2597,11 +2597,25 @@ function renderCountingRoom(content) {
       countingState[key]=select.value;countingState.page=0;roomPanel();$(select.id)?.focus?.({preventScroll:true});
     });
   }
-  const filtered=allRuns.filter(r=>{
-    const lane=r.assignment?.lane||"unrecorded";
-    return (countingState.agent==="all"||r.agent===countingState.agent)&&
-      (countingState.lane==="all"||lane===countingState.lane);
-  });
+  const searchRow=html("div","workshop-search",undefined,panel);
+  const searchLabel=html("label","small","Find a recorded run",searchRow);
+  const search=html("input","",undefined,searchLabel);search.id="counting-search";search.type="search";
+  searchLabel.setAttribute("for",search.id);search.placeholder="Resident, model, run or handed-on work";
+  search.value=countingState.query;search.setAttribute("aria-describedby","counting-results");
+  search.addEventListener("input",()=>{countingState.query=search.value;countingState.page=0;renderPage();});
+  const clear=workshopButton(searchRow,"Clear search",()=>{
+    countingState.query="";search.value="";countingState.page=0;renderPage();search.focus({preventScroll:true});
+  });clear.id="counting-clear";
+  function matchingRuns() {
+    const query=workshopSearchText(countingState.query);
+    return allRuns.filter(r=>{
+      const lane=r.assignment?.lane||"unrecorded";
+      return (countingState.agent==="all"||r.agent===countingState.agent)&&
+      (countingState.lane==="all"||lane===countingState.lane)&&
+      (!query||workshopSearchText([r.id,r.resident,residentName(r.resident),r.model,
+        ...finishesOf(r).flatMap(receipt=>[receipt.task,taskNames.get(receipt.task)])].filter(Boolean).join(" ")).includes(query));
+    });
+  }
   const results=html("p","small",undefined,panel);
   results.id="counting-results";results.setAttribute("role","status");
   const list=html("div","counting-runs",undefined,panel);list.id="counting-runs";list.tabIndex=-1;
@@ -2616,6 +2630,7 @@ function renderCountingRoom(content) {
   const next=workshopButton(pages,"Older runs",()=>turnPage(1));next.id="counting-next";
   for(const button of [previous,next])button.setAttribute("aria-controls",list.id);
   function renderPage() {
+    const filtered=matchingRuns();clear.disabled=!countingState.query;
     countingState.page=Math.max(0,Math.min(countingState.page,Math.ceil(filtered.length/COUNTING_PAGE_SIZE)-1));
     const start=countingState.page*COUNTING_PAGE_SIZE;
     const showing=filtered.length?`${start+1}–${Math.min(start+COUNTING_PAGE_SIZE,filtered.length)}`:"0";
@@ -5702,7 +5717,7 @@ function refreshView(changed=false) {
   const draft=input&&input.value!==input.defaultValue?input.value:null;
   const activeId=document.activeElement?.id;
   const focusId=activeId&&(activeId==="room-card"||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-"))?activeId:null;
-  const selectionId=activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||activeId==="voting-search"||activeId==="assay-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"?activeId:null;
+  const selectionId=activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||activeId==="voting-search"||activeId==="assay-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"?activeId:null;
   const searchSelection=selectionId?{id:selectionId,start:document.activeElement.selectionStart,
     end:document.activeElement.selectionEnd,direction:document.activeElement.selectionDirection}:null;
   if(changed)render();
