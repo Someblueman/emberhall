@@ -40,6 +40,26 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+WORK_FIELDS = ('read_calls', 'ref_checks', 'replay_apply_attempts', 'append_apply_attempts')
+
+
+def total_record_work(deltas):
+    """Sum disjoint Record instances, never inclusive trace spans or unknowns."""
+    if not deltas or any(not isinstance(d, dict) or set(d) != set(WORK_FIELDS)
+                         or any(type(d[k]) is not int or d[k] < 0 for k in WORK_FIELDS)
+                         for d in deltas):
+        return None
+    return {k: sum(d[k] for d in deltas) for k in WORK_FIELDS}
+
+
+def all_record_counter_agrees(trial):
+    counts = total_record_work([trial.get('all_record_work')])
+    observed = trial.get('independently_counted_tick_applies')
+    return (counts is not None and type(observed) is int and observed >= 0
+            and observed == counts['replay_apply_attempts'] + counts['append_apply_attempts']
+            and trial.get('counter_observer_agrees') is True)
+
+
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
 
@@ -257,8 +277,16 @@ def internal(operation, root, token, mode, scenario, pair):
         return execute
 
     before = record_work.snapshot(record)
+    observed_records = [(record, before)]
     independently_counted_applies = 0
     original_apply = record_module.apply_event
+    original_init = Record.__init__
+
+    def tracked_init(instance, *args, **kwargs):
+        original_init(instance, *args, **kwargs)
+        # Retain the instance until measurement ends. Include constructor work
+        # from its zero origin; the coordinator's earlier warmup is excluded.
+        observed_records.append((instance, (0, 0, 0, 0)))
 
     def counted_apply(*args, **kwargs):
         nonlocal independently_counted_applies
@@ -267,6 +295,7 @@ def internal(operation, root, token, mode, scenario, pair):
 
     with ExitStack() as stack:
         stack.enter_context(patch('house.record.apply_event', side_effect=counted_apply))
+        stack.enter_context(patch.object(Record, '__init__', tracked_init))
         # Only external job/process boundaries are stubbed. Real reap, tick,
         # service_mailboxes, mailbox.service/process, dispatch and Record run.
         for target, replacement in (
@@ -283,6 +312,9 @@ def internal(operation, root, token, mode, scenario, pair):
         stack.enter_context(patch.object(coordinator, 'renovate', phase('renovation', False)))
         tick_result = coordinator.tick()
     counts = record_work.difference(before, record_work.snapshot(record))
+    all_counts = total_record_work([
+        record_work.difference(start, record_work.snapshot(instance))
+        for instance, start in observed_records])
     require(not list((private / 'jobs').glob('*/job.json')), 'fixture unexpectedly queued an action worker')
     for row in rows:
         collect(row, len(phase_log))
@@ -322,9 +354,10 @@ def internal(operation, root, token, mode, scenario, pair):
                     for r in normal if r['room']>0 and 'response_seconds' in r)
                     if config['rooms']>1 else None),
                 coordinator_record_work=counts, cold_record_work=cold_work,
+                all_record_work=all_counts, observed_record_count=len(observed_records),
                 independently_counted_tick_applies=independently_counted_applies,
-                counter_observer_agrees=(counts is not None and independently_counted_applies ==
-                    counts['replay_apply_attempts'] + counts['append_apply_attempts']),
+                counter_observer_agrees=(all_counts is not None and independently_counted_applies ==
+                    all_counts['replay_apply_attempts'] + all_counts['append_apply_attempts']),
                 worker_record_work=None,
                 workers='real worker maintenance with empty fixture queue; no worker counters available',
                 phases=phase_log, requests=[{k:v for k,v in r.items() if k!='response'} for r in rows],
@@ -383,7 +416,7 @@ def summarize(identities, seed, trials, workload):
                         and [(p['name'],p['workload_sha256'],p['raises']) for p in rows[0]['phases']]
                             == [(p['name'],p['workload_sha256'],p['raises']) for p in rows[1]['phases']])
     controls = matches and all(t['responses_equal_expected'] and t['authority_refused']
-                              and t['unchanged_journal'] and t['counter_observer_agrees']
+                              and t['unchanged_journal'] and all_record_counter_agrees(t)
                               and len(t['complete_tick_traces']) == 1
                               and all(not b['dropped'] and not b['trace_faulted']
                                   and b['root_work'] == t['coordinator_record_work']
@@ -399,6 +432,11 @@ def summarize(identities, seed, trials, workload):
                     and t['coordinator_record_work']['ref_checks'] > 0
                     and t['coordinator_record_work']['replay_apply_attempts'] == 0
                     and t['coordinator_record_work']['append_apply_attempts'] == 0 for t in trials),
+                all_record_zero_apply={mode: all(
+                    all_record_counter_agrees(t)
+                    and t['all_record_work']['replay_apply_attempts'] == 0
+                    and t['all_record_work']['append_apply_attempts'] == 0
+                    for t in trials if t['mode'] == mode) for mode in ('baseline', 'current')},
                 median_response_seconds=medians,
                 baseline_over_current=(medians['baseline']/medians['current'] if controls and medians['current']>0 else None),
                 live_acceptance=False, whole_system_zero_replay=None, trials=trials,
