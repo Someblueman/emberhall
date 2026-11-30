@@ -5,6 +5,8 @@ import shutil
 import tempfile
 import time
 import unittest
+import warnings
+import zipfile
 from pathlib import Path
 
 from house import work_metrics
@@ -158,6 +160,114 @@ class ColdRecordsTests(unittest.TestCase):
         with self.assertRaises(cold_records.ArchiveCorruptionError):
             cold_records.waiting_from_archive(
                 self.dest, "trial-run", 0.0, 1000.0)
+
+    def test_recovery_rejects_incomplete_or_ambiguous_manifest(self):
+        mutations = {
+            "manifest_only": lambda doc: doc["entries"].append({
+                "name": "logs/missing.log", "bytes": 3,
+                "sha256": "0" * 64, "request": "logs/missing.log"}),
+            "archive_only": lambda doc: doc["entries"].pop(),
+            "duplicate": lambda doc: doc["entries"].append(doc["entries"][0]),
+            "wrong_archive_digest": lambda doc: doc.update(archive_sha256="0" * 64),
+            "missing_archive_digest": lambda doc: doc.pop("archive_sha256"),
+            "non_object_entry": lambda doc: doc["entries"].append(None),
+            "missing_entry_field": lambda doc: doc["entries"][0].pop("sha256"),
+            "bool_size": lambda doc: doc["entries"][0].update(bytes=True),
+            "negative_size": lambda doc: doc["entries"][0].update(bytes=-1),
+            "bad_hash": lambda doc: doc["entries"][0].update(sha256="garbled"),
+            "wrong_identity": lambda doc: doc["entries"][0].update(request="other"),
+            "unsafe_name": lambda doc: doc["entries"][0].update(name="../escape"),
+        }
+        for label, mutate in mutations.items():
+            with self.subTest(case=label):
+                dest = Path(self.tmp) / label
+                with self.assertRaises(cold_records.SimulatedCrash):
+                    cold_records.pack_closed_run(self.src, dest,
+                                                 _crash_at="before_locator")
+                path = dest / cold_records.MANIFEST_NAME
+                doc = json.loads(path.read_bytes())
+                mutate(doc)
+                path.write_text(json.dumps(doc))
+                before = {p.name: p.read_bytes() for p in dest.iterdir()}
+                with self.assertRaises(cold_records.ArchiveCorruptionError):
+                    cold_records.recover(dest)
+                self.assertFalse((dest / cold_records.LOCATOR_NAME).exists())
+                self.assertEqual(before, {p.name: p.read_bytes() for p in dest.iterdir()})
+                for rel, raw in self.files.items():
+                    self.assertEqual((self.src / rel).read_bytes(), raw)
+
+    def test_recovery_rejects_broken_archive_without_publishing(self):
+        with self.assertRaises(cold_records.SimulatedCrash):
+            cold_records.pack_closed_run(self.src, self.dest,
+                                         _crash_at="before_locator")
+        (self.dest / cold_records.ARCHIVE_NAME).write_bytes(b"not a zip archive")
+        with self.assertRaises(cold_records.ArchiveCorruptionError):
+            cold_records.recover(self.dest)
+        self.assertFalse((self.dest / cold_records.LOCATOR_NAME).exists())
+
+    def test_published_recovery_checks_manifest_membership(self):
+        cold_records.pack_closed_run(self.src, self.dest)
+        manifest_path = self.dest / cold_records.MANIFEST_NAME
+        doc = json.loads(manifest_path.read_bytes())
+        doc["entries"].pop()
+        raw = json.dumps(doc).encode()
+        manifest_path.write_bytes(raw)
+        locator_path = self.dest / cold_records.LOCATOR_NAME
+        locator = json.loads(locator_path.read_bytes())
+        locator["manifest_sha256"] = hashlib.sha256(raw).hexdigest()
+        locator["entries"] = len(doc["entries"])
+        locator_path.write_text(json.dumps(locator))
+        # Consistent metadata hashes cannot make an incomplete inventory valid.
+        with self.assertRaises(cold_records.ArchiveCorruptionError):
+            cold_records.recover(self.dest)
+
+    def test_recovery_rejects_duplicate_zip_members(self):
+        with self.assertRaises(cold_records.SimulatedCrash):
+            cold_records.pack_closed_run(self.src, self.dest,
+                                         _crash_at="before_locator")
+        archive = self.dest / cold_records.ARCHIVE_NAME
+        # Even matching whole-archive metadata must not bless ambiguous names.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            with zipfile.ZipFile(archive, "a") as zf:
+                name, raw = next(iter(self.files.items()))
+                zf.writestr(name, raw)
+        manifest = self.dest / cold_records.MANIFEST_NAME
+        doc = json.loads(manifest.read_bytes())
+        doc["archive_sha256"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+        manifest.write_text(json.dumps(doc))
+        with self.assertRaises(cold_records.ArchiveCorruptionError):
+            cold_records.recover(self.dest)
+        self.assertFalse((self.dest / cold_records.LOCATOR_NAME).exists())
+
+    def test_recovery_verifies_payload_hashes_after_container_hash(self):
+        with self.assertRaises(cold_records.SimulatedCrash):
+            cold_records.pack_closed_run(self.src, self.dest,
+                                         _crash_at="before_locator")
+        manifest = self.dest / cold_records.MANIFEST_NAME
+        doc = json.loads(manifest.read_bytes())
+        doc["entries"][0]["sha256"] = "0" * 64
+        manifest.write_text(json.dumps(doc))
+        with self.assertRaises(cold_records.ArchiveCorruptionError):
+            cold_records.recover(self.dest)
+        self.assertFalse((self.dest / cold_records.LOCATOR_NAME).exists())
+
+    def test_malformed_locators_raise_archive_corruption(self):
+        cold_records.pack_closed_run(self.src, self.dest)
+        path = self.dest / cold_records.LOCATOR_NAME
+        original = json.loads(path.read_bytes())
+        wrong_count = dict(original, entries=original["entries"] + 1)
+        for value in [None, [], {}, dict(original, entries=True),
+                      dict(original, archive="elsewhere.zip"), wrong_count]:
+            with self.subTest(locator=value):
+                path.write_text(json.dumps(value))
+                with self.assertRaises(cold_records.ArchiveCorruptionError):
+                    cold_records.recover(self.dest)
+                with self.assertRaises(cold_records.ArchiveCorruptionError):
+                    cold_records.list_entries(self.dest)
+        path.write_bytes(b"not json")
+        with self.assertRaises(cold_records.ArchiveCorruptionError):
+            cold_records.recover(self.dest)
 
     def test_compression_and_lookup_cost_are_measured(self):
         cold_records.pack_closed_run(self.src, self.dest)
