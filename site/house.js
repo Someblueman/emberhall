@@ -3335,6 +3335,47 @@ function renderStewardDesk(content) {
   }
   html("p","room-record-note","Letters from this recorded moment. Orders and wishes are summaries; the documents hold the full text.",panel);
 }
+let longTableHistoryTrail=null;
+function longTableHistoryOrigin() {
+  return data.frames?.find(moment=>moment.seq===longTableHistoryTrail?.sequence&&
+    moment.rooms?.some(room=>room.id==="longtable"&&roomStatus(room)==="open"));
+}
+function renderLongTableHistoryReturn(content) {
+  const trail=longTableHistoryTrail;
+  if(!trail)return;
+  if(boundedRoomReturn(content,trail,"longtable","Back to my long thread","long-table-history-return",()=>{
+    longTableHistoryTrail=null;
+  }))return;
+  if(!longTableHistoryOrigin()) {
+    html("p","small","The Long Table’s original moment is absent from this publication; it cannot be restored.",content);
+    return;
+  }
+  const back=workshopButton(content,"Back to my long thread",()=>{
+    const source=longTableHistoryOrigin();
+    if(!source){roomPanel();return;}
+    index=data.frames.indexOf(source);frame=source;
+    current=trail.current&&index===data.frames.length-1;
+    selectedFloor=source.rooms.find(room=>room.id==="longtable").floor??0;
+    longTableHistoryTrail=null;choose("longtable");render();workshopFocus(trail.target,true);
+  });
+  back.id="long-table-history-return";
+  html("p","small",`Return to your long thread at event ${trail.sequence}.`,content);
+}
+function visitLongTableMoment(sequence,target) {
+  if(sequence===frame.seq) {
+    const card=document.querySelector?.(".room-card");card?.focus({preventScroll:true});
+    return;
+  }
+  const origin={sequence:frame.seq,current,target,
+    identity:boundedNavigation?publicationIdentity(data):null};
+  return jumpToSequence(sequence,()=>{
+    // Keep the first place across successive visits; failed jumps keep it untouched.
+    longTableHistoryTrail??=origin;
+    const table=frame.rooms?.find(room=>room.id==="longtable"&&roomStatus(room)==="open");
+    choose(table?"longtable":"door");
+    const card=document.querySelector?.(".room-card");card?.focus({preventScroll:true});card?.scrollIntoView({block:"start"});
+  });
+}
 function renderLongTableRoom(content) {
   const panel=html("section","long-table",undefined,content);
   const heading=html("h3","","What we reach for",panel);heading.id="long-table-title";
@@ -3363,13 +3404,7 @@ function renderLongTableRoom(content) {
       const visit=html("button","quiet-button","Visit the house at this record →",item);
       visit.id=`long-table-visit-${encodeURIComponent(ambition.id||"")}-${sequence}`;visit.type="button";
       visit.setAttribute("aria-label",`Visit the house when ${titleFor(ambition,"ambition")} was recorded, at event ${sequence}`);
-      visit.addEventListener("click",()=>jumpToSequence(sequence,()=>{
-        // Older ambitions may predate this room. Show the Door at that moment
-        // rather than leave the reader in a room that did not yet exist.
-        const table=frame.rooms?.find(room=>room.id==="longtable"&&roomStatus(room)==="open");
-        choose(table?"longtable":"door");
-        const card=document.querySelector?.(".room-card");card?.focus({preventScroll:true});card?.scrollIntoView({block:"start"});
-      }));
+      visit.addEventListener("click",()=>visitLongTableMoment(sequence,visit.id));
     } else html("p","small",Number.isSafeInteger(sequence)&&sequence>0?
       "This record has no visitable moment in this publication; the ambition is kept here.":
       "No recording moment was supplied for this ambition.",item);
@@ -3852,6 +3887,7 @@ function roomPanel() {
   reconcileRoomCreation();
   const room=frame.rooms.find(r=>r.id===selected);
   let content=$("room-content");content.replaceChildren();
+  renderLongTableHistoryReturn(content);
   if(!room) {
     if(linkedRoom()!==null)html("p","empty-note","This room is not recorded at this moment. Choose another room or return to Latest to look again.",content);
     const overview=html("details","overview-record",undefined,content);
