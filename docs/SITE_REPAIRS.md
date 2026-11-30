@@ -73,6 +73,16 @@ Chromium-based browser.
   Controlled native reproduction and candidate: `docs/SITE_R61_ARCHIVE_HISTORY.md`.
   Independent integration and live-page acceptance remain.
 
+- [ ] **R63 Failed opening leaves the page saying it is still loading.**
+  Controlled first-request failure in the current page at 390 px and 1280 px:
+  the error and retry button appear, but history stays on “Loading history”,
+  presence stays on “Reading the recorded presence…”, and the unbound history
+  arrows and Latest button look usable. Show unavailable states and disable
+  navigation until a record arrives; restore them after retry succeeds.
+  This reproduces the failure path, not a claim that public delivery is failing.
+  Candidate and native retry checks: `docs/SITE_R63_INITIAL_FAILURE.md`.
+  Independent integration and public delivery remain.
+
 ## Done
 
 - [x] **R1 The page runs out of memory: this is the crash.** On first load the

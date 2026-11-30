@@ -23,7 +23,7 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const nodes={};
 const document={activeElement:null,getElementById:id=>nodes[id]||null,
  querySelector:selector=>selector==='.page-view:not([hidden])'?nodes['house-view']:null};
-for(const id of ['record-retry','record-load','record-load-status','error','presence-line','view-context','history','house-view','outside']){
+for(const id of ['record-retry','record-load','record-load-status','error','presence-line','view-context','history','house-view','outside','moment-label','event-label','resident-pulse','present','previous','next']){
  nodes[id]={id,hidden:id==='record-load',textContent:'',listeners:{},
   setAttribute(k,v){this[k]=v;},addEventListener(k,fn){assert(!this.listeners[k]);this.listeners[k]=fn;},
   focus(){document.activeElement=this;},scrollIntoView(){this.scrolled=true;}};
@@ -45,6 +45,10 @@ const retry=()=>get('record-retry').listeners.click();
  assert.equal(get('record-load').hidden,false);assert.match(get('error').textContent,/could not be loaded/);
  assert.match(get('presence-line').textContent,/no activity is invented/);
  assert.equal(get('view-context').textContent,'The house record has not loaded.');
+ assert.equal(get('moment-label').textContent,'History unavailable');
+ assert.match(get('resident-pulse').textContent,/presence is unavailable/);
+ assert.match(get('event-label').textContent,/Try again/);
+ for(const id of ['present','previous','next'])assert.equal(get(id).disabled,true);
  assert.equal(get('record-retry')['aria-disabled'],'false');
  get('record-retry').focus();
  const pending=retry();assert.equal(calls,2);
@@ -57,11 +61,13 @@ const retry=()=>get('record-retry').listeners.click();
  assert.match(get('record-load-status').textContent,/available again/);
  assert.equal(document.activeElement,get('house-view'));assert.equal(get('house-view').scrolled,true);
  assert.equal(run('frame.seq'),1);assert.equal(run('controlsReady'),true);
+ assert.equal(get('present').disabled,false);
  // A later failure keeps the accepted snapshot and does not steal a visitor's focus.
  get('outside').focus();await answer(ctx.refresh(),null,false);
  assert.match(get('error').textContent,/last remembered snapshot is still here/);
  assert.equal(run('data.journal_head'),'one');assert.equal(run('frame.seq'),1);
  assert.equal(document.activeElement,get('outside'));
+ assert.equal(get('present').disabled,false); // a failed update retains working navigation
  await answer(retry(),snapshot); // same-head recovery must also clear the failure
  assert.equal(get('record-load').hidden,true);assert.equal(document.activeElement,get('outside'));
  // Malformed and empty records remain failures, without replacing the valid record.
