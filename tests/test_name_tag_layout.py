@@ -106,7 +106,8 @@ el=(tag,attrs,parent,text)=>{const n={tag,attrs,text,getComputedTextLength(){ret
 heldWork=()=>null;latelyEvents=()=>[];
 const placed=Array.from({length:30},(_,i)=>({resident:{id:'r'+i,name:'WWWWWW '+i,pose:'working',agent:'codex',room:'workshop'},px:36+(i%3)*53,py:97+Math.floor(i/3)*40}));
 const boxes=nameTags({ownerDocument:{createElementNS(){}}},placed,labels);check(boxes,labels);
-assert.equal(removed,60);assert.equal(boxes.length,30);
+assert.equal(removed,31); // thirty names and one shared location label
+assert.equal(boxes.length,30);
 boxes.forEach(b=>assert(b.width>=b.resident.name.length*13+30));
 const stems=nodes.filter(n=>n.tag==='line'&&n.attrs.class==='life-stem');
 stems.forEach((line,i)=>assert.equal(line.attrs.x2,p(placed[i].px,placed[i].py,0)[0]));
