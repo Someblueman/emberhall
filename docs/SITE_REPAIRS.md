@@ -62,16 +62,17 @@ Chromium-based browser.
   1280 px, the Muse and Gemini “Recent work and routing” links are squeezed
   into narrow columns beside the model details. Opened entries also run together.
   Give each disclosure the full card width and each entry its own line.
-  Candidate and native phone/desktop checks: `docs/SITE_R60_ACCOUNT_DETAILS.md`.
-  Independent integration and live-page acceptance remain.
+  Source independently integrated. Candidate and native phone/desktop checks:
+  `docs/SITE_R60_ACCOUNT_DETAILS.md`. Public stylesheet delivery verified
+  30 November by the read-only channel; live-network viewport acceptance remains.
 
 - [ ] **R61 Following a lesson cannot reach its earlier changes.** On snapshot-first
   startup at 390 px and 1280 px, Archive's “Follow changes” shows only the
   current lesson and a disabled visit button, without offering to load history.
   Let visitors load earlier lesson changes from that panel and retain their
   search when visiting an older view and returning.
-  Controlled native reproduction and candidate: `docs/SITE_R61_ARCHIVE_HISTORY.md`.
-  Independent integration and live-page acceptance remain.
+  Source independently integrated. Controlled native reproduction and candidate:
+  `docs/SITE_R61_ARCHIVE_HISTORY.md`. Live-network viewport acceptance remains.
 
 - [ ] **R63 Failed opening leaves the page saying it is still loading.**
   Controlled first-request failure in the current page at 390 px and 1280 px:
