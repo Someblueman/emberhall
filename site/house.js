@@ -2728,7 +2728,7 @@ function reviewOutcomeLabel(run) {
   if(run.status==="launched")return "still running";
   return {interrupted:"interrupted",quota:"hit a usage limit",failed:"failed",unconfirmed:"ended without a recorded result"}[run.outcome]||"no outcome recorded";
 }
-let assayState={family:"all",outcome:"all",query:"",reviews:0,commits:0,scars:0,scarFilter:"all",scarsOpen:false};
+let assayState={family:"all",outcome:"all",query:"",reviews:0,commits:0,scars:0,scarFilter:"all",scarQuery:"",scarsOpen:false};
 function renderAssayRoom(content) {
   const allRuns=(frame.runs||[]).filter(r=>!Number.isInteger(r.sequence)||r.sequence<=frame.seq);
   const runsById=new Map(allRuns.map(r=>[r.id,r]));
@@ -2813,7 +2813,7 @@ function renderAssayRoom(content) {
     status.id=key==="reviews"?"assay-results":`assay-${key}-results`;status.setAttribute("role","status");
     const list=html("div","counting-runs",undefined,destination);list.id=`assay-${key}`;list.tabIndex=-1;
     list.setAttribute("role","region");list.setAttribute("aria-label",label);
-    if(!items.length)html("p","empty-note",`No ${label} match at this moment. ${key==="scars"?"Choose All scars or another filter":"Clear search or change the filters"} to look again.`,list);
+    if(!items.length)html("p","empty-note",`No ${label} match at this moment. ${key==="scars"?"Clear the scar search or change its filter":"Clear search or change the filters"} to look again.`,list);
     items.slice(start,start+size).forEach(item=>renderRow(item,list));
     const pages=html("div","workshop-pages",undefined,destination);
     pages.hidden=items.length<=size;pages.setAttribute("style",pages.hidden?"display:none":"");
@@ -2878,16 +2878,47 @@ function renderAssayRoom(content) {
     }
     filter.value=assayState.scarFilter;filter.setAttribute("aria-controls","assay-scars");
     filter.addEventListener("change",()=>{assayState.scarFilter=filter.value;assayState.scars=0;drawScars();});
+    const scarSearchRow=html("div","workshop-search",undefined,scarBox);
+    const scarLabel=html("label","small","Search past failures",scarSearchRow);
+    scarLabel.setAttribute("for","assay-scar-search");
+    const scarSearch=html("input","",undefined,scarLabel);
+    scarSearch.id="assay-scar-search";scarSearch.type="search";
+    scarSearch.placeholder="Receipt words, room, task name or event";
+    scarSearch.value=assayState.scarQuery;
+    scarSearch.setAttribute("aria-describedby","assay-scars-results");
+    scarSearch.addEventListener("input",()=>{
+      assayState.scarQuery=scarSearch.value;assayState.scars=0;drawScars();
+    });
+    const scarClear=workshopButton(scarSearchRow,"Clear scar search",()=>{
+      assayState.scarQuery="";scarSearch.value="";assayState.scars=0;drawScars();
+      scarSearch.focus({preventScroll:true});
+    });scarClear.id="assay-scar-clear";
+    html("p","small","Searches these receipts and retained task names only. The review search and reviewer filters above do not change this list.",scarBox);
+    // Only exact task references resolve to names, and only from this moment's
+    // retained frames. A future name must never make an earlier receipt match.
+    const scarRows=scarsAt.map((s,i)=>{
+      const ids=s.task?[s.task]:String(s.detail||"").split(",").map(id=>id.trim());
+      const tasks=ids.map(id=>taskNames.get(id)).filter(Boolean);
+      const taskWords=tasks.map(t=>t.plain||t.title||t.id).join("; ");
+      const standing=scarStandings[i];
+      return {s,standing,taskWords,searchText:workshopSearchText([
+        s.id,s.title,s.detail,s.room,s.kind,s.sequence,standing.label,
+        ...tasks.flatMap(t=>[t.id,t.title,t.plain])
+      ].filter(value=>value!==undefined&&value!==null).join(" "))};
+    }).reverse();
     const scarResults=html("div","",undefined,scarBox);
     function drawScars() {
-      scarResults.replaceChildren();
-      const matching=scarsAt.map((s,i)=>({s,standing:scarStandings[i]})).reverse().filter(({standing})=>
-        assayState.scarFilter==="all"||(assayState.scarFilter==="attention") === (standing.key==="open"));
-      pageList("scars","scars",matching,scarsAt.length,6,({s,standing},scarList)=>{
+      scarResults.replaceChildren();scarClear.disabled=!assayState.scarQuery;
+      const query=workshopSearchText(assayState.scarQuery);
+      const matching=scarRows.filter(({standing,searchText})=>
+        (assayState.scarFilter==="all"||(assayState.scarFilter==="attention") === (standing.key==="open"))&&
+        (!query||searchText.includes(query)));
+      pageList("scars","scars",matching,scarsAt.length,6,({s,standing,taskWords},scarList)=>{
         const row=html("div","counting-run",undefined,scarList);
         const info=html("div","counting-run-info",undefined,row);
         html("strong","",`${scarGlyph(standing)}${s.title||s.id}`,info);
         html("span","small",`${standing.label} · ${s.room||"house"}${s.detail?` · ${s.detail}`:""}`,info);
+        if(taskWords)html("span","small",`Named work: ${taskWords}`,info);
         if(canVisitScar(s)) {
           const btn=html("button","counting-jump",`Event ${s.sequence}`,row);
           btn.type="button";btn.id=`assay-scar-jump-${s.sequence}`;
@@ -5717,7 +5748,7 @@ function refreshView(changed=false) {
   const draft=input&&input.value!==input.defaultValue?input.value:null;
   const activeId=document.activeElement?.id;
   const focusId=activeId&&(activeId==="room-card"||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-"))?activeId:null;
-  const selectionId=activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||activeId==="voting-search"||activeId==="assay-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"?activeId:null;
+  const selectionId=activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"?activeId:null;
   const searchSelection=selectionId?{id:selectionId,start:document.activeElement.selectionStart,
     end:document.activeElement.selectionEnd,direction:document.activeElement.selectionDirection}:null;
   if(changed)render();
