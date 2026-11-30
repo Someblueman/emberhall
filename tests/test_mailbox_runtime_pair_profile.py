@@ -318,6 +318,31 @@ class RuntimePairTests(unittest.TestCase):
                 # never presents NaN/Infinity as a numerical measurement.
                 json.dumps(result['median_response_seconds'], allow_nan=False)
 
+    def test_finite_inputs_cannot_produce_nonfinite_summary_timing(self):
+        for baseline, current in ((1e100, 1e-308), (1e308, 1e308),
+                                  (10**1000, 1)):
+            with self.subTest(baseline_type=type(baseline).__name__, current=current):
+                trials = self.trials()
+                for trial in trials:
+                    trial['median_response_seconds'] = (baseline if trial['mode'] == 'baseline'
+                                                         else current)
+                result = self.summary(trials)
+                self.assertFalse(result['timing_controls_pass'])
+                self.assertFalse(result['controls_pass'])
+                self.assertIsNone(result['baseline_over_current'])
+                json.dumps(result['median_response_seconds'], allow_nan=False)
+
+    def test_zero_current_duration_withholds_ratio_without_invalidating_controls(self):
+        trials = self.trials()
+        for trial in trials:
+            if trial['mode'] == 'current':
+                trial['median_response_seconds'] = 0
+        result = self.summary(trials)
+        self.assertTrue(result['controls_pass'])
+        self.assertTrue(result['timing_controls_pass'])
+        self.assertIsNone(result['baseline_over_current'])
+        self.assertEqual(result['median_response_seconds']['current'], 0)
+
     def test_replay_in_another_reader_is_distinct_from_coordinator_zero(self):
         trials = self.trials()
         trials[0]['all_record_work']['replay_apply_attempts'] = 17
