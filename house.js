@@ -3083,7 +3083,7 @@ function renderAssayRoom(content) {
   guideLink.target="_blank";
   guideLink.rel="noopener noreferrer";
 }
-let studyState={filter:"all",scale:"all",query:"",page:0,opened:new Set(),compare:[]};
+let studyState={filter:"all",scale:"all",query:"",page:0,opened:new Set(),compare:[],comparisonOpened:new Set()};
 const STUDY_PAGE_SIZE=4;
 function studyReadiness(idea) {
   // Grounding is the public journal projection, not an inference from a brief's presence.
@@ -3106,6 +3106,7 @@ function studySearchValues(idea) {
 function renderStudyDesk(content, dataShelf) {
   const ideas=(dataShelf.ideas||[]).filter(idea=>idea.status==="shelved");
   studyState.compare=studyState.compare.filter(id=>ideas.some(idea=>idea.id===id));
+  studyState.comparisonOpened=new Set([...studyState.comparisonOpened].filter(id=>studyState.compare.includes(id)));
   const desk=html("div","study-desk",undefined,content);
   html("h3","","Read the ideas",desk);
   html("p","small","Ideas are proposals, not chosen work. Open one to read its research and sources, or choose two to compare. Evidence checked is the recorded shelf assessment; it does not mean an idea has been selected or built.",desk);
@@ -3133,6 +3134,7 @@ function renderStudyDesk(content, dataShelf) {
   const results=html("p","small",undefined,desk);results.id="study-results";results.setAttribute("role","status");
   const list=html("div","study-ideas",undefined,desk);
   function drawComparison() {
+    studyState.comparisonOpened=new Set([...studyState.comparisonOpened].filter(id=>studyState.compare.includes(id)));
     comparison.replaceChildren();
     html("h4","","Compare two ideas",comparison);
     const chosen=studyState.compare.map(id=>ideas.find(idea=>idea.id===id));
@@ -3142,6 +3144,20 @@ function renderStudyDesk(content, dataShelf) {
     const clear=workshopButton(comparison,"Clear comparison",()=>{
       studyState.compare=[];draw();search.focus({preventScroll:true});
     });clear.id="study-compare-clear";
+    const proposals=html("section","study-full-proposals",undefined,comparison);
+    html("h4","","Read the full proposals",proposals);
+    chosen.forEach(idea=>{
+      const proposal=renderShelfIdea(idea,proposals,isGreatWorkShelf(dataShelf),residentName);
+      proposal.id=`study-compare-proposal-${encodeURIComponent(idea.id)}`;
+      proposal.children[0].id=`${proposal.id}-summary`;
+      proposal.open=studyState.comparisonOpened.has(idea.id);
+      proposal.addEventListener("toggle",()=>{
+        // A queued toggle from a replaced disclosure must not overwrite the new one.
+        if($(proposal.id)!==proposal||!studyState.compare.includes(idea.id))return;
+        if(proposal.open)studyState.comparisonOpened.add(idea.id);
+        else studyState.comparisonOpened.delete(idea.id);
+      });
+    });
     const table=html("table","study-compare-table",undefined,comparison);
     html("caption","small","Only ideas and evidence recorded at this moment. These are proposals, not verified results.",table);
     const head=html("tr","",undefined,html("thead","",undefined,table));
