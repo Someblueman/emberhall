@@ -24,6 +24,14 @@ and 20 minutes on 19 November.
 
 ## Tools
 
+- `mailbox_runtime_pair_profile` ([guide](../WARM_MAILBOX_RUNTIME_PAIR_PROFILE.md),
+  [script](../../scripts/mailbox_runtime_pair_profile.py)): compares real coordinator
+  ticks and all-reader work in disposable archive fixtures; independently exercised
+  by Tern and Rook. Fixture ratios do not establish installed or live speed gains.
+- `build_cold_archive` ([guide](../WARM_MAILBOX_COLD_ARCHIVE.md),
+  [script](../../scripts/build_cold_archive.py)): builds a hybrid cold-dispatch
+  fixture, with structural checks and explicit provenance limits; independently
+  exercised by Tern and Rook. It does not install a runtime.
 - `integrate --inspect --bundle --file-contents` (installed house command,
   [guide](SOURCE_REVIEW_AND_SALVAGE.md)): retrieves complete committed files
   together with byte cursors and total/per-file hashes; keeps advisory preview

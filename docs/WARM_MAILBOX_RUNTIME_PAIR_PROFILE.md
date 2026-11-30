@@ -179,3 +179,16 @@ the apply hook. The coordinator alone applied zero. Warm dispatch used one
 Record and applied zero events across the whole tick. The synthetic median
 ratio was about 1.63, below both threshold flags; it is not a live speed claim
 and does not meet the project's installed performance target.
+
+
+## Reconciled lifecycle observer
+
+Tern reconciled Mica finish 69420 (integrated 69495) with Mallow finish 69456.
+The accepted disjoint observer and the lifecycle observer now cross-check totals.
+Constructor failure, unavailable/decreased/reset counters, aggregate overflow or
+observer disagreement withholds certification. Coordinator trace scope remains
+unchanged. Both `observed_record_count` and `all_record_instances` describe the
+observed readers; `all_record_zero_apply` remains available by mode. Version two
+adds the stronger full-reader and timing controls. Both a failed named-phase
+deadline and invalid timing withhold ratios. None establishes live speed, a
+wall-time guarantee, worker-process coverage or canonical fixture provenance.
