@@ -6,6 +6,7 @@ import copy
 import fcntl
 import hashlib
 import json
+import math
 import os
 import stat
 from pathlib import Path
@@ -15,6 +16,7 @@ import time
 
 from .mailbox import directory, read_json, write_json, parse, MAX_RESPONSE, ERRORS, ID
 from .record import Record
+from . import record_work
 from .resident_actions import ACTIONS, execute, known_result
 from .files import workspace_path
 from .watch import group_members, group_stopped, kill_group
@@ -383,6 +385,77 @@ def launch(record: Record, item: dict, lock_path: Path, processes: dict) -> bool
     return True
 
 
+def save_worker_work(record: Record, path: Path, item: dict, response: dict,
+                     runtime_verified: bool) -> None:
+    """Best-effort private diagnostics; never authority or an action result.
+
+    This fresh worker Record's lifetime is inclusive. Other Records/processes
+    are outside it. A missing/null observation is unavailable, never zero.
+    """
+    try:
+        job, runtime_hash = item["id"], item["runtime_sha256"]
+        started = item.get("started_at")
+        if (not isinstance(job, str) or not ID.fullmatch(job) or path.name != job
+                or not isinstance(runtime_hash, str) or not ID.fullmatch(runtime_hash)
+                or type(started) not in (int, float) or not math.isfinite(started)
+                or started < 0 or type(response.get("ok")) is not bool
+                or type(runtime_verified) is not bool):
+            return
+        counts = record_work.difference((0, 0, 0, 0), record_work.snapshot(record))
+        value = {"format": "house-worker-record-work-v1", "job": job,
+                 "pid": os.getpid(), "started_at": started, "runtime_sha256": runtime_hash,
+                 "runtime_verified": runtime_verified, "action_ok": response["ok"],
+                 "record_work": counts}
+        with directory(path) as parent:
+            write_json(parent, "record-work.json", value, 4096)
+    except Exception:
+        # Diagnostics cannot erase a durable result or replace its error.
+        pass
+
+
+def worker_work(record: Record, job: str) -> dict | None:
+    """Read only a successful completed attempt's matching private observation.
+
+    This validates provenance fields, not installation or whole-system coverage.
+    Missing, stale, failed or malformed evidence stays unavailable.
+    """
+    try:
+        if not isinstance(job, str) or not ID.fullmatch(job):
+            return None
+        path = record.common / "house-home" / "jobs" / job
+        item = read(path / "job.json")
+        response = read(path / "result.json")
+        with directory(path) as parent:
+            value = read_json(parent, "record-work.json", 4096)
+        fields = {"format", "job", "pid", "started_at", "runtime_sha256",
+                  "runtime_verified", "action_ok", "record_work"}
+        if (not isinstance(value, dict) or set(value) != fields
+                or value["format"] != "house-worker-record-work-v1"
+                or item.get("id") != job or item.get("status") != "done"
+                or value["job"] != job or value["runtime_verified"] is not True
+                or response.get("ok") is not True or value["action_ok"] is not True
+                or type(value["pid"]) is not int or value["pid"] <= 0
+                or type(item.get("pgid")) is not int or value["pid"] != item.get("pgid")
+                or type(value["started_at"]) not in (int, float)
+                or not math.isfinite(value["started_at"]) or value["started_at"] < 0
+                or type(item.get("started_at")) not in (int, float)
+                or value["started_at"] != item.get("started_at")
+                or not isinstance(value["runtime_sha256"], str)
+                or not ID.fullmatch(value["runtime_sha256"])
+                or value["runtime_sha256"] != item.get("runtime_sha256")):
+            return None
+        counts = value["record_work"]
+        if (not isinstance(counts, dict) or set(counts) != set(record_work.FIELDS)
+                or any(type(v) is not int or not 0 <= v <= record_work.LIMIT
+                       for v in counts.values())):
+            return None
+        if read(path / "job.json") != item or read(path / "result.json") != response:
+            return None
+        return value
+    except Exception:
+        return None
+
+
 def main(argv=None):
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument("--repo", required=True)
@@ -397,10 +470,12 @@ def main(argv=None):
     item = read(path / "job.json")
     if item["status"] != "running" or item["pgid"] != os.getpid():
         return 2
+    runtime_verified = False
     try:
         runtime = Path(item["runtime"])
         if runtime.is_symlink() or hashlib.sha256(runtime.read_bytes()).hexdigest() != item["runtime_sha256"]:
             raise ValueError("trusted action runtime bytes changed")
+        runtime_verified = True
         os.environ["EMBERHALL_ACTION_JOB"] = item["id"]
         value = execute(record, workspace_path(record, item["run"]),
                         item["resident"], item["run"], item["argv"], item["requestid"])
@@ -408,4 +483,5 @@ def main(argv=None):
     except (*ERRORS, subprocess.SubprocessError) as error:
         response = {"ok": False, "error": type(error).__name__ + ": " + str(error)[:300]}
     write(path / "result.json", response)
+    save_worker_work(record, path, item, response, runtime_verified)
     return 0
