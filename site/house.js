@@ -2946,6 +2946,17 @@ function studyReadiness(idea) {
   if(!idea.brief||idea.grounded===false||Number.isFinite(idea.brief_due))return "research";
   return "unknown";
 }
+function studySearchValues(idea) {
+  const brief=idea.brief||{};
+  const evidence=Array.isArray(brief.asked)?brief.asked:[];
+  const sources=Array.isArray(idea.sources)?idea.sources:[];
+  return [idea.title,idea.plain,idea.what,idea.why,idea.first_step,
+    brief.field,brief.for,brief.audience,brief.benefit,brief.reach,brief.rather,
+    brief.interest,brief.exists,brief.first_version,brief.check,brief.risks,
+    workSizeName(idea.scale)||"",residentName(idea.author),
+    ...evidence.flatMap(entry=>entry&&typeof entry==="object"?[entry.who,entry.said,entry.where]:[]),
+    ...sources.map(safeHttpUrl).filter(Boolean)];
+}
 function renderStudyDesk(content, dataShelf) {
   const ideas=(dataShelf.ideas||[]).filter(idea=>idea.status==="shelved");
   studyState.compare=studyState.compare.filter(id=>ideas.some(idea=>idea.id===id));
@@ -2969,7 +2980,7 @@ function renderStudyDesk(content, dataShelf) {
   });
   scale.value=studyState.scale;
   const searchLabel=html("label","small","Find an idea",controls),search=html("input","",undefined,searchLabel);
-  search.id="study-search";searchLabel.htmlFor=search.id;search.type="search";search.placeholder="Title, plain summary, field or resident";search.value=studyState.query;
+  search.id="study-search";searchLabel.htmlFor=search.id;search.type="search";search.placeholder="Idea, evidence, source or resident";search.value=studyState.query;
   search.setAttribute("aria-describedby","study-results");
   const reset=html("button","quiet-button","Show everything",controls);
   reset.id="study-reset";reset.type="button";
@@ -3041,9 +3052,7 @@ function renderStudyDesk(content, dataShelf) {
     const query=workshopSearchText(studyState.query);
     const matches=ideas.filter(idea=>(studyState.filter==="all"||studyReadiness(idea)===studyState.filter)&&
       (studyState.scale==="all"||ideaScale(idea)===studyState.scale)&&
-      (!query||[idea.title,idea.plain,idea.what,idea.why,idea.brief?.field,idea.brief?.for,idea.brief?.audience,
-        workSizeName(idea.scale)||"",residentName(idea.author)]
-        .some(value=>workshopSearchText(value).includes(query))));
+      (!query||studySearchValues(idea).some(value=>workshopSearchText(value).includes(query))));
     const pages=Math.ceil(matches.length/STUDY_PAGE_SIZE);
     studyState.page=Math.min(studyState.page,Math.max(0,pages-1));
     reset.disabled=studyState.filter==="all"&&studyState.scale==="all"&&!studyState.query;

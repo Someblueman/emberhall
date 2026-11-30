@@ -199,3 +199,41 @@ root.replaceChildren();renderStudyDesk(root,{...shelfData,ideas:[ideas[3]]});
 change('study-search','astronomers','input');
 assert.match(text(root),/No ideas match/);
 ''')
+
+    def test_search_reads_quoted_evidence_and_visible_research(self):
+        self.run_js(r'''
+ideas[0].brief={...brief,asked:[{who:'Harbour library',said:'Preserve the café’s log [a+b].',where:'docs/LOGBOOK.md'}],
+ benefit:'Reconstruct damaged notebooks',reach:'Every archivist',rather:'A recurring loss',
+ interest:'Repeated requests',exists:'Paper ledgers',first_version:'Recover one entry',
+ check:'Byte for byte',risks:'Incomplete originals'};
+ideas[0].sources=['https://example.org/lighthouse-records','javascript:secret-source'];
+renderStudyDesk(root,shelfData);
+for(const query of ['harbour library','CAFÉ','[a+b]','docs/logbook.md','lighthouse-records',
+ 'reconstruct damaged','every archivist','recurring loss','repeated requests','paper ledgers',
+ 'recover one entry','byte for byte','incomplete originals']){
+ change('study-search',query,'input');
+ assert.match(text(root),/1 of 6 ideas match/);
+ assert.match(text(root),/Checked idea/);
+ assert.doesNotMatch(text(root),/Second reader idea/);
+}
+change('study-search','secret-source','input');assert.match(text(root),/No ideas match/);
+change('study-search','[a+b]','input');
+change('study-filter','second','change');assert.match(text(root),/No ideas match/);
+change('study-filter','checked','change');assert.match(text(root),/1 of 6 ideas match/);
+ideas[0].scale='great';change('study-scale','small','change');assert.match(text(root),/No ideas match/);
+change('study-scale','great','change');assert.match(text(root),/1 of 6 ideas match/);
+find('study-reset').listeners.click();assert.match(text(root),/6 of 6 ideas match/);
+assert.equal(find('study-search').placeholder,'Idea, evidence, source or resident');
+''')
+
+    def test_evidence_search_does_not_leak_between_frames(self):
+        self.run_js(r'''
+ideas[0].brief={...brief,asked:[{who:'Later witness',said:'Future evidence',where:'docs/FUTURE.md'}]};
+renderStudyDesk(root,shelfData);change('study-search','future evidence','input');
+assert.match(text(root),/1 of 6 ideas match/);
+root.replaceChildren();
+renderStudyDesk(root,{...shelfData,ideas:[{...ideas[0],brief:{...brief,asked:[]},sources:[]}]});
+assert.match(text(root),/0 of 1 ideas match/);
+assert.doesNotMatch(text(root),/Future evidence|Later witness/);
+change('study-search','future.md','input');assert.match(text(root),/No ideas match/);
+''')
