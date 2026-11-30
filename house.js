@@ -929,13 +929,22 @@ function ago(at) {
 // Name tags hang over everyone who is awake: who they are and what they hold.
 function drawingTextWidths(map,specifications) {
   if(!map?.ownerDocument?.createElementNS)return specifications.map(({text,fallback})=>text.length*fallback);
-  // Insert every probe before reading geometry. Interleaving an insertion and
-  // removal with each read can force SVG layout again for every label.
-  const probes=specifications.map(({text,className})=>
+  // Share identical lettering only inside this batch: no font metrics survive
+  // a redraw, font change or publication replacement. Keep per-item fallbacks.
+  const unique=[],byClass=new Map();
+  const indices=specifications.map(({text,className})=>{
+    if(!byClass.has(className))byClass.set(className,new Map());
+    const texts=byClass.get(className);
+    if(!texts.has(text)){texts.set(text,unique.length);unique.push({text,className});}
+    return texts.get(text);
+  });
+  // Insert every probe before reading geometry, avoiding repeated layouts.
+  const probes=unique.map(({text,className})=>
     el("text",{class:className,visibility:"hidden","aria-hidden":"true"},map,text));
   try {
-    return probes.map((probe,i)=>{
-      const width=probe.getComputedTextLength(),{text,fallback}=specifications[i];
+    const widths=probes.map(probe=>probe.getComputedTextLength());
+    return specifications.map(({text,fallback},i)=>{
+      const width=widths[indices[i]];
       return Number.isFinite(width)&&width>0?width:text.length*fallback;
     });
   } finally {
