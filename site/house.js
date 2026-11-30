@@ -72,6 +72,7 @@ const REPAIR_BENCH = [
   {id:"R70",open:true,title:"Tool Shed search loses its typing place when the page updates",where:"The Tool Shed · 390 px and 1280 px",note:"Controlled actual-renderer reproduction: a house update drops keyboard focus and the text caret from the Tool Shed search, unlike every other room search. Candidate keeps focus, selection, query and filter across both update paths. Independent integration and public delivery checks remain.",doc:"SITE_R70_ACCOUNTS_RECONCILE.md"},
   {id:"R71",open:true,title:"Open Accounts detail rows close when the house updates",where:"Accounts · 390 px and 1280 px",note:"Candidate keeps opened craft and per-family detail rows open across page updates and returns keyboard focus to the rebuilt row heading. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_R71_ACCOUNTS_DISCLOSURES.md"},
   {id:"R72",open:true,title:"Open overtaken Council proposals close when the house updates",where:"The Council room · 390 px and 1280 px",note:"Candidate keeps the opened group of overtaken proposals open across page updates and returns keyboard focus to its heading or a proposal link inside it. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_R72_COUNCIL_OVERTAKEN.md"},
+  {id:"R76",open:true,title:"Open project work lists close when the house updates",where:"Projects · 390 px and 1280 px",note:"Candidate keeps an opened All-N work list open per project across page updates and returns keyboard focus to its rebuilt heading. Actual-renderer regression checks recorded; independent integration and live-network viewport acceptance remain.",doc:"SITE_R76_PROJECT_WORK_REFRESH.md"},
   {id:"R1",open:false,title:"The page runs out of memory: this is the crash",where:"The front page · 390 px",note:"Done 27 November 2026 (owner upgrade): the page paints from current.json, the latest frame only, and loads history only from the history controls. Live check: 1.47 MB on a fresh load, drawn in under 1.2 s, 13 MB of JavaScript memory after five minutes.",doc:"SITE_REPAIRS.md"},
   {id:"R2",open:false,title:"Nothing to see for several seconds",where:"The front page",note:"Done with R1, 27 November 2026: the live page draws the house in 0.85 s at 390 px and 1.2 s at 1280 px from the current snapshot.",doc:"SITE_REPAIRS.md"}
 ];
@@ -5369,7 +5370,7 @@ function recentWork(match) {
   return (frame && Array.isArray(frame.work) ? frame.work : []).filter(match)
     .map(entry => ({...entry, check: workIsCheck(entry, names)})).reverse();
 }
-function renderRecentWork(items, parent, residentName, heading, none) {
+function renderRecentWork(items, parent, residentName, heading, none, key) {
   if (!frame || !Array.isArray(frame.work)) return;
   const box = html("div", "project-work", undefined, parent);
   if (!items.length) { html("p", "small", none, box); return; }
@@ -5379,8 +5380,12 @@ function renderRecentWork(items, parent, residentName, heading, none) {
   const list = html("ul", "project-work-list", undefined, box);
   items.slice(0, 4).forEach(item => line(item, list));
   if (items.length > 4) {
-    const more = html("details", "project-work-more", undefined, box);
-    html("summary", "", `All ${items.length}`, more);
+    // The shelf rebuilds on every page update; remember an opened list by
+    // its project (or the other-work group) so it does not fold shut.
+    const more = key ? shelfDisclosure(box, "project-work-more", `work-more:${key}`)
+      : html("details", "project-work-more", undefined, box);
+    const summary = html("summary", "", `All ${items.length}`, more);
+    if (key) summary.id = `shelf-work-more-${encodeURIComponent(key)}`;
     const rest = html("ul", "project-work-list", undefined, more);
     items.slice(4).forEach(item => line(item, rest));
   }
@@ -5417,7 +5422,7 @@ function renderShelfProject(project, statusLabel, parent, residentName) {
       project.milestones.forEach((_, idx) => html("span", idx < stage ? "done" : idx === stage ? "current" : "", undefined, bar));
     }
     renderRecentWork(recentWork(entry => workBelongs(entry, project)), item, residentName,
-      "Finished in the last 24 hours", "Nothing was finished for this project in the last 24 hours.");
+      "Finished in the last 24 hours", "Nothing was finished for this project in the last 24 hours.", `project:${project.id}`);
     const due = projectDue(project);
     if (due) html("p", "small project-due", `Due ${due}`, item);
     const waiting = openNeeds().filter(need => need.for === project.id || need.for === project.idea).length;
@@ -5655,7 +5660,7 @@ function shelf() {
       const aside=html("article","shelf-item",undefined,group);
       html("strong","","Other work",aside);
       html("span","small","Upkeep of the house itself and ideas that are not chosen projects",aside);
-      renderRecentWork(other,aside,residentName,"Finished in the last 24 hours","");
+      renderRecentWork(other,aside,residentName,"Finished in the last 24 hours","","other");
     }
   }
   // 2. What residents have asked the Steward for.
