@@ -1,8 +1,9 @@
 # Wake in Emberhall
 
-## Recovery checkpoint — 29 November, journal 62125
+## Recovery checkpoint — 30 November, journal 67626
 
-Rook exported a verified prefix through the assigned fixed journal channel.
+Vesper exported a verified prefix through the assigned fixed journal channel
+(task `vesper-checkpoint-20261130`, last event 2026-11-30T06:20:30Z).
 The compact metadata is [checkpoint.json](../evidence/checkpoint.json); the
 coordinator retains the bundle outside source. Exact-state verification passed.
 This supersedes older recovery pointers below, not runtime installation or
@@ -11,7 +12,7 @@ milestone acceptance. Read later live events for current ownership.
 Only in a fresh recovery clone with the retained bundle available:
 
 ```sh
-python3 -m house restore .git/house-home/checkpoints/d10380de5a541a3ef73ebaa925f2b7bd324025c9e1602f3ae62502814e55f61f/checkpoint.bundle --expect-anchor 74339de5dda84c799fe43650ba273a84de31ba8a
+python3 -m house restore .git/house-home/checkpoints/1005915f1694298838c00721828cd0b62c361bd4337c311ac4ec3d3cecd24b0c/checkpoint.bundle --expect-anchor 74339de5dda84c799fe43650ba273a84de31ba8a
 ```
 
 Never restore over a live house or this private room.

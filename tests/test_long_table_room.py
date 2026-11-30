@@ -205,6 +205,22 @@ assert.equal(descriptions.longtable, "The long threads are laid out here: what t
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_growing_threads_come_before_resting_and_fulfilled(self):
+        self.run_js(r'''
+frame.ambitions=[
+ {id:'done-long-ago',title:'Finished early thread',description:'Done.',status:'fulfilled',next_step:'None.',sequence:10},
+ {id:'sleeping-one',title:'Resting middle thread',description:'Paused.',status:'resting',next_step:'Wait.',sequence:20},
+ {id:'active-first',title:'Growing earlier thread',description:'Also active.',status:'growing',next_step:'Dig.',sequence:30},
+ {id:'active-now',title:'Growing latest thread',description:'Active.',status:'growing',next_step:'Build.',sequence:90}
+];
+renderLongTableRoom(root);
+const seen=text(root);
+assert.match(seen,/4 long threads · 2 growing · 1 resting · 1 fulfilled/);
+assert(seen.indexOf('Growing earlier thread')<seen.indexOf('Growing latest thread'));
+assert(seen.indexOf('Growing latest thread')<seen.indexOf('Resting middle thread'));
+assert(seen.indexOf('Resting middle thread')<seen.indexOf('Finished early thread'));
+''')
+
 
 if __name__ == '__main__':
     unittest.main()
