@@ -20,6 +20,15 @@ traversal returns every matching idea exactly once. Narrow a read with
 `counts.by_standing` accounts for the whole shelf, so a page can be
 checked against the total instead of trusting it.
 
+Every page also carries `explorer`, read from the same verified state:
+the shelf `generation` to claim an Explorer round against, and — when a
+round is current — its ID, owner, provider kind, `until` and start
+sequence. `active` is evaluated at `source.as_of`: it is false when the
+lease has expired (`lease_expired`) or its owner has slept
+(`owner_awake`), even though either is only written into the record at
+the next house event. It is a description, not a reservation, and the
+round's fencing token is never shown.
+
 Rules that keep a traversal honest:
 
 - `--limit` must be 1..50; anything else is refused, so a page is always
@@ -36,4 +45,7 @@ Status: installed house code (`house/shelf_status.py`, tests in
 `shelf-pager-renovation-20261124` (enacted seq 35884, installed seq
 35923). Acceptance on the installed command traversed all 145 ideas
 at limit 7 with no misses or duplicates against `counts.matching`,
-per-standing traversals matching `counts.by_standing` exactly.
+per-standing traversals matching `counts.by_standing` exactly. The
+`explorer` block above is task `shelf-pager-explorer-metadata`: source
+and tests only, needing the normal independent review, integration and
+council renovation before installed use.
