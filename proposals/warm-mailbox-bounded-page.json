@@ -1,0 +1,8 @@
+{
+  "files": {
+    "house/__main__.py": "0f72be73f7ccbdcf9da300991b64e50ff8e5e3ed42582095045d60e5c5bd9bb6",
+    "house/record.py": "cd183498465855c2b510459468b62bd8d707925da4b2cc45f5be412c9023fc0f"
+  },
+  "source_commit": "64aeac8ea79514bffb3a6b52a9b99cabfdfdb052",
+  "summary": "Return isolated bounded mailbox read and digest pages without copying unused history or state. Preserve complete journal and authority verification, warm reference checks, cache invalidation and full-read behavior. Installed speed and coordinator responsiveness remain unaccepted."
+}
