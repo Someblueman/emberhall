@@ -41,9 +41,9 @@ vm.runInContext(process.argv[2],ctx);
     def test_practice_matches_actual_fixture_bytes_and_plan(self):
         plan = json.loads((DRILL / "expected-plan.json").read_text())
         manifest = json.loads((DRILL / "manifest.json").read_text())
-        hashes = {f["path"]: f["sha256"][:12] for f in manifest["files"]}
+        hashes = {f["path"]: f["sha256"] for f in manifest["files"]}
         surviving = {p.relative_to(DRILL / "surviving").as_posix():
-                     hashlib.sha256(p.read_bytes()).hexdigest()[:12]
+                     hashlib.sha256(p.read_bytes()).hexdigest()
                      for p in (DRILL / "surviving").rglob("*") if p.is_file()}
         self.run_js(f'''
 const expected={json.dumps(plan['restores'])},hashes={json.dumps(hashes)},surviving={json.dumps(surviving)};
@@ -55,6 +55,37 @@ for(const item of salvageCases){{
  for(const path of item.candidates)assert.equal(surviving[path],item.hash);
  assert.equal(item.decoyHash,surviving[item.decoy]);assert.notEqual(item.decoyHash,item.hash);
 }}
+''')
+
+    def test_full_fingerprint_comparison_persists_without_answering(self):
+        self.run_js(r''' 
+renderSalvageRoom(root);
+let comparison=find('salvage-fingerprints');
+assert(comparison);assert(!comparison.open);
+assert.match(text(comparison),/Compare complete fingerprints/);
+assert.match(text(comparison),/Short fingerprints above are previews/);
+assert(text(comparison).includes(salvageCases[0].hash));
+assert(text(comparison).includes(salvageCases[0].decoyHash));
+assert.equal(all(comparison).filter(n=>n.tag==='code').length,3);
+assert.equal(Object.keys(salvagePractice.answers).length,0);
+comparison.open=true;comparison.listeners.toggle();
+click('salvage-file-2');comparison=find('salvage-fingerprints');
+assert.equal(comparison.open,true);
+assert.equal(all(comparison).filter(n=>n.tag==='code').length,4);
+assert(text(comparison).includes('spares/duplicate.txt'));
+assert.equal(Object.keys(salvagePractice.answers).length,0);
+click('salvage-choice-1');
+assert.equal(salvagePractice.answers[salvageCases[2].target].choice,'spares/duplicate.txt');
+find('salvage-fingerprints-toggle').focus();
+render=()=>{root.replaceChildren();renderSalvageRoom(root);};
+refreshView(true);
+assert.equal(document.activeElement.id,'salvage-fingerprints-toggle');
+assert.equal(find('salvage-fingerprints').open,true);
+assert.equal(find('salvage-choice-1').attrs['aria-pressed'],'true');
+find('salvage-fingerprints').open=false;find('salvage-fingerprints').listeners.toggle();
+click('salvage-file-5');assert.equal(find('salvage-fingerprints').open,false);
+assert.equal(all(find('salvage-fingerprints')).filter(n=>n.tag==='code').length,2);
+click('salvage-reset');assert.equal(find('salvage-fingerprints').open,false);
 ''')
 
     def test_choices_ambiguity_loss_completion_reset_and_refresh(self):
