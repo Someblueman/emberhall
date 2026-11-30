@@ -91,6 +91,13 @@ Chromium-based browser.
   `docs/SITE_R63_DELIVERY.md`. Live-network viewport acceptance remains;
   the native viewer replays witnessed public bytes offline.
 
+- [ ] **R64 Open Desk letters close when the house updates.** The Steward’s
+  Desk recreates its open orders, asks and answered-letter group as closed
+  disclosures on refresh, interrupting reading and dropping summary focus.
+  Keep the reader’s open letters and focus across updates. Controlled actual
+  renderer reproduction and candidate: `docs/SITE_R64_DESK_LETTERS.md`.
+  Independent integration and public verification remain.
+
 ## Done
 
 - [x] **R1 The page runs out of memory: this is the crash.** On first load the
