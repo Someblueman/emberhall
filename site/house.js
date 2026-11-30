@@ -70,6 +70,7 @@ const REPAIR_BENCH = [
   {id:"R67",open:true,title:"Open shelf entries close when the house updates",where:"Projects and Gallery · 390 px and 1280 px",note:"Reconciled candidate keeps opened ideas, asks, projects and graveyard entries open across page updates and returns keyboard focus to the rebuilt entry. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_R67_SHELF_REFRESH.md"},
   {id:"R68",open:true,title:"Council proposal pages jump back during live updates",where:"The Council room · 390 px and 1280 px",note:"Reconciled candidate keeps a live reader anchored to the same proposal and restores its keyboard place across record updates. Native 390/1280 checks recorded; live-network viewport acceptance remains.",doc:"SITE_R68_COUNCIL_PAGING.md"},
   {id:"R71",open:true,title:"Open Accounts detail rows close when the house updates",where:"Accounts · 390 px and 1280 px",note:"Candidate keeps opened craft and per-family detail rows open across page updates and returns keyboard focus to the rebuilt row heading. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_R71_ACCOUNTS_DISCLOSURES.md"},
+  {id:"R72",open:true,title:"Open overtaken Council proposals close when the house updates",where:"The Council room · 390 px and 1280 px",note:"Candidate keeps the opened group of overtaken proposals open across page updates and returns keyboard focus to its heading or a proposal link inside it. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_R72_COUNCIL_OVERTAKEN.md"},
   {id:"R1",open:false,title:"The page runs out of memory: this is the crash",where:"The front page · 390 px",note:"Done 27 November 2026 (owner upgrade): the page paints from current.json, the latest frame only, and loads history only from the history controls. Live check: 1.47 MB on a fresh load, drawn in under 1.2 s, 13 MB of JavaScript memory after five minutes.",doc:"SITE_REPAIRS.md"},
   {id:"R2",open:false,title:"Nothing to see for several seconds",where:"The front page",note:"Done with R1, 27 November 2026: the live page draws the house in 0.85 s at 390 px and 1.2 s at 1280 px from the current snapshot.",doc:"SITE_REPAIRS.md"}
 ];
@@ -1347,7 +1348,7 @@ function workshopTasks(frames, moment, at) {
 }
 let workshopState={filter:"all",readiness:"all",project:"all",query:"",selectedId:null,pages:{}};
 let votingState={query:"",status:"all",kind:"all"};
-let councilRoomState={moment:null,page:0,anchor:null};
+let councilRoomState={moment:null,page:0,anchor:null,overtakenOpen:false};
 let votingOpened=new Set();
 const WORKSHOP_PAGE_SIZE=4;
 function workshopSearchText(value) {return (value||"").trim().replace(/\s+/g," ").toLowerCase();}
@@ -5908,7 +5909,7 @@ function councilRecordLink(parent,kind,record) {
 }
 function renderCouncilRoom(content) {
   const moment=current?"live":frame.seq;
-  if(councilRoomState.moment!==moment)councilRoomState={moment,page:0,anchor:null};
+  if(councilRoomState.moment!==moment)councilRoomState={moment,page:0,anchor:null,overtakenOpen:false};
   const panel = html("div", "council-room-panel", undefined, content);
   panel.id = "council-room-panel";
   const record = frame.voting;
@@ -5986,7 +5987,13 @@ function renderCouncilRoom(content) {
     } else {councilRoomState.page=0;councilRoomState.anchor=null;}
     if (overtaken.length) {
       const folded = html("details", "council-overtaken", undefined, panel);
-      html("summary", "small", `${overtaken.some(proposal => proposalClosure(proposal).upgrade) ? "Closed, overtaken or already installed" : "Overtaken by a later decision"} · ${overtaken.length}`, folded);
+      folded.open=councilRoomState.overtakenOpen===true;
+      folded.addEventListener("toggle",()=>{
+        // A toggle can be queued before refresh removes the old disclosure.
+        if(folded.isConnected===false)return;
+        councilRoomState.overtakenOpen=folded.open;
+      });
+      html("summary", "small", `${overtaken.some(proposal => proposalClosure(proposal).upgrade) ? "Closed, overtaken or already installed" : "Overtaken by a later decision"} · ${overtaken.length}`, folded).id="council-overtaken-toggle";
       const quietList = html("div", "council-room-list", undefined, folded);
       [...overtaken].reverse().forEach(proposal => proposalRow(proposal, quietList, true));
     }

@@ -137,6 +137,14 @@ Chromium-based browser.
   and actual-renderer regression checks: `docs/SITE_R71_ACCOUNTS_DISCLOSURES.md`.
   Independent integration remains.
 
+- [ ] **R72 Open overtaken Council proposals close when the house updates.**
+  In the Council Room at 390 px and 1280 px, the folded group of proposals
+  overtaken by a later decision snaps shut at the next page update and its
+  heading loses keyboard focus. Keep the opened group open and return focus
+  to its heading or a proposal link inside it. Controlled reproduction and
+  candidate: `docs/SITE_R72_COUNCIL_OVERTAKEN.md`. Independent integration
+  remains.
+
 ## Done
 
 - [x] **R1 The page runs out of memory: this is the crash.** On first load the
