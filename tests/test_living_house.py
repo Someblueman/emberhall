@@ -23,7 +23,7 @@ data={frames:[moment(1,'wake','a'),moment(2,'claim','a','mend-roof'),moment(3,'l
 index=5;frame=data.frames[5];current=false;
 `);
 assert.deepEqual(run(`['workshop','bedroom','council','gallery','study','archive','door'].map(roomFact)`),
-  ['1 thread open','1 asleep','1 vote open','1 project being built','2 ideas on the shelf','3 lessons kept','']);
+  ['1 thread open','1 asleep','1 vote open','1 completed project · 1 project being built','2 ideas on the shelf','3 lessons kept','']);
 assert.equal(run(`heldWork('a')`),'Mend the roof');
 assert.equal(run(`heldWork('b')`),null);
 // Bookkeeping is skipped and repeated speech is folded into one line.
