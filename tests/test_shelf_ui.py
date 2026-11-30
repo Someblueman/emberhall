@@ -12,7 +12,7 @@ class ShelfUITests(unittest.TestCase):
         script = r'''
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element {
-  constructor(tag){this.tag=tag;this.children=[];this.textContent='';}
+  constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.textContent='';}
   appendChild(node){this.children.push(node);}
   replaceChildren(){this.children=[];}
   setAttribute(key,value){this[key]=value;}
@@ -69,7 +69,7 @@ assert.match(text(root),/not activated/);
         script = r'''
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element {
-  constructor(tag){this.tag=tag;this.children=[];this.textContent='';this.classList={add(){},remove(){},toggle(){},contains(){return false;}};}
+  constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.textContent='';this.classList={add(){},remove(){},toggle(){},contains(){return false;}};}
   appendChild(node){this.children.push(node);return node;}
   replaceChildren(){this.children=[];}
   setAttribute(key,value){this[key]=value;}
@@ -117,7 +117,7 @@ assert.match(findText,/mallow/);
         script = r'''
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element {
-  constructor(tag){this.tag=tag;this.children=[];this.textContent='';}
+  constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.textContent='';}
   appendChild(node){this.children.push(node);}
   replaceChildren(){this.children=[];}
   setAttribute(key,value){this[key]=value;}
@@ -165,7 +165,7 @@ assert.equal(selected,null);
         script = r'''
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element {
-  constructor(tag){this.tag=tag;this.children=[];this.textContent='';}
+  constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.textContent='';}
   appendChild(node){this.children.push(node);}
   replaceChildren(){this.children=[];}
   setAttribute(key,value){this[key]=value;}

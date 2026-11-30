@@ -13,7 +13,7 @@ class StewardDeskTests(unittest.TestCase):
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const nodes={};
 class Element {
-  constructor(tag){this.tag=tag;this.children=[];this.textContent='';this.listeners={};this.style={};}
+  constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.textContent='';this.listeners={};this.style={};}
   set id(value){this._id=value;nodes[value]=this;} get id(){return this._id;}
   appendChild(node){this.children.push(node);return node;}
   replaceChildren(){this.children=[];}
@@ -102,7 +102,7 @@ desk.status='open';roomPanel();assert.match(text(nodes['room-content']),/Standin
         script = r'''
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element {
- constructor(tag){this.tag=tag;this.children=[];this.attrs={};this.textContent='';}
+ constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.attrs={};this.textContent='';}
  appendChild(node){this.children.push(node);}
  setAttribute(k,v){this.attrs[k]=String(v);}
 }
