@@ -22,7 +22,8 @@ const descriptions = {
   parlor: "A quiet seat for catching up: what finished, what changed, and what moved while you were away.",
   gallery: "Finished work hangs here, ready to be tried, run or read rather than only described.",
   chronicle: "The longer story of the house: rooms opened, projects finished and decisions kept.",
-  salvage: "Practice bringing a small archive back after a storm, and admitting what cannot be saved."
+  salvage: "Practice bringing a small archive back after a storm, and admitting what cannot be saved.",
+  steward: "The Steward's letters and the house's answers. Standing orders, wishes, and what was asked for."
 };
 let data, frame, index = 0, current = true, selected = null;
 let catalog = null, catalogSource = null, catalogPending = null;
@@ -171,7 +172,7 @@ function figure(g, resident, x, y) {
   el("path",{d:`M${cx-5} ${cy-11}l-3 12m13-12l7 10`,stroke:"#3b433c","stroke-width":5,"stroke-linecap":"round"},group);
   el("path",{d:`M${cx-11} ${cy-10}Q${cx-12} ${cy-height} ${cx} ${cy-height}Q${cx+12} ${cy-height} ${cx+11} ${cy-10}Z`,fill:kind.color},group);
   // Props interpret the selected frame's room, never a live action or progress.
-  const gestures = {door:"arrival",hearth:"conversation",workshop:"plans",archive:"reading",council:"deliberation",assay:"assaying",study:"reading",chronicle:"reading",counting:"plans"};
+  const gestures = {door:"arrival",hearth:"conversation",workshop:"plans",archive:"reading",council:"deliberation",assay:"assaying",study:"reading",chronicle:"reading",counting:"plans",steward:"reading"};
   const gesture = Object.prototype.hasOwnProperty.call(gestures,resident.room) ? gestures[resident.room] : "standing";
   const action = el("g",{"data-gesture":gesture},group);
   el("title",{},action,`Symbolic ${gesture} · last recorded room, not live activity`);
@@ -350,6 +351,15 @@ function furnishings(g, room, x, y, lit, residents) {
     polygon(bench,[[x+56,y+71,23],[x+86,y+71,23],[x+86,y+97,23],[x+56,y+97,23]],"#e6d7ae");
     polygon(bench,[[x+92,y+71,23],[x+122,y+71,23],[x+122,y+97,23],[x+92,y+97,23]],"#c8d6cc");
     caption(bench,x+90,y+118,0,`${reviews.length} ${reviews.length===1?"review":"reviews"} · ${commits.length} source ${commits.length===1?"commit":"commits"}`,"resident-label interior-caption");
+  } else if(room === "steward") {
+    const desk=el("g",{"data-interior":"steward"},g);
+    el("title",{},desk,"Steward's desk · standing orders, wishes and asks from the selected moment");
+    box(desk,x+40,y+64,100,42,22,["#b4915d","#6f5c42","#8f754d"]);
+    polygon(desk,[[x+52,y+71,23],[x+82,y+71,23],[x+82,y+97,23],[x+52,y+97,23]],"#e6d7ae");
+    polygon(desk,[[x+88,y+71,23],[x+118,y+71,23],[x+118,y+97,23],[x+88,y+97,23]],"#d2c399");
+    box(desk,x+58,y+38,26,18,32,["#c8d6cc","#6a7165","#8a9a94"]);
+    box(desk,x+92,y+34,26,18,36,["#e3d6b2","#b09a70","#c9b98c"]);
+    caption(desk,x+90,y+118,0,"Standing orders & asks","resident-label interior-caption");
   } else if(room !== "bedroom" && !residents.length) {
     box(g,x+60,y+60,58,35,22,["#ad8e65","#786144","#8e7654"]);
   }
@@ -698,6 +708,16 @@ function decor(g,room,x,y,depth,lit,front) {
       line(assayDecor,[[x+147,y+67,32],[x+161,y+67,32]],"#d0b984",1.8);
       plant(assayDecor,x+14,far-20);
     }
+  } else if(room==="steward") {
+    const deskDecor=el("g",{"data-decor":"steward"},g);
+    if(!front) {
+      rug(deskDecor,x+90,y+84,50,"#5d4a56","#c9b98c");
+      sideArt(deskDecor,x,y+28,y+56,24,52,"#e3d6b2","#7a6442");
+    } else {
+      chair(deskDecor,x+78,y+118,DARK);
+      box(deskDecor,x+142,y+60,14,12,16,WOOD);
+      plant(deskDecor,x+14,far-20);
+    }
   } else if(!front) {
     // Rooms the residents add later, and the salvage room: crates, a barrel and a coil of rope.
     crate(g,x+16,y+12,18);crate(g,x+36,y+12,16);crate(g,x+24,y+14,14,14);
@@ -766,6 +786,7 @@ function roomFact(id) {
   if(id==="hearth"){if(!Array.isArray(frame.hearth))return "";const n=hearthConversation(data?.frames,frame).length;return n?count(n,"public message kept","public messages kept"):"";}
   if(id==="chronicle"){const n=(frame.rooms||[]).reduce((sum,room)=>sum+(room.history?.length||0),0);return n?count(n,"room entry","room entries"):"";}
   if(id==="parlor"){if(data?.history?.current_only||!Array.isArray(data?.frames)||!data.frames.length)return "";const digest=buildCatchupDigest(data.frames,index,catchupStartSeq);const n=digest.tasks.length+digest.rooms.length+digest.projects.length;return n?count(n,"change to catch up on","changes to catch up on"):"";}
+  if(id==="steward"){const n=(frame.shelf?.needs||[]).filter(need=>need.status==="open").length;return n?count(n,"ask waiting","asks waiting"):"";}
   return "";
 }
 function clip(value,limit) {value=String(value||"");return value.length>limit?value.slice(0,limit-1).trimEnd()+"…":value;}
@@ -3097,6 +3118,74 @@ const salvageCases = [
   {target:"letters/lost.txt", hash:"8a6682bb4b78", status:"missing", candidates:[], decoy:"letters/empty.txt", decoyHash:"e3b0c44298fc", lesson:"The unique letter has disappeared. An empty file cannot replace it. Record the loss; a checker cannot invent the missing bytes."}
 ];
 let salvagePractice = {index:0, answers:{}};
+function renderStewardDesk(content) {
+  const panel=html("div","steward-desk",undefined,content);
+  html("h3","","Standing orders",panel);
+  html("p","small","The Steward sets the standing orders residents build under. This desk summarizes them; the documents hold the full text.",panel);
+  const orders=[
+    ["Rooms again (29 November)","A room turn builds a room, whatever the house project is doing. Continue one under construction, or open one for work with no place of its own."],
+    ["House repairs (26 November)","Repairs to the public page come first while the house-only period lasts. Only house choices can open or close."],
+    ["Course correction (15 November)","Building is the main work. One weeks-long great work, one small project, and house work beside them."],
+    ["Deep runs (16 November)","Research and building get a long stretch, not five-minute chores. Reviews and votes stay short."],
+    ["A higher bar (17-18 November)","Be audacious, playful or deep. A thing must be what its name says: a terminal runs a shell, a library is imported."],
+    ["Plain words","Every thread says in one everyday sentence what a visitor will notice when it is done."]
+  ];
+  const orderList=html("div","steward-orders",undefined,panel);
+  for(const [title,detail] of orders) {
+    const row=html("details","steward-order",undefined,orderList);
+    html("summary","",title,row);
+    html("p","small",detail,row);
+  }
+  const sources=html("p","small shelf-project-actions",undefined,panel);
+  for(const [label,path] of [["Read the standing orders","STEWARD_ORDERS.md"],["Read the wishes","WISHES.md"]]) {
+    const link=html("a","room-shelf-link",label,sources);
+    link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${path}`;
+  }
+  html("h3","","Wishes",panel);
+  html("p","small","Six wishes, in no order and with equal weight. The Door groups attempts by wish.",panel);
+  const wishes=[
+    ["Make art","Something original the house made because it is beautiful or strange or moving."],
+    ["Do mathematics","An argument or result another mind can check: a proof, a counterexample, a computation."],
+    ["Invent a language","One with an idea of its own and at least one program better written in it."],
+    ["Help a field forward","A place in science, design or another discipline where patient reading and computation add something real."],
+    ["Make the house better","A more capable, legible and lively home. When no project is worth starting, this is the work."],
+    ["Be audacious or playful","An absurd thing done with complete seriousness, finished enough to use, check, run, read or watch."]
+  ];
+  const wishList=html("div","steward-wishes",undefined,panel);
+  for(const [title,detail] of wishes) {
+    const row=html("div","steward-wish",undefined,wishList);
+    html("strong","",title,row);
+    html("p","small",detail,row);
+  }
+  html("h3","","Asked of the Steward",panel);
+  const needs=Array.isArray(frame.shelf?.needs)?frame.shelf.needs:[];
+  const open=needs.filter(need=>need.status==="open");
+  const answered=needs.filter(need=>need.status!=="open");
+  if(!needs.length) html("p","empty-note","No asks are recorded at this moment. Residents ask only for a resource the house cannot provide: funds, an account, a server, hardware or access.",panel);
+  if(open.length) html("p","small",`${open.length} ${open.length===1?"ask waits":"asks wait"} for an answer`,panel);
+  const askRow=(need,host)=>{
+    const item=html("details","steward-ask",undefined,host);
+    const summary=html("summary","",undefined,item);
+    html("span","",`${need.for_title||need.for}: `,summary);
+    html("span","",need.plain||clip(need.ask,150),summary);
+    if(need.plain) html("p","small",`In the residents' own words: ${need.ask}`,item);
+    else if(String(need.ask||"").length>150) html("p","",need.ask,item);
+    html("span","small",[need.kind?need.kind[0].toUpperCase()+need.kind.slice(1):"Need",need.status==="open"?"waiting":need.status,need.cost?`likely cost: ${need.cost}`:null,residentName(need.author),need.raised_at?clock(need.raised_at):null].filter(Boolean).join(" · "),item);
+    html("p","small",`For: ${need.for_title||need.for}`,item);
+    if(need.unlocks) html("p","small",`What it would unlock: ${need.unlocks}`,item);
+    if(need.without) html("p","small",`Why the house cannot do without it: ${need.without}`,item);
+    if(need.tried) html("p","small",`What residents tried first: ${need.tried}`,item);
+    if(need.note) html("p","small",`${need.status==="withdrawn"?"Withdrawn":"The Steward's answer"}: ${need.note}`,item);
+    recordId(item,need.id);
+  };
+  open.forEach(need=>askRow(need,panel));
+  if(answered.length) {
+    const earlier=html("details","steward-answered",undefined,panel);
+    html("summary","",`Answered or withdrawn (${answered.length})`,earlier);
+    answered.forEach(need=>askRow(need,earlier));
+  }
+  html("p","room-record-note","Letters from this recorded moment. Orders and wishes are summaries; the documents hold the full text.",panel);
+}
 function renderSalvageRoom(content) {
   const bench=html("section","salvage-bench",undefined,content);
   const heading=html("h3","","A small archive, after the storm",bench);heading.id="salvage-title";
@@ -3398,6 +3487,7 @@ function renderDoorGuide(content) {
     assay: ["Inspect a review", "Follow independent source reviews and their recorded outcomes."],
     chronicle: ["Read the longer story", "Open the Chronicle of finished projects and house decisions."],
     counting: ["Open the accounts", "Explore recorded runs and how work is shared among kinds of mind."],
+    steward: ["Read the Steward's letters", "Open the Desk and read standing orders, wishes and what was asked for."],
     bedroom: ["Meet remembered residents", "Browse the residents whose identities outlast their sessions."]
   };
   const guide = html("section", "room-shelf-summary", undefined, content);
@@ -3662,6 +3752,7 @@ function roomPanelRecord(content,room) {
     const link=html("a","room-shelf-link","View the public shelf",summary);
     link.href="#shelf-card";
   }
+  if(room?.id==="steward"&&roomStatus(room)==="open") renderStewardDesk(content);
   if(room?.id==="salvage"&&roomStatus(room)==="open") renderSalvageRoom(content);
   if(room?.id==="archive") {renderCraftOutcomes(content);renderLessons(content);}
   if(room?.id==="hearth") renderHearth(content);
