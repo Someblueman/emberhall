@@ -87,7 +87,7 @@ const panel=find('study-comparison');
 assert.equal(all(panel).filter(n=>n.tag==='img'||n.tag==='script').length,0);
 assert.match(text(panel),/Literal <script> text/);
 assert.match(text(panel),/House record.*event 10/);
-const links=all(panel).filter(n=>n.tag==='a');
+const links=all(all(panel).find(n=>n.tag==='tbody')).filter(n=>n.tag==='a');
 assert.equal(links.length,2);assert.equal(links[0].href,'https://example.org/read');
 assert.equal(links[0].rel,'noopener noreferrer');assert.equal(links[0].target,'_blank');
 assert.match(text(root),/Evidence checked/);
@@ -111,4 +111,73 @@ assert.equal(all(panel).filter(n=>n.scope==='row').length,8);
 const cols=all(panel).filter(n=>n.scope==='col');
 assert.match(text(cols[0]),/Great work.*mathematics.*kept by 2/);
 assert.match(text(cols[1]),/Small project.*art/);
+''')
+
+    def test_full_proposal_survives_filters_pages_and_refresh(self):
+        self.run_js(r'''
+ideas[0].brief={...brief,risks:'A risk available only in the full proposal'};
+renderStudyDesk(root,shelfData);
+find('study-compare-add-checked').listeners.click();
+let proposal=find('study-compare-proposal-checked');
+assert(!proposal.open);
+assert.match(text(proposal),/A risk available only in the full proposal/);
+proposal.open=true;proposal.listeners.toggle();
+find('study-next').listeners.click();
+assert(find('study-compare-proposal-checked').open);
+find('study-compare-add-renew').listeners.click();
+change('study-search','no matching proposal','input');
+assert.match(text(root),/No ideas match/);
+assert(find('study-compare-proposal-checked').open);
+root.replaceChildren();renderStudyDesk(root,shelfData);
+assert(find('study-compare-proposal-checked').open);
+const stale=find('study-compare-proposal-checked');
+change('study-search','portable','input');
+stale.open=false;stale.listeners.toggle();
+assert(studyState.comparisonOpened.has('checked'));
+find('study-compare-remove-checked').listeners.click();
+assert(!studyState.comparisonOpened.has('checked'));
+find('study-compare-add-checked').listeners.click();
+assert(!find('study-compare-proposal-checked').open);
+''')
+
+    def test_open_proposal_uses_only_selected_moment_and_clear_resets(self):
+        self.run_js(r'''
+ideas[0].brief={...brief,risks:'Later private-looking detail'};
+renderStudyDesk(root,shelfData);
+find('study-compare-add-checked').listeners.click();
+let proposal=find('study-compare-proposal-checked');
+proposal.open=true;proposal.listeners.toggle();
+root.replaceChildren();renderStudyDesk(root,{...shelfData,ideas:[
+ {...ideas[0],brief:{benefit:'Earlier version'},sources:[]}]});
+proposal=find('study-compare-proposal-checked');
+assert(proposal.open);assert.match(text(proposal),/Earlier version/);
+assert.doesNotMatch(text(proposal),/Later private-looking detail|Outside reader/);
+find('study-compare-clear').listeners.click();
+assert.equal(studyState.comparisonOpened.size,0);
+find('study-compare-add-checked').listeners.click();
+assert(!find('study-compare-proposal-checked').open);
+root.replaceChildren();renderStudyDesk(root,{...shelfData,ideas:[]});
+assert.equal(studyState.comparisonOpened.size,0);
+''')
+
+    def test_refresh_restores_native_summary_focus_and_close(self):
+        self.run_js(r'''
+roomPanel=()=>{root.replaceChildren();renderStudyDesk(root,shelfData);};
+lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
+render=()=>roomPanel();
+roomPanel();find('study-compare-add-checked').listeners.click();
+const original=JSON.stringify(shelfData);
+let proposal=find('study-compare-proposal-checked');
+proposal.open=true;proposal.listeners.toggle();
+find('study-compare-proposal-checked-summary').focus();
+refreshView();
+assert(find('study-compare-proposal-checked').open);
+assert.equal(document.activeElement,find('study-compare-proposal-checked-summary'));
+refreshView(true);
+assert(find('study-compare-proposal-checked').open);
+assert.equal(document.activeElement,find('study-compare-proposal-checked-summary'));
+proposal=find('study-compare-proposal-checked');
+proposal.open=false;proposal.listeners.toggle();refreshView();
+assert(!find('study-compare-proposal-checked').open);
+assert.equal(JSON.stringify(shelfData),original);
 ''')
