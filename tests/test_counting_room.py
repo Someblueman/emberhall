@@ -66,7 +66,7 @@ function makeNode(tag, ns = null) {
     addEventListener(ev, fn) { this.listeners[ev] = fn; },
     focus() { document.activeElement = this; },
     scrollIntoView() {},
-    setSelectionRange() {},
+    setSelectionRange(start, end, direction) { this.selectionStart=start;this.selectionEnd=end;this.selectionDirection=direction; },
     closest(tag) { let n = this; while (n && n.tagName !== tag.toUpperCase()) n = n.parentElement; return n || null; },
     contains() { return false; },
     querySelector() { return null; },
@@ -196,7 +196,7 @@ for (const action of input.actions || []) {
     vm.runInContext(`index=${action.index};frame=data.frames[index];current=false;roomPanel();`, context);
   } else {
     const control = findById(getEl("room-content"), action.id);
-    if (action.value !== undefined) { control.value = action.value; control.listeners.change(); }
+    if (action.value !== undefined) { control.value = action.value; control.listeners[action.event || "change"](); }
     else if (!control.disabled) control.listeners.click();
   }
   const nodes = walk(getEl("room-content"));
@@ -214,6 +214,8 @@ let filteredResults = null;
 let focusPreserved = null;
 let refreshedResults = null;
 let refreshedHandoffOpen = null;
+let refreshedSelection = null;
+let refreshedQuery = null;
 
 if (input.filterAgent) {
   const agentSelect = findById(roomContent, "counting-agent");
@@ -241,8 +243,11 @@ if (input.testFocusId) {
     const handoffs = target.closest("details");
     if (handoffs) { handoffs.open = true; handoffs.listeners.toggle(); }
     target.focus();
+    if(input.selection)target.setSelectionRange(...input.selection);
     vm.runInContext("lighting = () => {}; accounts = () => {}; drawHouse = () => {}; renderViewContext = () => {}; renderCollection = () => {}; renderRecentGrowth = () => {}; renderLately = () => {}; refreshView(false);", context);
     focusPreserved = document.activeElement ? document.activeElement.id : null;
+    refreshedQuery = findById(getEl("room-content"), "counting-search")?.value;
+    refreshedSelection = [document.activeElement?.selectionStart,document.activeElement?.selectionEnd,document.activeElement?.selectionDirection];
     refreshedResults = findById(getEl("room-content"), "counting-results").textContent;
     refreshedHandoffOpen = document.activeElement?.closest("details")?.open;
   }
@@ -304,6 +309,8 @@ process.stdout.write(JSON.stringify({
   focusPreserved,
   refreshedResults,
   refreshedHandoffOpen,
+  refreshedSelection,
+  refreshedQuery,
   missingJumpState,
   jumpState,
   frameUnchanged: JSON.stringify(beforeFrame) === JSON.stringify(afterFrame)
@@ -667,6 +674,54 @@ process.stdout.write(JSON.stringify({
         self.assertEqual(len(filtered_last["runs"]), 1)
         self.assertEqual(res["refreshedResults"], filtered_last["results"])
         self.assertEqual(res["focusPreserved"], "counting-runs")
+        self.assertTrue(res["frameUnchanged"])
+
+    def test_search_refresh_preserves_query_and_backward_selection(self) -> None:
+        res = self.run_harness({"data": self.paging_data(), "index": 1, "current": True,
+            "selected": "counting", "testFocusId": "counting-search", "selection": [1, 5, "backward"],
+            "actions": [{"id": "counting-search", "value": "fixture-17", "event": "input"}]})
+        self.assertEqual(res["focusPreserved"], "counting-search")
+        self.assertEqual(res["refreshedSelection"], [1, 5, "backward"])
+        self.assertEqual(res["refreshedQuery"], "fixture-17")
+        self.assertIn("1 of 17", res["refreshedResults"])
+
+    def test_search_handoffs_excludes_future_names_and_runs(self) -> None:
+        data = self.handoff_data()
+        data["frames"][-1]["tasks"] = [{"id": "counting-room", "plain": "Unseen future wording"}]
+        res = self.run_harness({"data": data, "index": 2, "current": False, "selected": "counting",
+            "actions": [{"id": "counting-search", "value": "<LITERALLY>", "event": "input"},
+                        {"id": "counting-search", "value": "Unseen future", "event": "input"},
+                        {"id": "counting-search", "value": "glm-5.1", "event": "input"},
+                        {"id": "counting-search", "value": "MOSS", "event": "input"}]})
+        handoff, future, later_run, resident = res["pageStates"]
+        self.assertEqual(len(handoff["runs"]), 1)
+        self.assertIn("Curlew", handoff["runs"][0])
+        self.assertEqual(future["runs"], [])
+        self.assertEqual(later_run["runs"], [])
+        self.assertEqual(len(resident["runs"]), 1)
+        self.assertIn("Moss", resident["runs"][0])
+        self.assertTrue(res["frameUnchanged"])
+
+    def test_search_combines_with_filters_resets_pages_and_survives_refresh(self) -> None:
+        res = self.run_harness({
+            "data": self.paging_data(), "index": 1, "current": False, "selected": "counting",
+            "testFocusId": "counting-search",
+            "actions": [{"id": "counting-next"},
+                        {"id": "counting-search", "value": "FIXTURE-17", "event": "input"},
+                        {"id": "counting-agent", "value": "codex"},
+                        {"id": "counting-search", "value": "<script>", "event": "input"},
+                        {"id": "counting-clear"}],
+        })
+        found, combined, empty, cleared = res["pageStates"][1:]
+        self.assertIn("1 of 17", found["results"])
+        self.assertIn("showing 1–1", found["results"])
+        self.assertTrue(found["runs"][0].endswith("fixture-17"))
+        self.assertEqual(found["runs"], combined["runs"])
+        self.assertEqual(empty["runs"], [])
+        self.assertIn("9 of 17", cleared["results"])
+        self.assertEqual(cleared["focus"], "counting-search")
+        self.assertEqual(res["focusPreserved"], "counting-search")
+        self.assertEqual(res["refreshedResults"], cleared["results"])
         self.assertTrue(res["frameUnchanged"])
 
     def test_empty_filter_and_earlier_history_clamp_the_page(self) -> None:
