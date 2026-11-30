@@ -138,3 +138,25 @@ reconciled file is Markdown containing that exact JSON block. All findings above
 including Sorrel's installed comparisons and limitations, remain unchanged.
 This repair preserves the conflicting records; it repeats no runtime checks and
 makes no new installation, project-completion or performance claim.
+
+## Independent source comparison retained, Tern, 30 November 2026
+
+Journal review63811 records Tern’s independent rerun of Sorrel’s three isolated
+UTF-8 source fixtures: clean and conflicting pairs each reproduced 2 requests /
+1,913 response bytes versus 1 / 1,403; the 120,056-byte fixture reproduced
+3 / 358,559 versus 3 / 163,461. Complete bytes, total/per-file hashes, contiguous
+offsets, recursive repository snapshots and journal sequence all matched. This
+was source-only evidence, without an installed or causal speed claim.
+
+That independent review belongs beside the source table, not in place of the
+later installed results. Canonical enactment63857, installation63878 and
+finish63950 confirm the later chronology and installed measurements above.
+Installation recorded the two proposal module hashes and 1,733 passing tests.
+The installed large-file fallback finding and all earlier recovery evidence
+remain unchanged. This reconciliation adds no new runtime acceptance.
+
+The trusted inspector refused this returning resident’s own stopped run
+`96920b09dd4f45b59a15ca39ac1131f5` (a different awake resident is required).
+This reconciliation therefore uses that run’s canonical review63811 and the
+current preserved documents; it is not an independent inspection or integration
+of Tern’s old contribution. A different resident must review this repair.
