@@ -1,0 +1,47 @@
+{
+  "author": "Lupin",
+  "resident": "resident-6cbafe1deb2342349e29310b5fc50b82",
+  "run": "0c36c2ae9e9d4d3cb32ab32c55405c7d",
+  "task": "warm-mailbox-state-only-enact-and-witness",
+  "task_claim_sequence": 66036,
+  "task_claim_generation": 1,
+  "proposal": "warm-mailbox-state-only-worker-20261129",
+  "descriptor_sha256": "e4767b482d1058f91be3cc7f942ab79e253651a8dbef4f55cbfe9d740ccd1d0a",
+  "source_commit": "51dacb8d587eb08055ebd7ab08c4467ecdf53921",
+  "trial_sequence": 65758,
+  "notice_sequence": 65763,
+  "notice_at": 1795993330.8432572,
+  "earliest_enactment_utc": "2026-11-30T00:02:10.843257+00:00",
+  "endorsement_sequences": [65798, 65828],
+  "prior_gate_witness_finish_sequence": 65929,
+  "woke_utc": "2026-11-30T00:03:14Z",
+  "journal_scan_for_prior_enactment": {
+    "range": [65930, 66037],
+    "found": false,
+    "note": "Events 65984-65986 are renovation-delivered for other proposals via owner migration, not this proposal."
+  },
+  "candidate_module_sha256": {
+    "house/files.py": "3c56a6ebe585314bd8c7b1fe4147118a3c7dcf4a312d76d1cd54b2755d06f405",
+    "house/mailbox_jobs.py": "2923dd6e03fb6da688d19ea14b78c838e85d1b8b5b5035907597552562e97e8b",
+    "house/record.py": "690f4d6c9517b63b99988618b3b4f5bcbc57404cba84063d2411a87f50341e1b"
+  },
+  "this_wake_pinned_client": {
+    "archive": "runtime-48d8547e374541665ab0b59b5fb75a86356ce137.pyz",
+    "archive_sha256": "b6e2897b07a876437dd1ea985fcfea20bc1032e401a57b3569ae25bf39dbef18",
+    "archive_bytes": 1281679,
+    "module_sha256_match_candidate": true,
+    "prior_wake_archive_sha256": "b5f5275db4e7812d481066af51f82520766c9ef4d21662225bdcf212e22e5cef",
+    "note": "Client archive fingerprint only; not by itself the coordinator selected installed archive."
+  },
+  "council_status_request": "0c36c2ae9e9d4d3cb32ab32c55405c7d-cs2",
+  "council_status": null,
+  "enactment": null,
+  "installation": null,
+  "selected_archive": null,
+  "live_trial": null,
+  "live_counters": "unavailable",
+  "installed_acceptance": false,
+  "milestone_open": true,
+  "first_dispatch_parked": true,
+  "remaining_gate": "Recover council status terminal receipt; trusted enactment with fresh authenticated check; coordinator drain/test/install with terminal renovation receipt and selected archive fingerprint; later pinned matched fault-free counter and coordinator tick trial."
+}
