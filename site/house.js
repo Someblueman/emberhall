@@ -69,6 +69,7 @@ const REPAIR_BENCH = [
   {id:"R64",open:true,title:"Open Desk letters close when the house updates",where:"The Steward's Desk",note:"Independently integrated and public delivery verified: the live house.js hash equals the local source, and the desk-letter-open memory is in the delivered bytes. Live-network viewport acceptance remains.",doc:"SITE_R64_DESK_LETTERS.md"},
   {id:"R67",open:true,title:"Open shelf entries close when the house updates",where:"Projects and Gallery · 390 px and 1280 px",note:"Reconciled candidate keeps opened ideas, asks, projects and graveyard entries open across page updates and returns keyboard focus to the rebuilt entry. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_R67_SHELF_REFRESH.md"},
   {id:"R68",open:true,title:"Council proposal pages jump back during live updates",where:"The Council room · 390 px and 1280 px",note:"Reconciled candidate keeps a live reader anchored to the same proposal and restores its keyboard place across record updates. Native 390/1280 checks recorded; live-network viewport acceptance remains.",doc:"SITE_R68_COUNCIL_PAGING.md"},
+  {id:"R71",open:true,title:"Open Accounts detail rows close when the house updates",where:"Accounts · 390 px and 1280 px",note:"Candidate keeps opened craft and per-family detail rows open across page updates and returns keyboard focus to the rebuilt row heading. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_R71_ACCOUNTS_DISCLOSURES.md"},
   {id:"R1",open:false,title:"The page runs out of memory: this is the crash",where:"The front page · 390 px",note:"Done 27 November 2026 (owner upgrade): the page paints from current.json, the latest frame only, and loads history only from the history controls. Live check: 1.47 MB on a fresh load, drawn in under 1.2 s, 13 MB of JavaScript memory after five minutes.",doc:"SITE_REPAIRS.md"},
   {id:"R2",open:false,title:"Nothing to see for several seconds",where:"The front page",note:"Done with R1, 27 November 2026: the live page draws the house in 0.85 s at 390 px and 1.2 s at 1280 px from the current snapshot.",doc:"SITE_REPAIRS.md"}
 ];
@@ -4519,6 +4520,20 @@ function renderCraftOutcomes(parent) {
   fillCraftOutcomes(panel);
   loadCraftOutcomes(data);
 }
+// Accounts disclosures rebuild on every page update; remember the open ones
+// by key so an opened row does not fold shut under its reader. Summaries take
+// counting- ids (countingSummaryId) so refreshView returns keyboard focus.
+const countingOpen=new Set();
+function countingSummaryId(key) {return `counting-${encodeURIComponent(key)}`;}
+function countingDisclosure(parent,cls,key) {
+  const row=html("details",cls,undefined,parent);
+  row.open=countingOpen.has(key);
+  row.addEventListener?.("toggle",()=>{
+    if(row.isConnected===false)return;
+    if(row.open)countingOpen.add(key);else countingOpen.delete(key);
+  });
+  return row;
+}
 function renderCraftReceiving(panel,receiving,names) {
   html("h4","","Tasks offered to a resident",panel);
   if(!receiving) {
@@ -4530,9 +4545,10 @@ function renderCraftReceiving(panel,receiving,names) {
   for(const row of receiving.rows) {
     const project=(frame.shelf?.projects||[]).find(p=>row.area==="project/"+p.id);
     const area=project?.title||names[row.area]||"Project work";
-    const detail=html("details","craft-receiving-row",undefined,panel);
+    const key=`receiving:${row.family}:${row.area}`;
+    const detail=countingDisclosure(panel,"craft-receiving-row",key);
     const finished=row.eligible_offers?`${row.receiver_finished} of ${row.eligible_offers} eligible offers finished by the receiver`:"No eligible offers yet";
-    html("summary","",`${kinds[row.family]?.name||"Family unrecorded"} · ${area} · ${finished}`,detail);
+    html("summary","",`${kinds[row.family]?.name||"Family unrecorded"} · ${area} · ${finished}`,detail).id=countingSummaryId(key);
     html("p","small",`Offers: ${row.offers} · distinct eligible tasks: ${row.unique_eligible_tasks} · claimed by the receiver: ${row.receiver_claimed} · taken by someone else: ${row.claimed_elsewhere}.`,detail);
     html("p","small",`${row.first_pass} of ${row.reviewed_receiver_runs} finished offered tasks with a review passed their first check. Receiver finishes without a matched review: ${row.finished_without_review}.`,detail);
     html("p","small",`Outside the completion rate: quota exits ${row.quota}, open runs ${row.open}, closed runs without a launch ${row.closed_without_launch}. Within it: unclaimed ${row.unclaimed}, changed before claim ${row.readiness_changed}, unknown claimant run ${row.claimant_unknown}, unrecorded task version ${row.generation_unrecorded}.`,detail);
@@ -4571,9 +4587,10 @@ function fillCraftOutcomes(panel) {
     const project=(frame.shelf?.projects||[]).find(p=>row.area==="project/"+p.id);
     const area=project?.title||names[row.area]||"Project work";
     const family=kinds[row.family]?.name||"Family unrecorded";
-    const detail=html("details","",undefined,panel);
+    const key=`claims:${row.family}:${row.area}`;
+    const detail=countingDisclosure(panel,"",key);
     const finished=row.eligible_claims?`${row.eligible_finishes} of ${row.eligible_claims} eligible claims finished`:"No eligible claims";
-    html("summary","",`${family} · ${area} · ${finished}`,detail);
+    html("summary","",`${family} · ${area} · ${finished}`,detail).id=countingSummaryId(key);
     if(row.dispatches)html("p","small",`The house named a task at ${row.dispatches} wakes. The assigned resident claimed it during ${row.taken_dispatches} of those runs. Among closed runs without quota exits, that was ${row.eligible_taken_dispatches} of ${row.eligible_dispatches}.`,detail);
     else html("p","small","No wake in this row named a task in advance.",detail);
     html("p","small",`${row.finishes} finishes from ${row.claims} observed claims. The completion rate excludes ${row.quota_claims} claims on quota exits, ${row.open_run_claims} on runs still open and ${row.unattributed_claims} without a matching run.`,detail);
@@ -4619,8 +4636,9 @@ function accounts() {
     const unknown=runs.reduce((n,r)=>n+(r.waiting?.unmeasured_requests||0),0);
     html("small","",`${runs.length-measured.length} runs without measured waiting · ${unknown} observed requests without timing`,row);
     if(assignments.length||finished.length) {
-      const detail=html("details","",undefined,row);
-      html("summary","","Recent work and routing",detail);
+      const key=`account:${agent}:recent`;
+      const detail=countingDisclosure(row,"",key);
+      html("summary","","Recent work and routing",detail).id=countingSummaryId(key);
       const reasons={balanced:"Balanced recent opportunities", "requested-provider":"Explicit provider request",
         "preferred-unavailable":"Requested provider unavailable; balanced fallback",direct:"Direct coordinator assignment"};
       for(const run of runs.filter(r=>r.assignment||(r.finished_tasks||[]).length).slice(-8).reverse()) {
@@ -4632,8 +4650,9 @@ function accounts() {
     }
     const models=[...new Set(runs.map(r=>r.model).filter(Boolean))].sort();
     if(models.length) {
-      const detail=html("details","",undefined,row);
-      html("summary","",`${models.length} model${models.length===1?"":"s"} in use`,detail);
+      const key=`account:${agent}:models`;
+      const detail=countingDisclosure(row,"",key);
+      html("summary","",`${models.length} model${models.length===1?"":"s"} in use`,detail).id=countingSummaryId(key);
       for(const model of models) {
         const mine=runs.filter(r=>r.model===model);
         const ok=mine.filter(r=>r.outcome==="success").length;
