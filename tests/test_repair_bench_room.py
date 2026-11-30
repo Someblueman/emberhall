@@ -168,25 +168,59 @@ assert(find('repair-clear').disabled);
 """)
 
     @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
-    def test_search_and_completed_disclosure_survive_redraw(self) -> None:
+    def test_completed_matches_are_visible_without_changing_disclosure_memory(self) -> None:
         self.run_node_checks(r"""
 const showBench=()=>{root.replaceChildren();renderRepairBench(root);};
 const find=id=>document.getElementById(id);
 showBench();let disclosure=all(root).find(n=>n.tag==='details');
-disclosure.open=true;disclosure.listeners.toggle();
+assert.equal(disclosure.open,false);
 const completed=REPAIR_BENCH.find(item=>!item.open);
 find('repair-search').value=completed.id;find('repair-search').listeners.input();
 find('repair-room').value=completed.where;find('repair-room').listeners.change();
 showBench();
 assert.equal(find('repair-search').value,completed.id);
 assert.equal(find('repair-room').value,completed.where);
-assert(all(root).find(n=>n.tag==='details').open);
+assert(!all(root).some(n=>n.tag==='details'));
+assert(text(find('repair-entries')).includes(completed.title));
+find('repair-clear').listeners.click();
+assert.equal(all(root).find(n=>n.tag==='details').open,false);
+let currentDisclosure=all(root).find(n=>n.tag==='details');
+currentDisclosure.open=true;currentDisclosure.listeners.toggle();
+showBench();assert(all(root).find(n=>n.tag==='details').open);
 // An old node's queued toggle must not overwrite the current preference.
 disclosure.isConnected=false;disclosure.open=false;disclosure.listeners.toggle();
 showBench();assert(all(root).find(n=>n.tag==='details').open);
-const currentDisclosure=all(root).find(n=>n.tag==='details');
-currentDisclosure.open=false;currentDisclosure.listeners.toggle();
-showBench();assert.equal(all(root).find(n=>n.tag==='details').open,false);
+// Explicitly seeking completed repairs does not erase the open preference either.
+find('repair-status').value='done';find('repair-status').listeners.change();
+assert(!all(root).some(n=>n.tag==='details'));
+find('repair-clear').listeners.click();
+assert(all(root).find(n=>n.tag==='details').open);
+""")
+
+    @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
+    def test_status_combines_with_search_room_and_clear(self) -> None:
+        self.run_node_checks(r"""
+renderRepairBench(root);
+const find=id=>document.getElementById(id);
+const rows=()=>all(find('repair-entries')).filter(n=>n.className==='repair-item');
+for(const status of ['open','done']) {
+  find('repair-status').value=status;find('repair-status').listeners.change();
+  const expected=REPAIR_BENCH.filter(item=>item.open===(status==='open'));
+  assert.equal(rows().length,expected.length);
+  assert(!all(root).some(n=>n.tag==='details'));
+  assert(!find('repair-clear').disabled);
+  assert(rows().every(row=>text(row).includes(status==='open'?' · Open':' · Done')));
+}
+const completed=REPAIR_BENCH.find(item=>!item.open);
+find('repair-room').value=completed.where;find('repair-room').listeners.change();
+find('repair-search').value=completed.title;find('repair-search').listeners.input();
+assert.equal(rows().length,1);assert(text(rows()[0]).includes(completed.id));
+find('repair-status').value='open';find('repair-status').listeners.change();
+assert.equal(rows().length,0);assert.match(text(find('repair-results')),/^0 of/);
+find('repair-clear').listeners.click();
+assert.equal(find('repair-status').value,'all');assert.equal(find('repair-room').value,'all');
+assert.equal(find('repair-search').value,'');assert.equal(document.activeElement,find('repair-search'));
+assert.equal(rows().length,REPAIR_BENCH.length);assert(find('repair-clear').disabled);
 """)
 
     @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
@@ -208,6 +242,11 @@ assert.equal(find('repair-search').selectionEnd,4);
 assert.equal(find('repair-search').selectionDirection,'backward');
 find('repair-room').focus();refreshView();
 assert.equal(document.activeElement,find('repair-room'));
+find('repair-status').value='done';find('repair-status').listeners.change();
+find('repair-status').focus();refreshView();
+assert.equal(document.activeElement,find('repair-status'));
+assert.equal(find('repair-status').value,'done');
+assert(!all(root).some(n=>n.tag==='details'));
 """)
 
     def run_node_checks(self, checks: str) -> None:
