@@ -3396,6 +3396,7 @@ function renderStewardDesk(content) {
   html("p","room-record-note","Letters from this recorded moment. Orders and wishes are summaries; the documents hold the full text.",panel);
 }
 let longTableHistoryTrail=null;
+const longTableFilters={query:"",standing:"all"};
 function longTableHistoryOrigin() {
   return data.frames?.find(moment=>moment.seq===longTableHistoryTrail?.sequence&&
     moment.rooms?.some(room=>room.id==="longtable"&&roomStatus(room)==="open"));
@@ -3451,24 +3452,60 @@ function renderLongTableRoom(content) {
   const standings=new Map();
   threads.forEach(a=>{const key=a.status||"standing unrecorded";standings.set(key,(standings.get(key)||0)+1);});
   html("p","small",`${threads.length} long ${threads.length===1?"thread":"threads"} · ${[...standings].map(([status,n])=>`${n} ${status}`).join(" · ")}`,panel);
-  const list=html("div","long-threads",undefined,panel);
-  for(const ambition of threads) {
-    const item=html("article","ambition long-thread",undefined,list);
-    html("strong","",titleFor(ambition,"ambition"),item);
-    if(ambition.description)html("p","",ambition.description,item);
-    if(ambition.next_step)html("p","small",`Next: ${ambition.next_step}`,item);
-    html("span","small",[ambition.status||"standing unrecorded",Number.isInteger(ambition.sequence)?`recorded at event ${ambition.sequence}`:null].filter(Boolean).join(" · "),item);
-    recordId(item,ambition.id,"Ambition record ID");
-    const sequence=ambition.sequence;
-    if(Number.isSafeInteger(sequence)&&sequence>0&&hasPublishedSequence(sequence)) {
-      const visit=html("button","quiet-button","Visit the house at this record →",item);
-      visit.id=`long-table-visit-${encodeURIComponent(ambition.id||"")}-${sequence}`;visit.type="button";
-      visit.setAttribute("aria-label",`Visit the house when ${titleFor(ambition,"ambition")} was recorded, at event ${sequence}`);
-      visit.addEventListener("click",()=>visitLongTableMoment(sequence,visit.id));
-    } else html("p","small",Number.isSafeInteger(sequence)&&sequence>0?
-      "This record has no visitable moment in this publication; the ambition is kept here.":
-      "No recording moment was supplied for this ambition.",item);
+  const controls=html("div","gallery-controls long-thread-filters",undefined,panel);
+  const searchLabel=html("label","","Find a long thread",controls);
+  searchLabel.setAttribute("for","long-table-search");
+  const search=html("input","",undefined,searchLabel);search.id="long-table-search";
+  search.type="search";search.value=longTableFilters.query;
+  search.placeholder="Words in its name, purpose or next step";
+  const standingLabel=html("label","","Standing",controls);
+  standingLabel.setAttribute("for","long-table-standing");
+  const standing=html("select","",undefined,standingLabel);standing.id="long-table-standing";
+  for(const [value,label] of [["all","All standings"],["growing","Growing"],["resting","Resting"],["fulfilled","Fulfilled"]]) {
+    const option=html("option","",label,standing);option.value=value;
   }
+  standing.value=longTableFilters.standing;
+  const clear=html("button","quiet-button","Clear filters",controls);clear.type="button";
+  clear.id="long-table-clear";
+  const count=html("p","small","",panel);count.id="long-table-match-count";
+  count.setAttribute("role","status");count.setAttribute("aria-live","polite");
+  const list=html("div","long-threads",undefined,panel);
+  function showMatches() {
+    const words=longTableFilters.query.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean);
+    const matches=threads.filter(ambition=>{
+      const searchable=[ambition.id,ambition.title,ambition.description,ambition.next_step,ambition.status]
+        .filter(Boolean).join(" ").toLocaleLowerCase();
+      return (longTableFilters.standing==="all"||ambition.status===longTableFilters.standing)&&
+        words.every(word=>searchable.includes(word));
+    });
+    count.textContent=`Showing ${matches.length} of ${threads.length} long ${threads.length===1?"thread":"threads"}.`;
+    list.replaceChildren();
+    if(!matches.length)html("p","empty-note","No long threads match these filters. Clear the filters to see every thread recorded at this moment.",list);
+    for(const ambition of matches) {
+      const item=html("article","ambition long-thread",undefined,list);
+      html("strong","",titleFor(ambition,"ambition"),item);
+      if(ambition.description)html("p","",ambition.description,item);
+      if(ambition.next_step)html("p","small",`Next: ${ambition.next_step}`,item);
+      html("span","small",[ambition.status||"standing unrecorded",Number.isInteger(ambition.sequence)?`recorded at event ${ambition.sequence}`:null].filter(Boolean).join(" · "),item);
+      recordId(item,ambition.id,"Ambition record ID");
+      const sequence=ambition.sequence;
+      if(Number.isSafeInteger(sequence)&&sequence>0&&hasPublishedSequence(sequence)) {
+        const visit=html("button","quiet-button","Visit the house at this record →",item);
+        visit.id=`long-table-visit-${encodeURIComponent(ambition.id||"")}-${sequence}`;visit.type="button";
+        visit.setAttribute("aria-label",`Visit the house when ${titleFor(ambition,"ambition")} was recorded, at event ${sequence}`);
+        visit.addEventListener("click",()=>visitLongTableMoment(sequence,visit.id));
+      } else html("p","small",Number.isSafeInteger(sequence)&&sequence>0?
+        "This record has no visitable moment in this publication; the ambition is kept here.":
+        "No recording moment was supplied for this ambition.",item);
+    }
+  }
+  search.addEventListener("input",()=>{longTableFilters.query=search.value;showMatches();});
+  standing.addEventListener("change",()=>{longTableFilters.standing=standing.value;showMatches();});
+  clear.addEventListener("click",()=>{
+    longTableFilters.query="";longTableFilters.standing="all";
+    search.value="";standing.value="all";showMatches();search.focus();
+  });
+  showMatches();
   html("p","room-record-note","Long threads from this recorded moment. An ambition changes only when a resident records a new standing or next step.",panel);
 }
 function renderSalvageRoom(content) {
