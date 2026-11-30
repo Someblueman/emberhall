@@ -1,0 +1,9 @@
+{
+  "files": {
+    "house/first_page.py": "693b8ccab2c46114a45f753a7485af63acc9ff77a9c75b249c066f109ac98f16",
+    "house/first_page_scene.py": "e83c493665a4328e84d6a12b72ebf35f82c1bcfa6c70ef47d10fb44249f2b019",
+    "house/mailbox_jobs.py": "dcb1e80ecfbd9dcc67e9c36d4a697239e44f403db27dfff18ef45655be2de893"
+  },
+  "source_commit": "29cf34a3eca60089bc8b1dfe3f295d3cb567ca4a",
+  "summary": "Install the accepted private worker measurements, Python first-page reading layer and Python first-page drawing together. All three modules are independently source-reviewed and integrated; together they are the complete delta from the installed combined runtime. No rule, protected safeguard or permission changes. Installed performance and live-page acceptance remain separate."
+}
