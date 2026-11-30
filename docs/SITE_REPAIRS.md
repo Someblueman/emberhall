@@ -81,7 +81,10 @@ Chromium-based browser.
   navigation until a record arrives; restore them after retry succeeds.
   This reproduces the failure path, not a claim that public delivery is failing.
   Candidate and native retry checks: `docs/SITE_R63_INITIAL_FAILURE.md`.
-  Independent integration and public delivery remain.
+  Source independently integrated; public renderer delivery and delivered-bytes
+  failure/success native replay verified 30 November at 390/1280. See
+  `docs/SITE_R63_DELIVERY.md`. Live-network viewport acceptance remains;
+  the native viewer replays witnessed public bytes offline.
 
 ## Done
 
