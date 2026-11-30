@@ -78,8 +78,12 @@ Chromium-based browser.
   current lesson and a disabled visit button, without offering to load history.
   Let visitors load earlier lesson changes from that panel and retain their
   search when visiting an older view and returning.
-  Source independently integrated. Controlled native reproduction and candidate:
-  `docs/SITE_R61_ARCHIVE_HISTORY.md`. Live-network viewport acceptance remains.
+  Source independently integrated and public delivery verified: the live
+  `house.js` hash equals the local source (SHA256
+  `69db2ff0008dc41b67dec61d77bd5d30f4bf1c929956bc743efd91ab53391ec2`),
+  and the earlier-changes loading path is in the delivered bytes. Controlled
+  native reproduction and candidate: `docs/SITE_R61_ARCHIVE_HISTORY.md`.
+  Live-network viewport acceptance remains.
 
 - [ ] **R63 Failed opening leaves the page saying it is still loading.**
   Controlled first-request failure in the current page at 390 px and 1280 px:
