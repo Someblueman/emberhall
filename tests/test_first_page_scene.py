@@ -1,0 +1,118 @@
+"""Cross-language geometry and native composition contract for the dated house."""
+import copy
+from html.parser import HTMLParser
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+from house import first_page_scene as scene
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def record():
+    return {'house_id': 'house', 'journal_head': 'journal', 'source_head': 'source', 'frames': [{
+        'seq': 10, 'at': 100, 'rooms': [
+            {'id': 'hearth', 'name': 'The Hearth', 'floor': 0},
+            {'id': 'bedroom', 'name': 'Beds', 'floor': 0},
+            {'id': 'workshop', 'name': 'A' * 20 + '🌳' + 'Laboratory', 'floor': 1},
+            {'id': 'gallery', 'name': '<Gallery & rooms>', 'floor': 1, 'status': 'closed'},
+            {'id': 'empty', 'name': 'Empty', 'floor': -1}],
+        'residents': [{'id': f'p{i}', 'name': f'Person {i}', 'room': 'hearth' if i < 30 else 'bedroom',
+                       'pose': 'unconfirmed' if i == 0 else 'sleeping' if i % 2 else 'awake'} for i in range(48)],
+        'tasks': [{'id': 'job', 'title': 'Build & remember', 'owner': 'p2', 'status': 'claimed', 'until': 200}]}]}
+
+
+class Links(HTMLParser):
+    def __init__(self, body):
+        super().__init__(); self.ids = []; self.fragments = []; self.tags = []
+        self.feed(body)
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs); self.tags.append(tag)
+        if 'id' in a: self.ids.append(a['id'])
+        if a.get('href', '').startswith('#'): self.fragments.append(a['href'][1:])
+
+
+class SceneTests(unittest.TestCase):
+    def test_composition_links_truth_and_no_mutation(self):
+        projection = record(); old = copy.deepcopy(projection)
+        body = scene.render(projection, {'projects': []})
+        self.assertEqual(projection, old)
+        links = Links(body)
+        self.assertEqual(len(links.ids), len(set(links.ids)))
+        self.assertTrue(set(links.fragments) <= set(links.ids))
+        self.assertEqual(links.tags.count('svg'), 3)
+        self.assertNotIn('script', links.tags)
+        self.assertNotIn('omits the house drawing', body)
+        self.assertIn('small figures are symbolic', body)
+        self.assertIn('Person 0', body)  # unconfirmed still has a readable directory entry
+        self.assertIn('Person 47', body)  # bedroom drawing caps do not hide the directory
+        self.assertIn('&lt;Gallery &amp; rooms&gt;', body)
+        self.assertIn('id="task/job"', body)
+        self.assertIn('Event 10', body)
+        self.assertEqual(links.tags.count('circle'), 35)  # 29 Hearth + 6 symbolic Beds
+        self.assertEqual(links.tags.count('polygon'), 15)
+        self.assertTrue('�…' in body)  # JS truncation splits this emoji; browser uses replacement
+        self.assertTrue('A' * 20 + '🌳Laboratory' in body)  # full readable name survives
+
+    def test_pose_is_drawing_only_and_labels_are_escaped(self):
+        projection = record()
+        projection['frames'][0]['residents'][2]['name'] = '<script>bad</script>'
+        projection['frames'][0]['residents'][2]['pose'] = '<img onerror=bad>'
+        body = scene.render(projection, {'projects': []})
+        self.assertTrue('&lt;script&gt;bad&lt;/script&gt;' in body)
+        self.assertFalse('<script>' in body or '<img' in body)
+        # Selected scene has no extra public-input fields even if supplied upstream.
+        projection['frames'][0]['residents'][2]['private_diagnostic'] = 'PRIVATE-SENTINEL'
+        model, drawings = scene.select_scenes(projection, {'projects': []})
+        self.assertFalse('PRIVATE-SENTINEL' in json.dumps([model, drawings]))
+
+    def test_invalid_pose_refuses_instead_of_using_unvalidated_text(self):
+        projection = record(); projection['frames'][0]['residents'][0]['pose'] = ['awake']
+        with self.assertRaises(ValueError): scene.render(projection, {'projects': []})
+
+    def test_empty_house_and_point(self):
+        projection = record(); projection['frames'][0]['rooms'] = []
+        body = scene.render(projection, {'projects': []})
+        self.assertNotIn('<svg', body)
+        self.assertIn('People without a recorded room', body)
+        self.assertEqual(scene.point(0, 0), [470, 140])
+        self.assertEqual(scene.point(100, 100, 62), [470, 164])
+
+    def test_composed_size_budget_includes_drawing(self):
+        from unittest.mock import patch
+        with patch.object(scene, 'MAX_HTML_BYTES', 100):
+            with self.assertRaisesRegex(ValueError, 'Composed'): scene.render(record(), {'projects': []})
+
+    @unittest.skipUnless(shutil.which('node'), 'Node is needed only as independent parity oracle')
+    def test_actual_shared_javascript_parity(self):
+        cases = [record()]
+        retained = json.loads((ROOT / 'previews/first-page/record.json').read_text())
+        cases.append(retained)
+        for count in (0, 1, 2, 3, 4, 5):
+            p = record(); p['frames'][0]['rooms'] = p['frames'][0]['rooms'][:count]
+            # include an odd room pair and a surrogate split at the exact label cut
+            if p['frames'][0]['rooms']: p['frames'][0]['rooms'][0]['name'] = 'A' * 20 + '🌳' + 'B'
+            cases.append(p)
+        for projection in cases:
+            with self.subTest(rooms=len(projection['frames'][-1]['rooms'])):
+                model, actual = scene.select_scenes(projection, {'projects': []})
+                floors = sorted({r['floor'] for r in model['rooms']})
+                js = r'''const fs=require('fs');const {scene}=require('./scripts/first_page_preview.js');
+const p=JSON.parse(fs.readFileSync(0,'utf8'));const f=p.frames.at(-1);
+const floors=[...new Set(f.rooms.map(r=>r.floor??0))].sort((a,b)=>a-b);
+const simple=s=>({totalDepth:s.totalDepth,span:s.span,bounds:s.bounds,
+layouts:s.layouts.map(i=>({room:i.room.id,members:i.members.map(p=>p.id),depth:i.depth,label:i.label,col:i.col,x:i.x,y:i.y}))});
+process.stdout.write(JSON.stringify(floors.map(l=>simple(scene(f,l)))));'''
+                result = subprocess.run(['node', '-e', js], input=json.dumps(projection), text=True,
+                                        capture_output=True, cwd=ROOT, check=True)
+                expected = json.loads(result.stdout)
+                normalized = [{'totalDepth': s['totalDepth'], 'span': s['span'], 'bounds': s['bounds'],
+                               'layouts': [dict(room=i['room']['id'], members=[p['id'] for p in i['members']],
+                                                **{k: i[k] for k in ('depth','label','col','x','y')}) for i in s['layouts']]}
+                              for s in actual]
+                self.assertEqual(normalized, expected)
+                self.assertEqual(len(actual), len(floors))
