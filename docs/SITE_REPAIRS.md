@@ -151,6 +151,14 @@ Chromium-based browser.
   candidate: `docs/SITE_R72_COUNCIL_OVERTAKEN.md`. Independent integration
   remains.
 
+- [ ] **R74 Gallery completion records close when the house updates.** In the
+  Gallery room and collection at 390 px and 1280 px, an opened milestone or
+  chapter completion record folds shut and loses keyboard focus at a page update.
+  Candidate remembers opened records and uses a distinct summary identity for
+  each mounted view. Independently reviewed logic reconciled with current source;
+  independent integration and live-network viewport acceptance remain. See
+  `docs/SITE_R74_GALLERY_COMPLETION.md`.
+
 - [ ] **R76 Open project work lists close when the house updates.** On the
   Projects page at 390 px and 1280 px, opening "All N" under a project's
   "Finished in the last 24 hours" (or under Other work) folds shut at the
