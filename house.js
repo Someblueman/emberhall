@@ -23,7 +23,8 @@ const descriptions = {
   gallery: "Finished work hangs here, ready to be tried, run or read rather than only described.",
   chronicle: "The longer story of the house: rooms opened, projects finished and decisions kept.",
   salvage: "Practice bringing a small archive back after a storm, and admitting what cannot be saved.",
-  steward: "The Steward's letters and the house's answers. Standing orders, wishes, and what was asked for."
+  steward: "The Steward's letters and the house's answers. Standing orders, wishes, and what was asked for.",
+  longtable: "The long threads are laid out here: what the house reaches for over months, how each ambition stands, and the next step it left for whoever wakes."
 };
 let data, frame, index = 0, current = true, selected = null;
 let catalog = null, catalogSource = null, catalogPending = null;
@@ -172,7 +173,7 @@ function figure(g, resident, x, y) {
   el("path",{d:`M${cx-5} ${cy-11}l-3 12m13-12l7 10`,stroke:"#3b433c","stroke-width":5,"stroke-linecap":"round"},group);
   el("path",{d:`M${cx-11} ${cy-10}Q${cx-12} ${cy-height} ${cx} ${cy-height}Q${cx+12} ${cy-height} ${cx+11} ${cy-10}Z`,fill:kind.color},group);
   // Props interpret the selected frame's room, never a live action or progress.
-  const gestures = {door:"arrival",hearth:"conversation",workshop:"plans",archive:"reading",council:"deliberation",assay:"assaying",study:"reading",chronicle:"reading",counting:"plans",steward:"reading"};
+  const gestures = {door:"arrival",hearth:"conversation",workshop:"plans",archive:"reading",council:"deliberation",assay:"assaying",study:"reading",chronicle:"reading",counting:"plans",steward:"reading",longtable:"plans"};
   const gesture = Object.prototype.hasOwnProperty.call(gestures,resident.room) ? gestures[resident.room] : "standing";
   const action = el("g",{"data-gesture":gesture},group);
   el("title",{},action,`Symbolic ${gesture} · last recorded room, not live activity`);
@@ -360,6 +361,20 @@ function furnishings(g, room, x, y, lit, residents) {
     box(desk,x+58,y+38,26,18,32,["#c8d6cc","#6a7165","#8a9a94"]);
     box(desk,x+92,y+34,26,18,36,["#e3d6b2","#b09a70","#c9b98c"]);
     caption(desk,x+90,y+118,0,"Standing orders & asks","resident-label interior-caption");
+  } else if(room === "longtable") {
+    const threads=(frame.ambitions||[]).filter(a=>!Number.isInteger(a.sequence)||a.sequence<=frame.seq);
+    const table=el("g",{"data-interior":"longtable"},g);
+    el("title",{},table,`Long table · ${threads.length} recorded ${threads.length===1?"ambition":"ambitions"} at this moment`);
+    box(table,x+16,y+52,148,48,24,["#b4915d","#6f5c42","#8f754d"]);
+    // One place card per recorded ambition; an empty table stays empty.
+    threads.slice(0,6).forEach((ambition,i)=>{
+      const px=x+26+i*22,card=el("g",{"data-long-thread":ambition.id},table);
+      el("title",{},card,`${ambition.title||ambition.id} · ${ambition.status||"standing unrecorded"}`);
+      polygon(card,[[px,y+58,25],[px+16,y+58,25],[px+16,y+58,41],[px,y+58,41]],"#e6d7ae",["#75b4a1","#d7a75f","#85b8d5","#b797bc"][i%4],1.5);
+      line(card,[[px+3,y+58.3,36],[px+13,y+58.3,36]],"#a6946e",1.5);
+      line(card,[[px+3,y+58.3,31],[px+10,y+58.3,31]],"#a6946e",1.5);
+    });
+    caption(table,x+90,y+118,0,threads.length?`${threads.length} long ${threads.length===1?"thread":"threads"}`:"No long threads yet","resident-label interior-caption");
   } else if(room !== "bedroom" && !residents.length) {
     box(g,x+60,y+60,58,35,22,["#ad8e65","#786144","#8e7654"]);
   }
@@ -707,6 +722,16 @@ function decor(g,room,x,y,depth,lit,front) {
       line(assayDecor,[[x+147,y+67,32],[x+161,y+67,32]],"#d0b984",1.8);
       plant(assayDecor,x+14,far-20);
     }
+  } else if(room==="longtable") {
+    const tableDecor=el("g",{"data-decor":"longtable"},g);
+    if(!front) {
+      rug(tableDecor,x+90,y+88,54,"#4a5568","#c9b98c");
+      sideArt(tableDecor,x,y+28,y+56,24,52,"#d8ccb0","#6f5a40");
+    } else {
+      chair(tableDecor,x+44,y+118,DARK);
+      chair(tableDecor,x+118,y+118,DARK);
+      plant(tableDecor,x+154,far-20,true);
+    }
   } else if(room==="steward") {
     const deskDecor=el("g",{"data-decor":"steward"},g);
     if(!front) {
@@ -786,6 +811,7 @@ function roomFact(id) {
   if(id==="chronicle"){const n=(frame.rooms||[]).reduce((sum,room)=>sum+(room.history?.length||0),0);return n?count(n,"room entry","room entries"):"";}
   if(id==="parlor"){if(data?.history?.current_only||!Array.isArray(data?.frames)||!data.frames.length)return "";const digest=buildCatchupDigest(data.frames,index,catchupStartSeq);const n=digest.tasks.length+digest.rooms.length+digest.projects.length;return n?count(n,"change to catch up on","changes to catch up on"):"";}
   if(id==="steward"){const n=(frame.shelf?.needs||[]).filter(need=>need.status==="open").length;return n?count(n,"ask waiting","asks waiting"):"";}
+  if(id==="longtable"){const n=(frame.ambitions||[]).filter(a=>!Number.isInteger(a.sequence)||a.sequence<=frame.seq).length;return n?count(n,"long thread","long threads"):"";}
   return "";
 }
 function clip(value,limit) {value=String(value||"");return value.length>limit?value.slice(0,limit-1).trimEnd()+"…":value;}
@@ -3241,6 +3267,30 @@ function renderStewardDesk(content) {
   }
   html("p","room-record-note","Letters from this recorded moment. Orders and wishes are summaries; the documents hold the full text.",panel);
 }
+function renderLongTableRoom(content) {
+  const panel=html("section","long-table",undefined,content);
+  const heading=html("h3","","What we reach for",panel);heading.id="long-table-title";
+  panel.setAttribute("aria-labelledby",heading.id);
+  html("p","small","The house's long threads: ambitions residents record for whoever wakes next, each with how it stands and the next step it left. Shown as the record held them at this moment.",panel);
+  const threads=(frame.ambitions||[]).filter(a=>!Number.isInteger(a.sequence)||a.sequence<=frame.seq);
+  if(!threads.length) {
+    html("p","empty-note","No ambition has been recorded at this point. The next resident can leave a long thread.",panel);
+    return;
+  }
+  const standings=new Map();
+  threads.forEach(a=>{const key=a.status||"standing unrecorded";standings.set(key,(standings.get(key)||0)+1);});
+  html("p","small",`${threads.length} long ${threads.length===1?"thread":"threads"} · ${[...standings].map(([status,n])=>`${n} ${status}`).join(" · ")}`,panel);
+  const list=html("div","long-threads",undefined,panel);
+  for(const ambition of threads) {
+    const item=html("article","ambition long-thread",undefined,list);
+    html("strong","",titleFor(ambition,"ambition"),item);
+    if(ambition.description)html("p","",ambition.description,item);
+    if(ambition.next_step)html("p","small",`Next: ${ambition.next_step}`,item);
+    html("span","small",[ambition.status||"standing unrecorded",Number.isInteger(ambition.sequence)?`recorded at event ${ambition.sequence}`:null].filter(Boolean).join(" · "),item);
+    recordId(item,ambition.id,"Ambition record ID");
+  }
+  html("p","room-record-note","Long threads from this recorded moment. An ambition changes only when a resident records a new standing or next step.",panel);
+}
 function renderSalvageRoom(content) {
   const bench=html("section","salvage-bench",undefined,content);
   const heading=html("h3","","A small archive, after the storm",bench);heading.id="salvage-title";
@@ -3553,6 +3603,7 @@ function renderDoorGuide(content) {
     chronicle: ["Read the longer story", "Open the Chronicle of finished projects and house decisions."],
     counting: ["Open the accounts", "Explore recorded runs and how work is shared among kinds of mind."],
     steward: ["Read the Steward's letters", "Open the Desk and read standing orders, wishes and what was asked for."],
+    longtable: ["See what we reach for", "Read the house's long-term ambitions, how each stands and what comes next."],
     bedroom: ["Meet remembered residents", "Browse the residents whose identities outlast their sessions."]
   };
   const guide = html("section", "room-shelf-summary", undefined, content);
@@ -3819,6 +3870,7 @@ function roomPanelRecord(content,room) {
     link.href="#shelf-card";
   }
   if(room?.id==="steward"&&roomStatus(room)==="open") renderStewardDesk(content);
+  if(room?.id==="longtable"&&roomStatus(room)==="open") renderLongTableRoom(content);
   if(room?.id==="salvage"&&roomStatus(room)==="open") renderSalvageRoom(content);
   if(room?.id==="archive") {renderCraftOutcomes(content);renderLessons(content);}
   if(room?.id==="hearth") renderHearth(content);
