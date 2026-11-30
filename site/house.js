@@ -3262,7 +3262,7 @@ function renderSalvageRoom(content) {
   draw();
 }
 
-let chronicleState={room:"all",order:"newest",query:"",page:0,opened:new Set()};
+let chronicleState={room:"all",kind:"all",order:"newest",query:"",page:0,opened:new Set()};
 let chronicleWorkTrail=null;
 const CHRONICLE_PAGE_SIZE=5;
 function renderChronicleReturn(detail) {
@@ -3310,6 +3310,14 @@ function renderChronicleRoom(content) {
   if(!options.some(([id])=>id===chronicleState.room))chronicleState.room="all";
   for(const [value,title] of options){const option=html("option","",title,filter);option.value=value;}
   filter.value=chronicleState.room;
+  const kindLabel=html("label","small","Kind of change",controls);
+  const kind=html("select","",undefined,kindLabel);kind.id="chronicle-kind";
+  kindLabel.htmlFor=kind.id;kind.setAttribute("aria-describedby","chronicle-results");
+  const kinds=[["all","All changes"],["room-plan","Construction starts"],["room-open","Openings"],
+    ["room-close","Closures"],["room-repurpose","Changes of purpose"]];
+  if(!kinds.some(([value])=>value===chronicleState.kind))chronicleState.kind="all";
+  for(const [value,title] of kinds){const option=html("option","",title,kind);option.value=value;}
+  kind.value=chronicleState.kind;
   const orderLabel=html("label","small","Read from",controls);
   const order=html("select","",undefined,orderLabel);order.id="chronicle-order";
   orderLabel.htmlFor=order.id;
@@ -3329,6 +3337,7 @@ function renderChronicleRoom(content) {
     clear.disabled=!chronicleState.query;
     const matches=entries.filter(event=>{
       if(chronicleState.room!=="all"&&event.roomId!==chronicleState.room)return false;
+      if(chronicleState.kind!=="all"&&event.kind!==chronicleState.kind)return false;
       const task=tasks.find(task=>task.id===event.task);
       const words=[event.roomName,event.roomId,verbs[event.kind],event.purpose,event.reason,
         event.actor?residentName(event.actor):"",event.task,task?.title,event.sequence];
@@ -3339,7 +3348,7 @@ function renderChronicleRoom(content) {
     const start=chronicleState.page*CHRONICLE_PAGE_SIZE;
     results.textContent=`${matches.length} of ${entries.length} recorded changes · ${matches.length?`${start+1}–${Math.min(start+CHRONICLE_PAGE_SIZE,matches.length)}`:"0"} shown · ${chronicleState.order==="newest"?"latest":"first"} change first`;
     list.replaceChildren();
-    if(!matches.length)html("p","empty-note","No room changes match this selection at this moment. Clear search or choose All rooms to look again. No opening date is guessed.",list);
+    if(!matches.length)html("p","empty-note","No room changes match this selection at this moment. Clear search or choose All rooms; choose All changes to look again. No opening date is guessed.",list);
     matches.slice(start,start+CHRONICLE_PAGE_SIZE).forEach(event=>{
       const entry=html("article","room-history-entry",undefined,list);
       html("h4","",`${verbs[event.kind]} · ${event.roomName}`,entry);
@@ -3387,6 +3396,7 @@ function renderChronicleRoom(content) {
     pages.hidden=matches.length<=CHRONICLE_PAGE_SIZE;pages.setAttribute("style",pages.hidden?"display:none":"");
   }
   filter.addEventListener("change",()=>{chronicleState.room=filter.value;chronicleState.page=0;draw();});
+  kind.addEventListener("change",()=>{chronicleState.kind=kind.value;chronicleState.page=0;draw();});
   order.addEventListener("change",()=>{chronicleState.order=order.value;chronicleState.page=0;draw();});
   for(const [button,delta] of [[previous,-1],[next,1]])button.addEventListener("click",()=>{
     chronicleState.page+=delta;draw();list.focus({preventScroll:true});list.scrollIntoView?.({block:"nearest"});
