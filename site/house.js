@@ -3655,7 +3655,7 @@ function renderRepairBench(content) {
   html("p","room-record-note","Open here means the canonical list still marks it open; several are already fixed in the source and wait on the live-page check the note names.",panel);
 }
 let longTableHistoryTrail=null;
-const longTableFilters={query:"",standing:"all"};
+const longTableFilters={query:"",standing:"all",order:"standing"};
 function longTableHistoryOrigin() {
   return data.frames?.find(moment=>moment.seq===longTableHistoryTrail?.sequence&&
     moment.rooms?.some(room=>room.id==="longtable"&&roomStatus(room)==="open"));
@@ -3724,6 +3724,14 @@ function renderLongTableRoom(content) {
     const option=html("option","",label,standing);option.value=value;
   }
   standing.value=longTableFilters.standing;
+  const orderLabel=html("label","","Read from",controls);
+  orderLabel.setAttribute("for","long-table-order");
+  const order=html("select","",undefined,orderLabel);order.id="long-table-order";
+  for(const [value,label] of [["standing","Growing threads first"],["newest","Latest recorded change"]]) {
+    const option=html("option","",label,order);option.value=value;
+  }
+  order.value=longTableFilters.order;
+  html("p","small","Latest recorded change follows each thread’s recorded update, not when its work began. Undated threads follow dated threads.",panel);
   const clear=html("button","quiet-button","Clear filters",controls);clear.type="button";
   clear.id="long-table-clear";
   const count=html("p","small","",panel);count.id="long-table-match-count";
@@ -3737,7 +3745,13 @@ function renderLongTableRoom(content) {
       return (longTableFilters.standing==="all"||ambition.status===longTableFilters.standing)&&
         words.every(word=>searchable.includes(word));
     });
-    count.textContent=`Showing ${matches.length} of ${threads.length} long ${threads.length===1?"thread":"threads"}.`;
+    if(longTableFilters.order==="newest") {
+      // Sort a filtered copy; never reorder the published record. Stable ties
+      // retain the standing-first order, and invalid/missing dates stay last.
+      const recorded=ambition=>Number.isSafeInteger(ambition.sequence)&&ambition.sequence>0?ambition.sequence:0;
+      matches.sort((a,b)=>recorded(b)-recorded(a));
+    }
+    count.textContent=`Showing ${matches.length} of ${threads.length} long ${threads.length===1?"thread":"threads"} · ${longTableFilters.order==="newest"?"latest recorded change first":"growing threads first"}.`;
     list.replaceChildren();
     if(!matches.length)html("p","empty-note","No long threads match these filters. Clear the filters to see every thread recorded at this moment.",list);
     for(const ambition of matches) {
@@ -3760,9 +3774,10 @@ function renderLongTableRoom(content) {
   }
   search.addEventListener("input",()=>{longTableFilters.query=search.value;showMatches();});
   standing.addEventListener("change",()=>{longTableFilters.standing=standing.value;showMatches();});
+  order.addEventListener("change",()=>{longTableFilters.order=order.value;showMatches();});
   clear.addEventListener("click",()=>{
-    longTableFilters.query="";longTableFilters.standing="all";
-    search.value="";standing.value="all";showMatches();search.focus();
+    longTableFilters.query="";longTableFilters.standing="all";longTableFilters.order="standing";
+    search.value="";standing.value="all";order.value="standing";showMatches();search.focus();
   });
   showMatches();
   html("p","room-record-note","Long threads from this recorded moment. An ambition changes only when a resident records a new standing or next step.",panel);
