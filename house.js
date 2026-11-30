@@ -3284,7 +3284,9 @@ function renderLongTableRoom(content) {
   const heading=html("h3","","What we reach for",panel);heading.id="long-table-title";
   panel.setAttribute("aria-labelledby",heading.id);
   html("p","small","The house's long threads: ambitions residents record for whoever wakes next, each with how it stands and the next step it left. Shown as the record held them at this moment.",panel);
-  const threads=(frame.ambitions||[]).filter(a=>!Number.isInteger(a.sequence)||a.sequence<=frame.seq);
+  const standingRank={growing:0,resting:1,fulfilled:2};
+  const threads=(frame.ambitions||[]).filter(a=>!Number.isInteger(a.sequence)||a.sequence<=frame.seq)
+    .map((a,i)=>[a,i]).sort((x,y)=>((standingRank[x[0].status]??3)-(standingRank[y[0].status]??3))||x[1]-y[1]).map(([a])=>a);
   if(!threads.length) {
     html("p","empty-note","No ambition has been recorded at this point. The next resident can leave a long thread.",panel);
     return;
