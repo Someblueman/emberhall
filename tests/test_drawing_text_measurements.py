@@ -74,11 +74,41 @@ const map={ownerDocument:{createElementNS(){}}};
 assert.deepEqual(drawingTextWidths(map,specs),[151,44,84,52]);
 assert.deepEqual(events,['write','write','write','write','read','read','read','read','remove','remove','remove','remove']);
 assert.equal(JSON.stringify(specs),original);
+// Same text shares a probe only with its own class. Invalid geometry still
+// uses each caller's fallback, including two different fallbacks for one key.
+events.length=0;count=0;
+const repeated=[specs[0],{...specs[0]},specs[1],{...specs[1],fallback:7},
+ {text:specs[0].text,className:'room-label',fallback:2},specs[3],{...specs[3],fallback:3}];
+assert.deepEqual(drawingTextWidths(map,repeated),[151,151,44,28,18,52,12]);
+assert.deepEqual(events,['write','write','write','write','read','read','read','read','remove','remove','remove','remove']);
+// The next call remeasures rather than retaining stale font geometry.
+events.length=0;count=0;
+assert.deepEqual(drawingTextWidths(map,[specs[0],specs[0]]),[151,151]);
+assert.deepEqual(events,['write','read','remove']);
+
 events.length=0;count=0;fail=true;
 assert.throws(()=>drawingTextWidths(map,specs),/geometry unavailable/);
 assert.equal(events.filter(e=>e==='remove').length,4,'failed reads leave no hidden SVG probes');
 events.length=0;count=0;
 assert.deepEqual(drawingTextWidths(map,[]),[]);assert.equal(events.length,0);
+// Differential repeated inputs: geometry depends on lettering, never its
+// position in the batch. Compare every output with independent measurements.
+const realMeasure=spec=>spec.text==='zero'?0:spec.text==='bad'?NaN:
+ [...spec.text].reduce((n,c)=>n+c.codePointAt(0),0)*(spec.className==='life-name'?1.2:.7);
+let writes=0,reads=0,cleans=0;
+el=(tag,attrs,parent,text)=>{writes++;return {
+ getComputedTextLength(){reads++;return realMeasure({text,className:attrs.class});},
+ remove(){cleans++;}};};
+for(let trial=0;trial<30;trial++){
+ const rows=Array.from({length:60},(_,i)=>({text:['zero','bad','shared','λ文字','name'+(i%7)][(i+trial)%5],
+ className:i%3?'life-name':'life-work',fallback:7+i%4}));
+ const expected=rows.map(spec=>{const w=realMeasure(spec);return Number.isFinite(w)&&w>0?w:spec.text.length*spec.fallback;});
+ writes=0;reads=0;cleans=0;
+ assert.deepEqual(drawingTextWidths(map,rows),expected);
+ const unique=new Set(rows.map(s=>JSON.stringify([s.className,s.text]))).size;
+ assert.equal(writes,unique);assert.equal(reads,unique);assert.equal(cleans,unique);
+ assert(unique<rows.length);
+}
 `,ctx);
 '''
         result = subprocess.run([shutil.which('node'), '-e', script,
