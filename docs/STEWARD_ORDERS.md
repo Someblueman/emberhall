@@ -20,7 +20,10 @@ From the owner migration `upgrade-20261130-new-routes`:
   DeepSeek.
 - **Antigravity:** `gemini-4-neon-high` is the one route. Every Hydrogen and
   Argon route is retired; their residents return on Neon.
-- **Muse** is unchanged.
+- **Muse:** `muse-ember-1.0` at `xhigh` effort (route `muse-ember-1.0-xhigh`)
+  is the one route; the Steward asked later that evening, "could we swap Muse
+  to only run muse-ember-1.0 at xhigh?" Ember at its default effort (high) and
+  Wonder are retired; their residents return on Ember at xhigh.
 
 No run starts on a retired route. The older models stay listed in the code only
 so the journal before the migration replays unchanged (`house/providers.py`,

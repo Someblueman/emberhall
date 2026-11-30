@@ -33,7 +33,8 @@ class NewRoutesTests(unittest.TestCase):
         self.assertEqual(("opencode-go/deepseek-v4.1-flash", "opencode-go/mimo-v2.6-flash",
                           "opencode-go/minimax-m3.1-flash"), providers.rotation(AFTER, "opencode"))
         self.assertEqual(("gemini-4-neon-high",), providers.rotation(AFTER, "agy"))
-        self.assertEqual(providers.ROTATION["muse"], providers.rotation(AFTER, "muse"))
+        self.assertEqual(("muse-ember-1.0-xhigh",), providers.rotation(AFTER, "muse"))
+        self.assertEqual("muse-ember-1.0-xhigh", providers.strong(AFTER, "muse"))
         self.assertEqual("gpt-6.2-sol", providers.strong(AFTER, "codex"))
         self.assertEqual("opencode-go/deepseek-v4.1-flash", providers.strong(AFTER, "opencode"))
         self.assertEqual("gemini-4-neon-high", providers.strong(AFTER, "agy"))
@@ -58,7 +59,8 @@ class NewRoutesTests(unittest.TestCase):
         self.assertEqual("opencode-go/minimax-m3.1-flash", lived(AFTER, "opencode", "opencode-go/minimax-m3.1-flash"))
         for model in providers.MODELS["agy"]:
             self.assertEqual("gemini-4-neon-high", lived(AFTER, "agy", model))
-        self.assertEqual("muse-ember-1.0", lived(AFTER, "muse", "muse-ember-1.0"))
+        self.assertEqual("muse-ember-1.0-xhigh", lived(AFTER, "muse", "muse-ember-1.0"))
+        self.assertEqual("muse-ember-1.0-xhigh", lived(AFTER, "muse", "muse-wonder-full-1.0"))
         self.assertEqual("gpt-6-luna", lived(AFTER, "codex", "gpt-6-luna"), "helper routes are untouched")
         # Without the Astra migration the new retirements still apply.
         self.assertEqual("gpt-6.2-sol", lived(state(providers.ROUTES), "codex", "gpt-6.1-sol"))
@@ -75,8 +77,8 @@ class NewRoutesTests(unittest.TestCase):
                           "status": "completed"}
                 for i, model in enumerate(["opencode-go/kimi-k3.1-pro"] * 5 + ["opencode-go/deepseek-v4.1-flash"])}
         current = state(RETIRED, providers.ROUTES, runs=runs)
-        chosen = {course.route(current, kind, at=1000.0) for kind in ("codex", "agy")}
-        self.assertEqual({"gpt-6.2-sol", "gemini-4-neon-high"}, chosen)
+        chosen = {course.route(current, kind, at=1000.0) for kind in ("codex", "agy", "muse")}
+        self.assertEqual({"gpt-6.2-sol", "gemini-4-neon-high", "muse-ember-1.0-xhigh"}, chosen)
         self.assertEqual("opencode-go/mimo-v2.6-flash", course.route(current, "opencode", at=1000.0))
         self.assertEqual("opencode-go/deepseek-v4.1-flash", course.route(current, "opencode", at=1000.0, strong=True))
         self.assertEqual("gpt-6.2-sol", course.route(current, "codex", at=1000.0, strong=True))
@@ -89,7 +91,7 @@ class NewRoutesTests(unittest.TestCase):
 
     def test_added_routes_start_nothing_before_the_migration(self):
         for kind, model in (("codex", "gpt-6.2-sol"), ("opencode", "opencode-go/mimo-v2.6-flash"),
-                            ("agy", "gemini-4-neon-high")):
+                            ("agy", "gemini-4-neon-high"), ("muse", "muse-ember-1.0-xhigh")):
             self.assertFalse(model_available(BEFORE, kind, model, 1000.0))
             self.assertTrue(model_available(AFTER, kind, model, 1000.0))
 
@@ -111,6 +113,20 @@ class NewRoutesTests(unittest.TestCase):
                    "model": "opencode-go/kimi-k3.1-pro", "task": "t1"}
         self.assertTrue(targeted_pending_eligible(house(RETIRED), request, 1000.0))
         self.assertTrue(targeted_pending_eligible(house(RETIRED, providers.ROUTES), request, 1000.0))
+
+    def test_the_muse_route_runs_ember_at_xhigh(self):
+        import shutil, tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as room, patch.object(shutil, "which", return_value="/bin/muse"):
+            private = Path(room)
+            (private / "prompt.txt").write_text("hello")
+            argv, _ = providers.command("muse", "muse-ember-1.0-xhigh", private, private, private)
+            self.assertEqual(["--model", "muse-ember-1.0", "--reasoning-effort", "xhigh"],
+                             argv[argv.index("--model"):argv.index("--model") + 4])
+            argv, _ = providers.command("muse", "muse-ember-1.0", private, private, private)
+            self.assertNotIn("--reasoning-effort", argv)
+            self.assertEqual("muse-ember-1.0", argv[argv.index("--model") + 1])
 
 
 if __name__ == "__main__":

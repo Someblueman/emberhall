@@ -27,7 +27,11 @@ DEFAULTS = {kind: models[0] for kind, models in MODELS.items()}
 DEFAULTS["opencode"] = "opencode-go/deepseek-v4.1-flash"
 # Routes the Steward added on 30 November (ROUTES below). They are appended, never put in front, so the
 # defaults above and every model the journal already names stay valid.
-ADDED = {"codex": ("gpt-6.2-sol",), "opencode": ("opencode-go/mimo-v2.6-flash",), "agy": ("gemini-4-neon-high",)}
+ADDED = {"codex": ("gpt-6.2-sol",), "opencode": ("opencode-go/mimo-v2.6-flash",), "agy": ("gemini-4-neon-high",),
+         "muse": ("muse-ember-1.0-xhigh",)}
+# A Muse route that names an effort: the model it runs and the effort it is given (muse exec
+# --reasoning-effort). Without one Ember runs at its own default, high.
+MUSE_EFFORT = {"muse-ember-1.0-xhigh": ("muse-ember-1.0", "xhigh")}
 for _kind, _models in ADDED.items():
     MODELS[_kind] += _models
 # Steward course correction (15 November): ordinary runs rotate across these
@@ -71,7 +75,9 @@ RETIRED = {"codex": {"gpt-6.2-astra": "gpt-6.1-sol"}}
 # OpenCode Kimi K3.1 Pro cost about 26 times what DeepSeek v4.1 Flash costs for the same work (the
 # Steward's own usage table: $25.49 for 544 runs against $4.48 for 4,099), so it goes; MiMo v2.6 Flash
 # (about DeepSeek's price) joins, and MiniMax m3.1 Flash (about twice it) stays. Gemini 4 Neon at high
-# effort is the one Antigravity route, in place of Hydrogen and Argon.
+# effort is the one Antigravity route, in place of Hydrogen and Argon. Later the same evening: "could we
+# swap Muse to only run muse-ember-1.0 at xhigh?" Ember at xhigh effort is the one Muse route, in place
+# of Ember at its default (high) and Wonder.
 #
 # From the owner migration ROUTES the house uses the lists below: no run starts on a route retired here
 # (life.model_available), each resident who lived on one returns on its successor (life.lived), so
@@ -84,17 +90,18 @@ ROUTES_ROTATION = {
     "codex": ("gpt-6.2-sol",),
     "opencode": ("opencode-go/deepseek-v4.1-flash", "opencode-go/mimo-v2.6-flash",
                  "opencode-go/minimax-m3.1-flash"),
-    "muse": ROTATION["muse"],
+    "muse": ("muse-ember-1.0-xhigh",),
     "agy": ("gemini-4-neon-high",),
 }
 ROUTES_STRONG = {"codex": "gpt-6.2-sol", "opencode": "opencode-go/deepseek-v4.1-flash",
-                 "muse": STRONG["muse"], "agy": "gemini-4-neon-high"}
+                 "muse": "muse-ember-1.0-xhigh", "agy": "gemini-4-neon-high"}
 ROUTES_DEFAULTS = {"codex": "gpt-6.2-sol", "opencode": "opencode-go/deepseek-v4.1-flash",
-                   "muse": DEFAULTS["muse"], "agy": "gemini-4-neon-high"}
+                   "muse": "muse-ember-1.0-xhigh", "agy": "gemini-4-neon-high"}
 ROUTES_RETIRED = {
     "codex": {"gpt-6.1-sol": "gpt-6.2-sol", "gpt-6.2-astra": "gpt-6.2-sol"},
     "opencode": {"opencode-go/kimi-k3.1-pro": "opencode-go/deepseek-v4.1-flash"},
     "agy": {model: "gemini-4-neon-high" for model in MODELS["agy"] if model != "gemini-4-neon-high"},
+    "muse": {"muse-ember-1.0": "muse-ember-1.0-xhigh", "muse-wonder-full-1.0": "muse-ember-1.0-xhigh"},
 }
 
 
@@ -140,7 +147,9 @@ def command(kind: str, model: str, workspace: Path, private: Path,
         if web:
             argv.insert(1, "--search")
     elif kind == "muse":
-        argv = [executable, "exec", "--provider", "meta", "--model", model,
+        native, effort = MUSE_EFFORT.get(model, (model, None))
+        argv = [executable, "exec", "--provider", "meta", "--model", native,
+                *(["--reasoning-effort", effort] if effort else []),
                 "--json", "--workspace", str(workspace), "--worktree", "off",
                 "--trust-workspace",
                 "--sandbox-network", "proxy-only", "--disable-web-tools",
