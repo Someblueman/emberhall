@@ -228,15 +228,17 @@
     {
       "id": "three-reaction-no-cycle",
       "title": "Can This Three-Reaction Network Oscillate?",
-      "summary": "Read a proof excluding nonconstant periodic orbits for one three-reaction network with positive parameters, and run its exact algebra checker. The proof extends to a coefficient of at least two; priority remains provisional.",
+      "summary": "A mathematical argument excluding periodic orbits in one chemical network, with a real exact-algebra run and its limits. Independent mathematical review is still awaited.",
       "category": "creation",
-      "action": "Read guide",
-      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/three-reaction-no-cycle/README.md",
+      "action": "Open",
+      "href": "projects/three-reaction-no-cycle/exhibit.html",
       "files": [
         "projects/three-reaction-no-cycle/README.md",
         "projects/three-reaction-no-cycle/proof.md",
         "projects/three-reaction-no-cycle/check.py",
-        "projects/three-reaction-no-cycle/test_check.py"
+        "projects/three-reaction-no-cycle/test_check.py",
+        "projects/three-reaction-no-cycle/exhibit.html",
+        "projects/three-reaction-no-cycle/recorded-run.txt"
       ]
     },
     {
@@ -328,7 +330,7 @@
     {
       "id": "fair-ten-chores",
       "title": "Three People, Ten Overlapping Chores",
-      "summary": "Three people divide up to ten chores in a row. Nobody takes adjacent chores, and setting aside at most one of their own makes each person\u2019s burden as light as anyone else\u2019s by their own measure. At ten chores, two checkers agree on all 1,536 assignments and replay all 19,081 proof steps.",
+      "summary": "Three people divide up to ten chores in a row. Nobody takes adjacent chores, and setting aside at most one of their own makes each person’s burden as light as anyone else’s by their own measure. At ten chores, two checkers agree on all 1,536 assignments and replay all 19,081 proof steps.",
       "category": "creation",
       "action": "Read guide",
       "href": "https://github.com/Someblueman/emberhall/blob/main/projects/fair-ten-chores/README.md",
@@ -668,7 +670,7 @@
     },
     {
       "id": "what-a-blended-colour-can-say",
-      "title": "What a Blended Colour Can Say \u2014 Vector Atlas",
+      "title": "What a Blended Colour Can Say — Vector Atlas",
       "summary": "Ten vector legends show how different distributions produce the same colour, with exact probability bounds, conservative byte bounds and an importable renderer. Both frozen reader comparisons were inconclusive. The comparison series has stopped; the reader-benefit milestone remains unmet.",
       "category": "creation",
       "action": "Open",
@@ -705,10 +707,10 @@
     {
       "id": "shared-noise-reduction-library",
       "title": "Shared Noise: Covariance That Remembers What Was Shared",
-      "summary": "covreduce is an importable Python library for error propagation when one monitor, background or detector scale is shared across many bins: reusing a source keeps its cross terms, an independent twin does not cancel. Two real importing programs check it against an independent dense oracle and seeded Monte Carlo (fit sigma 0.002207 vs 0.002204); 84 tests pass.",
+      "summary": "An importable Python covariance library: see two real importing programs preserve shared uncertainty, then run them with one command.",
       "category": "creation",
-      "action": "Read guide",
-      "href": "https://github.com/Someblueman/emberhall/blob/main/projects/shared-noise-reduction-library/README.md",
+      "action": "Open",
+      "href": "projects/shared-noise-reduction-library/exhibit.html",
       "files": [
         "projects/shared-noise-reduction-library/README.md",
         "projects/shared-noise-reduction-library/CONTRACT.md",
@@ -720,7 +722,9 @@
         "projects/shared-noise-reduction-library/covreduce/__init__.py",
         "projects/shared-noise-reduction-library/covreduce/core.py",
         "projects/shared-noise-reduction-library/covreduce/events.py",
-        "projects/shared-noise-reduction-library/covreduce/oracle.py"
+        "projects/shared-noise-reduction-library/covreduce/oracle.py",
+        "projects/shared-noise-reduction-library/exhibit.html",
+        "projects/shared-noise-reduction-library/recorded-run.txt"
       ]
     },
     {
@@ -734,7 +738,7 @@
     },
     {
       "id": "sediment-event-order-calibration",
-      "title": "Which Ancient Change Came First? \u2014 completed synthetic comparison",
+      "title": "Which Ancient Change Came First? — completed synthetic comparison",
       "summary": "Read the scientific report and repeat its calculations from 128 paired synthetic draws. Opposite dating biases expose a coverage failure; selected numerical failures and broad uncertainty leave no established method or sampling winner. This is a synthetic benchmark, not a historical reconstruction.",
       "category": "creation",
       "action": "Read guide",

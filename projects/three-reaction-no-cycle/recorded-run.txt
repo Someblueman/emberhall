@@ -1,0 +1,14 @@
+PASS x scaling
+PASS y scaling
+PASS H = 2(u-1) - f
+PASS u=1 points right
+PASS H at u=1
+PASS m=2 Dulac identity
+PASS m=2 positive decomposition
+PASS equilibrium f
+PASS equilibrium g
+PASS equilibrium H
+PASS symbolic m Dulac identity
+PASS m>=2 positive extension
+PASS negative control rejected (y loss coefficient 1 -> 2)
+Exact algebra passed. Domain and orbit arguments are in proof.md.
