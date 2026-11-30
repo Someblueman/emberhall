@@ -114,7 +114,7 @@ jumpToSequence=(sequence,done)=>{visited=sequence;frame={seq:sequence,rooms:[]};
 buttons[0].listeners.click();
 assert.equal(visited,40);assert.equal(chosen,'door');
 assert.equal(focused,1);assert.equal(scrolled,1);
-frame.rooms=[{id:'longtable',status:'open'}];
+frame.seq=100;frame.rooms=[{id:'longtable',status:'open'}];
 jumpToSequence=(sequence,done)=>done();
 buttons[0].listeners.click();assert.equal(chosen,'longtable');
 frame.rooms[0].status='construction';buttons[0].listeners.click();assert.equal(chosen,'door');
@@ -164,6 +164,78 @@ boundedNavigation={jump(){return Promise.resolve(null)}};
  await button.listeners.click();
  assert.equal(chosen,'door');assert.equal(focused,1);
 })();
+''')
+
+    def test_return_from_before_room_restores_origin_and_focus(self):
+        self.run_js(r'''
+const origin={...frame,rooms:[{id:'longtable',status:'open',floor:1}],ambitions:ambitions.slice(0,1)};
+const early={seq:40,rooms:[{id:'door',status:'open'}],ambitions:[]};
+data.frames=[early,origin];frame=origin;index=1;current=true;
+let chosen=null;choose=id=>{chosen=id};render=()=>{frame=data.frames[index]};
+const opener=new Element('button');opener.id='thread-origin';
+visitLongTableMoment(40,opener.id);
+assert.equal(chosen,'door');assert.equal(longTableHistoryTrail.sequence,100);
+renderLongTableHistoryReturn(root);
+const back=nodes['long-table-history-return'];assert(back);assert.equal(back.type,'button');
+assert.match(text(root),/Return to your long thread at event 100/);
+back.listeners.click();
+assert.equal(frame,origin);assert.equal(index,1);assert.equal(current,true);
+assert.equal(chosen,'longtable');assert.equal(selectedFloor,1);
+assert.equal(document.activeElement,opener);assert.equal(longTableHistoryTrail,null);
+''')
+
+    def test_successive_visits_preserve_first_origin_and_missing_origin_is_explicit(self):
+        self.run_js(r'''
+const origin={...frame,rooms:[{id:'longtable',status:'open'}]};
+const middle={seq:60,rooms:[{id:'longtable',status:'open'}]};
+const early={seq:40,rooms:[]};data.frames=[early,middle,origin];frame=origin;index=2;current=false;
+render=()=>{frame=data.frames[index]};choose=()=>{};
+visitLongTableMoment(60,'first-thread');visitLongTableMoment(40,'second-thread');
+assert.equal(longTableHistoryTrail.sequence,100);assert.equal(longTableHistoryTrail.target,'first-thread');
+data.frames=[early,middle];renderLongTableHistoryReturn(root);
+assert.match(text(root),/original moment is absent/);
+assert(!all(root).some(n=>n.tag==='button'));
+''')
+
+    def test_bounded_return_commits_only_after_success_and_fences_publication(self):
+        self.run_js(r'''
+data={house_id:'h',source_head:'s',journal_head:'j',history:{last_sequence:100,total_frames:100},frames:[frame]};
+const identity=publicationIdentity(data);let mode='fail',requests=[];
+boundedNavigation={present:{identity},jump(sequence,options){
+ requests.push(sequence);if(mode==='fail')return Promise.resolve(null);
+ frame={seq:sequence,rooms:[{id:'longtable',status:'open',floor:2}]};return Promise.resolve({sequence});
+}};
+choose=()=>{};render=()=>{};
+const opener=new Element('button');opener.id='bounded-origin';
+(async()=>{
+ await visitLongTableMoment(40,opener.id);assert.equal(longTableHistoryTrail,null);
+ mode='ok';frame={seq:100};await visitLongTableMoment(40,opener.id);
+ assert.equal(longTableHistoryTrail.sequence,100);
+ renderLongTableHistoryReturn(root);const back=nodes['long-table-history-return'];assert(back);
+ mode='fail';await back.listeners.click();assert(longTableHistoryTrail);assert.equal(frame.seq,40);
+ boundedNavigation.present.identity={...identity,journal_head:'replacement'};
+ root.replaceChildren();renderLongTableHistoryReturn(root);
+ assert.match(text(root),/earlier publication/);assert(!all(root).some(n=>n.tag==='button'));
+ boundedNavigation.present.identity=identity;mode='ok';root.replaceChildren();renderLongTableHistoryReturn(root);
+ await nodes['long-table-history-return'].listeners.click();
+ assert.equal(frame.seq,100);assert.equal(longTableHistoryTrail,null);
+ assert.equal(document.activeElement,opener);assert.equal(selectedFloor,2);
+})();
+''')
+
+    def test_same_moment_does_not_make_a_return_and_hook_survives_the_door(self):
+        self.run_js(r'''
+visitLongTableMoment(100,'same-record');assert.equal(longTableHistoryTrail,null);
+for(const id of ['room-content','room-kicker','room-title','room-description','room-context']){
+ const node=new Element('div');node.id=id;
+}
+const table={id:'longtable',status:'open'};
+const origin={...frame,rooms:[table]};
+frame={...frame,seq:40,rooms:[{id:'door',name:'The Door',status:'open'}],
+ ambitions:[],shelf:{},scars:[],tasks:[],runs:[]};
+data.frames=[frame,origin];selected='door';
+longTableHistoryTrail={sequence:100,current:true,target:'some-thread'};
+roomPanel();assert.match(text(nodes['room-content']),/Back to my long thread/);
 ''')
 
     def test_interior_and_decor(self):
