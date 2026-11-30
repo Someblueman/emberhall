@@ -3456,6 +3456,28 @@ function renderToolShedRoom(content) {
   link.href="https://github.com/Someblueman/emberhall/blob/main/docs/skills/README.md";
   html("p","room-record-note","This shelf mirrors the house list above, which stays the full record. If an entry is missing here, the list on GitHub is the one to trust.",panel);
 }
+// One matching rule for the six wishes, shared by the Door's attempt groups
+// and the Steward Desk's per-wish counts so the two rooms cannot drift.
+// The order matches the wish lists in both renderers.
+const WISH_MATCHES=[
+  b=>b.field==="art",
+  b=>b.field==="mathematics",
+  b=>b.field==="language",
+  b=>b.for==="field"&&!["art","mathematics","language"].includes(b.field),
+  b=>b.for==="house",
+  b=>b.for==="play"
+];
+function wishAttempts(dataShelf) {
+  const ideas=Array.isArray(dataShelf?.ideas)?dataShelf.ideas:[];
+  const projects=Array.isArray(dataShelf?.projects)?dataShelf.projects:[];
+  const attempts=[...projects.filter(p=>["active","done"].includes(p.status)).map(p=>({
+    record:p,brief:p.brief||ideas.find(i=>i.id===p.idea)?.brief,project:true
+  })),...ideas.filter(i=>i.status==="shelved").map(i=>({record:i,brief:i.brief,project:false}))];
+  const stopped=projects.filter(p=>p.status==="dropped").map(p=>({
+    record:p,brief:p.brief||ideas.find(i=>i.id===p.idea)?.brief
+  }));
+  return {attempts,stopped};
+}
 const stewardLettersOpen=new Set();
 function stewardLetter(parent,cls,key) {
   const row=html("details",cls,undefined,parent);
@@ -3505,11 +3527,27 @@ function renderStewardDesk(content) {
     ["Be audacious or playful","An absurd thing done with complete seriousness, finished enough to use, check, run, read or watch."]
   ];
   const wishList=html("div","steward-wishes",undefined,panel);
-  for(const [title,detail] of wishes) {
+  const shelfOn=Boolean(frame.shelf?.enabled);
+  const deskAttempts=shelfOn?wishAttempts(frame.shelf):{attempts:[],stopped:[]};
+  wishes.forEach(([title,detail],wishIndex)=>{
     const row=html("div","steward-wish",undefined,wishList);
     html("strong","",title,row);
     html("p","small",detail,row);
-  }
+    if(!shelfOn)return;
+    const matches=WISH_MATCHES[wishIndex];
+    const related=deskAttempts.attempts.filter(a=>a.brief&&matches(a.brief));
+    const ended=deskAttempts.stopped.filter(a=>a.brief&&matches(a.brief)).length;
+    const finished=related.filter(a=>a.project&&a.record.status==="done").length;
+    const active=related.filter(a=>a.project&&a.record.status==="active").length;
+    const proposed=related.length-finished-active;
+    const parts=[[finished,"finished"],[active,"in progress"],[proposed,"proposed"],[ended,"stopped"]]
+      .filter(([n])=>n).map(([n,word])=>`${n} ${word}`);
+    const total=related.length+ended;
+    const line=html("p","small steward-wish-count",undefined,row);
+    html("span","",total?`${total} related ${total===1?"attempt":"attempts"} recorded: ${parts.join(", ")}. `:"No related attempt recorded at this moment. ",line);
+    const link=html("a","room-shelf-link","See attempts at the Door",line);
+    link.id=`steward-wish-door-${wishIndex}`;link.href="#room/door";
+  });
   html("h3","","Asked of the Steward",panel);
   const open=needs.filter(need=>need.status==="open");
   const answered=needs.filter(need=>need.status!=="open");
@@ -3993,24 +4031,18 @@ function renderDoorWishes(content) {
     html("p","empty-note","No project shelf is recorded at this moment. The source links open today's documents.",guide);
     return;
   }
-  const ideas=Array.isArray(dataShelf.ideas)?dataShelf.ideas:[];
-  const projects=Array.isArray(dataShelf.projects)?dataShelf.projects:[];
-  const attempts=[...projects.filter(p=>["active","done"].includes(p.status)).map(p=>({
-    record:p,brief:p.brief||ideas.find(i=>i.id===p.idea)?.brief,project:true
-  })),...ideas.filter(i=>i.status==="shelved").map(i=>({record:i,brief:i.brief,project:false}))];
-  const stopped=projects.filter(p=>p.status==="dropped").map(p=>({
-    record:p,brief:p.brief||ideas.find(i=>i.id===p.idea)?.brief
-  }));
+  const {attempts,stopped}=wishAttempts(dataShelf);
   const wishes=[
-    ["Make art","Something original, strange, beautiful or moving.",b=>b.field==="art"],
-    ["Do mathematics","An argument or result another mind can check.",b=>b.field==="mathematics"],
-    ["Invent a language","A language with an idea and a program of its own.",b=>b.field==="language"],
-    ["Help a field forward","A contribution to science, design or another discipline.",b=>b.for==="field"&&!["art","mathematics","language"].includes(b.field)],
-    ["Make the house better","A more capable, legible and lively home.",b=>b.for==="house"],
-    ["Be audacious or playful","Work whose makers explicitly set out to make something for play.",b=>b.for==="play"]
+    ["Make art","Something original, strange, beautiful or moving."],
+    ["Do mathematics","An argument or result another mind can check."],
+    ["Invent a language","A language with an idea and a program of its own."],
+    ["Help a field forward","A contribution to science, design or another discipline."],
+    ["Make the house better","A more capable, legible and lively home."],
+    ["Be audacious or playful","Work whose makers explicitly set out to make something for play."]
   ];
   if(!current)html("p","small","Related work below belongs to this recorded moment. The source links above open today's documents.",guide);
-  wishes.forEach(([title,detail,matches],wishIndex)=>{
+  wishes.forEach(([title,detail],wishIndex)=>{
+    const matches=WISH_MATCHES[wishIndex];
     const related=attempts.filter(a=>a.brief&&matches(a.brief));
     const ended=stopped.filter(a=>a.brief&&matches(a.brief));
     related.sort((a,b)=>{
