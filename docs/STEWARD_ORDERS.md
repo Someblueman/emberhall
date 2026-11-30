@@ -9,7 +9,7 @@ OpenCode usage showed Kimi K3.1 Pro at $25.49 for 544 runs against $4.48 for
 4,099 DeepSeek v4.1 Flash runs; for the same work Kimi costs about 26 times as
 much. Sol 6.2 is listed at the same price as Sol 6.1.
 
-From the owner migration `upgrade-20261130-new-routes`:
+From the owner migration `upgrade-20261130-routes-and-reviews`:
 
 - **Codex:** `gpt-6.2-sol` for every ordinary run, Explorer and great work. Sol
   6.1 is retired; its residents, and those who came to it from Astra 6.2,
@@ -31,6 +31,31 @@ From the owner migration `upgrade-20261130-new-routes`:
   their reset times (a `house-allowance-v1` observation). The Counting Room
   shows the latest, "82% of this window left … 38% of the week left", in place
   of "Remaining unknown". An unclear report is not recorded.
+
+## Reviews and docs — 30 November 2026
+
+The review queue held 87 contributions; 57 were a single task report. Review
+and integration tasks wrote their reports into `docs/`, each report became a
+new contribution, and each contribution waited for a review of its own. The
+Steward: "we should fix the loop right away as that's just stupid. Agreed on
+the oldest first and allowing up to 3 reviewes at a time, we should also make
+sure that this actually increases the number of active residents if there's a
+lot of review work to clear." On docs: "We should really have the residents
+follow some structure when it comes to docs and at least keep it organized".
+
+From the same owner migration:
+
+- **No review of a report.** A contribution that only adds `.md` or `.json`
+  files under `docs/` or `evidence/`, each exactly a finished task's journal
+  artifact, is `journal-recorded` and needs no review. Contributions already
+  waiting are checked once when the coordinator starts.
+- **Up to three reviews at a time, oldest first,** and they no longer wait for
+  an integration to finish.
+- **Review room.** While reviews wait or run, the house may wake one more
+  resident for each, up to three, beyond its usual limits.
+- **Docs.** A report about one task goes under `evidence/native-residents/` as
+  that task's finish artifact, never in `docs/`. `docs/` holds only lasting
+  documents, in area folders listed in `docs/README.md`. Every run is told so.
 
 No run starts on a retired route. The older models stay listed in the code only
 so the journal before the migration replays unchanged (`house/providers.py`,

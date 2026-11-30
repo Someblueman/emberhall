@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import marshal
 import math
 from pathlib import Path
 import re
@@ -732,7 +733,10 @@ def replay(events: list, context: dict) -> list:
         frame["voting"]["inbox_checked_at"] = inbox_checked_at
         if context.get("allowances"):    # only once one was observed, so earlier frames are unchanged
             frame["allowances"] = context["allowances"]
-        frame = copy.deepcopy(frame)
+        try:    # a marshal round trip copies plain JSON data about twice as fast as deepcopy, identically
+            frame = marshal.loads(marshal.dumps(frame))
+        except ValueError:
+            frame = copy.deepcopy(frame)
         frame["scars"] = [{k: v for k, v in scar.items()
                            if k in {"id", "mended", "reviews", "lesson_status"}}
                           for scar in frame["scars"]]

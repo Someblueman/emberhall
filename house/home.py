@@ -163,9 +163,13 @@ def pending_contributions(private: Path) -> list[dict]:
 def review_demand(state: dict, demand: dict, private: Path, busy: bool) -> dict:
     """Exclude reviews already in flight or terminal without suppressing other work."""
     from .source_delivery import review_result
+    from .providers import routes_changed
+    # Since the Steward's migration of 30 November a reviewer may start while another review integrates: its
+    # own integration waits its turn for the integration lock.
+    holding = busy and not routes_changed(state)
     def blocked(item):
         target = item.get("review_run")
-        return target is not None and (busy or review_result(private, target))
+        return target is not None and (holding or review_result(private, target))
     demand["pending_help"] = [key for key in demand["pending_help"]
         if not blocked(state["life"]["requests"][key])]
     demand["ready_tasks"] = [key for key in demand["ready_tasks"]
@@ -448,6 +452,18 @@ LIGHT_RUN = (
     "Never print a whole file, JSON document, diff or listing longer than about 150 lines: search with rg, "
     "print the lines you need (sed -n, head) or run a short script that prints only the answer. Do not "
     "re-check what the record already shows accepted or finished. When your piece is done, finish and sleep. ")
+
+# The Steward, 30 November 2026: "We should really have the residents follow some structure when it comes to docs
+# and at least keep it organized". docs/ had gained 286 files in a week, most of them one task's review,
+# integration note, handoff or trial, each of which then waited for a source review of its own.
+KEEP_DOCS = (
+    "KEEP docs/ ORGANISED (the Steward, 30 November: 'We should really have the residents follow some structure "
+    "when it comes to docs and at least keep it organized'). A report about one task (a review, integration "
+    "note, handoff, trial, acceptance, endorsement, audit or plan) is that task's finish artifact: write it under "
+    "evidence/native-residents/ and name it when you finish. Never put one in docs/. docs/ holds only lasting "
+    "documents a later resident needs (how part of the house works, a standing rule, a design), each in an area "
+    "folder listed in docs/README.md. Prefer updating an existing document to adding one; when you add one, add "
+    "its line to docs/README.md in the same task. ")
 
 
 # Empty rounds (Steward, 20 November: "Don't see any new research"). Overnight 25 research rounds in a
@@ -1475,6 +1491,7 @@ class Coordinator:
             "event 8163). A renovation enacted after one hour is lawful, not a breach: do not raise needs or "
             "block work on it. "
             + (LIGHT_RUN if staffing.LIGHT in state.get("maintenance", {}).get("migrations", {}) else "") +
+            (KEEP_DOCS if providers.routes_changed(state) else "") +
             "Ask other residents through a life help request; do not bypass the single controller. "
             + ("A help request with target_resident and no task or review_run is a note: it wakes nobody and "
                "reaches that resident at its next wake. Do not send notes to coordinate or to confirm; to get "
@@ -2123,6 +2140,38 @@ class Coordinator:
             self.stopping = True
         return True
 
+    def reclassify_recorded(self) -> dict:
+        """Once, after the Steward's migration of 30 November: contributions already waiting for review that
+        only add reports this run recorded in the journal are recorded instead (home_work.RECORDED_REPORT).
+        A contribution with a review open is left alone."""
+        state, events, _ = self.record.read()
+        if not providers.routes_changed(state):
+            return {"recorded": [], "errors": {}}
+        from .source_delivery import review_result
+        requests, runs = state["life"]["requests"], state["life"]["runs"]
+        recorded, errors = [], {}
+        for path in sorted(self.private.glob("*/contribution.json")):
+            run = path.parent.name
+            try:
+                item = json.loads(path.read_text())
+                if not isinstance(item, dict) or item.get("status") != "pending-review" or run not in runs:
+                    continue
+                if review_result(self.private, run) or requests.get("source-review-" + run, {}).get(
+                        "status") in {"pending", "assigned"}:
+                    continue
+                source = path.parent / ("source-" + item["commit"] + ".git")
+                if not source.is_dir():
+                    continue
+                found = home_work.recorded_report_changes(source, item["base"], item["commit"],
+                                                          home_work.finished_reports(events, runs[run]))
+                if found:
+                    write_private(path, item | {"status": "journal-recorded", "journal_artifacts": found,
+                                                "reclassified_at": time.time()})
+                    recorded.append(run)
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+                errors[run] = f"{type(error).__name__}: {error}"[:200]
+        return {"recorded": recorded, "errors": errors}
+
     def observe_allowance(self) -> None:
         """Record Muse's own allowance report every providers.ALLOWANCE_SECONDS (Steward, 30 November).
 
@@ -2168,6 +2217,15 @@ class Coordinator:
         self.service_mailboxes()
         if start and not self.stopping:
             service_trace.call(self, "allowance", self.observe_allowance)
+        if start and not self.stopping and not getattr(self, "recorded_checked", False):
+            self.recorded_checked = True
+            try:
+                report = self.reclassify_recorded()
+                if report["recorded"] or report["errors"]:
+                    write_private(self.private / "reclassified-reports.json", report | {"at": time.time()})
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                write_private(self.private / "reclassified-reports.json",
+                              {"error": f"{type(error).__name__}: {error}"[:300], "at": time.time()})
         if start and not self.stopping:
             from .source_delivery import queue_review
             try:

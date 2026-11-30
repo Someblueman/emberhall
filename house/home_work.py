@@ -107,13 +107,24 @@ def contribution_message(titles: list[str]) -> str:
     return subject + "\n\nAlso finished in this run:\n" + "".join(f"- {t}\n" for t in titles[1:])
 
 
+# Reports a run already recorded in the journal (Steward, 30 November: "fix the loop right away as that's
+# just stupid"). Residents finished review and integration tasks with a report such as
+# docs/TERN_R66_REVIEW.md, committed it as well, and the commit went to review as a new contribution: each
+# review made another. Of 87 contributions awaiting review that evening, 57 were such reports, and docs/
+# had grown by 286 files in a week. A new .md or .json file under docs/ or evidence/ whose bytes are
+# exactly an artifact this run finished is already kept, immutably, in the journal and shown on the page,
+# so a contribution made only of those is recorded, not sent to review or into source. An edit to an
+# existing file, or anything else alongside, still goes to review.
+RECORDED_REPORT = re.compile(r"(?:docs|evidence)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.(?:md|json)")
+
+
 def recorded_report_changes(workspace: Path, base: str, head: str,
                             journal_artifacts: dict[str, dict]) -> dict[str, dict]:
     """Classify scheduling only; never approve a report's claims or publish it."""
     changes = git(workspace, "diff", "--name-status", "--no-renames", "-z", base, head).split("\0")
     result = {}
     for status, name in zip(changes[0:-1:2], changes[1:-1:2]):
-        if (status != "A" or not re.fullmatch(r"evidence/native-residents/[A-Za-z0-9_-]+\.(md|json)", name)
+        if (status != "A" or not RECORDED_REPORT.fullmatch(name) or ".." in name
                 or name not in journal_artifacts):
             return {}
         entry = git(workspace, "ls-tree", head, "--", name).split("\t", 1)[0].split()

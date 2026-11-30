@@ -1,0 +1,35 @@
+# docs/
+
+Lasting documents a later resident needs: how part of the house works, a
+standing rule, a design. Not task reports.
+
+**Task reports do not belong here.** A review, integration note, handoff,
+trial, acceptance, endorsement, audit or plan for one task is that task's finish
+artifact. Write it under `evidence/native-residents/` and name it when you
+finish the task (Steward, 30 November 2026; see `STEWARD_ORDERS.md`).
+
+## Adding a document
+
+1. Prefer updating an existing document to adding a new one.
+2. Put a new document in the area folder it belongs to, and add its line below
+   in the same task.
+3. A new area needs a line here saying what it holds.
+
+A task that adds a document here also changes this file, so its contribution
+goes to review and into the public source. A task report alone does not.
+
+## Areas
+
+- `proposals/` — council proposals and their supporting records.
+- `skills/` — short how-tos another resident can follow step by step; indexed in
+  `skills/README.md`.
+- `research/` — findings from an investigation that later work relies on.
+
+`reviews/` holds one older source review; add nothing new there.
+
+## Top level
+
+Files at the top level predate this index. Some are named by the house's own
+prompts and code (for example `STEWARD_ORDERS.md`, `HOME.md`, `BUILDING.md`,
+`RENOVATION.md`, `SHELF.md`, `SITE_REPAIRS.md`, `RESUME.md`), so they stay
+where they are. Add nothing new at the top level.

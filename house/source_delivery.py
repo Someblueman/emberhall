@@ -58,13 +58,23 @@ def queue_review(record, private: Path) -> None:
     state = record.read()[0]
     if not enabled(state):
         return
-    if integration_inflight(record, private):
+    from .providers import routes_changed
+    from .staffing import REVIEW_SLOTS
+    keeping_up = routes_changed(state)
+    if not keeping_up and integration_inflight(record, private):
         return
     requests = state["life"]["requests"]
-    if any("review_run" in r and r["status"] in {"pending", "assigned"} for r in requests.values()):
-        return  # One review assignment at a time; keep capacity for building.
-    candidates = sorted(pending_contributions(private), key=lambda c:
-                        (not any(p.startswith("projects/") for p in c["paths"]), c["run"]))
+    open_reviews = sum("review_run" in r and r["status"] in {"pending", "assigned"} for r in requests.values())
+    if open_reviews >= (REVIEW_SLOTS if keeping_up else 1):
+        return  # Before the Steward's migration of 30 November, one review assignment at a time.
+    runs = state["life"]["runs"]
+    if keeping_up:
+        # Oldest finished contribution first: a run id is random, so ordering by it could leave one waiting forever.
+        candidates = sorted(pending_contributions(private), key=lambda c:
+                            (runs.get(c["run"], {}).get("ended_sequence", 0), c["run"]))
+    else:
+        candidates = sorted(pending_contributions(private), key=lambda c:
+                            (not any(p.startswith("projects/") for p in c["paths"]), c["run"]))
     for candidate in candidates:
         run = candidate["run"]
         item = state["life"]["runs"].get(run)
@@ -91,7 +101,11 @@ def queue_review(record, private: Path) -> None:
             "Leave a brief journal handoff and sleep after this bounded review; no redundant report file.")
         record.append("life", CONTROLLER, {"kind": "help", "request": key,
             "review_run": run, "reason": reason}, key)
-        return
+        open_reviews += 1
+        if not keeping_up or open_reviews >= REVIEW_SLOTS:
+            return
+        state = record.read()[0]
+        requests = state["life"]["requests"]
 
 
 def git(root: Path, *args: str) -> str:
