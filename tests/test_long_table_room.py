@@ -94,6 +94,78 @@ assert.match(text(root),/The Long Table — See what we reach for/);
 assert(all(root).some(n=>n.tag==='a'&&n.href==='#room/longtable'));
 ''')
 
+    def test_record_visits_and_missing_moments(self):
+        self.run_js(r'''
+frame.ambitions=[...ambitions.slice(0,2),{id:'unrecorded',title:'No date'},
+ {id:'invalid',title:'Invalid date',sequence:0}];
+data.frames=[{seq:40}];
+renderLongTableRoom(root);
+const buttons=all(root).filter(n=>n.tag==='button');
+assert.equal(buttons.length,1);
+assert.equal(buttons[0].type,'button');
+assert.match(buttons[0]['aria-label'],/Recover what matters.*event 40/);
+assert.match(text(root),/no visitable moment in this publication/);
+assert.match(text(root),/No recording moment was supplied/);
+assert(!all(root).some(n=>n.id?.includes('later-thread')));
+let visited=null,chosen=null,focused=0,scrolled=0;
+document.querySelector=()=>({focus(){focused++},scrollIntoView(){scrolled++}});
+choose=id=>{chosen=id};
+jumpToSequence=(sequence,done)=>{visited=sequence;frame={seq:sequence,rooms:[]};done()};
+buttons[0].listeners.click();
+assert.equal(visited,40);assert.equal(chosen,'door');
+assert.equal(focused,1);assert.equal(scrolled,1);
+frame.rooms=[{id:'longtable',status:'open'}];
+jumpToSequence=(sequence,done)=>done();
+buttons[0].listeners.click();assert.equal(chosen,'longtable');
+frame.rooms[0].status='construction';buttons[0].listeners.click();assert.equal(chosen,'door');
+''')
+
+    def test_record_visit_uses_lazy_history_navigation(self):
+        self.run_js(r'''
+frame.ambitions=ambitions.slice(0,1);
+data={history:{current_only:true,last_sequence:100},frames:[frame]};
+renderLongTableRoom(root);
+const button=all(root).find(n=>n.tag==='button');assert(button);
+let requested=null;
+boundedNavigation={jump(sequence,options){requested={sequence,options};return Promise.resolve(null)}};
+boundedVisit=visit=>visit();selected='longtable';document.activeElement=button;
+button.listeners.click();
+assert.equal(requested.sequence,40);
+assert.equal(requested.options.room,'longtable');
+assert.equal(requested.options.focus,button.id);
+''')
+
+    def test_record_visit_legacy_history(self):
+        self.run_js(r'''
+frame.ambitions=ambitions.slice(0,1);
+const earlier={seq:40,rooms:[{id:'door',status:'open'}]};
+data.frames=[earlier,frame];index=1;current=true;selected='longtable';
+renderLongTableRoom(root);const button=all(root).find(n=>n.tag==='button');
+let chosen=null,focused=0;
+render=()=>{frame=data.frames[index]};choose=id=>{chosen=id};
+document.querySelector=()=>({focus(){focused++},scrollIntoView(){}});
+button.listeners.click();
+assert.equal(index,0);assert.equal(current,false);assert.equal(frame,earlier);
+assert.equal(chosen,'door');assert.equal(focused,1);
+''')
+
+    def test_failed_lazy_visit_keeps_the_current_room_and_focus(self):
+        self.run_js(r'''
+frame.ambitions=ambitions.slice(0,1);
+data={history:{current_only:true,last_sequence:100},frames:[frame]};
+renderLongTableRoom(root);const button=all(root).find(n=>n.tag==='button');
+let chosen=null,focused=0;choose=id=>{chosen=id};
+document.querySelector=()=>({focus(){focused++},scrollIntoView(){}});
+boundedNavigation={jump(){return Promise.resolve(null)}};
+(async()=>{
+ await button.listeners.click();
+ assert.equal(chosen,null);assert.equal(focused,0);assert.equal(frame.seq,100);
+ boundedNavigation={jump(){frame={seq:40,rooms:[]};return Promise.resolve({sequence:40})}};
+ await button.listeners.click();
+ assert.equal(chosen,'door');assert.equal(focused,1);
+})();
+''')
+
     def test_interior_and_decor(self):
         source = Path(__file__).parents[1] / "site/house.js"
         script = r'''

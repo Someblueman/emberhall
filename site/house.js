@@ -3288,6 +3288,21 @@ function renderLongTableRoom(content) {
     if(ambition.next_step)html("p","small",`Next: ${ambition.next_step}`,item);
     html("span","small",[ambition.status||"standing unrecorded",Number.isInteger(ambition.sequence)?`recorded at event ${ambition.sequence}`:null].filter(Boolean).join(" · "),item);
     recordId(item,ambition.id,"Ambition record ID");
+    const sequence=ambition.sequence;
+    if(Number.isSafeInteger(sequence)&&sequence>0&&hasPublishedSequence(sequence)) {
+      const visit=html("button","quiet-button","Visit the house at this record →",item);
+      visit.id=`long-table-visit-${encodeURIComponent(ambition.id||"")}-${sequence}`;visit.type="button";
+      visit.setAttribute("aria-label",`Visit the house when ${titleFor(ambition,"ambition")} was recorded, at event ${sequence}`);
+      visit.addEventListener("click",()=>jumpToSequence(sequence,()=>{
+        // Older ambitions may predate this room. Show the Door at that moment
+        // rather than leave the reader in a room that did not yet exist.
+        const table=frame.rooms?.find(room=>room.id==="longtable"&&roomStatus(room)==="open");
+        choose(table?"longtable":"door");
+        const card=document.querySelector?.(".room-card");card?.focus({preventScroll:true});card?.scrollIntoView({block:"start"});
+      }));
+    } else html("p","small",Number.isSafeInteger(sequence)&&sequence>0?
+      "This record has no visitable moment in this publication; the ambition is kept here.":
+      "No recording moment was supplied for this ambition.",item);
   }
   html("p","room-record-note","Long threads from this recorded moment. An ambition changes only when a resident records a new standing or next step.",panel);
 }
