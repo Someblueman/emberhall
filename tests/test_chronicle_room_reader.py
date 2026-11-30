@@ -15,6 +15,7 @@ class Element {
  appendChild(n){this.children.push(n);return n;} replaceChildren(){this.children=[];}
  setAttribute(k,v){this[k]=v;} addEventListener(k,fn){this.listeners[k]=fn;}
  focus(){document.activeElement=this;} scrollIntoView(){}
+ setSelectionRange(start,end,direction){Object.assign(this,{selectionStart:start,selectionEnd:end,selectionDirection:direction});}
 }
 const all=n=>[n,...n.children.flatMap(all)],text=n=>[n.textContent,...n.children.map(text)].join(' ');
 const root=new Element('div'),nodes={};
@@ -65,6 +66,30 @@ assert.doesNotMatch(text(root),/Room 2|Room 8/);assert.equal(JSON.stringify(fram
 change('chronicle-room','door');assert.match(text(root),/No room changes.*No opening date is guessed/);
 ''')
 
+    def test_search_uses_viewed_record_and_combines_with_room_filter(self):
+        self.run_js(r'''
+rooms[1].history[1].reason='A quiet corner for algebra';
+rooms[1].history[1].task='build-study';
+frame.tasks=[{id:'build-study',plain:'Read proofs together.',status:'done'}];
+data.frames.push({seq:99,tasks:[{id:'build-study',plain:'FUTURE SECRET'}]});
+const search=value=>{get('chronicle-search').value=value;get('chronicle-search').listeners.input();};
+draw();get('chronicle-next').listeners.click();search('ALGEBRA');
+assert.equal(chronicleState.page,0);assert.match(text(root),/1 of 7 recorded changes/);
+assert.match(text(root),/Room opened · Room 3/);assert.equal(get('chronicle-clear').disabled,false);
+search('Read proofs together');assert.match(text(root),/1 of 7 recorded changes/);
+search('FUTURE SECRET');assert.match(text(root),/0 of 7 recorded changes/);
+assert.match(text(root),/Clear search or choose All rooms/);
+search('Rowan');assert.match(text(root),/7 of 7 recorded changes/);
+change('chronicle-room','archive');assert.match(text(root),/1 of 7 recorded changes/);
+search('<script>');assert.match(text(root),/0 of 7/);assert(!all(root).some(n=>n.tag==='script'));
+get('chronicle-clear').listeners.click();assert.equal(document.activeElement.id,'chronicle-search');
+assert.equal(get('chronicle-search').value,'');assert.equal(get('chronicle-clear').disabled,true);
+assert.equal(get('chronicle-room').value,'archive');assert.match(text(root),/1 of 7 recorded changes/);
+change('chronicle-room','all');search('Room');get('chronicle-next').listeners.click();draw();
+assert.equal(get('chronicle-search').value,'Room');assert.equal(chronicleState.page,1);
+frame.seq=2;draw();search('algebra');assert.match(text(root),/0 of 1 recorded changes/);
+''')
+
     def test_earlier_frames_missing_dates_and_literal_text(self):
         self.run_js(r'''
 rooms[1].history.push(event(0),event(-1),event(2.5),event(3,'unknown'));
@@ -87,6 +112,7 @@ frame.tasks=[{id:'build-study',plain:'Make a place to read.',title:'internal',st
 data.frames=[frame,{seq:99,rooms,tasks:[{id:'absent',title:'FUTURE SECRET',status:'done'}]}];
 index=0;current=false;const beforeTrail=JSON.stringify(data);draw();
 change('chronicle-room','study');change('chronicle-order','oldest');
+get('chronicle-search').value='Room';get('chronicle-search').listeners.input();
 assert.match(text(root),/Building work: Make a place to read.*Finished/);
 assert.doesNotMatch(text(root),/acceptance and delivery unknown/);
 assert.match(text(root),/State at this viewed moment/);assert.match(text(root),/details are absent/);
@@ -104,6 +130,7 @@ render=draw;get('workshop-room-story').listeners.click();
 assert.equal(frame.seq,8);assert.equal(index,0);assert.equal(current,false);
 assert.equal(visitedRoom,'chronicle');assert.equal(selectedFloor,0);
 assert.equal(chronicleState.room,'study');assert.equal(chronicleState.order,'oldest');
+assert.equal(chronicleState.query,'Room');
 assert.equal(document.activeElement.id,follow.id);assert.equal(JSON.stringify(data),beforeTrail);
 assert.equal(all(root).find(n=>n.tag==='details').open,true);
 rooms[1].history[5].task='build-study';draw();change('chronicle-room','all');
@@ -142,6 +169,11 @@ assert.equal(all(root).find(n=>n.tag==='details').open,true);
 get('chronicle-room').focus();refreshView(true);assert.equal(document.activeElement,get('chronicle-room'));
 assert.equal(get('chronicle-room').value,'study');assert.equal(get('chronicle-order').value,'oldest');
 assert.match(text(root),/6 of 7 recorded changes/);
+get('chronicle-search').value='Room';get('chronicle-search').listeners.input();
+get('chronicle-search').focus();get('chronicle-search').setSelectionRange(1,3,'backward');
+refreshView(true);assert.equal(document.activeElement,get('chronicle-search'));
+assert.equal(get('chronicle-search').value,'Room');assert.equal(get('chronicle-search').selectionStart,1);
+assert.equal(get('chronicle-search').selectionEnd,3);assert.equal(get('chronicle-search').selectionDirection,'backward');
 ''')
 
 

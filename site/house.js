@@ -3099,7 +3099,7 @@ function renderSalvageRoom(content) {
   draw();
 }
 
-let chronicleState={room:"all",order:"newest",page:0,opened:new Set()};
+let chronicleState={room:"all",order:"newest",query:"",page:0,opened:new Set()};
 let chronicleWorkTrail=null;
 const CHRONICLE_PAGE_SIZE=5;
 function renderChronicleReturn(detail) {
@@ -3130,6 +3130,15 @@ function renderChronicleRoom(content) {
     .sort((a,b)=>a.sequence-b.sequence||a.roomId.localeCompare(b.roomId));
   const tasks=workshopTasks(data.frames,frame,observationTime());
   const workshop=frame.rooms.find(room=>room.id==="workshop"&&roomStatus(room)==="open");
+  const searchRow=html("div","workshop-search",undefined,panel);
+  const searchLabel=html("label","small","Find a room change",searchRow);
+  const search=html("input","",undefined,searchLabel);search.id="chronicle-search";search.type="search";
+  searchLabel.setAttribute("for",search.id);search.placeholder="Room, purpose, reason, resident or building work";
+  search.value=chronicleState.query;search.setAttribute("aria-describedby","chronicle-results");
+  search.addEventListener("input",()=>{chronicleState.query=search.value;chronicleState.page=0;draw();});
+  const clear=workshopButton(searchRow,"Clear search",()=>{
+    chronicleState.query="";search.value="";chronicleState.page=0;draw();search.focus({preventScroll:true});
+  });clear.id="chronicle-clear";
   const controls=html("div","counting-controls",undefined,panel);
   const roomLabel=html("label","small","Room",controls);
   const filter=html("select","",undefined,roomLabel);filter.id="chronicle-room";
@@ -3153,13 +3162,21 @@ function renderChronicleRoom(content) {
   const next=html("button","quiet-button","Next changes",pages);next.id="chronicle-next";next.type="button";
   for(const button of [previous,next])button.setAttribute("aria-controls",list.id);
   function draw() {
-    const matches=entries.filter(event=>chronicleState.room==="all"||event.roomId===chronicleState.room);
+    const query=workshopSearchText(chronicleState.query);
+    clear.disabled=!chronicleState.query;
+    const matches=entries.filter(event=>{
+      if(chronicleState.room!=="all"&&event.roomId!==chronicleState.room)return false;
+      const task=tasks.find(task=>task.id===event.task);
+      const words=[event.roomName,event.roomId,verbs[event.kind],event.purpose,event.reason,
+        event.actor?residentName(event.actor):"",event.task,task?.title,event.sequence];
+      return !query||workshopSearchText(words.filter(value=>value!==undefined&&value!==null).join(" ")).includes(query);
+    });
     if(chronicleState.order==="newest")matches.reverse();
     chronicleState.page=Math.max(0,Math.min(chronicleState.page,Math.ceil(matches.length/CHRONICLE_PAGE_SIZE)-1));
     const start=chronicleState.page*CHRONICLE_PAGE_SIZE;
     results.textContent=`${matches.length} of ${entries.length} recorded changes · ${matches.length?`${start+1}–${Math.min(start+CHRONICLE_PAGE_SIZE,matches.length)}`:"0"} shown · ${chronicleState.order==="newest"?"latest":"first"} change first`;
     list.replaceChildren();
-    if(!matches.length)html("p","empty-note","No room changes were recorded for this selection by this moment. No opening date is guessed.",list);
+    if(!matches.length)html("p","empty-note","No room changes match this selection at this moment. Clear search or choose All rooms to look again. No opening date is guessed.",list);
     matches.slice(start,start+CHRONICLE_PAGE_SIZE).forEach(event=>{
       const entry=html("article","room-history-entry",undefined,list);
       html("h4","",`${verbs[event.kind]} · ${event.roomName}`,entry);
@@ -5685,7 +5702,7 @@ function refreshView(changed=false) {
   const draft=input&&input.value!==input.defaultValue?input.value:null;
   const activeId=document.activeElement?.id;
   const focusId=activeId&&(activeId==="room-card"||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-"))?activeId:null;
-  const selectionId=activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||activeId==="voting-search"||activeId==="assay-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"?activeId:null;
+  const selectionId=activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||activeId==="voting-search"||activeId==="assay-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"?activeId:null;
   const searchSelection=selectionId?{id:selectionId,start:document.activeElement.selectionStart,
     end:document.activeElement.selectionEnd,direction:document.activeElement.selectionDirection}:null;
   if(changed)render();
