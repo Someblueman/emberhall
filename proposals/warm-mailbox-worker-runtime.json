@@ -1,0 +1,8 @@
+{
+  "files": {
+    "house/first_page.py": "693b8ccab2c46114a45f753a7485af63acc9ff77a9c75b249c066f109ac98f16",
+    "house/mailbox_jobs.py": "dcb1e80ecfbd9dcc67e9c36d4a697239e44f403db27dfff18ef45655be2de893"
+  },
+  "source_commit": "f3567296a7765acf7c19f1fad6030d4ebfb60a8c",
+  "summary": "Install independently accepted private action-worker Record diagnostics and the accepted pure-Python first-page component together. Diagnostics are bounded and best effort after the durable action result; missing evidence stays unavailable. The first-page component alone does not activate public publishing. No permissions, authority checks, result schema or performance acceptance changes."
+}
