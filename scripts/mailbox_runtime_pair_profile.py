@@ -53,6 +53,15 @@ def valid_work(value):
                     for k in WORK_FIELDS))
 
 
+def valid_timing(value):
+    if type(value) not in (int, float) or value < 0:
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def all_reader_control(trial):
     total, coordinator = trial.get('all_record_work'), trial.get('coordinator_record_work')
     instances, new = trial.get('all_record_instances'), trial.get('new_tick_record_instances')
@@ -542,11 +551,19 @@ def summarize(identities, seed, trials, workload):
                                   and b['root_work'] == t['coordinator_record_work']
                                   and b['failed_phases'] == (['publication'] if t['scenario']=='failed-publication' else [])
                                   for b in t['complete_tick_traces']) for t in trials)
-    timing_valid = all(type(t.get('median_response_seconds')) in (int, float)
-                       and math.isfinite(t['median_response_seconds'])
-                       and t['median_response_seconds'] >= 0 for t in trials)
+    timing_valid = all(valid_timing(t.get('median_response_seconds')) for t in trials)
     medians = {mode: (statistics.median(t['median_response_seconds'] for t in trials if t['mode']==mode)
                       if timing_valid else None) for mode in ('baseline','current')}
+    timing_valid = timing_valid and all(valid_timing(value) for value in medians.values())
+    ratio = None
+    if timing_valid and medians['current'] > 0:
+        ratio = medians['baseline'] / medians['current']
+        timing_valid = valid_timing(ratio)
+    if not timing_valid:
+        # Finite inputs can overflow while taking a median or dividing. Never
+        # serialize Infinity or mistake failed arithmetic for a speed result.
+        medians = {mode: None for mode in medians}
+        ratio = None
     controls = controls and timing_valid
     deadlines = all(t['phase_deadline_pass'] is True for t in trials)
     all_zero = all(all_reader_control(t) and t['all_record_work']['ref_checks'] > 0
@@ -569,8 +586,7 @@ def summarize(identities, seed, trials, workload):
                     and t['all_record_work']['append_apply_attempts'] == 0
                     for t in trials if t['mode'] == mode) for mode in ('baseline', 'current')},
                 median_response_seconds=medians,
-                baseline_over_current=(medians['baseline']/medians['current']
-                    if controls and deadlines and timing_valid and medians['current']>0 else None),
+                baseline_over_current=(ratio if controls and deadlines else None),
                 live_acceptance=False, whole_system_zero_replay=None, trials=trials,
                 limits='Real archived coordinator tick and dispatch; seven synthetic synchronous job boundaries and an always-running fixture process. '
                        'Real worker maintenance scans an empty fixture queue. No model, worker, publisher, inbox or cleanup job is executed. Arrival is at named phase boundaries, not matched wall-clock arrival. '
