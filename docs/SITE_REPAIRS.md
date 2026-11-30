@@ -113,6 +113,23 @@ Chromium-based browser.
   and the desk-letter-open memory is in the delivered bytes. Live-network
   viewport acceptance remains.
 
+- [ ] **R67 Open shelf entries close when the house updates.** On the
+  Projects and Gallery views at 390 px and 1280 px, opening an idea, an
+  ask of the Steward, a project's milestone, a graveyard entry, or the
+  answered-asks group does not last: the next page update rebuilds the
+  shelf and every opened entry folds shut under the reader, dropping
+  keyboard focus. Shelf disclosures need the same open-state memory the
+  Desk letters (R64) and room disclosures (R66) already have, plus stable
+  summary ids so focus returns to the rebuilt entry.
+  Candidate and actual-renderer regression checks: `docs/SITE_R67_SHELF_REFRESH.md`.
+
+- [ ] **R68 Council proposal pages jump back during live updates.** At 390 px
+  and 1280 px, reading entries 6–10 of twelve proposals is interrupted when a
+  new live record returns the list to entries 1–5 and drops link focus. Preserve
+  the reader’s proposal and focus through updates; deliberate history visits
+  start on page one. Controlled reproduction and candidate native checks:
+  `docs/SITE_R68_COUNCIL_PAGING.md`. Independent integration remains.
+
 ## Done
 
 - [x] **R1 The page runs out of memory: this is the crash.** On first load the
