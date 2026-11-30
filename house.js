@@ -2123,6 +2123,43 @@ async function loadBoundedCatchup(button,status) {
   }catch(error){if(!controller.signal.aborted)status.textContent=`Could not load these changes: ${error.message}. Your current view is kept.`;return false;}
   finally{clearTimeout(timer);if(catchupController===controller)catchupController=null;button.disabled=false;}
 }
+let catchupHistoryTrail=null;
+function catchupHistoryOrigin() {
+  return data.frames?.find(moment=>moment.seq===catchupHistoryTrail?.sequence&&
+    moment.rooms?.some(room=>room.id==="parlor"&&roomStatus(room)==="open"));
+}
+function restoreCatchupTrail(trail) {
+  catchupStartSeq=trail.start;catchupPages=[...trail.pages];catchupHistoryTrail=null;
+}
+function renderCatchupHistoryReturn(content) {
+  const trail=catchupHistoryTrail;
+  if(!trail)return;
+  if(boundedRoomReturn(content,trail,"parlor","Back to my catch-up","catchup-history-return",()=>restoreCatchupTrail(trail)))return;
+  if(!catchupHistoryOrigin()) {
+    html("p","small","The Parlor’s original moment is absent from this publication; it cannot be restored.",content);
+    return;
+  }
+  const back=workshopButton(content,"Back to my catch-up",()=>{
+    const source=catchupHistoryOrigin();
+    if(!source){roomPanel();return;}
+    index=data.frames.indexOf(source);frame=source;
+    current=trail.current&&index===data.frames.length-1;
+    selectedFloor=source.rooms.find(room=>room.id==="parlor").floor??0;
+    restoreCatchupTrail(trail);choose("parlor");render();workshopFocus(trail.target,true);
+  });
+  back.id="catchup-history-return";
+  html("p","small",`Return to your catch-up range and pages at event ${trail.sequence}.`,content);
+}
+function visitCatchupMoment(sequence,target,list) {
+  const moment=frame||data.frames[index];
+  const origin={sequence:moment.seq,current,target,start:catchupStartSeq,pages:[...catchupPages],
+    identity:boundedNavigation?publicationIdentity(data):null};
+  return jumpToSequence(sequence,()=>{
+    if(sequence!==origin.sequence)catchupHistoryTrail??=origin;
+    if($("room-content"))roomPanel();
+    workshopFocus($(list)?list:"room-card",true);
+  });
+}
 function renderCatchupPanel(content) {
   const panel=html("div","catchup-panel",undefined,content);
   if(data.history?.current_only&&historyLength()>1&&!catchupForMoment()) {
@@ -2178,9 +2215,7 @@ function renderCatchupPanel(content) {
         btn.id=`catchup-jump-${section}-${item.seq}${section===0?"":`-${start+offset}`}`;
         btn.setAttribute("aria-label",`View ${fmt(item)} at event ${item.seq}`);
         btn.addEventListener("click",()=>{
-          jumpToSequence(item.seq);
-          const target=$(`catchup-list-${section}`);
-          target?.focus({preventScroll:true});target?.scrollIntoView?.({block:"nearest"});
+          return visitCatchupMoment(item.seq,btn.id,list.id);
         });
       });
       range.textContent=`${start+1}–${Math.min(start+CATCHUP_PAGE_SIZE,items.length)} of ${items.length}`;
@@ -3904,6 +3939,7 @@ function roomPanel() {
   const room=frame.rooms.find(r=>r.id===selected);
   let content=$("room-content");content.replaceChildren();
   renderLongTableHistoryReturn(content);
+  renderCatchupHistoryReturn(content);
   if(!room) {
     if(linkedRoom()!==null)html("p","empty-note","This room is not recorded at this moment. Choose another room or return to Latest to look again.",content);
     const overview=html("details","overview-record",undefined,content);
