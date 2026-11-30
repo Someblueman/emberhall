@@ -81,6 +81,83 @@ class AssayScarBrowsingTests(unittest.TestCase):
         self.assertIn("Finished later", history)
         self.assertEqual(result["interactions"][4]["focus"], "assay-scar-filter")
 
+    def test_search_combines_standing_and_resets_pages_without_changing_review_search(self):
+        result = self.run_harness({**self.fixture(), "steps": [
+            {"id": "assay-scars-next", "action": "click"},
+            {"id": "assay-scar-search", "action": "input", "value": "  RECEIPT   [3]  ",
+             "selection": [2, 7, "backward"]},
+            {"id": "assay-scar-filter", "action": "change", "value": "history"},
+            {"id": "assay-scar-filter", "action": "change", "value": "attention"},
+            {"id": "assay-search", "action": "input", "value": "unrelated review"},
+            {"id": "assay-scar-clear", "action": "click"},
+        ]})
+        steps = result["interactions"]
+        self.assertIn("1 of 13 scars match · showing 1–1", steps[1]["text"])
+        self.assertIn("Receipt [3]", steps[1]["text"])
+        self.assertNotIn("Receipt [2]", steps[1]["text"])
+        self.assertEqual(steps[1]["focus"], "assay-scar-search")
+        self.assertEqual(steps[1]["selection"], [2, 7, "backward"])
+        self.assertIn("0 of 13 scars match", steps[2]["text"])
+        self.assertIn("Clear the scar search or change its filter", steps[2]["text"])
+        self.assertIn("Receipt [3]", steps[3]["text"])
+        self.assertIn("1 of 13 scars match", steps[4]["text"])
+        self.assertIn("6 of 13 scars match · showing 1–6", steps[5]["text"])
+        self.assertEqual(steps[5]["query"], "unrelated review")
+        self.assertEqual(steps[5]["focus"], "assay-scar-search")
+        self.assertIn("assay-scar-clear", steps[5]["disabled"])
+        self.assertFalse(result["dataMutated"])
+
+    def test_search_retained_task_words_refresh_and_future_isolation(self):
+        fixture = self.fixture()
+        for frame in fixture["data"]["frames"]:
+            frame["tasks"] = [dict(task) for task in frame["tasks"]]
+            frame["tasks"][0] = {**frame["tasks"][0], "title": "Repair lantern",
+                                 "plain": "The old lamp remembers its light"}
+            # Give the future a distinct task name without changing older frames.
+            if frame["seq"] > 13:
+                frame["tasks"][0] = {**frame["tasks"][0], "plain": "Future comet"}
+        result = self.run_harness({**fixture, "steps": [
+            {"id": "assay-scar-search", "action": "input", "value": "LAMP   REMEMBERS",
+             "selection": [0, 4, "forward"]},
+            {"id": "assay-scar-search", "action": "refresh", "selection": [0, 4, "forward"]},
+            {"id": "assay-scar-search", "action": "input", "value": "future comet"},
+            {"id": "assay-scar-search", "action": "input", "value": "workshop"},
+            {"id": "assay-scar-search", "action": "input", "value": "13"},
+        ]})
+        steps = result["interactions"]
+        self.assertIn("6 of 13 scars match", steps[0]["text"])
+        self.assertIn("Named work: The old lamp remembers its light", steps[0]["text"])
+        self.assertNotIn("Receipt [2]", steps[0]["text"])
+        self.assertEqual(steps[1]["focus"], "assay-scar-search")
+        self.assertEqual(steps[1]["selection"], [0, 4, "forward"])
+        self.assertIn("6 of 13 scars match", steps[1]["text"])
+        self.assertIn("0 of 13 scars match", steps[2]["text"])
+        self.assertIn("13 of 13 scars match · showing 1–6", steps[3]["text"])
+        self.assertIn("1 of 13 scars match", steps[4]["text"])
+        self.assertIn("Receipt [13]", steps[4]["text"])
+        self.assertNotIn("Receipt [14]", steps[4]["text"])
+        self.assertFalse(result["dataMutated"])
+
+    def test_explicit_task_reference_is_searchable_and_query_survives_rewind(self):
+        fixture = self.fixture()
+        fixture["data"]["scars"]["scar-10"].update({
+            "kind": "expired", "task": "unfinished-task", "detail": "A lease ended"})
+        for frame in fixture["data"]["frames"]:
+            frame["tasks"] = [dict(task) for task in frame["tasks"]]
+            frame["tasks"][0]["title"] = "Mend the prism"
+        result = self.run_harness({**fixture, "steps": [
+            {"id": "assay-scar-search", "action": "input", "value": "mend the prism"},
+            {"frame": 0},
+            {"frame": 12},
+        ]})
+        steps = result["interactions"]
+        self.assertIn("Receipt [10]", steps[0]["text"])
+        self.assertIn("Named work: Mend the prism", steps[0]["text"])
+        self.assertIn("0 of 1 scars match", steps[1]["text"])
+        self.assertNotIn("Receipt [10]", steps[1]["text"])
+        self.assertIn("Receipt [10]", steps[2]["text"])
+        self.assertFalse(result["dataMutated"])
+
     def test_rewind_clamps_pages_and_empty_filter_explains_absence(self):
         result = self.run_harness({**self.fixture(), "steps": [
             {"id": "assay-scars-next", "action": "click"},
