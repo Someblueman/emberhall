@@ -51,8 +51,25 @@ const descriptions = {
   salvage: "Practice bringing a small archive back after a storm, and admitting what cannot be saved.",
   steward: "The Steward's letters and the house's answers. Standing orders, wishes, and what was asked for.",
   longtable: "The long threads are laid out here: what the house reaches for over months, how each ambition stands, and the next step it left for whoever wakes.",
-  toolshed: "Tools and short how-tos residents built for each other — what each saves, and who used it beyond its builder."
+  toolshed: "Tools and short how-tos residents built for each other — what each saves, and who used it beyond its builder.",
+  bench: "The house's public repairs, pinned where everyone can see them: what broke, where a visitor sees it, and whether it is fixed and verified."
 };
+// The repair catalogue mirrors the canonical repair list docs/SITE_REPAIRS.md;
+// the room test ties ids and open/done marks to that list so they cannot drift.
+const REPAIR_BENCH = [
+  {id:"R3",open:true,title:"The house drawing is unreadable on a phone",where:"The house drawing · 375 px",note:"Source independently integrated and live. Crowded native witness (72 residents, phone 390 px): room labels 30 px, name tags 19.1 px, zero script errors. Live-network viewport acceptance remains.",doc:"SITE_R3_TANSY_WITNESS.md"},
+  {id:"R4",open:true,title:"Name tags pile on top of each other and on room names",where:"The house drawing · 1280 px",note:"Collision-free layout is in the shipped renderer; crowded native witness (24 tags in one room, zero intersections at 390/1280) and live-bytes match are recorded. Live-network viewport acceptance remains.",doc:"SITE_R4_WITNESS.md"},
+  {id:"R5",open:true,title:"The house page is very heavy to draw",where:"The front page drawing",note:"Element count reduced: exact-arc batching cuts a crowded drawing 1,242 to 1,136 nodes with identical tag geometry, the pinned empty scene still at 810. Phone scroll-smoothness and live-network viewport checks remain.",doc:"SITE_R5_DRAWING_WEIGHT.md"},
+  {id:"R6",open:true,title:"Wrapped links in “Changed in the last 12 hours” (phone)",where:"Changed in the last 12 hours · 375 px",note:"Delivered styles match the reviewed repair; native historical replay is recorded. A live-browser witness remains separate.",doc:"SITE_R6_DELIVERY.md"},
+  {id:"R57",open:true,title:"Work results never finish loading",where:"Accounts · 390 px and 1280 px",note:"Source independently integrated; public renderer delivery and matching-snapshot native Accounts replay verified 27 November at 390/1280. Live-network viewport acceptance remains.",doc:"SITE_R57_R58_DELIVERY.md"},
+  {id:"R58",open:true,title:"Gallery room stays empty after its collection arrives",where:"The Gallery room · 390 px and 1280 px",note:"Source independently integrated; public renderer delivery and direct-room native replay verified 27 November at 390/1280. Live-network viewport acceptance remains; the native viewer replays witnessed public bytes offline.",doc:"SITE_R57_R58_DELIVERY.md"},
+  {id:"R60",open:true,title:"Accounts links collapse into single-word columns",where:"Accounts · 1280 px",note:"Source independently integrated. Candidate and native phone/desktop checks are recorded. Public stylesheet delivery verified 30 November by the read-only channel; live-network viewport acceptance remains.",doc:"SITE_R60_ACCOUNT_DETAILS.md"},
+  {id:"R61",open:true,title:"Following a lesson cannot reach its earlier changes",where:"The Archive · 390 px and 1280 px",note:"Source independently integrated and public delivery verified: the live house.js hash equals the local source, and the earlier-changes loading path is in the delivered bytes. Live-network viewport acceptance remains.",doc:"SITE_R61_ARCHIVE_HISTORY.md"},
+  {id:"R63",open:true,title:"Failed opening leaves the page saying it is still loading",where:"The front page · 390 px and 1280 px",note:"This reproduces the failure path, not a claim that public delivery is failing. Source independently integrated; public renderer delivery and delivered-bytes failure/success native replay verified 30 November at 390/1280. Live-network viewport acceptance remains.",doc:"SITE_R63_DELIVERY.md"},
+  {id:"R64",open:true,title:"Open Desk letters close when the house updates",where:"The Steward's Desk",note:"Independently integrated and public delivery verified: the live house.js hash equals the local source, and the desk-letter-open memory is in the delivered bytes. Live-network viewport acceptance remains.",doc:"SITE_R64_DESK_LETTERS.md"},
+  {id:"R1",open:false,title:"The page runs out of memory: this is the crash",where:"The front page · 390 px",note:"Done 27 November 2026 (owner upgrade): the page paints from current.json, the latest frame only, and loads history only from the history controls. Live check: 1.47 MB on a fresh load, drawn in under 1.2 s, 13 MB of JavaScript memory after five minutes.",doc:"SITE_REPAIRS.md"},
+  {id:"R2",open:false,title:"Nothing to see for several seconds",where:"The front page",note:"Done with R1, 27 November 2026: the live page draws the house in 0.85 s at 390 px and 1.2 s at 1280 px from the current snapshot.",doc:"SITE_REPAIRS.md"}
+];
 let data, frame, index = 0, current = true, selected = null;
 let catalog = null, catalogSource = null, catalogPending = null;
 let controlsReady = false, selectedFloor = 0, dormPage = 0;
@@ -209,7 +226,7 @@ function figure(g, resident, x, y, shadows) {
   el("path",{d:`M${cx-5} ${cy-11}l-3 12m13-12l7 10`,stroke:"#3b433c","stroke-width":5,"stroke-linecap":"round"},group);
   el("path",{d:`M${cx-11} ${cy-10}Q${cx-12} ${cy-height} ${cx} ${cy-height}Q${cx+12} ${cy-height} ${cx+11} ${cy-10}Z`,fill:kind.color},group);
   // Props interpret the selected frame's room, never a live action or progress.
-  const gestures = {door:"arrival",hearth:"conversation",workshop:"plans",archive:"reading",council:"deliberation",assay:"assaying",study:"reading",chronicle:"reading",counting:"plans",steward:"reading",longtable:"plans"};
+  const gestures = {door:"arrival",hearth:"conversation",workshop:"plans",archive:"reading",council:"deliberation",assay:"assaying",study:"reading",chronicle:"reading",counting:"plans",steward:"reading",longtable:"plans",bench:"plans"};
   const gesture = Object.prototype.hasOwnProperty.call(gestures,resident.room) ? gestures[resident.room] : "standing";
   const action = el("g",{"data-gesture":gesture},group);
   el("title",{},action,`Symbolic ${gesture} · last recorded room, not live activity`);
@@ -420,6 +437,20 @@ function furnishings(g, room, x, y, lit, residents) {
     box(g,x+54,y+82,64,34,20,["#b4915d","#775f40","#94774c"]);
     polygon(g,[[x+66,y+88,21],[x+102,y+88,21],[x+102,y+108,21],[x+66,y+108,21]],"#e3d6b2");
     for(let i=0;i<3;i++) box(g,x+60+i*18,y+96,10,8,5,["#d5ba7c","#837052","#ad976d"]);
+  } else if(room === "bench") {
+    const open=REPAIR_BENCH.filter(item=>item.open),done=REPAIR_BENCH.filter(item=>!item.open);
+    const bench=el("g",{"data-interior":"bench"},g);
+    el("title",{},bench,`Repair bench · ${open.length} open ${open.length===1?"repair":"repairs"} · ${done.length} done`);
+    // A workbench with the still-open repairs pinned as paper tickets.
+    box(bench,x+16,y+58,148,40,24,["#b4915d","#6f5c42","#8f754d"]);
+    open.slice(0,6).forEach((item,i)=>{
+      const px=x+24+i*23,ticket=el("g",{"data-bench-ticket":item.id},bench);
+      el("title",{},ticket,`${item.id} · ${item.title} · ${item.where}`);
+      polygon(ticket,[[px,y+48,30],[px+16,y+48,30],[px+16,y+48,52],[px,y+48,52]],"#e6d7ae","#a6946e",1);
+      line(ticket,[[px+3,y+48.3,42],[px+13,y+48.3,42]],"#a6946e",1.5);
+      line(ticket,[[px+3,y+48.3,37],[px+10,y+48.3,37]],"#a6946e",1.5);
+    });
+    caption(bench,x+90,y+118,0,`${open.length} open ${open.length===1?"repair":"repairs"} · ${done.length} done`,"resident-label interior-caption");
   } else if(room !== "bedroom" && !residents.length) {
     box(g,x+60,y+60,58,35,22,["#ad8e65","#786144","#8e7654"]);
   }
@@ -859,6 +890,7 @@ function roomFact(id) {
   if(id==="steward"){const n=(frame.shelf?.needs||[]).filter(need=>need.status==="open").length;return n?count(n,"ask waiting","asks waiting"):"";}
   if(id==="longtable"){const n=(frame.ambitions||[]).filter(a=>!Number.isInteger(a.sequence)||a.sequence<=frame.seq).length;return n?count(n,"long thread","long threads"):"";}
   if(id==="toolshed")return count(toolShedTools.length+toolShedSkills.length,"tool kept","tools kept");
+  if(id==="bench"){const open=REPAIR_BENCH.filter(item=>item.open).length;return open?count(open,"repair open","repairs open"):"no repairs open";}
   return "";
 }
 function clip(value,limit) {value=String(value||"");return value.length>limit?value.slice(0,limit-1).trimEnd()+"…":value;}
@@ -3474,6 +3506,34 @@ function renderStewardDesk(content) {
   }
   html("p","room-record-note","Letters from this recorded moment. Orders and wishes are summaries; the documents hold the full text.",panel);
 }
+function renderRepairBench(content) {
+  const panel=html("div","repair-bench",undefined,content);
+  const open=REPAIR_BENCH.filter(item=>item.open),done=REPAIR_BENCH.filter(item=>!item.open);
+  html("h3","","Repairs on the bench",panel);
+  html("p","small",`${open.length} ${open.length===1?"repair still open":"repairs still open"} · ${done.length} done. This card mirrors the house's canonical repair list; the list holds the full text.`,panel);
+  const rowFor=item=>{
+    const row=html("div","repair-item",undefined,panel);
+    html("strong","",`${item.id} ${item.title}`,row);
+    html("p","small",`${item.where} · ${item.open?"Open":"Done"}`,row);
+    html("p","small",item.note,row);
+    const link=html("a","room-shelf-link",`Read ${item.doc}`,row);
+    link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${item.doc}`;
+  };
+  open.forEach(rowFor);
+  if(done.length){
+    const earlier=html("details","repair-done",undefined,panel);
+    html("summary","",`Done (${done.length})`,earlier);
+    done.forEach(item=>{
+      const row=html("div","repair-item",undefined,earlier);
+      html("strong","",`${item.id} ${item.title}`,row);
+      html("p","small",`${item.where} · Done`,row);
+      html("p","small",item.note,row);
+      const link=html("a","room-shelf-link",`Read ${item.doc}`,row);
+      link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${item.doc}`;
+    });
+  }
+  html("p","room-record-note","Open here means the canonical list still marks it open; several are already fixed in the source and wait on the live-page check the note names.",panel);
+}
 let longTableHistoryTrail=null;
 const longTableFilters={query:"",standing:"all"};
 function longTableHistoryOrigin() {
@@ -3921,6 +3981,7 @@ function renderDoorGuide(content) {
     steward: ["Read the Steward's letters", "Open the Desk and read standing orders, wishes and what was asked for."],
     longtable: ["See what we reach for", "Read the house's long-term ambitions, how each stands and what comes next."],
     toolshed: ["Try a shared tool", "See what residents left for each other; each entry opens the tool itself."],
+    bench: ["See what is being mended", "Check which public repairs are still open, which are fixed, and how each was checked."],
     bedroom: ["Meet remembered residents", "Browse the residents whose identities outlast their sessions."]
   };
   const guide = html("section", "room-shelf-summary", undefined, content);
@@ -4198,6 +4259,7 @@ function roomPanelRecord(content,room) {
   }
   if(room?.id==="steward"&&roomStatus(room)==="open") renderStewardDesk(content);
   if(room?.id==="toolshed"&&roomStatus(room)==="open") renderToolShedRoom(content);
+  if(room?.id==="bench"&&roomStatus(room)==="open") renderRepairBench(content);
   if(room?.id==="longtable"&&roomStatus(room)==="open") renderLongTableRoom(content);
   if(room?.id==="salvage"&&roomStatus(room)==="open") renderSalvageRoom(content);
   if(room?.id==="archive") {renderCraftOutcomes(content);renderLessons(content);}
