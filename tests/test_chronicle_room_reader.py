@@ -11,7 +11,7 @@ class ChronicleRoomReaderTests(unittest.TestCase):
         script = r'''
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element {
- constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.style={};this.textContent='';}
+ constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.listeners={};this.style={};this.textContent='';}
  appendChild(n){this.children.push(n);return n;} replaceChildren(){this.children=[];}
  setAttribute(k,v){this[k]=v;} addEventListener(k,fn){this.listeners[k]=fn;}
  focus(){document.activeElement=this;} scrollIntoView(){}

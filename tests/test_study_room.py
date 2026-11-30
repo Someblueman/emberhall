@@ -13,7 +13,7 @@ class StudyRoomTests(unittest.TestCase):
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const nodes={};
 class Element {
-  constructor(tag){this.tag=tag;this.children=[];this.textContent='';this.listeners={};this.style={};}
+  constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.textContent='';this.listeners={};this.style={};}
   set id(value){this._id=value;nodes[value]=this;} get id(){return this._id;}
   appendChild(node){this.children.push(node);return node;}
   replaceChildren(){this.children=[];}

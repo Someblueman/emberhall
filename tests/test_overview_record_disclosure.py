@@ -11,7 +11,7 @@ class OverviewRecordDisclosureTests(unittest.TestCase):
         script = r'''
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element {
-  constructor(tag){this.tag=tag;this.children=[];this.textContent='';this.attrs={};this.style={};this.listeners={};}
+  constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.textContent='';this.attrs={};this.style={};this.listeners={};}
   appendChild(n){this.children.push(n);}
   replaceChildren(){if(this.children.some(n=>all(n).includes(document.activeElement)))document.activeElement=document.body;this.children=[];}
   focus(){document.activeElement=this;}

@@ -16,7 +16,7 @@ class SalvageRoomTests(unittest.TestCase):
         harness = r'''
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element {
- constructor(tag){this.tag=tag;this.children=[];this.textContent='';this.listeners={};this.style={};this.attrs={};}
+ constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.textContent='';this.listeners={};this.style={};this.attrs={};}
  appendChild(n){this.children.push(n);return n;} replaceChildren(){this.children=[];}
  setAttribute(k,v){this.attrs[k]=String(v);} addEventListener(k,fn){this.listeners[k]=fn;}
  focus(){document.activeElement=this;}
