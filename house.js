@@ -613,8 +613,7 @@ function decor(g,room,x,y,depth,lit,front) {
   } else if(room==="workshop") {
     if(!front) {
       backArt(g,x+18,x+104,y,30,56,"#6b5a45");
-      [[26,36,26,52],[38,34,38,50],[34,50,42,50],[54,36,54,52],[50,36,58,36],[70,34,70,52],[66,40,74,40],[86,36,94,50],[94,36,86,50]].forEach(([a,b,c,d])=>
-        line(g,[[x+a,y+.9,b],[x+c,y+.9,d]],"#d5c49a",2));
+      sceneryLines(g,[[26,36,26,52],[38,34,38,50],[34,50,42,50],[54,36,54,52],[50,36,58,36],[70,34,70,52],[66,40,74,40],[86,36,94,50],[94,36,86,50]].map(([a,b,c,d])=>[[x+a,y+.9,b],[x+c,y+.9,d]]),"#d5c49a",2);
       sideArt(g,x,y+16,y+50,30,52,"#dce4ce","#536f67");line(g,[[x+.9,y+21,36],[x+.9,y+45,36]],"#638f8f",1);line(g,[[x+.9,y+21,44],[x+.9,y+38,44]],"#638f8f",1);
     } else {
       box(g,x+82,y+74,11,11,13,WOOD);crate(g,x+150,far-36);crate(g,x+152,far-34,12,13);
@@ -1045,7 +1044,7 @@ function drawHouse(selectionOnly=false) {
       polygon(g,[[x,y],[x,y+depth],[x,y+depth,62],[x,y,62]],awake?"#899e87":"#4a6c60","#a7ac8b",1);
       line(g,[[x,y,64],[x+180,y,64]],"#d0b984",5);
       line(g,[[x,y,64],[x,y+depth,64]],"#b29e72",5);
-      for(let n=1;n<4;n++) line(g,[[x+n*45,y,0],[x+n*45,y,61]],"#677d65",3);
+      sceneryLines(g,[[[x+45,y,0],[x+45,y,61]],[[x+90,y,0],[x+90,y,61]],[[x+135,y,0],[x+135,y,61]]],"#677d65",3);
       polygon(g,[[x+113,y+.3,24],[x+151,y+.3,24],[x+151,y+.3,53],[x+113,y+.3,53]],awake?"#e4c47f":"#435c52","#596955",3);
       line(g,[[x+132,y,24],[x+132,y,53]],"#63755c",2);
       flame(g,x+15,y+5,42,awake);
@@ -1111,7 +1110,21 @@ function selectDrawingRoom(rememberCrop=true) {
     stage.scrollLeft=overviewMapScroll;
   }
 }
-function effectiveTasks() {const at=observationTime();return frame.tasks.map(t=>({...t,expired:t.status==="claimed"&&t.until<=at}));}
+let effectiveTasksCache=null;
+function effectiveTasks() {
+  const at=observationTime(),tasks=frame.tasks,cached=effectiveTasksCache;
+  // A claim can expire between two observations in the same second. Reuse only
+  // before the next exact deadline, and never across a rewind or new snapshot.
+  if(cached&&cached.frame===frame&&cached.tasks===tasks&&cached.count===tasks.length&&
+     at>=cached.at&&at<cached.nextExpiry)return cached.value;
+  let nextExpiry=Infinity;
+  const value=tasks.map(t=>{
+    if(t.status==="claimed"&&t.until>at)nextExpiry=Math.min(nextExpiry,t.until);
+    return {...t,expired:t.status==="claimed"&&t.until<=at};
+  });
+  effectiveTasksCache={frame,tasks,count:tasks.length,at,nextExpiry,value};
+  return value;
+}
 function taskReadinessLabel(t) {
   const ready=t.ready;
   if(ready===true)return "Declared ready";
@@ -1152,14 +1165,23 @@ function taskReviewers(moment) {
 }
 // Public frames expose unfinished tasks; finishes remove them. Creation events carry
 // a human title, so use the state transition rather than treating that title as an ID.
-function workshopTasks(frames, moment, at) {
-  if(typeof boundedNavigation!=="undefined"&&boundedNavigation) {
-    const [value]=companionContext("rooms");
-    return EmberhallHistoryCompanions.workshopTasks(value,EmberhallHistoryCompanions.ordinalForSequence(value,moment.seq),moment,at);
-  }
+// The frames scan below is pure in (frames, sequence) and grows with the whole
+// history; re-running it on every workshop entry, filter and keystroke made
+// opening the Workshop the slowest room. Cache that scan keyed by the frames
+// identity plus a cheap content stamp (length, drawn sequence, task counts,
+// newest sequence), so in-place pushes and per-frame task edits still
+// invalidate it; the per-call snapshot merge, reviewer lookup and
+// time-dependent state stay fresh, so in-place snapshot changes (and history
+// scrubbing) still read correctly.
+let workshopScanCache={frames:null,stamp:"",base:null};
+function workshopScan(frames, seq) {
+  let stamp=frames.length+"|"+seq+"|0|0",sum=0,max=0;
+  for(const f of frames){sum+=(f.tasks||[]).length;if(f.seq>max)max=f.seq;}
+  stamp=frames.length+"|"+seq+"|"+sum+"|"+max;
+  if(workshopScanCache.frames===frames&&workshopScanCache.stamp===stamp)return workshopScanCache.base;
   const records=new Map();let previous=new Map();
   for(const f of frames) {
-    if(f.seq>moment.seq)break;
+    if(f.seq>seq)break;
     const tasks=new Map((f.tasks||[]).map(t=>[t.id,t]));
     for(const t of tasks.values()) {
       const old=records.get(t.id);
@@ -1180,6 +1202,15 @@ function workshopTasks(frames, moment, at) {
     }
     previous=tasks;
   }
+  workshopScanCache={frames,stamp,base:records};
+  return records;
+}
+function workshopTasks(frames, moment, at) {
+  if(typeof boundedNavigation!=="undefined"&&boundedNavigation) {
+    const [value]=companionContext("rooms");
+    return EmberhallHistoryCompanions.workshopTasks(value,EmberhallHistoryCompanions.ordinalForSequence(value,moment.seq),moment,at);
+  }
+  const records=new Map(workshopScan(frames,moment.seq));
   // An older/partial snapshot can expose state without any individual history.
   for(const t of moment.tasks||[]) {
     const old=records.get(t.id);
