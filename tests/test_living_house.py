@@ -48,8 +48,9 @@ assert.equal(run(`frame.hearth=[{seq:4,text:'First.'},{seq:6,text:'Second.'}];ro
 assert.equal(run(`frame.rooms=[{id:'door',history:[{sequence:1},{sequence:2}]},{id:'study',history:[{sequence:3}]},{id:'assay'}];roomFact('chronicle')`),'3 room entries');
 // The Parlor lead counts exactly the changes its catch-up sections list.
 assert.equal(run(`(()=>{const d=buildCatchupDigest(data.frames,index,catchupStartSeq);const n=d.tasks.length+d.rooms.length+d.projects.length;return roomFact('parlor')===n+' changes to catch up on';})()`),true);
-// Rooms with no honest record count stay blank instead of guessing.
-assert.deepEqual(run(`[roomFact('door'),roomFact('salvage')]`),['','']);
+// Rooms with no honest record count stay blank instead of guessing; the
+// Salvage room counts its recovery drills, like every other room.
+assert.deepEqual(run(`[roomFact('door'),roomFact('salvage')]`),['','6 recovery drills']);
 // Every open room has a fallback description for moments without a recorded purpose.
 assert.deepEqual(run(`['door','hearth','workshop','archive','council','bedroom','study','parlor','gallery','chronicle','counting','assay','salvage'].map(id=>typeof descriptions[id])`),
   ['string','string','string','string','string','string','string','string','string','string','string','string','string']);
