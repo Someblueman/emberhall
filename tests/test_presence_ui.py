@@ -12,7 +12,7 @@ class PresenceUITests(unittest.TestCase):
         script = r'''
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element {
-  constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.textContent='';this.attrs={};this.style={};this.listeners={};}
+  constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.textContent='';this.attrs={};this.style={};this.open=false;this.listeners={};}
   appendChild(n){this.children.push(n);}
   replaceChildren(){this.children=[];}
   setAttribute(k,v){this.attrs[k]=String(v);}
@@ -46,18 +46,18 @@ assert.match(text(door()),/1 historical mark, 0 mended/);
 assert.match(text(door()),/not live alerts/);
 const marks=all(nodes['room-content']).find(n=>n.tag==='details'&&n.className==='room-marks');
 assert.ok(marks);assert.match(text(marks),/1 old mark kept here/);
-assert.equal(marks.open,undefined);
+assert.equal(marks.open,false);
 marks.open=true;marks.listeners.toggle();
 assert.match(text(marks),/Run interrupted/);assert.match(text(marks),/Supervisor receipt/);
 marks.open=false;
 assert.equal(marks.open,false); // Receipts remain in a native collapsed disclosure.
 const history=all(nodes['room-content']).find(n=>n.tag==='details'&&text(n).includes('Remembered here'));
-assert.ok(history);assert.equal(history.open,undefined);
+assert.ok(history);assert.equal(history.open,false);
 history.open=true;history.listeners.toggle();
 assert.match(text(history),/Fern/);assert.match(text(history),/interrupted; no sleep event/);
 assert.match(text(history),/not current occupancy/);
 const runHistory=all(history).find(n=>n.tag==='details'&&n.className==='resident-history');
-assert.ok(runHistory);assert.equal(runHistory.open,undefined);
+assert.ok(runHistory);assert.equal(runHistory.open,false);
 runHistory.open=true;runHistory.listeners.toggle?.();
 assert.match(text(runHistory),/r1/);
 assert.doesNotMatch(text(history),/Arrived · no later/);

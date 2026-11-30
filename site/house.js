@@ -3961,6 +3961,7 @@ function composedRoom(content, room, title) {
 }
 let openBenchAccounts=new Set();
 let openRoomReaders=new Set();
+let openRoomMarks=new Set(),openRoomRemembered=new Set();
 const roomAboutStates=new Map();
 function roomPassages(panel, from) {
   const destinations=[["workshop","To the Workshop"],["gallery","To the Gallery"],["hearth","To the Hearth"]]
@@ -4143,17 +4144,24 @@ function roomPanelRecord(content,room) {
   if(room&&residents.length===0)html("p","empty-note",roomStatus(room)==="closed"?"Closed, with its history kept. Scrub back to visit its earlier life.":roomStatus(room)==="construction"?"Scaffolding marks recorded construction, not a live builder heartbeat.":"A quiet room, waiting for a footstep.",content);
   if(stopped.length&&room?.id!=="bedroom") {
     const remembered=html("details","remembered-residents",undefined,content);
-    html("summary","",`Remembered here · ${stopped.length} stopped ${stopped.length===1?"resident":"residents"}`,remembered);
+    const rememberedId=`room-remembered-${room?.id||"overview"}`;
+    remembered.open=openRoomRemembered.has(rememberedId);
+    html("summary","",`Remembered here · ${stopped.length} stopped ${stopped.length===1?"resident":"residents"}`,remembered).id=rememberedId;
     html("p","small","Their runs ended without a sleep event. This is their last recorded room, not current occupancy. Their receipts and scars remain; a later wake brings the figure back.",remembered);
     // A busy room can remember hundreds of stopped residents. Keep its closed
     // disclosure small; each card still offers its own complete run history.
     const moment=frame;
     let built=false;
-    remembered.addEventListener("toggle",()=>{
+    const buildRemembered=()=>{
       if(!remembered.open||built)return;
       built=true;
       stopped.forEach(r=>personRow(r,remembered,moment));
+    };
+    remembered.addEventListener("toggle",()=>{
+      if(remembered.open)openRoomRemembered.add(rememberedId);else openRoomRemembered.delete(rememberedId);
+      buildRemembered();
     });
+    buildRemembered();
   }
   if(room?.id==="door"&&roomStatus(room)==="open") renderDoorGuide(content);
   if(room?.id==="study") {
@@ -4220,10 +4228,12 @@ function roomPanelRecord(content,room) {
     const markTasks=scarTaskStates();
     const rows=roomScars.map(s=>({scar:s,standing:scarStanding(s,markTasks),visit:canVisitScar(s)}));
     const marks=html("details","room-marks",undefined,content);
-    html("summary","",`${roomScars.length} old ${roomScars.length===1?"mark":"marks"} kept here`,marks);
+    const marksId=`room-marks-${room.id}`;
+    marks.open=openRoomMarks.has(marksId);
+    html("summary","",`${roomScars.length} old ${roomScars.length===1?"mark":"marks"} kept here`,marks).id=marksId;
     html("p","small","These marks are historical receipts, not alerts that a run is still failing.",marks);
     let built=false;
-    marks.addEventListener("toggle",()=>{
+    const buildMarks=()=>{
       if(!marks.open||built)return;
       built=true;
       rows.forEach(({scar:s,standing,visit})=>{
@@ -4235,7 +4245,12 @@ function roomPanelRecord(content,room) {
           btn.addEventListener("click",()=>jumpToSequence(s.sequence));
         }
       });
+    };
+    marks.addEventListener("toggle",()=>{
+      if(marks.open)openRoomMarks.add(marksId);else openRoomMarks.delete(marksId);
+      buildMarks();
     });
+    buildMarks();
   }
   if(room) {
     const about=html("details","room-about",undefined,content);
@@ -6291,7 +6306,7 @@ function refreshView(changed=false) {
   const input=$("catchup-seq");
   const draft=input&&input.value!==input.defaultValue?input.value:null;
   const activeId=document.activeElement?.id;
-  const focusId=activeId&&(activeId==="room-card"||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("long-table-"))?activeId:null;
+  const focusId=activeId&&(activeId==="room-card"||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
   const selectionId=activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"||activeId==="long-table-search"?activeId:null;
   const searchSelection=selectionId?{id:selectionId,start:document.activeElement.selectionStart,
     end:document.activeElement.selectionEnd,direction:document.activeElement.selectionDirection}:null;
