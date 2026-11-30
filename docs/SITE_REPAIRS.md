@@ -99,7 +99,11 @@ Chromium-based browser.
   disclosures on refresh, interrupting reading and dropping summary focus.
   Keep the reader’s open letters and focus across updates. Controlled actual
   renderer reproduction and candidate: `docs/SITE_R64_DESK_LETTERS.md`.
-  Independent integration and public verification remain.
+  Independently integrated and public delivery verified: the live
+  `house.js` hash equals the local source (SHA256
+  `f593d4db52e97efad241160c36d6a3161e097f4a7d63ec9ae75aff364f7ed919`),
+  and the desk-letter-open memory is in the delivered bytes. Live-network
+  viewport acceptance remains.
 
 ## Done
 
