@@ -19,6 +19,32 @@ REPAIRS = ROOT / "docs" / "SITE_REPAIRS.md"
 from tests.test_gallery_room import HARNESS  # noqa: E402
 
 
+def write_fixture(destination):
+    """Offline native-browser trial of the actual Repair Bench renderer."""
+    source = HOUSE_JS.read_text().removesuffix('refresh();\nsetInterval(watch,10000);\n')
+    setup = r'''
+const target=document.getElementById('fixture');
+roomPanel=()=>{target.replaceChildren();renderRepairBench(target);};
+lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
+roomPanel();
+document.getElementById('trial-redraw').addEventListener('click',()=>refreshView());
+// Let a native keyboard trial exercise a timed update without moving focus.
+document.getElementById('trial-schedule').addEventListener('click',()=>{
+  setTimeout(()=>{refreshView();document.getElementById('trial-state').textContent='Room refreshed';},1200);
+});
+'''
+    Path(destination).write_text(
+        '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<style>' + (ROOT / 'site/house.css').read_text() +
+        'body{padding:20px}main{max-width:850px;margin:auto}</style></head><body><main>'
+        '<h1>Synthetic Repair Bench trial</h1><p>Actual room renderer and catalogue; '
+        'offline trial, not live delivery. Other page renderers are disabled.</p>'
+        '<button id="trial-redraw">Redraw room for trial</button>'
+        '<button id="trial-schedule">Refresh room after a pause</button>'
+        '<p id="trial-state" role="status"></p><div id="fixture"></div></main><script>' +
+        source + setup + '</script></body></html>')
+
+
 def catalogue_entries() -> list[tuple[str, bool, str]]:
     """(id, open, doc) triples from the JS catalogue, in order."""
     js = HOUSE_JS.read_text(encoding="utf-8")
@@ -94,15 +120,15 @@ class RepairBenchRoomTests(unittest.TestCase):
 renderRepairBench(root);
 const body=text(root);
 assert.match(body,/Repairs on the bench/);
-assert.match(body,/10 repairs still open/);
-assert.match(body,/2 done/);
+assert(body.includes(`${REPAIR_BENCH.filter(item=>item.open).length} repairs still open`));
+assert(body.includes(`${REPAIR_BENCH.filter(item=>!item.open).length} done`));
 for(const entry of REPAIR_BENCH){
   assert(body.includes(entry.id+' '+entry.title), 'renders '+entry.id);
   const link=all(root).find(n=>n.tag==='a'&&n.href===`https://github.com/Someblueman/emberhall/blob/main/docs/${entry.doc}`);
   assert(link,'witness link '+entry.id);
 }
-assert.equal(all(root).filter(n=>n.className==='repair-item').length,12);
-assert.equal(all(root).find(n=>n.tag==='summary').textContent,'Done (2)');
+assert.equal(all(root).filter(n=>n.className==='repair-item').length,REPAIR_BENCH.length);
+assert.equal(all(root).find(n=>n.tag==='summary').textContent,`Done (${REPAIR_BENCH.filter(item=>!item.open).length})`);
 """
         self.run_node_checks(checks)
 
@@ -117,6 +143,72 @@ assert.equal(JSON.stringify(tickets.map(n=>n.attrs['data-bench-ticket'])),JSON.s
 assert(all(root).some(n=>n.attrs['data-interior']==='bench'));
 """
         self.run_node_checks(checks)
+
+    @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
+    def test_search_room_filter_empty_result_and_clear(self) -> None:
+        self.run_node_checks(r"""
+renderRepairBench(root);
+const find=id=>document.getElementById(id);
+const search=find('repair-search'),room=find('repair-room');
+assert(find('repair-clear').disabled);
+search.value='  FRONT   page ';search.listeners.input();
+const expected=REPAIR_BENCH.filter(item=>/front/i.test([item.id,item.title,item.where,item.note,item.doc].join(' '))&&/page/i.test([item.id,item.title,item.where,item.note,item.doc].join(' ')));
+assert(expected.length>0);assert(expected.length<REPAIR_BENCH.length);
+assert.equal(all(find('repair-entries')).filter(n=>n.className==='repair-item').length,expected.length);
+room.value=expected[0].where;room.listeners.change();
+assert.equal(all(find('repair-entries')).filter(n=>n.className==='repair-item').length,expected.filter(item=>item.where===room.value).length);
+search.value='no repair could match this sentence';search.listeners.input();
+assert.match(text(find('repair-results')),/^0 of/);
+assert.match(text(find('repair-entries')),/No repairs match/);
+find('repair-clear').listeners.click();
+assert.equal(search.value,'');assert.equal(room.value,'all');
+assert.equal(document.activeElement,search);
+assert.equal(all(find('repair-entries')).filter(n=>n.className==='repair-item').length,REPAIR_BENCH.length);
+assert(find('repair-clear').disabled);
+""")
+
+    @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
+    def test_search_and_completed_disclosure_survive_redraw(self) -> None:
+        self.run_node_checks(r"""
+const showBench=()=>{root.replaceChildren();renderRepairBench(root);};
+const find=id=>document.getElementById(id);
+showBench();let disclosure=all(root).find(n=>n.tag==='details');
+disclosure.open=true;disclosure.listeners.toggle();
+const completed=REPAIR_BENCH.find(item=>!item.open);
+find('repair-search').value=completed.id;find('repair-search').listeners.input();
+find('repair-room').value=completed.where;find('repair-room').listeners.change();
+showBench();
+assert.equal(find('repair-search').value,completed.id);
+assert.equal(find('repair-room').value,completed.where);
+assert(all(root).find(n=>n.tag==='details').open);
+// An old node's queued toggle must not overwrite the current preference.
+disclosure.isConnected=false;disclosure.open=false;disclosure.listeners.toggle();
+showBench();assert(all(root).find(n=>n.tag==='details').open);
+const currentDisclosure=all(root).find(n=>n.tag==='details');
+currentDisclosure.open=false;currentDisclosure.listeners.toggle();
+showBench();assert.equal(all(root).find(n=>n.tag==='details').open,false);
+""")
+
+    @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
+    def test_live_refresh_preserves_keyboard_focus_and_text_selection(self) -> None:
+        self.run_node_checks(r"""
+Element.prototype.setSelectionRange=function(start,end,direction){
+  Object.assign(this,{selectionStart:start,selectionEnd:end,selectionDirection:direction});
+};
+roomPanel=()=>{root.replaceChildren();renderRepairBench(root);};
+lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
+roomPanel();const find=id=>document.getElementById(id);
+let search=find('repair-search');search.value='front';search.listeners.input();
+search.focus();search.setSelectionRange(1,4,'backward');refreshView();
+assert.notEqual(find('repair-search'),search);
+assert.equal(document.activeElement,find('repair-search'));
+assert.equal(find('repair-search').value,'front');
+assert.equal(find('repair-search').selectionStart,1);
+assert.equal(find('repair-search').selectionEnd,4);
+assert.equal(find('repair-search').selectionDirection,'backward');
+find('repair-room').focus();refreshView();
+assert.equal(document.activeElement,find('repair-room'));
+""")
 
     def run_node_checks(self, checks: str) -> None:
         result = subprocess.run(
