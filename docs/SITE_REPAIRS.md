@@ -32,6 +32,9 @@ Chromium-based browser.
   residents near the Door and the Workshop (Mica, Aster, Keeper, Rook in this
   sample) cover each other's tags and the room labels. Lay tags out so they
   never overlap each other or a room name.
+  Collision-free layout is in the shipped renderer; crowded native witness
+  (24 tags in one room, zero intersections at 390/1280) and live-bytes match
+  are in `docs/SITE_R4_WITNESS.md`. Live-network viewport acceptance remains.
 - [ ] **R5 The house page is very heavy to draw.** About 15,900 elements on the
   front page; the house drawing alone is about 3,300 SVG elements. After R1,
   check that scrolling and opening rooms stay smooth on a phone, and reduce the

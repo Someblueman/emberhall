@@ -53,6 +53,10 @@ setTimeout(checkTags,200);
 document.addEventListener('click',()=>setTimeout(checkTags,100));
 </script>'''
     html = (ROOT / 'site/index.html').read_text()
+    # The synthetic snapshot has no sealed bounded-history companions, so
+    # draw it through the legacy history.json path (same renderer).
+    html = html.replace('globalThis.EmberhallBoundedHistoryEnabled=true',
+                        'globalThis.EmberhallBoundedHistoryEnabled=false')
     html = html.replace('href="house.css', 'href="../site/house.css')
     html = html.replace('<script src="house.js', intercept + '<script src="../site/house.js')
     html = html.replace('</body>', metrics + '</body>')
