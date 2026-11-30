@@ -894,6 +894,7 @@ function roomFact(id) {
   if(id==="steward"){const n=(frame.shelf?.needs||[]).filter(need=>need.status==="open").length;return n?count(n,"ask waiting","asks waiting"):"";}
   if(id==="longtable"){const n=(frame.ambitions||[]).filter(a=>!Number.isInteger(a.sequence)||a.sequence<=frame.seq).length;return n?count(n,"long thread","long threads"):"";}
   if(id==="toolshed")return count(toolShedTools.length+toolShedSkills.length,"tool kept","tools kept");
+  if(id==="salvage")return count(salvageCases.length,"recovery drill","recovery drills");
   if(id==="bench"){const open=REPAIR_BENCH.filter(item=>item.open).length;return open?count(open,"repair open","repairs open"):"no repairs open";}
   return "";
 }
