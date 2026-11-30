@@ -100,6 +100,38 @@ for(const link of links.slice(0,expected.length))assert.ok(expected.some(([n,h])
 assert.equal(links.at(-1).href,'https://github.com/Someblueman/emberhall/blob/main/docs/skills/README.md');
 ''')
 
+    def test_search_filters_clear_and_redraw(self):
+        self.run_renderer(r''' 
+root.replaceChildren();renderToolShedRoom(root);
+const query=get('toolshed-search'),kind=get('toolshed-kind'),clear=get('toolshed-clear');
+assert.equal(clear.disabled,true);
+assert.equal(query.attrs['aria-describedby'],'toolshed-results');
+query.focus();query.value='JOURNAL event';query.listeners.input();
+assert.match(text(get('toolshed-results')),/^2 of /);
+assert.match(text(get('toolshed-entries')),/digest/);
+assert.match(text(get('toolshed-entries')),/read_brief/);
+assert.equal(document.activeElement,query); // typing does not move focus
+kind.value='skills';kind.listeners.change();
+assert.match(text(get('toolshed-results')),/^0 of /);
+assert.match(text(get('toolshed-entries')),/No tools or guides match/);
+root.replaceChildren();renderToolShedRoom(root);
+assert.equal(get('toolshed-search').value,'JOURNAL event');
+assert.equal(get('toolshed-kind').value,'skills');
+get('toolshed-clear').listeners.click();
+assert.equal(get('toolshed-search').value,'');
+assert.equal(get('toolshed-kind').value,'all');
+assert.equal(document.activeElement,get('toolshed-search'));
+assert.equal(get('toolshed-clear').disabled,true);
+assert.equal(all(get('toolshed-entries')).filter(n=>n.tag==='a').length,toolShedTools.length+toolShedSkills.length);
+get('toolshed-search').value='Sorrel';get('toolshed-search').listeners.input();
+assert.match(text(get('toolshed-results')),/^1 of /);
+assert.match(text(get('toolshed-entries')),/integrate --inspect/);
+get('toolshed-search').value='  ';get('toolshed-search').listeners.input();
+assert.equal(all(get('toolshed-entries')).filter(n=>n.tag==='a').length,toolShedTools.length+toolShedSkills.length);
+get('toolshed-kind').value='skills';get('toolshed-kind').listeners.change();
+assert.equal(all(get('toolshed-entries')).filter(n=>n.tag==='a').length,toolShedSkills.length);
+''')
+
     def test_room_fact_and_description(self):
         self.run_renderer(r'''
 assert.equal(roomFact('toolshed'),`${toolShedTools.length+toolShedSkills.length} tools kept`);
