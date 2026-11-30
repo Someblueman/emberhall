@@ -99,6 +99,8 @@ class RuntimePairTests(unittest.TestCase):
                      phases=[dict(name=n, workload_sha256='fixed', raises=False) for n in profile.PHASES],
                      responses_equal_expected=True, authority_refused=True,
                      unchanged_journal=True, phase_deadline_pass=True, counter_observer_agrees=True,
+                     all_record_work=dict(read_calls=11, ref_checks=41,replay_apply_attempts=0,append_apply_attempts=0),
+                     independently_counted_tick_applies=0, observed_record_count=1,
                      coordinator_record_work=dict(read_calls=11, ref_checks=41,replay_apply_attempts=0,append_apply_attempts=0),
                      complete_tick_traces=[dict(dropped=0,trace_faulted=False,
                          root_work=dict(read_calls=11,ref_checks=41,replay_apply_attempts=0,append_apply_attempts=0),
@@ -117,6 +119,21 @@ class RuntimePairTests(unittest.TestCase):
         self.assertTrue(result['matched_executable_workload'])
         self.assertFalse(result['live_acceptance'])
         self.assertIsNone(result['whole_system_zero_replay'])
+
+    def test_all_record_counts_do_not_hide_missing_or_invalid_observations(self):
+        valid = dict(read_calls=1, ref_checks=2, replay_apply_attempts=3, append_apply_attempts=0)
+        self.assertEqual(profile.total_record_work([valid, valid]),
+                         {k: 2*v for k,v in valid.items()})
+        for bad in (None, {}, {**valid, 'read_calls': True}, {**valid, 'ref_checks': -1}):
+            self.assertIsNone(profile.total_record_work([valid, bad]))
+        self.assertIsNone(profile.total_record_work([]))
+        for counts, observed in ((None, 0), (valid, 0), (valid, True)):
+            trials = self.trials()
+            trials[0].update(all_record_work=counts, independently_counted_tick_applies=observed)
+            result = self.summary(trials)
+            self.assertFalse(result['controls_pass'])
+            self.assertIsNone(result['baseline_over_current'])
+            self.assertFalse(result['all_record_zero_apply']['baseline'])
 
     def test_changed_history_cursor_output_or_workload_withholds_ratio(self):
         for field, value in (('initial_journal_head','changed'), ('events_sha256','changed'),
@@ -201,6 +218,46 @@ class RuntimePairTests(unittest.TestCase):
             self.assertEqual(len(trial['trace_batches']),1)
             self.assertEqual(len(trial['requests']),8)
             self.assertEqual(trial['coordinator_record_work'],trial['complete_tick_traces'][0]['root_work'])
+            self.assertEqual(trial['all_record_work']['replay_apply_attempts'], 0)
+            self.assertTrue(profile.all_record_counter_agrees(trial))
+
+    def test_real_cold_dispatch_counts_new_readers_without_changing_root_scope(self):
+        import subprocess
+        source = PATH.parents[1]
+        archives, envelopes = {}, {}
+        for mode in ('baseline', 'current'):
+            archive = self.root / (mode + '-scope.pyz')
+            modules = {}
+            with zipfile.ZipFile(archive, 'w') as bundle:
+                for file in sorted((source / 'house').glob('*.py')):
+                    name = 'house/' + file.name
+                    raw = (subprocess.check_output(['git', 'show', '35ad0bb6:' + name])
+                           if mode == 'baseline' and file.name in ('__main__.py', 'mailbox.py')
+                           else file.read_bytes())
+                    modules[name] = profile.sha(raw)
+                    bundle.writestr(name, raw)
+            event = self.root / (mode + '-scope.json')
+            event.write_text(json.dumps(dict(fixture_only=True, events=[dict(
+                op='renovation-install', sequence=1, data=dict(
+                    runtime_sha256=profile.sha(archive.read_bytes()), protected_files=modules))])))
+            archives[mode], envelopes[mode] = archive, event
+        result = profile.profile(archives['baseline'], envelopes['baseline'],
+                                 archives['current'], envelopes['current'], events=0, pairs=2, rounds=1)
+        self.assertTrue(result['controls_pass'])
+        self.assertTrue(result['phase_deadline_pass'])
+        self.assertTrue(result['matched_executable_workload'])
+        self.assertEqual(result['all_record_zero_apply'], {'baseline': False, 'current': True})
+        self.assertFalse(result['live_acceptance'])
+        for trial in result['trials']:
+            self.assertTrue(trial['authority_refused'])
+            self.assertTrue(profile.all_record_counter_agrees(trial))
+            self.assertEqual(trial['coordinator_record_work']['replay_apply_attempts'], 0)
+            self.assertEqual(trial['coordinator_record_work'], trial['complete_tick_traces'][0]['root_work'])
+            if trial['mode'] == 'baseline':
+                self.assertGreater(trial['observed_record_count'], 1)
+                self.assertGreater(trial['all_record_work']['replay_apply_attempts'], 0)
+            else:
+                self.assertEqual(trial['all_record_work']['replay_apply_attempts'], 0)
 
     def test_invalid_current_archive_prevents_all_execution(self):
         event=self.root/'bad-current-event.json'

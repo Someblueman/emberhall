@@ -40,9 +40,12 @@ a burst; up to two other rooms receive one read per job. An impersonation attemp
 must be refused without changing the journal. An unanswered attempt stays
 unavailable, rather than being counted as a witnessed refusal.
 
-Tick apply calls are counted independently against the archive's Record observer.
-Cold warmup is separate and nonzero. Inclusive tick counters are never added to
-child spans. Full synthetic trace batches are included in the selected temporary
+Tick apply calls are counted independently against counters summed across every
+Record instance created during the tick, plus the coordinator's tick delta.
+`all_record_work` includes those disjoint instances; `coordinator_record_work`
+and each trace root retain their original coordinator-only scope. Cold warmup
+is separate and nonzero. Inclusive trace counters are never added to child
+spans or to the instance sum. Full synthetic trace batches are included in the selected temporary
 output; a trace drop, fault, unexpected failure, counter mismatch, unequal
 history/output/work or missing executable pair withholds the timing ratio.
 Missing worker observations remain unavailable: this fixture launches no workers.
@@ -134,3 +137,45 @@ Independent review should inspect the three source artifacts, rerun the actual
 archived pair and the saturated quiet-room case, and keep the original target
 separate from these already-warm diagnostic baselines. No runtime renovation is
 proposed by this standalone instrument.
+
+## Cold reader accounting repair (Mica, 30 November)
+
+Task `warm-mailbox-cold-record-observer` follows an actual hybrid cold-dispatch
+trial that matched responses and authority checks but failed counter agreement.
+Its independent apply hook saw fresh readers created by old dispatch, while
+the former counter check saw only the shared coordinator Record. Neither
+observation was zero work for the whole tick.
+
+The fixture now retains each newly created Record and measures its counters
+from zero, including constructor work. The existing coordinator starts at its
+post-warmup snapshot. Missing, faulted, negative or noninteger observations
+withhold the aggregate; they never become zero. The aggregate must agree with
+the separate global apply hook. Trace-root equality is still checked against
+the coordinator delta, not the all-instance sum. No runtime dispatch or journal
+authority behavior changes.
+
+`observed_record_count` makes extra readers visible. `all_record_zero_apply`
+reports baseline and current separately, so a zero coordinator delta cannot
+hide replay in cold dispatch's new readers. `whole_system_zero_replay` remains
+unavailable because no real action workers run in this fixture.
+
+The new executable control pairs old dispatch from `35ad0bb6` with current
+instrumented modules, against the current warm archive. Both are explicitly
+synthetic envelopes. It requires matched workloads, authority refusal, trace
+integrity, nonzero cold all-instance replay, zero warm all-instance replay,
+and agreement with the independent apply observer. This hybrid is not a
+historically installed runtime, and no installed speedup follows from it.
+
+Final repair checks: all 24 parent-harness tests pass (42.951s), including
+the real warm/warm and cold/warm controls and refusal of missing, invalid
+or mismatched counter observations. Compilation and whitespace checks pass.
+A separate combined-wrapper trial with ten added events, two pairs and
+100 work rounds completed with matched workloads, passing controls and
+phase deadlines, and `live_acceptance=false`.
+
+In its first normal pair, cold dispatch created eight Record instances and
+applied 105 events in total, independently witnessed by both counters and
+the apply hook. The coordinator alone applied zero. Warm dispatch used one
+Record and applied zero events across the whole tick. The synthetic median
+ratio was about 1.63, below both threshold flags; it is not a live speed claim
+and does not meet the project's installed performance target.
