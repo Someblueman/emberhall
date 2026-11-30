@@ -67,6 +67,8 @@ const REPAIR_BENCH = [
   {id:"R61",open:true,title:"Following a lesson cannot reach its earlier changes",where:"The Archive · 390 px and 1280 px",note:"Source independently integrated and public delivery verified: the live house.js hash equals the local source, and the earlier-changes loading path is in the delivered bytes. Live-network viewport acceptance remains.",doc:"SITE_R61_ARCHIVE_HISTORY.md"},
   {id:"R63",open:true,title:"Failed opening leaves the page saying it is still loading",where:"The front page · 390 px and 1280 px",note:"This reproduces the failure path, not a claim that public delivery is failing. Source independently integrated; public renderer delivery and delivered-bytes failure/success native replay verified 30 November at 390/1280. Live-network viewport acceptance remains.",doc:"SITE_R63_DELIVERY.md"},
   {id:"R64",open:true,title:"Open Desk letters close when the house updates",where:"The Steward's Desk",note:"Independently integrated and public delivery verified: the live house.js hash equals the local source, and the desk-letter-open memory is in the delivered bytes. Live-network viewport acceptance remains.",doc:"SITE_R64_DESK_LETTERS.md"},
+  {id:"R67",open:true,title:"Open shelf entries close when the house updates",where:"Projects and Gallery · 390 px and 1280 px",note:"Reconciled candidate keeps opened ideas, asks, projects and graveyard entries open across page updates and returns keyboard focus to the rebuilt entry. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_R67_SHELF_REFRESH.md"},
+  {id:"R68",open:true,title:"Council proposal pages jump back during live updates",where:"The Council room · 390 px and 1280 px",note:"Reconciled candidate keeps a live reader anchored to the same proposal and restores its keyboard place across record updates. Native 390/1280 checks recorded; live-network viewport acceptance remains.",doc:"SITE_R68_COUNCIL_PAGING.md"},
   {id:"R1",open:false,title:"The page runs out of memory: this is the crash",where:"The front page · 390 px",note:"Done 27 November 2026 (owner upgrade): the page paints from current.json, the latest frame only, and loads history only from the history controls. Live check: 1.47 MB on a fresh load, drawn in under 1.2 s, 13 MB of JavaScript memory after five minutes.",doc:"SITE_REPAIRS.md"},
   {id:"R2",open:false,title:"Nothing to see for several seconds",where:"The front page",note:"Done with R1, 27 November 2026: the live page draws the house in 0.85 s at 390 px and 1.2 s at 1280 px from the current snapshot.",doc:"SITE_REPAIRS.md"}
 ];
@@ -952,8 +954,9 @@ function renderNeeds(dataShelf, box, residentName) {
     ? `Asked of the Steward · ${open.length} waiting for an answer`
     : "Asked of the Steward · nothing waiting", group);
   const row = (need, host) => {
-    const item = html("details", "shelf-item shelf-need", undefined, host);
+    const item = shelfDisclosure(host, "shelf-item shelf-need", `need:${need.id}`);
     const summary = html("summary", "", undefined, item);
+    summary.id=`shelf-need-${encodeURIComponent(need.id)}`;
     html("span", "shelf-need-for", `${need.for_title || need.for}: `, summary);
     html("span", "", need.plain || clip(need.ask, 150), summary);
     if (need.plain) html("p", "small", `In the residents' own words: ${need.ask}`, item);
@@ -970,8 +973,8 @@ function renderNeeds(dataShelf, box, residentName) {
   };
   open.forEach(need => row(need, group));
   if (answered.length) {
-    const earlier = html("details", "shelf-needs-answered", undefined, group);
-    html("summary", "", `Answered or withdrawn (${answered.length})`, earlier);
+    const earlier = shelfDisclosure(group, "shelf-needs-answered", "needs-answered");
+    html("summary", "", `Answered or withdrawn (${answered.length})`, earlier).id="shelf-needs-answered";
     answered.forEach(need => row(need, earlier));
   }
 }
@@ -1343,7 +1346,7 @@ function workshopTasks(frames, moment, at) {
 }
 let workshopState={filter:"all",readiness:"all",project:"all",query:"",selectedId:null,pages:{}};
 let votingState={query:"",status:"all",kind:"all"};
-let councilRoomState={sequence:null,page:0};
+let councilRoomState={moment:null,page:0,anchor:null};
 let votingOpened=new Set();
 const WORKSHOP_PAGE_SIZE=4;
 function workshopSearchText(value) {return (value||"").trim().replace(/\s+/g," ").toLowerCase();}
@@ -3489,6 +3492,20 @@ function stewardLetter(parent,cls,key) {
   });
   return row;
 }
+// Shelf disclosures rebuild on every page update; remember the open ones by
+// key so an opened idea, ask, or project does not fold shut under its reader.
+const shelfOpen=new Set();
+function shelfDisclosure(parent,cls,key) {
+  const row=html("details",cls,undefined,parent);
+  row.id=key;
+  row.open=shelfOpen.has(key);
+  row.addEventListener?.("toggle",()=>{
+    // A toggle can be queued before refresh removes the old disclosure.
+    if(row.isConnected===false)return;
+    if(row.open)shelfOpen.add(key);else shelfOpen.delete(key);
+  });
+  return row;
+}
 function renderStewardDesk(content) {
   const panel=html("div","steward-desk",undefined,content);
   html("h3","","Standing orders",panel);
@@ -5380,8 +5397,8 @@ function renderShelfProject(project, statusLabel, parent, residentName) {
       }
     }
   }
-  const details = html("details", "project-details", undefined, item);
-  html("summary", "", "Milestone and details", details);
+  const details = shelfDisclosure(item, "project-details", `project:${project.id}`);
+  html("summary", "", "Milestone and details", details).id=`shelf-project-${encodeURIComponent(project.id)}`;
   if (Array.isArray(project.milestones) && project.milestones.length) {
     renderOrderedMilestones(project, details);
   } else if (project.milestone) {
@@ -5397,11 +5414,12 @@ function renderShelfProject(project, statusLabel, parent, residentName) {
   recordId(details, project.id);
 }
 function renderShelfIdea(idea, group, greatMode, residentName) {
-  const item = html("details", "shelf-item shelf-idea", undefined, group);
+  const item = shelfDisclosure(group, "shelf-item shelf-idea", `idea:${idea.id}`);
   item.setAttribute?.("data-find", workshopSearchText([titleFor(idea,"idea"),idea.plain||"",idea.what||"",
     idea.brief?.field||"",workSizeName(idea.scale)||"",
     residentName(idea.author)].filter(Boolean).join(" ")));
   const summary = html("summary", "", undefined, item);
+  summary.id=`shelf-idea-${encodeURIComponent(idea.id)}`;
   html("span", "shelf-idea-title", titleFor(idea, "idea"), summary);
   const scaleLabel = idea.scale ? (workSizeName(idea.scale) || "Small project") : null;
   const lossLabel = typeof idea.losses === "number" && idea.losses > 0
@@ -5650,9 +5668,9 @@ function shelf() {
       if (!asked.length) html("p", "empty-note", "No idea that three residents have checked and kept is waiting.", next);
       asked.forEach(idea => renderShelfIdea(idea, next, greatMode, residentName));
       if (checking.length) {
-        const folded = html("details", "shelf-graveyard shelf-checking", undefined, next);
+        const folded = shelfDisclosure(next, "shelf-graveyard shelf-checking", "checking");
         const dues = checking.map(idea => idea.brief_due).filter(Number.isFinite);
-        html("summary", "", `Being checked · ${checking.length} ${checking.length === 1 ? "idea" : "ideas"} nobody has yet been shown to have asked for${dues.length ? ` · gone by ${clock(Math.max(...dues))} unless a resident finds who asked and a second resident agrees` : ""}`, folded);
+        html("summary", "", `Being checked · ${checking.length} ${checking.length === 1 ? "idea" : "ideas"} nobody has yet been shown to have asked for${dues.length ? ` · gone by ${clock(Math.max(...dues))} unless a resident finds who asked and a second resident agrees` : ""}`, folded).id="shelf-checking";
         checking.forEach(idea => renderShelfIdea(idea, folded, greatMode, residentName));
       }
     } else {
@@ -5672,21 +5690,22 @@ function shelf() {
     html("p", "empty-note", "No ideas are waiting on the shelf.", next);
   }
   if (graveyard.length) {
-    const details = html("details", "shelf-graveyard", undefined, box);
+    const details = shelfDisclosure(box, "shelf-graveyard", "graveyard");
     details.id="projects-retired";
-    html("summary", "", `Graveyard (${graveyard.length})`, details);
+    html("summary", "", `Graveyard (${graveyard.length})`, details).id="shelf-graveyard";
     html("p", "small shelf-dead-note", "What the house let go, newest first. Open one to read why.", details);
     graveyard.forEach(entry => {
-      const item = html("details", "shelf-item shelf-dead", undefined, details);
+      const item = shelfDisclosure(details, "shelf-item shelf-dead", `dead:${entry.id}`);
       item.setAttribute("data-find",workshopSearchText([entry.title,entry.plain,entry.how,...entry.reasons,...entry.voters].filter(Boolean).join(" ")));
       const head = html("summary", "", undefined, item);
+      head.id=`shelf-dead-${encodeURIComponent(entry.id)}`;
       html("strong", "", entry.title, head);
       html("span", "shelf-dead-how", `${entry.kind} · ${entry.how}`, head);
       if (entry.plain) html("p", "shelf-dead-plain", entry.plain, item);
       entry.reasons.forEach(reason => html("p", "small", reason, item));
       if (entry.voters.length) {
-        const said = html("details", "shelf-dead-votes", undefined, item);
-        html("summary", "small", `What the ${entry.voters.length} ${entry.voters.length === 1 ? "voter" : "voters"} said`, said);
+        const said = shelfDisclosure(item, "shelf-dead-votes", `dead-votes:${entry.id}`);
+        html("summary", "small", `What the ${entry.voters.length} ${entry.voters.length === 1 ? "voter" : "voters"} said`, said).id=`shelf-dead-votes-${encodeURIComponent(entry.id)}`;
         entry.voters.forEach(reason => html("p", "small", reason, said));
       }
       if (!entry.plain && !entry.reasons.length && !entry.voters.length) html("p", "small", "No reason was recorded.", item);
@@ -5698,8 +5717,8 @@ function shelf() {
       const row=html("p","small shelf-finished-link",`${completedProjects.length} finished ${completedProjects.length===1?"project is":"projects are"} in the Gallery. `,box);
       const link=html("a","","See what the house has made →",row);link.href="#gallery-view";
     } else {
-      const completed=html("details","shelf-completed",undefined,box);
-      html("summary","",`Finished projects (${completedProjects.length})`,completed);
+      const completed=shelfDisclosure(box,"shelf-completed","completed");
+      html("summary","",`Finished projects (${completedProjects.length})`,completed).id="shelf-completed";
       completedProjects.forEach(project=>renderShelfProject(project,"Finished",completed,residentName));
     }
   }
@@ -5854,7 +5873,8 @@ function councilRecordLink(parent,kind,record) {
   link.addEventListener("click",event=>{event.preventDefault();openCouncilRecord(kind,record.id);});
 }
 function renderCouncilRoom(content) {
-  if(councilRoomState.sequence!==frame.seq)councilRoomState={sequence:frame.seq,page:0};
+  const moment=current?"live":frame.seq;
+  if(councilRoomState.moment!==moment)councilRoomState={moment,page:0,anchor:null};
   const panel = html("div", "council-room-panel", undefined, content);
   panel.id = "council-room-panel";
   const record = frame.voting;
@@ -5901,6 +5921,9 @@ function renderCouncilRoom(content) {
     const live = [...waiting].reverse();
     live.sort((a, b) => (proposalWaitingLine(b, nowSec)?.key === "ready") - (proposalWaitingLine(a, nowSec)?.key === "ready"));
     if(live.length) {
+      // Keep a live reader near the same proposal even when new ones arrive.
+      const anchor=current?live.findIndex(p=>p.id===councilRoomState.anchor):-1;
+      if(anchor>=0)councilRoomState.page=Math.floor(anchor/5);
       const proposals=html("div","council-room-list",undefined,list);
       proposals.id="council-active-proposals";proposals.tabIndex=-1;
       proposals.setAttribute("role","region");proposals.setAttribute("aria-label","Active proposals");
@@ -5917,6 +5940,7 @@ function renderCouncilRoom(content) {
       function drawPage() {
         councilRoomState.page=Math.max(0,Math.min(councilRoomState.page,Math.ceil(live.length/5)-1));
         const start=councilRoomState.page*5;
+        councilRoomState.anchor=live[start]?.id??null;
         proposals.replaceChildren();
         live.slice(start,start+5).forEach(proposal=>proposalRow(proposal,proposals,false));
         range.textContent=`${start+1}–${Math.min(start+5,live.length)} of ${live.length} active proposals · ready first, then newest`;
@@ -5925,7 +5949,7 @@ function renderCouncilRoom(content) {
       pages.hidden=live.length<=5;
       pages.setAttribute("style",pages.hidden?"display:none":"");
       drawPage();
-    } else councilRoomState.page=0;
+    } else {councilRoomState.page=0;councilRoomState.anchor=null;}
     if (overtaken.length) {
       const folded = html("details", "council-overtaken", undefined, panel);
       html("summary", "small", `${overtaken.some(proposal => proposalClosure(proposal).upgrade) ? "Closed, overtaken or already installed" : "Overtaken by a later decision"} · ${overtaken.length}`, folded);
@@ -6479,7 +6503,9 @@ function refreshView(changed=false) {
   const input=$("catchup-seq");
   const draft=input&&input.value!==input.defaultValue?input.value:null;
   const activeId=document.activeElement?.id;
-  const focusId=activeId&&(activeId==="room-card"||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
+  const councilProposal=current&&selected==="council"&&activeId?.startsWith("council-proposal-");
+  if(councilProposal)councilRoomState.anchor=activeId.slice("council-proposal-".length);
+  const focusId=activeId&&(activeId==="room-card"||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
   const selectionId=activeId==="repair-search"||activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"||activeId==="long-table-search"?activeId:null;
   const searchSelection=selectionId?{id:selectionId,start:document.activeElement.selectionStart,
     end:document.activeElement.selectionEnd,direction:document.activeElement.selectionDirection}:null;
@@ -6487,7 +6513,10 @@ function refreshView(changed=false) {
   else {lighting();roomPanel();drawHouse();renderViewContext();renderAuxiliaryViews();renderRecentGrowth();renderLately();}
   const replacement=$("catchup-seq");
   if(replacement&&draft!==null)replacement.value=draft;
-  if(focusId)$(focusId)?.focus({preventScroll:true});
+  if(focusId) {
+    const target=councilProposal?document.getElementById(focusId):$(focusId);
+    (target||(councilProposal?$("council-active-proposals"):null))?.focus({preventScroll:true});
+  }
   if(searchSelection)$(searchSelection.id)?.setSelectionRange?.(searchSelection.start,searchSelection.end,searchSelection.direction);
 }
 function refresh(useHistory=historyOpened) {
