@@ -101,13 +101,29 @@ def project_contents(record: Record, head: str) -> dict[str, bytes]:
     contents = {"projects.json": raw}
     ids = set()
     for project in manifest["projects"]:
-        if (not isinstance(project, dict) or set(project) != {"id", "title", "summary", "category", "action", "href", "files"}
+        if (not isinstance(project, dict) or (not {"id", "title", "summary", "category", "action", "href", "files"} <= set(project)
+                    or set(project) - {"id", "title", "summary", "category", "action", "href", "files", "native", "display"})
                 or any(not isinstance(project[key], str) or not project[key] for key in
                        ("id", "title", "summary", "category", "action", "href"))
                 or project["id"] in ids or project["category"] not in ("creation", "house-tool")
                 or project["action"] not in ("Open", "Play", "Read guide")
                 or not isinstance(project["files"], list)):
             raise ValueError("Invalid project entry")
+        if "display" in project and project["display"] not in ("exhibit", "archive"):
+            raise ValueError("Invalid project display")
+        native = project.get("native")
+        if "native" in project:
+            if (not isinstance(native, dict) or set(native) != {"command", "recording", "provenance"}
+                    or any(not isinstance(native[key], str) or not native[key].strip()
+                           for key in ("command", "recording", "provenance"))
+                    or len(native["command"]) > 1000 or len(native["provenance"]) > 1000
+                    or len(native["recording"]) > 512
+                    or any((ord(c) < 32 and c != "\n") or ord(c) == 127 for key in ("command", "provenance") for c in native[key])
+                    or native["recording"] not in project["files"]
+                    or not native["recording"].endswith(".txt")):
+                raise ValueError("Invalid native exhibit")
+        if project.get("display") == "exhibit" and project["action"] == "Read guide" and native is None:
+            raise ValueError("Guide-only exhibit requires a native recording")
         ids.add(project["id"])
         for path in project["files"]:
             if not isinstance(path, str):
@@ -117,6 +133,16 @@ def project_contents(record: Record, head: str) -> dict[str, bytes]:
                     any(not part or part.startswith(".") or "\\" in part for part in parts)):
                 raise ValueError("Unsafe project path: " + path)
             contents[path] = committed_blob(record, head, path)
+        if native is not None:
+            recording = contents[native["recording"]]
+            if not recording or len(recording) > 64 * 1024:
+                raise ValueError("Native recording must contain 1..65536 bytes")
+            try:
+                text = recording.decode("utf-8")
+            except UnicodeDecodeError as error:
+                raise ValueError("Native recording must be UTF-8 text") from error
+            if not text.strip() or any((ord(c) < 32 and c not in "\n\r\t") or ord(c) == 127 for c in text):
+                raise ValueError("Native recording must be plain text")
     return contents
 
 

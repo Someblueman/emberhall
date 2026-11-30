@@ -472,6 +472,24 @@ class DoorSummaryTests(unittest.TestCase):
         self.assertEqual(built["lately"][0]["title"], "Ten-Second Door keeps hyphens")
 
 
+class NativeCreationSummaryTests(unittest.TestCase):
+    def test_only_explicit_native_exhibits_join_working_creations(self):
+        native = {"command": "python3 check.py", "recording": "projects/proof/run.txt",
+                  "provenance": "Exact arithmetic"}
+        base = {"id": "proof", "title": "Proof", "summary": "Result", "category": "creation",
+                "action": "Read guide", "href": "projects/proof/README.md", "files": []}
+        entries = [dict(base, id="legacy"), dict(base, id="native-only", native=native),
+                   dict(base, id="archived", native=native, display="archive"),
+                   dict(base, id="working", native=native, display="exhibit"),
+                   dict(base, id="old-page", action="Open", display="archive")]
+        featured, creations = door_summary._featured_creation(entries, [])
+        self.assertEqual([entry["id"] for entry in creations], ["working"])
+        self.assertEqual(featured["native"], native)
+        self.assertEqual(featured["href"], base["href"])
+        featured["native"]["command"] = "changed"
+        self.assertEqual(native["command"], "python3 check.py")
+
+
 class DoorSizeTests(unittest.TestCase):
     def test_large_house_keeps_featured_work_and_total_within_wire_budget(self):
         # Use the shipped history format. The only worker, room and claim all lie

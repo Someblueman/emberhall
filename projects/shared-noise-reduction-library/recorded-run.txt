@@ -1,0 +1,24 @@
+=== program 1: monitor/background fit (run_demo) ===
+covreduce importing program: shared monitor + shared background
+rates           = [0.115, 0.075, 0.04]
+rate variances  = [1.263e-05, 9.44e-06, 6.34e-06]
+oracle parity   = max |cov diff| 8.470e-22
+weighted fit    = 0.088000 +- 0.002207 (covreduce, shared sources kept)
+  independent   = sigma 0.002087 (baseline: shared sources wrongly split)
+  Monte Carlo   = sigma 0.002204 (6000 seeded draws)
+  ESSreduce ub  = variance <= 1.249e-05 (upper bound only)
+smoothed rates  = [0.07625]
+rebinned counts = [200.0, 45.0] (sum conserved: 245.000)
+  gvar-equiv    = variance 4.873e-06 (dense graph check)
+RME ellipse     = area 3.400e-05 vs independent 3.430e-05, corr 0.134
+events bench    = 100000 events -> 128 bins in 0.95s, peak 814656 B
+=== program 2: weighted-fit (weighted_fit_demo) ===
+covreduce weighted-fit program: sharpened spectrum + peak fit
+smoothed rates  = [0.1525, 0.1775, 0.08875, 0.04375, 0.015]
+oracle parity   = max |cov diff| 1.694e-21
+peak fit        = 0.102875 +- 0.003459 (negative flanks, overlapping windows)
+  Monte Carlo   = sigma 0.003460 (8000 seeded draws)
+  ESSreduce ub  = variance <= 5.318e-05 (upper bound only)
+rebinned counts = [215.0, 105.0] (sum conserved: 320.000)
+rebinned rates  = [0.1075, 0.035] (intensive)
+both covreduce importing programs passed
