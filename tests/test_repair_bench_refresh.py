@@ -1,0 +1,86 @@
+"""Repair Bench keyboard readers retain their actual item across updates (R77)."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+from tests.test_gallery_room import HARNESS
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def write_fixture(destination):
+    """Write an offline component trial for the fixed channel's native viewer."""
+    base = Path(destination)
+    base.mkdir(parents=True, exist_ok=False)
+    source = (ROOT / 'site/house.js').read_text()
+    tail = 'refresh();\nsetInterval(watch,10000);\n'
+    assert source.endswith(tail)
+    (base / 'renderer.js').write_text(source[:-len(tail)])
+    shutil.copyfile(ROOT / 'site/house.css', base / 'house.css')
+    (base / 'visit.html').write_text('''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Repair Bench keyboard trial</title><link rel="stylesheet" href="house.css"><body><main style="max-width:60rem;margin:auto;padding:20px"><h1>Controlled Repair Bench trial</h1><p>Actual renderer with a local sample; no public record or external requests.</p><button id="trial-refresh">Schedule room update</button><button id="trial-changed">Schedule record update</button><p id="trial-result" role="status">Ready</p><div id="trial-bench"></div></main><script src="renderer.js"></script><script src="trial.js"></script></body></html>''')
+    (base / 'trial.js').write_text('''data={timezone:'UTC',frames:[]};frame={seq:100,at:1000,residents:[],rooms:[],tasks:[],scars:[]};current=true;selected='bench';
+roomPanel=()=>{const root=document.getElementById('trial-bench');root.replaceChildren();renderRepairBench(root);};
+lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};render=roomPanel;roomPanel();
+for(const [id,changed] of [['trial-refresh',false],['trial-changed',true]])document.getElementById(id).addEventListener('click',()=>setTimeout(()=>{refreshView(changed);const a=document.activeElement;document.getElementById('trial-result').textContent+=' | '+(changed?'record':'room')+' update: focus '+a.tagName+'#'+a.id+'; finished list open '+document.querySelector('.repair-done').open;},700));''')
+    steps = [
+        {'click': '.repair-done > summary'},
+        {'click': '#trial-refresh'}, {'focus': '.repair-done > summary'}, {'wait': 1000},
+        {'press': 'Space'}, {'press': 'Space'}, {'press': 'Tab'},
+        {'click': '#trial-changed'}, {'focus': '#repair-doc-R2'}, {'wait': 1000},
+        {'press': 'Shift+Tab'},
+    ]
+    (base / 'steps.json').write_text(json.dumps(steps))
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node executes the actual renderer')
+class RepairBenchRefreshTests(unittest.TestCase):
+    def run_renderer(self, checks):
+        setup = r'''
+frame={seq:100,at:1000,residents:[],rooms:[],tasks:[],scars:[]};
+data={timezone:'UTC',frames:[frame]};selected='bench';current=true;
+roomPanel=()=>{root.replaceChildren();renderRepairBench(root);};render=roomPanel;
+lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
+const finished=()=>all(root).find(n=>n.className==='repair-done');
+const summary=()=>finished().children.find(n=>n.tag==='summary');
+const linkFor=id=>all(root).find(n=>n.className==='repair-item'&&n.children[0].textContent.startsWith(id+' ')).children.find(n=>n.tag==='a');
+roomPanel();
+'''
+        result = subprocess.run(
+            ['node', '-e', HARNESS + '\nvm.runInContext(' + repr(setup + checks) + ',ctx);',
+             str(ROOT / 'site/house.js'), str(ROOT / 'site/projects.json')],
+            capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_finished_heading_keeps_focus_and_closed_state_on_both_updates(self):
+        self.run_renderer(r'''
+for(const changed of [false,true]){
+ finished().open=true;finished().listeners.toggle();
+ const old=summary();old.focus();refreshView(changed);
+ assert.notEqual(summary(),old);
+ assert.equal(document.activeElement,summary(),'finished-repair heading retains keyboard focus');
+ assert.equal(finished().open,true,'finished list remains open');
+ finished().open=false;finished().listeners.toggle();summary().focus();refreshView(changed);
+ assert.equal(finished().open,false,'closing remains deliberate');
+ assert.equal(document.activeElement,summary());
+}
+''')
+
+    def test_document_link_keeps_same_repair_after_reordering_and_filtering(self):
+        self.run_renderer(r'''
+finished().open=true;finished().listeners.toggle();
+for(const changed of [false,true]){
+ const old=linkFor('R2');old.focus();REPAIR_BENCH.reverse();refreshView(changed);
+ assert.notEqual(linkFor('R2'),old);
+ assert.equal(document.activeElement,linkFor('R2'),'same document retains keyboard focus after reordering');
+ assert.equal(finished().open,true);
+ assert.match(linkFor('R2').href,/SITE_REPAIRS.md$/);
+}
+get('repair-status').value='done';get('repair-status').listeners.change();
+assert.equal(finished(),undefined,'filtered results are expanded rows');
+const filtered=linkFor('R2');filtered.focus();refreshView(true);
+assert.equal(document.activeElement,linkFor('R2'),'same link retains focus in filtered results');
+assert.equal(get('repair-status').value,'done');
+assert.equal(new Set(all(root).filter(n=>n.id).map(n=>n.id)).size,all(root).filter(n=>n.id).length,'IDs remain unique');
+''')

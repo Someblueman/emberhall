@@ -3638,6 +3638,7 @@ function renderRepairBench(content) {
     html("p","small",`${item.where} · ${item.open?"Open":"Done"}`,row);
     html("p","small",item.note,row);
     const link=html("a","room-shelf-link",`Read ${item.doc}`,row);
+    link.id=`repair-doc-${encodeURIComponent(item.id)}`;
     link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${item.doc}`;
   };
   function draw() {
@@ -3655,7 +3656,7 @@ function renderRepairBench(content) {
     } else if(shownDone.length) {
       const earlier=html("details","repair-done",undefined,list);
       earlier.open=repairBenchState.doneOpen;
-      html("summary","",`Done (${shownDone.length})`,earlier);
+      html("summary","",`Done (${shownDone.length})`,earlier).id="repair-done-toggle";
       earlier.addEventListener("toggle",()=>{
         if(earlier.isConnected===false)return;
         repairBenchState.doneOpen=earlier.open;
