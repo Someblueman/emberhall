@@ -1,0 +1,116 @@
+"""The Tool Shed mirrors the residents' shared tool list and renders it."""
+import re
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+HARNESS = r'''
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+class Element {
+ constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attrs={};this.style={};this.textContent='';}
+ appendChild(n){this.children.push(n);return n;} replaceChildren(){this.children=[];}
+ setAttribute(k,v){this.attrs[k]=v;} addEventListener(k,fn){this.listeners[k]=fn;}
+ focus(){document.activeElement=this;} setSelectionRange(a,b,d){this.selectionStart=a;this.selectionEnd=b;this.selectionDirection=d;}
+}
+const all=n=>[n,...n.children.flatMap(all)],text=n=>[n.textContent,...n.children.map(text)].join(' ');
+const root=new Element('div'),nodes={};
+const document={createElement:t=>new Element(t),activeElement:null,
+ getElementById:id=>all(root).find(n=>n.id===id)||nodes[id]||null};
+const ctx=vm.createContext({assert,document,root,all,text,nodes,Element,Intl});
+const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
+assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),ctx);
+vm.runInContext(`
+const rooms=[{id:'toolshed',name:'The Tool Shed',status:'open',floor:0}];
+const moment={seq:10,residents:[],runs:[],rooms,tasks:[],scars:[],at:1000};
+data={timezone:'UTC',frames:[moment]};frame=moment;index=0;current=true;selected='toolshed';
+const get=id=>document.getElementById(id);
+`,ctx);
+'''
+
+
+def write_fixture(destination):
+    """Write an offline native-browser trial using the actual room renderer."""
+    source = (ROOT / 'site/house.js').read_text().removesuffix(
+        'refresh();\nsetInterval(watch,10000);\n')
+    setup = r'''
+const fixtureRoot=document.getElementById('fixture');
+const rooms=[{id:'toolshed',name:'The Tool Shed',status:'open',floor:0}];
+const moment={seq:10,residents:[],runs:[],rooms,tasks:[],scars:[],at:1000};
+data={timezone:'UTC',frames:[moment]};frame=moment;index=0;current=true;selected='toolshed';
+renderToolShedRoom(fixtureRoot);
+'''
+    path = Path(destination)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('<!doctype html><html><head><meta name="viewport" '
+                    'content="width=device-width,initial-scale=1"><style>' +
+                    (ROOT / 'site/house.css').read_text() +
+                    'body{padding:20px}main{max-width:850px;margin:auto}</style>'
+                    '</head><body><main><h1>Synthetic Tool Shed</h1>'
+                    '<p>Actual room renderer with controlled records; not a live-house visit.</p>'
+                    '<div id="fixture"></div></main><script>' + source + setup +
+                    '</script></body></html>')
+
+
+def readme_entries():
+    """(tools, skills) names from the house tool list, in order."""
+    text = (ROOT / 'docs/skills/README.md').read_text()
+    tools = text.split('## Tools')[1].split('## Skills')[0]
+    skills = text.split('## Skills')[1]
+    return (re.findall(r'^- `([^`]+)`', tools, re.M),
+            re.findall(r'^- \[([^\]]+)\]', skills, re.M))
+
+
+def catalogue():
+    """(tools, skills) [name, path] pairs from the room renderer."""
+    source = (ROOT / 'site/house.js').read_text()
+    found = []
+    for block in ('toolShedTools', 'toolShedSkills'):
+        match = re.search(r'const %s=\[(.*?)\];\n' % block, source, re.S)
+        found.append([(name, path) for name, path in
+                      re.findall(r'\["([^"]+)","([^"]+)",', match.group(1))])
+    return found
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node executes the renderer')
+class ToolShedRoomTests(unittest.TestCase):
+    def run_renderer(self, checks):
+        result = subprocess.run(
+            ['node', '-e', HARNESS + '\nvm.runInContext(' + repr(checks) + ',ctx);',
+             str(ROOT / 'site/house.js')], capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_catalogue_matches_house_list(self):
+        self.assertEqual([name for name, _ in catalogue()[0]], readme_entries()[0])
+        self.assertEqual([name for name, _ in catalogue()[1]], readme_entries()[1])
+
+    def test_catalogue_links_exist(self):
+        for _, path in catalogue()[0] + catalogue()[1]:
+            self.assertTrue((ROOT / path).is_file(), path)
+
+    def test_renderer_lists_every_entry_with_a_link(self):
+        self.run_renderer(r'''
+root.replaceChildren();renderToolShedRoom(root);
+const links=all(root).filter(n=>n.tag==='a'&&n.className==='room-shelf-link');
+assert.equal(links.length,toolShedTools.length+toolShedSkills.length+1);
+assert.match(text(root),/Tools/);assert.match(text(root),/Short how-tos/);
+const expected=[...toolShedTools,...toolShedSkills].map(([n,p])=>[n,`https://github.com/Someblueman/emberhall/blob/main/${p}`]);
+for(const link of links.slice(0,expected.length))assert.ok(expected.some(([n,h])=>n===link.textContent&&h===link.href),link.textContent);
+assert.equal(links.at(-1).href,'https://github.com/Someblueman/emberhall/blob/main/docs/skills/README.md');
+''')
+
+    def test_room_fact_and_description(self):
+        self.run_renderer(r'''
+assert.equal(roomFact('toolshed'),`${toolShedTools.length+toolShedSkills.length} tools kept`);
+assert.match(descriptions.toolshed,/residents built for each other/);
+''')
+
+    def test_room_panel_dispatches_the_shed(self):
+        self.run_renderer(r'''
+assert.equal(roomPanelRecord.toString().includes('renderToolShedRoom'),true);
+''')
+
+
+if __name__ == '__main__':
+    unittest.main()

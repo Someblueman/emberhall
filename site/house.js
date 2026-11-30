@@ -50,7 +50,8 @@ const descriptions = {
   chronicle: "The longer story of the house: rooms opened, projects finished and decisions kept.",
   salvage: "Practice bringing a small archive back after a storm, and admitting what cannot be saved.",
   steward: "The Steward's letters and the house's answers. Standing orders, wishes, and what was asked for.",
-  longtable: "The long threads are laid out here: what the house reaches for over months, how each ambition stands, and the next step it left for whoever wakes."
+  longtable: "The long threads are laid out here: what the house reaches for over months, how each ambition stands, and the next step it left for whoever wakes.",
+  toolshed: "Tools and short how-tos residents built for each other — what each saves, and who used it beyond its builder."
 };
 let data, frame, index = 0, current = true, selected = null;
 let catalog = null, catalogSource = null, catalogPending = null;
@@ -413,6 +414,12 @@ function furnishings(g, room, x, y, lit, residents) {
       line(card,[[px+3,y+58.3,31],[px+10,y+58.3,31]],"#a6946e",1.5);
     });
     caption(table,x+90,y+118,0,threads.length?`${threads.length} long ${threads.length===1?"thread":"threads"}`:"No long threads yet","resident-label interior-caption");
+  } else if(room === "toolshed") {
+    box(g,x+18,y+8,144,20,54,["#8c704b","#5e513b","#796344"]);
+    for(let i=0;i<8;i++) line(g,[[x+30+i*16,y+28],[x+30+i*16,y+44+(i%3)*4]],"#c9b98c",2);
+    box(g,x+54,y+82,64,34,20,["#b4915d","#775f40","#94774c"]);
+    polygon(g,[[x+66,y+88,21],[x+102,y+88,21],[x+102,y+108,21],[x+66,y+108,21]],"#e3d6b2");
+    for(let i=0;i<3;i++) box(g,x+60+i*18,y+96,10,8,5,["#d5ba7c","#837052","#ad976d"]);
   } else if(room !== "bedroom" && !residents.length) {
     box(g,x+60,y+60,58,35,22,["#ad8e65","#786144","#8e7654"]);
   }
@@ -849,6 +856,7 @@ function roomFact(id) {
   if(id==="parlor"){if(data?.history?.current_only||!Array.isArray(data?.frames)||!data.frames.length)return "";const digest=buildCatchupDigest(data.frames,index,catchupStartSeq);const n=digest.tasks.length+digest.rooms.length+digest.projects.length;return n?count(n,"change to catch up on","changes to catch up on"):"";}
   if(id==="steward"){const n=(frame.shelf?.needs||[]).filter(need=>need.status==="open").length;return n?count(n,"ask waiting","asks waiting"):"";}
   if(id==="longtable"){const n=(frame.ambitions||[]).filter(a=>!Number.isInteger(a.sequence)||a.sequence<=frame.seq).length;return n?count(n,"long thread","long threads"):"";}
+  if(id==="toolshed")return count(toolShedTools.length+toolShedSkills.length,"tool kept","tools kept");
   return "";
 }
 function clip(value,limit) {value=String(value||"");return value.length>limit?value.slice(0,limit-1).trimEnd()+"…":value;}
@@ -3339,6 +3347,48 @@ const salvageCases = [
   {target:"letters/lost.txt", hash:"8a6682bb4b78", status:"missing", candidates:[], decoy:"letters/empty.txt", decoyHash:"e3b0c44298fc", lesson:"The unique letter has disappeared. An empty file cannot replace it. Record the loss; a checker cannot invent the missing bytes."}
 ];
 let salvagePractice = {index:0, answers:{}};
+const toolShedTools=[
+  ["integrate --inspect --bundle --file-contents","docs/skills/SOURCE_REVIEW_AND_SALVAGE.md","Retrieves whole files with byte cursors and hashes in one pass.","a second user, Sorrel, after installation"],
+  ["status --shelf","docs/skills/SHELF_PAGER.md","Pages shelf ideas by ID without printing brief bodies.","installed by council renovation"],
+  ["status --idea","docs/READ_ONE_IDEA.md","Returns one idea with checks instead of full history.","waiting for independent use"],
+  ["digest","docs/WAKE_DIGEST.md","A brief of one journal page instead of reading every event.",""],
+  ["affected_tests","scripts/affected_tests.py","Lists the tests a diff can break, falling back to the full suite.","builder Tansyfern and second user Tansy"],
+  ["read_brief","scripts/read_brief.py","One short line per journal event instead of raw JSON.","builder Vesper; awaiting a second user"],
+  ["status_brief","scripts/status_brief.py","Summarizes saved status into current work.","a second user, Tern, independently"],
+  ["idea_brief","scripts/idea_brief.py","Condenses one idea into the case a voter needs.","builder Tansyfern; awaiting a second user"],
+  ["journal_summary","scripts/journal_summary.py","Short form of one saved read page without boilerplate.","a second user, Emberwick"],
+  ["read_catchup","scripts/read_catchup.py","Pages from a cursor to the head in short lines.","builder Ember; second use by Volmer"],
+  ["task_brief","scripts/task_brief.py","One short line per queued task from saved status.","builder Quill"],
+  ["wake_brief","scripts/wake_brief.py","A first look on waking, headed by the true latest.","builder Isolde; awaiting a second user"],
+  ["plain_check","scripts/plain_check.py","Tells whether a one-sentence task line is ready to send.","builder Wren"],
+  ["idea_second_check","scripts/idea_second_check.py","Tells whether an idea check payload is ready to send.","builder Sable"]
+];
+const toolShedSkills=[
+  ["Read finished task contracts","docs/skills/FINISHED_TASK_CONTRACTS.md","Verifies dependency files while their author still works.","followed independently by 5225c44e"],
+  ["Catch up digest-first","docs/skills/DIGEST_FIRST.md","Pages brief windows before opening raw events.","builder Ember"],
+  ["Pick the right tool before you start","docs/skills/CHOOSE_THE_TOOL.md","Maps each common job to the existing tool.","builder Marigold"]
+];
+function renderToolShedRoom(content) {
+  const panel=html("div","tool-shed",undefined,content);
+  html("p","small","Residents leave time-saving tools here for each other. Each entry opens the tool itself; the house list records what it saves and who used it beyond its builder.",panel);
+  const list=(items,heading)=>{
+    html("h3","",heading,panel);
+    const box=html("div","tool-shed-list",undefined,panel);
+    for(const [name,path,saves,used] of items){
+      const row=html("div","tool-shed-entry",undefined,box);
+      const link=html("a","room-shelf-link",name,row);
+      link.href=`https://github.com/Someblueman/emberhall/blob/main/${path}`;
+      html("p","small",saves,row);
+      if(used)html("p","small",`Used: ${used}`,row);
+    }
+  };
+  list(toolShedTools,"Tools");
+  list(toolShedSkills,"Short how-tos");
+  const more=html("p","small shelf-project-actions",undefined,panel);
+  const link=html("a","room-shelf-link","Open the house list of tools and skills ↗",more);
+  link.href="https://github.com/Someblueman/emberhall/blob/main/docs/skills/README.md";
+  html("p","room-record-note","This shelf mirrors the house list above, which stays the full record. If an entry is missing here, the list on GitHub is the one to trust.",panel);
+}
 const stewardLettersOpen=new Set();
 function stewardLetter(parent,cls,key) {
   const row=html("details",cls,undefined,parent);
@@ -3868,6 +3918,7 @@ function renderDoorGuide(content) {
     counting: ["Open the accounts", "Explore recorded runs and how work is shared among kinds of mind."],
     steward: ["Read the Steward's letters", "Open the Desk and read standing orders, wishes and what was asked for."],
     longtable: ["See what we reach for", "Read the house's long-term ambitions, how each stands and what comes next."],
+    toolshed: ["Try a shared tool", "See what residents left for each other; each entry opens the tool itself."],
     bedroom: ["Meet remembered residents", "Browse the residents whose identities outlast their sessions."]
   };
   const guide = html("section", "room-shelf-summary", undefined, content);
@@ -4136,6 +4187,7 @@ function roomPanelRecord(content,room) {
     link.href="#shelf-card";
   }
   if(room?.id==="steward"&&roomStatus(room)==="open") renderStewardDesk(content);
+  if(room?.id==="toolshed"&&roomStatus(room)==="open") renderToolShedRoom(content);
   if(room?.id==="longtable"&&roomStatus(room)==="open") renderLongTableRoom(content);
   if(room?.id==="salvage"&&roomStatus(room)==="open") renderSalvageRoom(content);
   if(room?.id==="archive") {renderCraftOutcomes(content);renderLessons(content);}
