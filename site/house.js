@@ -157,6 +157,12 @@ function sceneryLines(g, segments, stroke, width = 1) {
   const d=segments.map(coords=>coords.map((coord,i)=>`${i?"L":"M"}${p(...coord).join(" ")}`).join(" ")).join(" ");
   return el("path",{d,fill:"none",stroke,"stroke-width":width,"data-scenery-lines":"true"},g);
 }
+// An exact arc subpath for a circle or ellipse: two half arcs trace the full
+// outline, so many same-paint circles or ellipses share one DOM node without
+// changing any painted position, colour or stroke.
+function arcSubpath(cx, cy, rx, ry) {
+  return `M${cx-rx} ${cy}a${rx} ${ry} 0 1 0 ${2*rx} 0a${rx} ${ry} 0 1 0 ${-2*rx} 0`;
+}
 function box(g, x, y, w, d, h, colors = ["#9d7850", "#654d38", "#7f6144"], z = 0) {
   polygon(g, [[x,y+d,z],[x+w,y+d,z],[x+w,y+d,z+h],[x,y+d,z+h]], colors[1]);
   polygon(g, [[x+w,y,z],[x+w,y+d,z],[x+w,y+d,z+h],[x+w,y,z+h]], colors[2]);
@@ -176,7 +182,7 @@ function flame(g, x, y, z, lit) {
   el("path", {d:`M${cx-5},${cy+7} Q${cx-10},${cy-3} ${cx+1},${cy-12} Q${cx},${cy-3} ${cx+6},${cy} Q${cx+9},${cy+9} ${cx-5},${cy+7}`,
     fill:lit?"#f4c777":"#605e4d",class:lit?"flame-lit":"flame-out"},g);
 }
-function figure(g, resident, x, y) {
+function figure(g, resident, x, y, shadows) {
   const kind = kinds[resident.agent] || kinds.unrecorded;
   const [cx,cy] = p(x,y,0), skin = ["#dbb18a","#b7896a","#edc49a"][hash(resident.id)%3];
   const group = el("g", {"data-resident":resident.id},g);
@@ -193,7 +199,10 @@ function figure(g, resident, x, y) {
     caption(group,x-6,y+14,17,kind.mark,"resident-label");
     return;
   }
-  el("ellipse",{cx,cy:cy+3,rx:14,ry:6,fill:"#142725",opacity:.35},group);
+  // A room's shadows are collected as exact arcs so one path replaces an
+  // ellipse per resident; direct callers keep the single ellipse.
+  if(shadows)shadows.push(arcSubpath(cx,cy+3,14,6));
+  else el("ellipse",{cx,cy:cy+3,rx:14,ry:6,fill:"#142725",opacity:.35},group);
   const sitting = resident.pose === "sitting", height = sitting?25:34;
   if(sitting) box(group,x-10,y-8,20,17,12,["#a58a5d","#765d40","#88714c"]);
   el("path",{d:`M${cx-5} ${cy-11}l-3 12m13-12l7 10`,stroke:"#3b433c","stroke-width":5,"stroke-linecap":"round"},group);
@@ -205,13 +214,16 @@ function figure(g, resident, x, y) {
   el("title",{},action,`Symbolic ${gesture} · last recorded room, not live activity`);
   const arm = path => el("path",{d:path,stroke:kind.color,"stroke-width":5,"stroke-linecap":"round","stroke-linejoin":"round",fill:"none"},action);
   const hand = (dx,dy) => el("circle",{cx:cx+dx,cy:cy+dy,r:3,fill:skin},action);
+  // Two consecutive hands share one exact-arc path; single or split hands
+  // keep their own node so paint order never changes.
+  const hands = list => el("path",{d:list.map(([dx,dy])=>arcSubpath(cx+dx,cy+dy,3,3)).join(" "),fill:skin},action);
   if(gesture === "assaying") {
     arm(`M${cx-9} ${cy-height+8}l-7 10 4 5M${cx+9} ${cy-height+8}l8 5 4-9`);
     el("path",{d:`M${cx-20} ${cy-24}l16 3-2 17-16-3Z`,fill:"#263a35",stroke:"#d0b984","stroke-width":1.5},action);
     el("path",{d:`M${cx-16} ${cy-18}l8 1.5m-9 3.5 8 1.5`,stroke:"#75b4a1","stroke-width":1.3,fill:"none"},action);
     el("circle",{cx:cx+20,cy:cy-height+2,r:5,fill:"#c8d6cc",stroke:"#d0b984","stroke-width":1.6},action);
     el("line",{x1:cx+16,y1:cy-height+6,x2:cx+13,y2:cy-height+11,stroke:"#8c6a49","stroke-width":2},action);
-    hand(-12,-11);hand(21,-height+4);
+    hands([[-12,-11],[21,-height+4]]);
   } else if(gesture === "plans" || gesture === "reading") {
     arm(`M${cx-9} ${cy-height+8}l-7 11 5 4M${cx+9} ${cy-height+8}l9 10-5 5`);
     if(gesture === "plans") {
@@ -221,7 +233,7 @@ function figure(g, resident, x, y) {
       el("path",{d:`M${cx} ${cy-23}l-17-5v20l17 5 17-5v-20Z`,fill:"#e4d8b7",stroke:"#536556","stroke-width":2},action);
       el("path",{d:`M${cx} ${cy-23}v20M${cx-12} ${cy-22}l8 2m-8 4 8 2m8-6 8-2m-8 8 8-2`,stroke:"#998965",fill:"none","stroke-width":1},action);
     }
-    hand(-13,-12);hand(15,-12);
+    hands([[-13,-12],[15,-12]]);
   } else if(gesture === "deliberation") {
     arm(`M${cx-9} ${cy-height+8}l-8 7-5-10M${cx+9} ${cy-height+8}l10 12-7 4`);
     hand(-22,-29);
@@ -230,11 +242,11 @@ function figure(g, resident, x, y) {
     hand(13,-13);
   } else if(gesture === "conversation") {
     arm(`M${cx-9} ${cy-height+8}l-7 10M${cx+9} ${cy-height+8}l8 4 5-12`);
-    hand(-16,18-height);hand(22,-height);
+    hands([[-16,18-height],[22,-height]]);
     el("path",{d:`M${cx-21} ${cy-13}h10v9h-10Zm10 2q8-1 5 5h-5`,fill:"#dfcfaa",stroke:"#6e6d56","stroke-width":1.5},action);
   } else if(gesture === "arrival") {
     arm(`M${cx-9} ${cy-height+8}l-8 12M${cx+9} ${cy-height+8}l8 4 3-15`);
-    hand(-17,-14);hand(20,-37);
+    hands([[-17,-14],[20,-37]]);
     el("path",{d:`M${cx-9} ${cy-31}l19 24`,stroke:"#725b43","stroke-width":2,fill:"none"},action);
     el("path",{d:`M${cx+5} ${cy-16}h15v15h-15Z`,fill:"#9b7951",stroke:"#5d513f","stroke-width":1.5},action);
     el("path",{d:`M${cx+5} ${cy-12}l8 4 7-4`,stroke:"#cfad73",fill:"none"},action);
@@ -453,10 +465,13 @@ function wear(g,room,x,y,depth) {
   if(age.dust) {
     const dust=el("g",{"data-dust":room.id},g);
     el("title",{},dust,`${age.label}; dust is a visual inference, not a physical observation.`);
+    // Dust motes share one exact-arc path; each keeps its own width.
+    const motes=[];
     for(let n=0;n<26;n++) {
       const seed=hash(`${room.id}:${n}`), [cx,cy]=p(x+15+seed%150,y+15+(seed>>>8)%(depth-30),1);
-      el("ellipse",{cx,cy,rx:2+seed%3,ry:1,fill:"#ddd3b4",opacity:.45},dust);
+      motes.push(arcSubpath(cx,cy,2+seed%3,1));
     }
+    el("path",{d:motes.join(" "),fill:"#ddd3b4",opacity:.45},dust);
     line(dust,[[x+2,y+2,45],[x+30,y+2,18],[x+2,y+30,18],[x+2,y+2,45]],"#d8d1b4",1);
   }
 }
@@ -999,15 +1014,20 @@ function nameTags(map,placed,labels=[]) {
     const firstLabel=map.querySelector?.(".room-label");
     if(firstLabel)map.insertBefore(stems,firstLabel);
   }
+  // Tag dots share one exact-arc path per family colour; painted after every
+  // tag they cover the same pixels because tag boxes never overlap.
+  const dots=new Map();
   boxes.forEach(({resident:r,cx,anchorX,cy,kind,work,second,width,top})=>{
     const fresh=latest&&latest.actor===r.id&&observationTime()-latest.at<600;
     const tag=el("g",{class:`life-tag${fresh?" life-tag-fresh":""}${work?" life-tag-working":""}`,"pointer-events":"none","data-tag":r.id},map);
     el("line",{x1:cx,y1:top+36,x2:anchorX,y2:cy-58,class:"life-stem"},stems);
     el("rect",{x:cx-width/2,y:top,width,height:38,rx:8,class:"life-box"},tag);
-    el("circle",{cx:cx-width/2+11,cy:top+13,r:3.5,fill:kind.color,class:"life-dot"},tag);
+    if(!dots.has(kind.color))dots.set(kind.color,[]);
+    dots.get(kind.color).push(arcSubpath(cx-width/2+11,top+13,3.5,3.5));
     el("text",{x:cx-width/2+20,y:top+17,class:"life-name"},tag,r.name);
     el("text",{x:cx-width/2+10,y:top+31,class:"life-work"},tag,second);
   });
+  dots.forEach((arcs,color)=>el("path",{d:arcs.join(" "),fill:color,class:"life-dot"},map));
   return boxes;
 }
 function renderLately() {
@@ -1101,13 +1121,20 @@ function drawHouse(selectionOnly=false) {
       decor(g,room.id,x,y,depth,awake,true);
     } else building(g,room,x,y,depth,awake);
     wear(g,room,x,y,depth);
-    (room.id==="bedroom"?dorm.visible:members).forEach((resident,n)=>{
+    // Awake figures share one exact-arc shadow path beneath them; sleeping
+    // figures have beds, not shadows, so an all-asleep room draws none.
+    const roomMembers=room.id==="bedroom"?dorm.visible:members;
+    const shadows=[];
+    const shadowLayer=roomMembers.some(resident=>resident.pose!=="sleeping")
+      ?el("path",{d:"",fill:"#142725",opacity:.35,class:"resident-shadow"},g):null;
+    roomMembers.forEach((resident,n)=>{
       let px,py;
       if(room.id==="bedroom") {px=x+32+(n%3)*55;py=y+54+Math.floor(n/3)*62;}
       else {px=x+36+(n%3)*53;py=y+97+Math.floor(n/3)*40;}
-      figure(g,resident,px,py);
+      figure(g,resident,px,py,shadows);
       placed.push({resident,px,py});
     });
+    if(shadowLayer)shadowLayer.setAttribute("d",shadows.join(" "));
     const scarSummary=drawRoomScars(g,x,y,depth,scarsByRoom.get(room.id)||[]);
     const c=p(x+92,y+2,43);
     const roomName=label;
