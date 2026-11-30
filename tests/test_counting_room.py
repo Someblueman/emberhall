@@ -303,6 +303,7 @@ process.stdout.write(JSON.stringify({
   runTexts,
   handoffButtons,
   finishJumpState,
+  savedHandoffFilter: vm.runInContext("countingHistoryTrail?.state?.handoffs ?? null", context),
   families,
   pageStates,
   filteredResults,
@@ -723,6 +724,62 @@ process.stdout.write(JSON.stringify({
         self.assertEqual(res["focusPreserved"], "counting-search")
         self.assertEqual(res["refreshedResults"], cleared["results"])
         self.assertTrue(res["frameUnchanged"])
+
+    def test_handoff_filter_counts_receipts_not_process_success(self) -> None:
+        data = self.paging_data()
+        runs = data["frames"][1]["runs"]
+        for n, run in enumerate(runs, 1):
+            if n % 2:
+                run["finished_tasks"] = [{"task": "kept-work", "sequence": 30}]
+                run["outcome"] = "interrupted"
+            else:
+                run["finished_tasks"] = [{"task": "future-work", "sequence": 51},
+                                         {"task": "invalid-work", "sequence": "30"}]
+        res = self.run_harness({"data": data, "index": 1, "current": False,
+            "selected": "counting", "testFocusId": "counting-handoffs",
+            "actions": [{"id": "counting-next"},
+                        {"id": "counting-handoffs", "value": "with"},
+                        {"id": "counting-next"},
+                        {"id": "counting-handoffs", "value": "without"},
+                        {"id": "counting-agent", "value": "agy"},
+                        {"id": "counting-search", "value": "fixture-16", "event": "input"}]})
+        _, with_work, last, without, family, searched = res["pageStates"]
+        self.assertIn("9 of 17", with_work["results"])
+        self.assertIn("showing 1–8", with_work["results"])
+        self.assertEqual(with_work["focus"], "counting-handoffs")
+        self.assertEqual(len(last["runs"]), 1)
+        self.assertTrue(last["runs"][0].endswith("fixture-1"))
+        self.assertIn("8 of 17", without["results"])
+        self.assertTrue(without["pagesHidden"])
+        self.assertEqual(without["runs"], family["runs"])
+        self.assertEqual(len(searched["runs"]), 1)
+        self.assertTrue(searched["runs"][0].endswith("fixture-16"))
+        self.assertEqual(res["refreshedResults"], searched["results"])
+        self.assertEqual(res["focusPreserved"], "counting-handoffs")
+        self.assertTrue(res["frameUnchanged"])
+
+    def test_handoff_filter_travels_with_history_return(self) -> None:
+        res = self.run_harness({"data": self.handoff_data(), "index": 3,
+            "current": True, "selected": "counting", "finishJumpSeq": 19,
+            "actions": [{"id": "counting-handoffs", "value": "with"}]})
+        self.assertEqual(res["savedHandoffFilter"], "with")
+        self.assertEqual(res["finishJumpState"]["seq"], 19)
+        self.assertEqual(res["finishJumpState"]["focus"], "counting-finish-19")
+
+    def test_handoff_filter_rechecks_receipts_at_earlier_moment(self) -> None:
+        data = self.handoff_data()
+        # Even a projection carrying a later receipt cannot expose it early.
+        data["frames"][1]["runs"][1]["finished_tasks"] = [
+            {"task": "counting-room", "sequence": 19}]
+        res = self.run_harness({"data": data, "index": 2, "current": False,
+            "selected": "counting", "actions": [
+                {"id": "counting-handoffs", "value": "with"}, {"index": 1},
+                {"id": "counting-handoffs", "value": "without"}]})
+        now, earlier, without = res["pageStates"]
+        self.assertEqual(len(now["runs"]), 1)
+        self.assertEqual(earlier["runs"], [])
+        self.assertEqual(len(without["runs"]), 2)
+        self.assertTrue(without["pagesHidden"])
 
     def test_empty_filter_and_earlier_history_clamp_the_page(self) -> None:
         res = self.run_harness({
