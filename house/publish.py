@@ -500,8 +500,8 @@ def _history_with_cache(
                   "at": final["at"], "history_version": 4}, parts, snapshot
 
 
-def current_snapshot_files(snapshot: dict) -> dict[str, bytes]:
-    """Build the present view by resolving only nodes reachable from the latest frame."""
+def _current_projection(snapshot: dict) -> dict:
+    """The present view as a decoded public projection (latest frame only)."""
     try:
         frames, nodes = snapshot["frames"], snapshot["nodes"]
         if not isinstance(frames, list) or not frames or not isinstance(nodes, list):
@@ -523,9 +523,15 @@ def current_snapshot_files(snapshot: dict) -> dict[str, bytes]:
         )
         projection["history"] = {"current_only": True, "total_frames": len(frames),
                                  "last_sequence": frame["seq"]}
-        body = json.dumps(projection, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
+        return projection
     except (KeyError, IndexError, TypeError, RecursionError) as error:
         raise ValueError("Malformed current snapshot cache") from error
+
+
+def current_snapshot_files(snapshot: dict) -> dict[str, bytes]:
+    """Build the present view by resolving only nodes reachable from the latest frame."""
+    projection = _current_projection(snapshot)
+    body = json.dumps(projection, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
     if len(body) <= min(CURRENT_SNAPSHOT_TARGET_BYTES, CURRENT_SNAPSHOT_MAX_BYTES):
         return {"current.json": body}
     # GitHub Pages serves these as static files. Keep the complete projection
@@ -544,6 +550,21 @@ def current_snapshot_files(snapshot: dict) -> dict[str, bytes]:
         print(f"house publish: the current snapshot is {size:,} bytes, over its "
               f"{CURRENT_SNAPSHOT_TARGET_BYTES:,}-byte target; slim the latest frame", file=sys.stderr)
     return {"current.json": manifest, path: compressed}
+
+
+def first_page_files(snapshot: dict, contents: dict[str, bytes]) -> dict[str, bytes]:
+    """The readable first page for this publication, from its own projection.
+
+    Assembly verifies every creation destination against the project files
+    already in ``contents``. A refusal propagates: the publication fails
+    and the last valid tree stays, rather than a blank page going out.
+    """
+    from .first_page_publication import assemble
+    catalog = json.loads(contents.get("projects.json", b'{"projects":[]}'))
+    files = {name: body for name, body in contents.items() if name.startswith("projects/")}
+    assembled = assemble(_current_projection(snapshot), catalog, files)
+    return {"first-page.html": assembled["index.html"],
+            "first-page.json": assembled["first-page.json"]}
 
 
 def retain_current_snapshots(record: Record, previous: str | None, contents: dict[str, bytes]) -> None:
@@ -871,6 +892,10 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
         contents.update(parts)
         contents["history.json"] = history_body
         contents.update(current_snapshot_files(snapshot))
+        # Dormant first page: only a committed site/first-page.html marker
+        # (whose bytes are replaced) asks the publisher to build it.
+        if committed_blob(record, head, "site/first-page.html", optional=True) is not None:
+            contents.update(first_page_files(snapshot, contents))
         # Dormant until a committed client explicitly requests the new listing.
         # The old current-first reader continues to publish exactly as before.
         portion_requested = b"history-portions.json" in contents["house.js"]
