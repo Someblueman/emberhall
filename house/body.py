@@ -446,9 +446,10 @@ def public_allowance(text: str) -> dict | None:
         item = json.loads(text)
     except ValueError:
         return None
-    def number(value, top=None):
-        return type(value) in (int, float) and math.isfinite(value) and value >= 0 and (top is None or value <= top)
-    if not isinstance(item, dict) or item.get("agent") not in {"codex", "opencode", "muse", "agy"}:
+    def number(value, top=4_102_444_800):    # a percentage, or a time before the year 2100
+        return type(value) in (int, float) and 0 <= value <= top and math.isfinite(value)
+    if not isinstance(item, dict) or not isinstance(item.get("agent"), str) or item["agent"] not in {
+            "codex", "opencode", "muse", "agy"}:
         return None
     if not number(item.get("observed_at")):
         return None

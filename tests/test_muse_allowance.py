@@ -20,7 +20,8 @@ class AllowanceReadingTests(unittest.TestCase):
 
     def test_anything_unclear_is_not_reported(self):
         for text in ("", "Window: 18% used, resets in 2h 21m\n", REPORT.replace("18%", "180%"),
-                     REPORT.replace("resets in 2h 21m", "resets soon"), REPORT.replace("6d 1h", "40d")):
+                     REPORT.replace("resets in 2h 21m", "resets soon"), REPORT.replace("6d 1h", "40d"),
+                     REPORT + "Window: 90% used, resets in 1h\n"):
             self.assertIsNone(providers.muse_allowance(text, 0), text)
 
     def test_only_numbers_reach_the_page(self):
@@ -31,6 +32,9 @@ class AllowanceReadingTests(unittest.TestCase):
                           "weekly": {"used_percent": 62, "resets_at": 99}},
                          public_allowance(json.dumps(observation)))
         for bad in ("not json", json.dumps({**observation, "agent": "other"}),
+                    json.dumps({**observation, "agent": []}),
+                    json.dumps({**observation, "observed_at": 10 ** 400}),
+                    json.dumps({**observation, "window": {"used_percent": 18, "resets_at": 10 ** 13}}),
                     json.dumps({**observation, "weekly": {"used_percent": -1, "resets_at": 1}})):
             self.assertIsNone(public_allowance(bad))
 
@@ -56,9 +60,15 @@ class AllowanceFrameTests(HouseCase):
 
         self.record.append("arrive", "watch-keeper", {"name": "Watch keeper"})
 
+        import tempfile
+        from pathlib import Path
+        private = Path(tempfile.mkdtemp())
+
         class Stub:
             record = self.record
+            stopping = False
         stub = Stub()
+        stub.private = private
         report = providers.muse_allowance(REPORT, 1000)
         with patch.object(providers, "read_muse_allowance", return_value=report) as reader:
             Coordinator.observe_allowance(stub)
@@ -67,6 +77,9 @@ class AllowanceFrameTests(HouseCase):
             self.assertFalse(providers.routes_changed(state))
             stub.allowance_at = 0
             with patch.object(providers, "routes_changed", return_value=True):
+                fresh = Stub()
+                fresh.private = private
+                Coordinator.observe_allowance(fresh)    # a restart reads the last check: nothing yet
                 Coordinator.observe_allowance(stub)
                 Coordinator.observe_allowance(stub)    # within ALLOWANCE_SECONDS: nothing more
         said = [event for event in self.record.read()[1] if event["op"] == "say"
@@ -74,6 +87,20 @@ class AllowanceFrameTests(HouseCase):
         self.assertEqual(1, len(said))
         self.assertEqual(report["weekly"], json.loads(
             said[0]["data"]["text"][len(providers.ALLOWANCE_PREFIX):])["weekly"])
+
+
+    def test_a_failed_check_never_stops_the_coordinator(self):
+        import tempfile
+        from pathlib import Path
+        from house.home import Coordinator
+
+        class Stub:
+            stopping = False
+        stub = Stub()
+        stub.private = Path(tempfile.mkdtemp())
+        stub.record = type("Broken", (), {"read_state": lambda self: (_ for _ in ()).throw(ValueError("journal busy"))})()
+        Coordinator.observe_allowance(stub)
+        self.assertIn("journal busy", (stub.private / "allowance-error.json").read_text())
 
 
 if __name__ == "__main__":

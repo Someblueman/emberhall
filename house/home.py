@@ -2123,22 +2123,40 @@ class Coordinator:
             self.stopping = True
         return True
 
-    @service_trace.traced("tick", batch=True)
     def observe_allowance(self) -> None:
-        """Record Muse's own allowance report every providers.ALLOWANCE_SECONDS (Steward, 30 November)."""
+        """Record Muse's own allowance report every providers.ALLOWANCE_SECONDS (Steward, 30 November).
+
+        A failed or unclear check records nothing and never stops the coordinator; the time of the last
+        attempt is kept privately, so a restart does not check again at once."""
         now = time.time()
-        if now - getattr(self, "allowance_at", 0) < providers.ALLOWANCE_SECONDS:
+        marker = self.private / "allowance-checked.json"
+        last = getattr(self, "allowance_at", None)
+        if last is None:
+            try:
+                last = float(json.loads(marker.read_text())["at"])
+            except (OSError, ValueError, KeyError, TypeError):
+                last = 0.0
+        if now - last < providers.ALLOWANCE_SECONDS:
             return
         self.allowance_at = now
-        if not providers.routes_changed(self.record.read_state()):
-            return
-        report = providers.read_muse_allowance(now)
-        if report is None:
-            return
-        observation = {"agent": "muse", "observed_at": round(now), **report}
-        self.record.append("say", CONTROLLER, {"text": providers.ALLOWANCE_PREFIX + json.dumps(
-            observation, sort_keys=True)}, f"allowance-muse-{int(now)}")
+        try:
+            write_private(marker, {"at": now})
+            if not providers.routes_changed(self.record.read_state()):
+                return
+            report = providers.read_muse_allowance(now)
+            if report is None or self.stopping:
+                return
+            observation = {"agent": "muse", "observed_at": round(now), **report}
+            self.record.append("say", CONTROLLER, {"text": providers.ALLOWANCE_PREFIX + json.dumps(
+                observation, sort_keys=True)}, "allowance-muse-" + uuid.uuid4().hex)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            try:
+                write_private(self.private / "allowance-error.json",
+                              {"error": type(error).__name__, "reason": str(error)[:300], "at": now})
+            except OSError:
+                pass
 
+    @service_trace.traced("tick", batch=True)
     def tick(self, *, start: bool = True, poll: bool = True) -> dict:
         ended = service_trace.call(self, "reap", self.reap)
         service_trace.call(self, "help", self.resolve_completed_help)

@@ -138,19 +138,19 @@ def muse_allowance(text: str, now: float) -> dict | None:
     """The used share and reset time of Muse's window and week, from `muse usage`; None if unclear."""
     report = {}
     for name, key in (("Window", "window"), ("Weekly", "weekly")):
-        found = re.search(_ALLOWANCE_LINE.format(name=name), text, re.M)
-        if not found:
-            return None
-        used = float(found.group(1))
+        found = re.findall(_ALLOWANCE_LINE.format(name=name), text, re.M)
+        if len(found) != 1:
+            return None    # missing, or two that could disagree
+        used = float(found[0][0])
         seconds = sum(int(amount) * {"d": 86400, "h": 3600, "m": 60, "s": 1}[unit]
-                      for amount, unit in re.findall(r"(\d+)([dhms])", found.group(2)))
+                      for amount, unit in re.findall(r"(\d+)([dhms])", found[0][1]))
         if used > 100 or seconds > RESET_CEILING_SECONDS:
             return None
         report[key] = {"used_percent": used, "resets_at": round(now + seconds)}
     return report
 
 
-def read_muse_allowance(now: float, timeout: float = 30) -> dict | None:
+def read_muse_allowance(now: float, timeout: float = 10) -> dict | None:
     executable = shutil.which("muse")
     if not executable:
         return None
@@ -161,7 +161,7 @@ def read_muse_allowance(now: float, timeout: float = 30) -> dict | None:
     try:
         done = subprocess.run([executable, "usage"], env=env, capture_output=True, text=True,
                               timeout=timeout, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, ValueError):
         return None
     return muse_allowance(done.stdout, now) if done.returncode == 0 else None
 
