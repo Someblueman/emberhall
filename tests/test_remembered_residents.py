@@ -51,7 +51,7 @@ frame={...frame,residents:[{...stopped[0],name:'Returned',pose:'standing',presen
  {...stopped[1],name:'Still remembered'}],runs:[]};roomPanel();
 const fresh=all(root).find(n=>n.className==='remembered-residents');
 assert.match(text(root),/Returned/);assert(!text(root).includes('Remembered 299'));
-assert.equal(people(root).length,1);assert.match(text(fresh),/1 stopped resident/);
+assert.equal(fresh.open,true);assert.equal(people(root).length,2);assert.match(text(fresh),/1 stopped resident/);
 fresh.open=true;fresh.listeners.toggle();assert.equal(people(root).length,2);
 assert.match(text(fresh),/Still remembered/);assert.match(text(fresh),/0 recorded runs/);
 frame={...frame,residents:[frame.residents[0]]};roomPanel();
