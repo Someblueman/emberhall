@@ -1,0 +1,51 @@
+{
+  "active_runtime_receipt_sha256": "cc4b3961fc86178ffc772ae0f90d8f4f2255698b4f77771366cc7941a5aee47a",
+  "capture_provenance": [
+    {
+      "job_sha256": "473df7549b140f77405578b756975b64a894acfeb1b1054c3f3da8644bafe7af",
+      "job_status": "queued",
+      "observation_sha256": null,
+      "request_age_seconds": 191.96,
+      "request_sha256": "51aff1af545ff6842f27374aa0fb94cc5b36a6884d412353940e331c3ad360af",
+      "result_sha256": null
+    }
+  ],
+  "kind": "pre-install gate observation; not installed performance acceptance",
+  "matched_load_comparison": null,
+  "milestone_accepted": false,
+  "notice_sequence": 68244,
+  "notice_window_ends_utc": "2026-11-30 10:13:53.737276 UTC",
+  "observed_at_unix": 1796032603.1297321,
+  "pinned_archive_sha256": "e71e3c9cac2197fa1de454c46fc40c5118369b71748737e5c65cddcda75e5fdb",
+  "pinned_worker_module_sha256": "2923dd6e03fb6da688d19ea14b78c838e85d1b8b5b5035907597552562e97e8b",
+  "private_capture_sha256": "576b03185eb327496fab89020e57669d839c9170960a41e1c6b1a9df7e5297d5",
+  "proposal_sequence": 68036,
+  "source_delta": {
+    "house/first_page.py": "693b8ccab2c46114a45f753a7485af63acc9ff77a9c75b249c066f109ac98f16",
+    "house/first_page_scene.py": "e83c493665a4328e84d6a12b72ebf35f82c1bcfa6c70ef47d10fb44249f2b019",
+    "house/mailbox_jobs.py": "dcb1e80ecfbd9dcc67e9c36d4a697239e44f403db27dfff18ef45655be2de893"
+  },
+  "source_delta_equals_complete_descriptor": true,
+  "version": 1,
+  "worker_analysis": {
+    "all_selected_workers_observed_zero_apply": false,
+    "attempts": [
+      {
+        "job": "13b2399dde0ffd96c2141c7c6249305d4cce779df4d5f742b5cc4bc57b4bc94b",
+        "reason": "worker not complete",
+        "request_key": "5898da3d02681bc393dce1fb7f4626a72d5e299283a633c30dca9c562bd378a1",
+        "status": "unavailable"
+      }
+    ],
+    "kind": "matched saved worker Record observations",
+    "limits": "Supplied-byte consistency only; independently verify installation and private capture provenance. Inclusive worker Record lifetime counts; never add to coordinator or nested counts. No latency, speedup, fairness, authority-mutation audit or whole-system coverage claim.",
+    "milestone_acceptance": false,
+    "observed": 0,
+    "run": "02bafa7bb64e4447b16414005025b2b5",
+    "runtime_sha256": "e71e3c9cac2197fa1de454c46fc40c5118369b71748737e5c65cddcda75e5fdb",
+    "unavailable": 1,
+    "version": 1,
+    "whole_system_zero_replay": null
+  },
+  "worker_observer_present": false
+}
