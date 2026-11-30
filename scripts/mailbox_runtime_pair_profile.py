@@ -10,6 +10,7 @@ import argparse
 from contextlib import ExitStack
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -41,6 +42,106 @@ def sha(raw):
 
 
 WORK_FIELDS = ('read_calls', 'ref_checks', 'replay_apply_attempts', 'append_apply_attempts')
+
+
+COUNTER_LIMIT = (1 << 63) - 1
+
+
+def valid_work(value):
+    return (isinstance(value, dict) and set(value) == set(WORK_FIELDS)
+            and all(type(value[k]) is int and 0 <= value[k] <= COUNTER_LIMIT
+                    for k in WORK_FIELDS))
+
+
+def all_reader_control(trial):
+    total, coordinator = trial.get('all_record_work'), trial.get('coordinator_record_work')
+    instances, new = trial.get('all_record_instances'), trial.get('new_tick_record_instances')
+    applies = trial.get('independently_counted_tick_applies')
+    return (valid_work(total) and valid_work(coordinator)
+            and type(instances) is int and instances > 0
+            and type(new) is int and 0 <= new <= instances
+            and trial.get('all_record_observer_faults') == []
+            and trial.get('all_record_observer_agrees') is True
+            and type(applies) is int and applies >= 0
+            and applies == total['replay_apply_attempts'] + total['append_apply_attempts']
+            and all(total[k] >= coordinator[k] for k in WORK_FIELDS))
+
+
+class RecordObserver:
+    """Retain every reader constructed in this process, including failed ones.
+
+    Existing readers are snapshotted at the tick boundary; readers constructed
+    inside the tick start at zero, so constructor work cannot disappear. Strong
+    references prevent object-id reuse. This observes no other process/thread.
+    """
+    def __init__(self, record_type, work):
+        self.record_type, self.work = record_type, work
+        self.records, self.before, self.failed, self.seen = [], {}, set(), set()
+        self.started = False
+
+    def start(self):
+        from unittest.mock import patch
+        original = self.record_type.__init__
+
+        def initialize(record, *args, **kwargs):
+            if id(record) in self.seen:
+                self.failed.add(id(record))
+            else:
+                self.records.append(record)
+                self.seen.add(id(record))
+            try:
+                result = original(record, *args, **kwargs)
+                if result is not None:
+                    self.failed.add(id(record))
+                return result
+            except BaseException:
+                self.failed.add(id(record))
+                raise
+
+        self.patcher = patch.object(self.record_type, '__init__', initialize)
+        self.patcher.start()
+        return self
+
+    def stop(self):
+        self.patcher.stop()
+
+    def snapshot(self, record):
+        try:
+            values = self.work.snapshot(record)
+            if (type(values) is tuple and len(values) == len(WORK_FIELDS)
+                    and all(type(v) is int and 0 <= v <= COUNTER_LIMIT for v in values)):
+                return values
+        except Exception:
+            pass
+        return None
+
+    def begin_tick(self):
+        require(not self.started, 'observer tick already started')
+        self.started = True
+        self.before = {id(record): self.snapshot(record) for record in self.records}
+
+    def finish_tick(self):
+        require(self.started, 'observer tick not started')
+        totals = [0] * len(WORK_FIELDS)
+        faults = []
+        for record in self.records:
+            before = self.before.get(id(record), (0, 0, 0, 0))
+            after = self.snapshot(record)
+            if id(record) in self.failed or before is None or after is None:
+                faults.append('unavailable reader counters or failed constructor')
+                continue
+            delta = [b - a for a, b in zip(before, after)]
+            if any(v < 0 for v in delta):
+                faults.append('reader counters decreased')
+                continue
+            totals = [a + b for a, b in zip(totals, delta)]
+        if any(v > COUNTER_LIMIT for v in totals):
+            faults.append('aggregate counter overflow')
+        if not self.records:
+            faults.append('no observed readers')
+        return dict(work=None if faults else dict(zip(WORK_FIELDS, totals)),
+                    instances=len(self.records), new_instances=len(self.records)-len(self.before),
+                    faults=faults)
 
 
 def total_record_work(deltas):
@@ -208,6 +309,7 @@ def internal(operation, root, token, mode, scenario, pair):
     require(operation == 'trial' and scenario in ('normal', 'failed-publication'), 'invalid fixture operation')
     repo = root / ('trial-%s-%s-%s' % (pair, mode, scenario))
     require(repo.is_dir() and (repo / '.git').is_dir() and not (repo / '.git').is_symlink() and not repo.is_symlink(), 'invalid trial repository')
+    observer = RecordObserver(Record, record_work).start()
     record = Record(repo)
     state, events, initial_head = record.read()  # Explicit warmup, outside tick counters.
     cold_work = record_work.difference((0, 0, 0, 0), record_work.snapshot(record))
@@ -276,6 +378,7 @@ def internal(operation, root, token, mode, scenario, pair):
             return value
         return execute
 
+    observer.begin_tick()
     before = record_work.snapshot(record)
     observed_records = [(record, before)]
     independently_counted_applies = 0
@@ -294,6 +397,7 @@ def internal(operation, root, token, mode, scenario, pair):
         return original_apply(*args, **kwargs)
 
     with ExitStack() as stack:
+        stack.callback(observer.stop)
         stack.enter_context(patch('house.record.apply_event', side_effect=counted_apply))
         stack.enter_context(patch.object(Record, '__init__', tracked_init))
         # Only external job/process boundaries are stubbed. Real reap, tick,
@@ -311,10 +415,17 @@ def internal(operation, root, token, mode, scenario, pair):
         stack.enter_context(patch.object(coordinator, 'resolve_completed_help', phase('help')))
         stack.enter_context(patch.object(coordinator, 'renovate', phase('renovation', False)))
         tick_result = coordinator.tick()
+        all_readers = observer.finish_tick()
     counts = record_work.difference(before, record_work.snapshot(record))
     all_counts = total_record_work([
         record_work.difference(start, record_work.snapshot(instance))
         for instance, start in observed_records])
+    # Cross-check the retained accepted observer against the stricter lifecycle
+    # observer. Both measure disjoint readers; neither includes trace spans.
+    if all_counts != all_readers['work']:
+        all_readers['faults'].append('observer totals disagree')
+    if all_readers['faults']:
+        all_counts = None
     require(not list((private / 'jobs').glob('*/job.json')), 'fixture unexpectedly queued an action worker')
     for row in rows:
         collect(row, len(phase_log))
@@ -355,7 +466,16 @@ def internal(operation, root, token, mode, scenario, pair):
                     if config['rooms']>1 else None),
                 coordinator_record_work=counts, cold_record_work=cold_work,
                 all_record_work=all_counts, observed_record_count=len(observed_records),
+                all_record_instances=all_readers['instances'],
+                new_tick_record_instances=all_readers['new_instances'],
+                all_record_observer_faults=all_readers['faults'],
+                all_record_observer_agrees=(all_counts is not None and
+                    independently_counted_applies == all_counts['replay_apply_attempts']
+                    + all_counts['append_apply_attempts']),
                 independently_counted_tick_applies=independently_counted_applies,
+                coordinator_counter_observer_agrees=(counts is not None and
+                    independently_counted_applies == counts['replay_apply_attempts']
+                    + counts['append_apply_attempts']),
                 counter_observer_agrees=(all_counts is not None and independently_counted_applies ==
                     all_counts['replay_apply_attempts'] + all_counts['append_apply_attempts']),
                 worker_record_work=None,
@@ -415,34 +535,48 @@ def summarize(identities, seed, trials, workload):
                         and rows[0]['output_hashes'] == rows[1]['output_hashes']
                         and [(p['name'],p['workload_sha256'],p['raises']) for p in rows[0]['phases']]
                             == [(p['name'],p['workload_sha256'],p['raises']) for p in rows[1]['phases']])
-    controls = matches and all(t['responses_equal_expected'] and t['authority_refused']
-                              and t['unchanged_journal'] and all_record_counter_agrees(t)
+    controls = matches and all(t['responses_equal_expected'] is True and t['authority_refused'] is True
+                              and t['unchanged_journal'] is True and all_reader_control(t)
                               and len(t['complete_tick_traces']) == 1
                               and all(not b['dropped'] and not b['trace_faulted']
                                   and b['root_work'] == t['coordinator_record_work']
                                   and b['failed_phases'] == (['publication'] if t['scenario']=='failed-publication' else [])
                                   for b in t['complete_tick_traces']) for t in trials)
-    medians = {mode: statistics.median(t['median_response_seconds'] for t in trials if t['mode']==mode)
-               for mode in ('baseline','current')}
-    return dict(version=1, kind='authenticated archive disposable coordinator pair', installations=identities,
+    timing_valid = all(type(t.get('median_response_seconds')) in (int, float)
+                       and math.isfinite(t['median_response_seconds'])
+                       and t['median_response_seconds'] >= 0 for t in trials)
+    medians = {mode: (statistics.median(t['median_response_seconds'] for t in trials if t['mode']==mode)
+                      if timing_valid else None) for mode in ('baseline','current')}
+    controls = controls and timing_valid
+    deadlines = all(t['phase_deadline_pass'] is True for t in trials)
+    all_zero = all(all_reader_control(t) and t['all_record_work']['ref_checks'] > 0
+                   and t['all_record_work']['replay_apply_attempts'] == 0
+                   and t['all_record_work']['append_apply_attempts'] == 0 for t in trials)
+    return dict(version=2, kind='authenticated archive disposable coordinator pair', installations=identities,
                 seed=seed, workload=workload, tool_sha256=sha(Path(__file__).read_bytes()),
                 matched_executable_workload=bool(matches), controls_pass=bool(controls),
-                phase_deadline_pass=all(t['phase_deadline_pass'] for t in trials),
-                warm_coordinator_zero_apply=all(t['coordinator_record_work'] is not None
+                phase_deadline_pass=deadlines,
+                warm_tick_all_readers_zero_apply=all_zero,
+                all_record_controls_pass=all(all_reader_control(t) for t in trials),
+                timing_controls_pass=timing_valid,
+                warm_coordinator_zero_apply=all(valid_work(t['coordinator_record_work'])
                     and t['coordinator_record_work']['ref_checks'] > 0
                     and t['coordinator_record_work']['replay_apply_attempts'] == 0
                     and t['coordinator_record_work']['append_apply_attempts'] == 0 for t in trials),
                 all_record_zero_apply={mode: all(
-                    all_record_counter_agrees(t)
+                    all_reader_control(t)
                     and t['all_record_work']['replay_apply_attempts'] == 0
                     and t['all_record_work']['append_apply_attempts'] == 0
                     for t in trials if t['mode'] == mode) for mode in ('baseline', 'current')},
                 median_response_seconds=medians,
-                baseline_over_current=(medians['baseline']/medians['current'] if controls and medians['current']>0 else None),
+                baseline_over_current=(medians['baseline']/medians['current']
+                    if controls and deadlines and timing_valid and medians['current']>0 else None),
                 live_acceptance=False, whole_system_zero_replay=None, trials=trials,
                 limits='Real archived coordinator tick and dispatch; seven synthetic synchronous job boundaries and an always-running fixture process. '
                        'Real worker maintenance scans an empty fixture queue. No model, worker, publisher, inbox or cleanup job is executed. Arrival is at named phase boundaries, not matched wall-clock arrival. '
                        'One-phase service assertion covers only the configured named-phase bursts. Indivisible job duration has no wall-time bound. '
+                       'All-Record totals cover readers constructed in this child process before/during its tick; cold setup is excluded. '
+                       'Coordinator-only counters and traces remain separate. No actual worker-process accounting or whole-system zero-replay inference. '
                        'Ratios are fixture timing, not live speedup or future fairness. Supplied installation events need independent canonical verification.')
 
 
