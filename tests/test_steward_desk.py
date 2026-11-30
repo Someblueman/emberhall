@@ -1,0 +1,136 @@
+"""Exercise the Steward's Desk room renderer and admission."""
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+
+@unittest.skipUnless(shutil.which("node"), "Node is required for the renderer")
+class StewardDeskTests(unittest.TestCase):
+    def run_js(self, checks):
+        source = Path(__file__).parents[1] / "site/house.js"
+        harness = r'''
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const nodes={};
+class Element {
+  constructor(tag){this.tag=tag;this.children=[];this.textContent='';this.listeners={};this.style={};}
+  set id(value){this._id=value;nodes[value]=this;} get id(){return this._id;}
+  appendChild(node){this.children.push(node);return node;}
+  replaceChildren(){this.children=[];}
+  setAttribute(key,value){this[key]=value;}
+  addEventListener(key,fn){this.listeners[key]=fn;}
+  focus(){document.activeElement=this;}
+}
+const document={createElement:tag=>new Element(tag),getElementById:id=>nodes[id]||null};
+const text=node=>[node.textContent,...node.children.map(text)].join(' ');
+const all=node=>[node,...node.children.flatMap(all)];
+const root=new Element('div');
+const ctx=vm.createContext({assert,document,URL,root,nodes,text,all,Element});
+const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
+assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),ctx);
+vm.runInContext(`
+data={timezone:'UTC'};frame={residents:[{id:'r',name:'Rowan'}]};
+const needs=[
+ {id:'n1',status:'open',for:'idea-a',for_title:'Archive Search',kind:'access',plain:'A search key for the archive.',ask:'Please let me search the archive by words.',cost:'no cost',unlocks:'Quicker lessons.',without:'Slow at first.',tried:'Tried paging.',author:'r',raised_at:1000},
+ {id:'n2',status:'granted',for:'idea-b',for_title:'Second Engine',kind:'server',plain:'A small server.',ask:'Please provide a small server for the engine.',note:'It is in place.',author:'r',raised_at:1000}
+];
+`,ctx);
+vm.runInContext(process.argv[2],ctx);
+'''
+        result = subprocess.run([shutil.which("node"), "-e", harness, str(source), checks],
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_orders_wishes_and_asks(self):
+        self.run_js(r'''
+frame.shelf={enabled:true,needs};
+renderStewardDesk(root);
+assert.match(text(root),/Standing orders/);
+assert.match(text(root),/Rooms again \(29 November\)/);
+assert.match(text(root),/Make art/);
+assert.match(text(root),/Be audacious or playful/);
+assert.match(text(root),/1 ask waits for an answer/);
+assert.match(text(root),/Archive Search/);
+assert.match(text(root),/A search key for the archive/);
+assert.match(text(root),/In the residents' own words: Please let me search/);
+assert.match(text(root),/What it would unlock: Quicker lessons/);
+assert.match(text(root),/What residents tried first: Tried paging/);
+assert.match(text(root),/Answered or withdrawn \(1\)/);
+assert.match(text(root),/The Steward's answer: It is in place/);
+const links=all(root).filter(n=>n.tag==='a');
+assert(links.some(n=>n.href.endsWith('/docs/STEWARD_ORDERS.md')));
+assert(links.some(n=>n.href.endsWith('/docs/WISHES.md')));
+assert(!all(root).some(n=>['script','img'].includes(n.tag)));
+assert.equal(roomFact('steward'),'1 ask waiting');
+''')
+
+    def test_history_isolation_and_empty(self):
+        self.run_js(r'''
+frame.shelf={enabled:true,needs:[needs[0]]};
+renderStewardDesk(root);
+assert.match(text(root),/Archive Search/);
+assert.doesNotMatch(text(root),/Second Engine|Answered or withdrawn/);
+assert.equal(roomFact('steward'),'1 ask waiting');
+needs[0].for_title='<img src=x onerror=alert(1)>';
+needs[0].plain='<script>unsafe</script>';
+root.replaceChildren();renderStewardDesk(root);
+assert(text(root).includes('<img src=x onerror=alert(1)>'));
+assert(text(root).includes('<script>unsafe</script>'));
+assert(!all(root).some(n=>['script','img'].includes(n.tag)));
+frame.shelf={enabled:true,needs:[]};
+root.replaceChildren();renderStewardDesk(root);
+assert.match(text(root),/No asks are recorded/);
+assert.equal(roomFact('steward'),'');
+''')
+
+    def test_open_admission(self):
+        self.run_js(r'''
+for(const id of ['room-content','room-kicker','room-title','room-description','room-context']){
+ const node=new Element('div');node.id=id;
+}
+const desk={id:'steward',name:"The Steward's Desk",status:'open'};
+frame={...frame,rooms:[desk],shelf:{enabled:true,needs},scars:[],tasks:[],runs:[]};selected='steward';
+roomPanel();assert.match(text(nodes['room-content']),/Asked of the Steward/);
+for(const status of ['construction','closed']){
+ desk.status=status;roomPanel();assert.doesNotMatch(text(nodes['room-content']),/Asked of the Steward/);
+}
+desk.status='open';roomPanel();assert.match(text(nodes['room-content']),/Standing orders/);
+''')
+
+    def test_interior_and_door(self):
+        source = Path(__file__).parents[1] / "site/house.js"
+        script = r'''
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+class Element {
+ constructor(tag){this.tag=tag;this.children=[];this.attrs={};this.textContent='';}
+ appendChild(node){this.children.push(node);}
+ setAttribute(k,v){this.attrs[k]=String(v);}
+}
+const document={createElementNS:(_,tag)=>new Element(tag)};
+const all=node=>[node,...node.children.flatMap(all)];
+const text=node=>[node.textContent,...node.children.map(text)].join(' ');
+const context=vm.createContext({document,assert,Element,all,text});
+const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
+assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),context);
+vm.runInContext(`
+data={};frame={seq:1,residents:[],shelf:{needs:[]},rooms:[]};
+function marked(root,key){return all(root).filter(node=>node.attrs[key]!==undefined);}
+`,context);
+vm.runInContext(process.argv[2],context);
+'''
+        checks = r'''
+const root1=new Element('g');furnishings(root1,'steward',0,0,false,[]);
+assert.equal(marked(root1,'data-interior')[0].attrs['data-interior'],'steward');
+const root2=new Element('g');decor(root2,'steward',0,0,60,false,true);
+assert.equal(marked(root2,'data-decor')[0].attrs['data-decor'],'steward');
+const root3=new Element('g');decor(root3,'steward',0,0,60,false,false);
+assert.equal(marked(root3,'data-decor')[0].attrs['data-decor'],'steward');
+assert.equal(descriptions.steward, "The Steward's letters and the house's answers. Standing orders, wishes, and what was asked for.");
+'''
+        result = subprocess.run(["node", "-e", script, str(source), checks],
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()
