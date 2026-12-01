@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 import zipfile
 from pathlib import Path
@@ -206,69 +207,104 @@ def pack_closed_run(source_dir: Path, dest_dir: Path,
     return locator
 
 
+def _digest(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
 def _load_manifest(dest_dir: Path) -> tuple[dict, list[dict]]:
-    manifest_path = Path(dest_dir) / MANIFEST_NAME
-    if not manifest_path.is_file():
-        raise ArchiveCorruptionError("manifest missing")
     try:
-        doc = json.loads(manifest_path.read_bytes())
-    except (ValueError, UnicodeDecodeError) as exc:
+        doc = json.loads((Path(dest_dir) / MANIFEST_NAME).read_bytes())
+    except (OSError, ValueError, RecursionError) as exc:
         raise ArchiveCorruptionError("manifest unreadable") from exc
-    if not isinstance(doc, dict) or not isinstance(doc.get("entries"), list):
+    if (not isinstance(doc, dict) or not isinstance(doc.get("entries"), list)
+            or not _digest(doc.get("archive_sha256"))):
         raise ArchiveCorruptionError("manifest shape invalid")
+    seen = set()
+    for entry in doc["entries"]:
+        if not isinstance(entry, dict):
+            raise ArchiveCorruptionError("manifest entry shape invalid")
+        name = entry.get("name")
+        if not isinstance(name, str):
+            raise ArchiveCorruptionError("manifest entry name invalid")
+        parts = name.split("/")
+        if (len(parts) < 2 or parts[0] not in {"mailbox", "logs", "jobs"}
+                or any(part in {"", ".", ".."} for part in parts)
+                or name in seen):
+            raise ArchiveCorruptionError("manifest entry name invalid or duplicated")
+        seen.add(name)
+        if (type(entry.get("bytes")) is not int or entry["bytes"] < 0
+                or not _digest(entry.get("sha256"))
+                or entry.get("request") != _request_identity(name)):
+            raise ArchiveCorruptionError("manifest entry metadata invalid")
     return doc, doc["entries"]
 
 
-def _verify_locator(dest_dir: Path) -> dict:
-    locator_path = Path(dest_dir) / LOCATOR_NAME
+def _verify_archive(dest_dir: Path, doc: dict, entries: list[dict],
+                    *, payloads: bool = False) -> None:
+    """Verify a bijection, not just that archived names have manifest entries."""
     archive_path = Path(dest_dir) / ARCHIVE_NAME
-    manifest_path = Path(dest_dir) / MANIFEST_NAME
-    if not (locator_path.is_file() and archive_path.is_file()
-            and manifest_path.is_file()):
-        raise ArchiveCorruptionError(
-            "archive locator or files missing; run recover()")
-    locator = json.loads(locator_path.read_bytes())
-    if _sha256(archive_path.read_bytes()) != locator["archive_sha256"]:
-        raise ArchiveCorruptionError("archive hash mismatch")
-    if _sha256(manifest_path.read_bytes()) != locator["manifest_sha256"]:
+    try:
+        if _sha256(archive_path.read_bytes()) != doc["archive_sha256"]:
+            raise ArchiveCorruptionError("archive hash mismatch")
+        by_name = {entry["name"]: entry for entry in entries}
+        with zipfile.ZipFile(archive_path) as zf:
+            info = zf.infolist()
+            names = [entry.filename for entry in info]
+            if len(names) != len(set(names)) or set(names) != set(by_name):
+                raise ArchiveCorruptionError("archive and manifest entries differ")
+            for item in info:
+                want = by_name[item.filename]
+                if item.is_dir() or item.file_size != want["bytes"]:
+                    raise ArchiveCorruptionError("archive entry size mismatch")
+                if payloads:
+                    raw = zf.read(item)
+                    if len(raw) != want["bytes"] or _sha256(raw) != want["sha256"]:
+                        raise ArchiveCorruptionError("archive entry hash mismatch")
+    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile,
+            RuntimeError, NotImplementedError) as exc:
+        raise ArchiveCorruptionError("archive unreadable") from exc
+
+
+def _verify_locator(dest_dir: Path) -> dict:
+    dest = Path(dest_dir)
+    try:
+        locator = json.loads((dest / LOCATOR_NAME).read_bytes())
+    except (OSError, ValueError, RecursionError) as exc:
+        raise ArchiveCorruptionError("archive locator unreadable; run recover()") from exc
+    if (not isinstance(locator, dict) or locator.get("archive") != ARCHIVE_NAME
+            or not _digest(locator.get("archive_sha256"))
+            or not _digest(locator.get("manifest_sha256"))
+            or type(locator.get("entries")) is not int or locator["entries"] < 0):
+        raise ArchiveCorruptionError("archive locator shape invalid")
+    doc, entries = _load_manifest(dest)
+    if (locator["archive_sha256"] != doc["archive_sha256"]
+            or locator["entries"] != len(entries)):
+        raise ArchiveCorruptionError("archive locator disagrees with manifest")
+    if _sha256((dest / MANIFEST_NAME).read_bytes()) != locator["manifest_sha256"]:
         raise ArchiveCorruptionError("manifest hash mismatch")
+    _verify_archive(dest, doc, entries)
     return locator
 
 
 def recover(dest_dir: Path) -> dict:
-    """Complete or report a crashed publication; never deletes originals."""
+    """Publish only a complete verified inventory; never deletes originals."""
     dest = Path(dest_dir)
-    locator_path = dest / LOCATOR_NAME
-    if locator_path.is_file():
+    published = (dest / LOCATOR_NAME).is_file()
+    if published:
         _verify_locator(dest)
+    doc, entries = _load_manifest(dest)
+    # Verify every promised payload before claiming recovery, including when
+    # a locator already exists. Failure leaves all files exactly as found.
+    _verify_archive(dest, doc, entries, payloads=True)
+    if published:
         return {"status": "published", "recovered": False}
-    archive_path = dest / ARCHIVE_NAME
-    manifest_path = dest / MANIFEST_NAME
-    if not (archive_path.is_file() and manifest_path.is_file()):
-        raise ArchiveCorruptionError("no recoverable archive or locator")
-    archive_bytes = archive_path.read_bytes()
-    if zipfile.ZipFile(archive_path).testzip() is not None:
-        raise ArchiveCorruptionError("orphan archive failed verification")
-    try:
-        _, entries = _load_manifest(dest)
-    except ArchiveCorruptionError:
-        raise
-    by_name = {e["name"]: e for e in entries}
-    with zipfile.ZipFile(archive_path) as zf:
-        for name in zf.namelist():
-            want = by_name.get(name)
-            if want is None:
-                raise ArchiveCorruptionError("archive entry not in manifest")
-            data = zf.read(name)
-            if len(data) != want["bytes"] or _sha256(data) != want["sha256"]:
-                raise ArchiveCorruptionError("orphan entry hash mismatch")
     locator = {
         "archive": ARCHIVE_NAME,
-        "archive_sha256": _sha256(archive_bytes),
-        "manifest_sha256": _sha256(manifest_path.read_bytes()),
+        "archive_sha256": doc["archive_sha256"],
+        "manifest_sha256": _sha256((dest / MANIFEST_NAME).read_bytes()),
         "entries": len(entries),
     }
-    _atomic_write_json(locator_path, locator)
+    _atomic_write_json(dest / LOCATOR_NAME, locator)
     return {"status": "recovered", "recovered": True, "entries": len(entries)}
 
 
