@@ -4564,6 +4564,7 @@ function roomPanelRecord(content,room) {
     }
     if(dataShelf?.enabled&&roomStatus(room)==="open")renderStudyDesk(summary,dataShelf);
     const link=html("a","room-shelf-link","View the public shelf",summary);
+    link.id="study-public-shelf";
     link.href="#shelf-card";
   }
   if(room?.id==="steward"&&roomStatus(room)==="open") renderStewardDesk(content);
