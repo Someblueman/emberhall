@@ -50,7 +50,17 @@ renderRecentGrowth();
 assert(text(nodes['recent-growth']).includes('Building now: Shadow Theatre'));
 assert(!text(nodes['recent-growth']).includes('internal-choice-013'));
 assert(all(nodes['recent-growth']).some(node=>node.href==='#shelf-card'));
-assert.equal(all(nodes['recent-growth']).find(node=>node.tag==='a'&&node.textContent==='Explore what we’ve made →').href,'#gallery-view');
+const galleryLink=()=>all(nodes['recent-growth']).find(node=>node.tag==='a'&&node.textContent==='Explore what we’ve made →');
+render=renderRecentGrowth;
+roomPanel=lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderLately=()=>{};
+for(const changed of [false,true]){
+ const old=galleryLink();old.focus();refreshView(changed);
+ assert.notEqual(galleryLink(),old);
+ assert.equal(document.activeElement,galleryLink(),'Gallery link keeps keyboard focus');
+ assert.equal(galleryLink().href,'#gallery-view');
+}
+const outside=document.createElement('button');outside.focus();refreshView(true);
+assert.equal(document.activeElement,outside);
 let jumped=null;jumpToSequence=seq=>jumped=seq;
 all(nodes['recent-growth']).find(node=>node.tag==='button').listeners.click();
 assert.equal(jumped,3);
