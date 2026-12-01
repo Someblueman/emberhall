@@ -15,7 +15,8 @@ const nodes={};
 class Element {
   constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.textContent='';this.listeners={};this.style={};}
   set id(value){this._id=value;nodes[value]=this;} get id(){return this._id;}
-  appendChild(node){this.children.push(node);return node;}
+  appendChild(node){node.parentElement=this;this.children.push(node);return node;}
+  get tagName(){return this.tag.toUpperCase();}
   replaceChildren(){this.children=[];}
   setAttribute(key,value){this[key]=value;}
   addEventListener(key,fn){this.listeners[key]=fn;}
@@ -87,7 +88,7 @@ assert.match(counts[4],/1 related attempt recorded: 1 stopped/);
 assert.match(counts[5],/1 related attempt recorded: 1 proposed/);
 for(let i=0;i<6;i++){
  const link=nodes[`steward-wish-door-${i}`];
- assert(link&&link.tag==='a');assert.equal(link.href,'#room/door');
+ assert(link&&link.tag==='a');assert.equal(link.href,`#room/door/door-wish-${i}`);
 }
 // The Door groups with the same shared matching, so its totals agree.
 const {attempts,stopped}=wishAttempts(frame.shelf);
@@ -99,6 +100,43 @@ frame.shelf={needs:[]};
 root.replaceChildren();renderStewardDesk(root);
 assert.match(text(root),/Make art/);
 assert.equal(all(root).filter(n=>n.className==='small steward-wish-count').length,0);
+''')
+
+    def test_wish_link_opens_and_focuses_after_room_mount(self):
+        self.run_js(r'''
+const view=new Element('main');view.id='house-view';
+const room=new Element('article');
+document.querySelector=selector=>selector==='.room-card'?room:null;
+document.querySelectorAll=()=>[];
+const wishShelf={enabled:true,needs:[],ideas:[],projects:[]};
+const materialize=()=>{
+  frame={shelf:wishShelf};
+  assert.equal(linkedRoom(),'door');
+  root.replaceChildren();
+  renderDoorWishes(root);
+};
+globalThis.window={location:{hash:'#room/door/door-wish-2'}};
+frame=undefined;
+render=materialize;
+showViewForHash(window.location.hash,true);
+assert.equal(document.activeElement,undefined);
+refreshView(true);
+assert.equal(document.activeElement,nodes['door-wish-2']);
+assert.equal(nodes['door-wish-2'].parentElement.open,true);
+assert.equal(nodes['door-wish-1'].parentElement.open,false);
+const previous=nodes['door-wish-2'].parentElement;
+previous.open=false;previous.listeners.toggle();
+refreshView(true);
+assert.equal(nodes['door-wish-2'].parentElement.open,false);
+for(let i=0;i<6;i++){
+  window.location.hash=`#room/door/door-wish-${i}`;
+  showViewForHash(window.location.hash,true);
+  assert.equal(document.activeElement,nodes[`door-wish-${i}`]);
+  assert.equal(document.activeElement.parentElement.open,true);
+}
+window.location.hash='#room/door';
+showViewForHash(window.location.hash,true);
+assert.equal(document.activeElement,room);
 ''')
 
     def test_history_isolation_and_empty(self):

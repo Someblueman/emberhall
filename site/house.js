@@ -1546,9 +1546,24 @@ function choose(room) {
   card?.scrollIntoView?.({block:"start"});
   document.querySelectorAll("#room-nav button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.room===room)));
 }
+let pendingDoorWish=null;
+function linkedDoorWish(fragment) {
+  return /^#room\/door\/(door-wish-[0-5])$/.exec(fragment||"")?.[1]||null;
+}
+function focusRoomLink(wish) {
+  const summary=wish?$(wish):null;
+  if(summary?.parentElement?.tagName==="DETAILS") {
+    summary.parentElement.open=true;
+    doorWishesOpen.add(wish);
+  }
+  const target=summary||document.querySelector(".room-card");
+  target?.focus?.({preventScroll:true});
+  target?.scrollIntoView?.({block:"start"});
+}
 function linkedRoom() {
   const fragment=typeof window!=="undefined"?window.location?.hash:"";
   if(!fragment?.startsWith("#room/"))return null;
+  if(linkedDoorWish(fragment))return "door";
   try{return decodeURIComponent(fragment.slice(6));}catch{return "";}
 }
 function backToRooms() {
@@ -1602,6 +1617,8 @@ function renderAuxiliaryViews() {
 function showViewForHash(hash, focusTarget=false) {
   const targetId=String(hash||"").replace(/^#/,"");
   const roomRoute=targetId.startsWith("room/");
+  const wish=linkedDoorWish(hash);
+  pendingDoorWish=focusTarget&&!frame?wish:null;
   const routes={"house-view":"house-view","projects-view":"projects-view","shelf-card":"projects-view",
     "gallery-view":"gallery-view","creations-card":"gallery-view","finished-card":"gallery-view",
     "council-view":"council-view","voting-card":"council-view","accounts-view":"accounts-view"};
@@ -1617,7 +1634,11 @@ function showViewForHash(hash, focusTarget=false) {
     render();
   } else if(frame)renderAuxiliaryViews();
   if(focusTarget) {
-    const target=roomRoute?document.querySelector(".room-card"):$(targetId)||view;
+    if(roomRoute) {
+      if(!wish||frame)focusRoomLink(wish);
+      return;
+    }
+    const target=$(targetId)||view;
     target?.focus?.({preventScroll:true});
     target?.scrollIntoView?.({block:"start"});
   }
@@ -3588,7 +3609,7 @@ function renderStewardDesk(content) {
     const line=html("p","small steward-wish-count",undefined,row);
     html("span","",total?`${total} related ${total===1?"attempt":"attempts"} recorded: ${parts.join(", ")}. `:"No related attempt recorded at this moment. ",line);
     const link=html("a","room-shelf-link","See attempts at the Door",line);
-    link.id=`steward-wish-door-${wishIndex}`;link.href="#room/door";
+    link.id=`steward-wish-door-${wishIndex}`;link.href=`#room/door/door-wish-${wishIndex}`;
   });
   html("h3","","Asked of the Steward",panel);
   const open=needs.filter(need=>need.status==="open");
@@ -6675,6 +6696,11 @@ function refreshView(changed=false) {
       }
     }
   });
+  if(pendingDoorWish&&frame) {
+    const wish=pendingDoorWish;
+    pendingDoorWish=null;
+    focusRoomLink(wish);
+  }
 }
 function refresh(useHistory=historyOpened) {
   if(!refreshPending)refreshPending=loadRecord(useHistory).finally(()=>{refreshPending=null;});
