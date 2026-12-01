@@ -23,7 +23,7 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const nodes={};
 const document={activeElement:null,getElementById:id=>nodes[id]||null,
  querySelector:selector=>selector==='.page-view:not([hidden])'?nodes['house-view']:null};
-for(const id of ['record-retry','record-load','record-load-status','error','presence-line','view-context','history','house-view','outside','moment-label','event-label','resident-pulse','present','previous','next']){
+for(const id of ['skip-content','record-retry','record-load','record-load-status','error','presence-line','view-context','history','house-view','outside','moment-label','event-label','resident-pulse','present','previous','next']){
  nodes[id]={id,hidden:id==='record-load',textContent:'',listeners:{},
   setAttribute(k,v){this[k]=v;},addEventListener(k,fn){assert(!this.listeners[k]);this.listeners[k]=fn;},
   focus(){document.activeElement=this;},scrollIntoView(){this.scrolled=true;}};
@@ -40,9 +40,13 @@ const snapshot={version:1,journal_head:'one',source_head:'source',frames:[{seq:1
  history:{current_only:true,total_frames:1,last_sequence:1}};
 const answer=async(pending,payload,ok=true)=>{respond({ok,status:503,json:async()=>payload});await pending;};
 const retry=()=>get('record-retry').listeners.click();
+const skip=()=>{let handled=false;get('skip-content').listeners.click?.({preventDefault(){handled=true;}});return handled;};
 (async()=>{
  await answer(ctx.refresh(),null,false);
  assert.equal(get('record-load').hidden,false);assert.match(get('error').textContent,/could not be loaded/);
+ assert.equal(skip(),true);
+ assert.equal(document.activeElement,get('record-load'));
+ assert.equal(get('record-load').scrolled,true);
  assert.match(get('presence-line').textContent,/no activity is invented/);
  assert.equal(get('view-context').textContent,'The house record has not loaded.');
  assert.equal(get('moment-label').textContent,'History unavailable');
@@ -58,6 +62,7 @@ const retry=()=>get('record-retry').listeners.click();
  await retry();assert.equal(calls,2); // repeated keyboard activation cannot send a second request
  await answer(pending,snapshot);
  assert.equal(get('record-load').hidden,true);assert.equal(get('error').textContent,'');
+ assert.equal(skip(),false);
  assert.match(get('record-load-status').textContent,/available again/);
  assert.equal(document.activeElement,get('house-view'));assert.equal(get('house-view').scrolled,true);
  assert.equal(run('frame.seq'),1);assert.equal(run('controlsReady'),true);
@@ -65,6 +70,7 @@ const retry=()=>get('record-retry').listeners.click();
  // A later failure keeps the accepted snapshot and does not steal a visitor's focus.
  get('outside').focus();await answer(ctx.refresh(),null,false);
  assert.match(get('error').textContent,/last remembered snapshot is still here/);
+ assert.equal(skip(),false);
  assert.equal(run('data.journal_head'),'one');assert.equal(run('frame.seq'),1);
  assert.equal(document.activeElement,get('outside'));
  assert.equal(get('present').disabled,false); // a failed update retains working navigation

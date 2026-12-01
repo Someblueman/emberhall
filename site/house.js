@@ -6845,6 +6845,12 @@ async function readCurrentSnapshot(response,retryMissing=true) {
 async function loadRecord(useHistory) {
   const retry=$("record-retry"), recovery=$("record-load"), notice=$("record-load-status");
   if(!recoveryReady) {
+    $("skip-content")?.addEventListener("click",event=>{
+      if(data||recovery.hidden)return;
+      event.preventDefault();
+      recovery.focus({preventScroll:true});
+      recovery.scrollIntoView({block:"start"});
+    });
     retry.addEventListener("click",()=>{if(!refreshPending)return refresh(retryHistory);});
     recoveryReady=true;
   }
@@ -6930,10 +6936,11 @@ async function loadRecord(useHistory) {
       }
     }
     const recovered=!recovery.hidden;
+    const recoveryHadFocus=document.activeElement===retry||document.activeElement===recovery;
     recovery.hidden=true;$("error").textContent="";
     notice.textContent=recovered?"The house record is available again.":"";
-    // The retry button is disappearing; leave its keyboard visitor in the loaded view.
-    if(document.activeElement===retry) {
+    // The recovery panel is disappearing; leave its keyboard visitor in the loaded view.
+    if(recoveryHadFocus) {
       const view=document.querySelector?.(".page-view:not([hidden])");
       view?.focus({preventScroll:true});view?.scrollIntoView({block:"start"});
     }
