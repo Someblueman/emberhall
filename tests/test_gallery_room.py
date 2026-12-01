@@ -146,6 +146,12 @@ const asset=globalThis.EmberhallGalleryRoom;
 for(const id of ['room-content','room-kicker','room-title','room-description','room-context'])nodes[id]=new Element('div');
 const content=nodes['room-content'];
 frame.rooms.push({id:'workshop',name:'The Workshop',status:'open'});
+frame.rooms.push({id:'hearth',name:'The Hearth',status:'open'});
+const passages=()=>all(content).find(node=>node.attrs['aria-label']==='Continue through the house')
+  ?.children.map(link=>link.href).join(' ');
+selected='gallery';roomPanel();
+const expectedPassages=passages();
+assert.equal(expectedPassages,'#room/workshop #room/hearth');
 for(const broken of [
   undefined,
   {version:2,render(){assert.fail('Incompatible asset must never run');}},
@@ -156,6 +162,7 @@ for(const broken of [
   assert.match(text(content),/This room’s display is unavailable/);
   const collection=all(content).find(node=>node.tag==='a'&&node.href==='#gallery-view');
   assert.equal(collection?.textContent,'Browse the Gallery collection');
+  assert.equal(passages(),expectedPassages);
   assert.doesNotMatch(text(content),/Partial output|Take something off the shelf/);
   selected='workshop';roomPanel();
   assert.doesNotMatch(text(content),/This room’s display is unavailable/);

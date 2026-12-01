@@ -5543,6 +5543,7 @@ function renderGalleryRoom(content) {
     focusAfterUpdate(id) {return id==="gallery-room-catalog-retry"?"gallery-room-display":id;},
     addFailureLink(stage) {
       html("a","","Browse the Gallery collection",stage).href="#gallery-view";
+      roomPassages(stage,"gallery");
     },
     paint(stage,asset) {
       asset.render(stage,{html,composedRoom,renderCatalogRecovery,roomCreationUrl,workshopButton,
