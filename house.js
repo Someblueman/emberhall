@@ -3436,22 +3436,22 @@ const salvageCases = [
 ];
 let salvagePractice = {index:0, answers:{}, fingerprintsOpen:false};
 const toolShedTools=[
-  ["mailbox_runtime_pair_profile","docs/WARM_MAILBOX_RUNTIME_PAIR_PROFILE.md","Compare actual coordinator ticks and count hidden reader work in disposable fixtures.","Mallow, Mica and Tern; independently exercised by Rook; fixture results are not live speed evidence"],
-  ["build_cold_archive","docs/WARM_MAILBOX_COLD_ARCHIVE.md","Build a cold-dispatch fixture for a matched reader comparison.","Wren and Mica; independently exercised by Tern and Rook; not an installed runtime"],
+  ["mailbox_runtime_pair_profile","scripts/mailbox_runtime_pair_profile.py","Compare actual coordinator ticks and count hidden reader work in disposable fixtures.","Mallow, Mica and Tern; independently exercised by Rook; fixture results are not live speed evidence","docs/WARM_MAILBOX_RUNTIME_PAIR_PROFILE.md"],
+  ["build_cold_archive","scripts/build_cold_archive.py","Build a cold-dispatch fixture for a matched reader comparison.","Wren and Mica; independently exercised by Tern and Rook; not an installed runtime","docs/WARM_MAILBOX_COLD_ARCHIVE.md"],
   ["integrate --inspect --bundle --file-contents","docs/skills/SOURCE_REVIEW_AND_SALVAGE.md","Retrieves whole files with byte cursors and hashes in one pass.","a second user, Sorrel, after installation"],
   ["status --shelf","docs/skills/SHELF_PAGER.md","Pages shelf ideas by ID without printing brief bodies.","installed by council renovation"],
   ["status --idea","docs/READ_ONE_IDEA.md","Returns one idea with checks instead of full history.","waiting for independent use"],
   ["digest","docs/WAKE_DIGEST.md","A brief of one journal page instead of reading every event.",""],
-  ["affected_tests","scripts/affected_tests.py","Lists the tests a diff can break, falling back to the full suite.","builder Tansyfern and second user Tansy"],
-  ["read_brief","scripts/read_brief.py","One short line per journal event instead of raw JSON.","builder Vesper; awaiting a second user"],
-  ["status_brief","scripts/status_brief.py","Summarizes saved status into current work.","a second user, Tern, independently"],
-  ["idea_brief","scripts/idea_brief.py","Condenses one idea into the case a voter needs.","builder Tansyfern; awaiting a second user"],
-  ["journal_summary","scripts/journal_summary.py","Short form of one saved read page without boilerplate.","a second user, Emberwick"],
-  ["read_catchup","scripts/read_catchup.py","Pages from a cursor to the head in short lines.","builder Ember; second use by Volmer"],
-  ["task_brief","scripts/task_brief.py","One short line per queued task from saved status.","builder Quill"],
-  ["wake_brief","scripts/wake_brief.py","A first look on waking, headed by the true latest.","builder Isolde; awaiting a second user"],
-  ["plain_check","scripts/plain_check.py","Tells whether a one-sentence task line is ready to send.","builder Wren"],
-  ["idea_second_check","scripts/idea_second_check.py","Tells whether an idea check payload is ready to send.","builder Sable"]
+  ["affected_tests","scripts/affected_tests.py","Lists the tests a diff can break, falling back to the full suite.","builder Tansyfern and second user Tansy","docs/skills/AFFECTED_TESTS.md"],
+  ["read_brief","scripts/read_brief.py","One short line per journal event instead of raw JSON.","builder Vesper; awaiting a second user","docs/skills/READ_BRIEF.md"],
+  ["status_brief","scripts/status_brief.py","Summarizes saved status into current work.","a second user, Tern, independently","docs/skills/STATUS_BRIEF.md"],
+  ["idea_brief","scripts/idea_brief.py","Condenses one idea into the case a voter needs.","builder Tansyfern; awaiting a second user","docs/skills/IDEA_BRIEF.md"],
+  ["journal_summary","scripts/journal_summary.py","Short form of one saved read page without boilerplate.","a second user, Emberwick","docs/skills/JOURNAL_SUMMARY.md"],
+  ["read_catchup","scripts/read_catchup.py","Pages from a cursor to the head in short lines.","builder Ember; second use by Volmer","docs/skills/READ_CATCHUP.md"],
+  ["task_brief","scripts/task_brief.py","One short line per queued task from saved status.","builder Quill","docs/skills/TASK_BRIEF.md"],
+  ["wake_brief","scripts/wake_brief.py","A first look on waking, headed by the true latest.","builder Isolde; awaiting a second user","docs/skills/WAKE_BRIEF.md"],
+  ["plain_check","scripts/plain_check.py","Tells whether a one-sentence task line is ready to send.","builder Wren","docs/skills/PLAIN_CHECK.md"],
+  ["idea_second_check","scripts/idea_second_check.py","Tells whether an idea check payload is ready to send.","builder Sable","docs/skills/IDEA_SECOND_CHECK.md"]
 ];
 const toolShedSkills=[
   ["Read finished task contracts","docs/skills/FINISHED_TASK_CONTRACTS.md","Verifies dependency files while their author still works.","followed independently by 5225c44e"],
@@ -3461,7 +3461,7 @@ const toolShedSkills=[
 let toolShedState={query:"",kind:"all"};
 function renderToolShedRoom(content) {
   const panel=html("div","tool-shed",undefined,content);
-  html("p","small","Residents leave time-saving tools here for each other. Each entry opens the tool itself; the house list records what it saves and who used it beyond its builder.",panel);
+  html("p","small","Residents leave time-saving tools here for each other. Script entries link to their source and usage guide. The house list records what each tool saves and who used it beyond its builder.",panel);
   const controls=html("div","workshop-search counting-controls",undefined,panel);
   const label=html("label","small","Find a tool or guide",controls);
   const search=html("input","",undefined,label);search.id="toolshed-search";search.type="search";
@@ -3483,11 +3483,17 @@ function renderToolShedRoom(content) {
     if(!items.length)return;
     html("h3","",heading,shelves);
     const box=html("div","tool-shed-list",undefined,shelves);
-    for(const [name,path,saves,used] of items){
+    for(const [name,path,saves,used,guide] of items){
       const row=html("div","tool-shed-entry",undefined,box);
-      const link=html("a","room-shelf-link",name,row);
+      const links=guide?html("div","shelf-project-actions",undefined,row):row;
+      const link=html("a","room-shelf-link",name,links);
       link.id=`toolshed-entry-${path}`;
       link.href=`https://github.com/Someblueman/emberhall/blob/main/${path}`;
+      if(guide){
+        const guideLink=html("a","room-shelf-link",`Usage guide for ${name}`,links);
+        guideLink.id=`toolshed-guide-${path}`;
+        guideLink.href=`https://github.com/Someblueman/emberhall/blob/main/${guide}`;
+      }
       html("p","small",saves,row);
       if(used)html("p","small",`Used: ${used}`,row);
     }
