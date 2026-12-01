@@ -126,7 +126,7 @@ assert.match(text(root),/current published versions/);
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element {
  constructor(tag){this.tag=tag;this.children=[];this.attrs={};this.style={};this.dataset={};this.textContent='';this.listeners={};this.classList={toggle(){}};}
- appendChild(n){this.children.push(n);return n;} replaceChildren(){this.children=[];}
+ appendChild(n){this.children.push(n);return n;} replaceChildren(...children){this.children=children;}
  setAttribute(k,v){this.attrs[k]=String(v);} addEventListener(k,fn){this.listeners[k]=fn;}
 }
 const nodes={};
@@ -134,6 +134,7 @@ const get=id=>(nodes[id]||(nodes[id]=new Element('div')));
 const document={getElementById:get,querySelector:()=>null,createElement:t=>new Element(t)};
 const all=n=>[n,...n.children.flatMap(all)];
 const ctx=vm.createContext({assert,document,all,URL,Intl,Date,Math,Number,String,Set,Object,Array});
+vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),ctx);
 const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
 assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),ctx);
 vm.runInContext(`
@@ -161,5 +162,5 @@ const searchLabel=all(wsBox).find(n=>n.tag==='label'&&n.textContent==='Find work
 assert.equal(searchLabel.attrs.for,'workshop-search');
 `,ctx);
 '''
-        result = subprocess.run(['node', '-e', script, str(root / 'site/house.js')], capture_output=True, text=True, timeout=15)
+        result = subprocess.run(['node', '-e', script, str(root / 'site/house.js'), str(root / 'site/gallery-room.js')], capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

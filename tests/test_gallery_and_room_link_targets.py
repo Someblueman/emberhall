@@ -82,10 +82,10 @@ assert.match(code, /html\("a","room-shelf-link","Open Household Accounts →",pa
 assert.match(code, /html\("a","room-shelf-link","Follow house work in the Workshop",section\)/);
 assert.match(code, /html\("a","room-shelf-link","View the public shelf",summary\)/);
 assert.match(code, /html\("a","room-shelf-link","Read the Chronicle →",content\)/);
-assert.match(code, /html\("a","room-shelf-link","Explore all creations in the Gallery →",panel\)/);
+assert.match(fs.readFileSync(process.argv[2], "utf8"), /html\("a","room-shelf-link","Explore all creations in the Gallery →",panel\)/);
 assert.match(code, /html\("a",\s*"room-shelf-link",\s*"Read voting history and rule notices →",\s*panel\)/);
 '''
-        res = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True, timeout=10)
+        res = subprocess.run(["node", "-e", script, str(source), str(source.with_name("gallery-room.js"))], capture_output=True, text=True, timeout=10)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
 

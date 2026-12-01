@@ -34,7 +34,8 @@ class GalleryCatalogRecoveryTests(unittest.TestCase):
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element {
  constructor(tag){this.tagName=tag.toUpperCase();this.children=[];this.listeners={};this.attrs={};this.textContent='';this.hidden=false;}
- appendChild(n){this.children.push(n);return n;} replaceChildren(){this.children=[];}
+ contains(n){return all(this).includes(n);}
+ appendChild(n){this.children.push(n);return n;} replaceChildren(...children){this.children=children;}
  setAttribute(k,v){this.attrs[k]=v;} removeAttribute(k){delete this.attrs[k];}
  addEventListener(k,fn){this.listeners[k]=fn;} focus(){document.activeElement=this;}
 }
@@ -47,6 +48,7 @@ const document={activeElement:null,createElement:t=>new Element(t),
  querySelector:s=>s==='.page-view:not([hidden])'?get(active):s==='#creations-card'?get('creations-card'):null};
 const requests=[];
 const ctx=vm.createContext({document,URL,AbortSignal,fetch:()=>new Promise(resolve=>requests.push(resolve))});
+vm.runInContext(fs.readFileSync(require('node:path').join(require('node:path').dirname(process.argv[1]),'gallery-room.js'),'utf8'),ctx);
 const source=fs.readFileSync(process.argv[1],'utf8'),end=source.lastIndexOf('\nrefresh();');
 vm.runInContext(source.slice(0,end),ctx);const run=s=>vm.runInContext(s,ctx);
 const entry={id:'garden',title:'Garden',summary:'Try the garden',category:'creation',action:'Play',href:'projects/garden/'};

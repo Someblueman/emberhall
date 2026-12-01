@@ -13,7 +13,7 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 class Element {
   constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.textContent='';this.attrs={};this.style={};this.listeners={};}
   appendChild(n){this.children.push(n);}
-  replaceChildren(){if(this.children.some(n=>all(n).includes(document.activeElement)))document.activeElement=document.body;this.children=[];}
+  replaceChildren(...children){if(this.children.some(n=>all(n).includes(document.activeElement)))document.activeElement=document.body;this.children=children;}
   focus(){document.activeElement=this;}
   setAttribute(k,v){this.attrs[k]=String(v);}
   addEventListener(type,handler){this.listeners[type]=handler;}
@@ -23,6 +23,7 @@ const document={body:new Element('body'),activeElement:null,getElementById:get,c
 const text=n=>[n.textContent,...n.children.map(text)].join(' ');
 const all=n=>[n,...n.children.flatMap(all)];
 const context=vm.createContext({assert,document,nodes,text,all});
+vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),context);
 const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
 assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),context);
 vm.runInContext(`
@@ -109,6 +110,7 @@ assert.equal(document.activeElement,outside,'room changes do not pull outside fo
 `,context);
 '''
         result = subprocess.run(
-            ['node', '-e', script, str(Path(__file__).parents[1] / 'site/house.js')],
+            ['node', '-e', script, str(Path(__file__).parents[1] / 'site/house.js'),
+             str(Path(__file__).parents[1] / 'site/gallery-room.js')],
             capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
