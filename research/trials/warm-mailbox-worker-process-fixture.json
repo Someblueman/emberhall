@@ -1,0 +1,195 @@
+{
+  "component_controls_pass": true,
+  "controls_pass": false,
+  "coordinator": {
+    "controls_pass": true,
+    "matched_executable_workload": true,
+    "median_response_seconds": {
+      "baseline": 0.07384085655212402,
+      "current": 0.04635608196258545
+    },
+    "phase_deadline_pass": true,
+    "warm_tick_all_readers_zero_apply": false
+  },
+  "coordinator_component_capture": "coordinator-component.json (temporary fixture work directory only)",
+  "coordinator_component_sha256": "84aff1d352e83d0f0d3b3d55b6cbc106ff90038fdb407cc089e11461a2a769f8",
+  "coupled_window_pass": false,
+  "coupled_window_refusal": "Workers are still measured after coordinator trials; no shared complete process window.",
+  "fixture_archives": {
+    "cold": {
+      "archive_sha256": "9fcb3a35b2fe44c6d505de4a8fc11f6f1755eaf2e1c62e7ec64f7c5a0f821095",
+      "canonical_installation": false,
+      "module_manifest_sha256": "2a9f6230bc1297e4c68580282f42f139d252124fb24f733778df69b089926c31"
+    },
+    "warm": {
+      "archive_sha256": "b76856d262bdd0e9c4a9364149419943ec9787cc069e763f38823a9368addc08",
+      "canonical_installation": false,
+      "module_manifest_sha256": "7306c8a73c4fdf2705b8d1d1b1feb029843b7fd2806b3404fb9b59d0cebf4c95"
+    }
+  },
+  "fixture_labels": {
+    "cold": "synthetic hybrid cold fixture (pre-warm dispatch + modern instrumentation); not a historical installation",
+    "warm": "synthetic warm fixture (modern local source); not a historical installation"
+  },
+  "fixture_ratio": null,
+  "historical_speed_ratio": null,
+  "impersonation": {
+    "cold": {
+      "all_readers": {
+        "faults": [],
+        "independent_apply_calls": 7,
+        "instances": 1,
+        "new_instances": 1,
+        "pid": 43524,
+        "process_complete": true,
+        "scope": "all-record-instances-in-process",
+        "work": {
+          "append_apply_attempts": 0,
+          "read_calls": 1,
+          "ref_checks": 2,
+          "replay_apply_attempts": 7
+        }
+      },
+      "error": "ValueError: this action belongs to another resident",
+      "exit_code": 0,
+      "journal_unchanged": true,
+      "pid": 43524,
+      "refused": true,
+      "result_ok": false,
+      "worker_record_work": null
+    },
+    "warm": {
+      "all_readers": {
+        "faults": [],
+        "independent_apply_calls": 7,
+        "instances": 1,
+        "new_instances": 1,
+        "pid": 43799,
+        "process_complete": true,
+        "scope": "all-record-instances-in-process",
+        "work": {
+          "append_apply_attempts": 0,
+          "read_calls": 1,
+          "ref_checks": 2,
+          "replay_apply_attempts": 7
+        }
+      },
+      "error": "ValueError: this action belongs to another resident",
+      "exit_code": 0,
+      "journal_unchanged": true,
+      "pid": 43799,
+      "refused": true,
+      "result_ok": false,
+      "worker_record_work": null
+    }
+  },
+  "kind": "partial disposable worker lab; coordinator and workers measured separately",
+  "limits": "Coordinator pair reuses the accepted runtime pair profiler: matched histories, cursor, requests and background schedule; long-job and failed-publication windows; phase deadlines; authority refusal. Workers execute the archived main under an observation wrapper on byte-identical copies of one seeded worker journal template. Every retained worker Record is observed with an independent apply-event hook; journal length is diagnostic only. Coordinator and worker Record lifetimes are separate and never summed. The worker all-reader observer and independent apply hook are separate from the primary sidecar. This is still two sequential experiments, not a coupled window. Separate coordinator ratios cannot prove historical live speed. No canonical execution, installation, or authority change.",
+  "live_acceptance": false,
+  "milestone_acceptance": false,
+  "observer_support_sha256": "f7aeb9903ec4238558f7179edd21f212c89ac3b4d86a4892c34c637c2edba26b",
+  "predecessor": {
+    "finish": 70368,
+    "tool_sha256": "a11d4fe69b6dc6bce3ad2f2af4228c541a1baf4ea91e0e1fb7af7e31eb74914b",
+    "trial_sha256": "8a451ddb56b9e03a5cb99969ee09ffb1e682cf1b61beb19292314ef434731442"
+  },
+  "separate_coordinator_fixture_ratio": 1.5929054705641832,
+  "source_revisions": {
+    "cold": "35ad0bb6a22ada014085cac3fcac5f601facde2a",
+    "modern": "6c59df5db9b5acc3dfde93d30ed9ce885a9bb593"
+  },
+  "tool_sha256": "0adf007ac7596fb823c0214e54223a0f7bc355865eb13f69de8ae13c7331b39c",
+  "version": 1,
+  "whole_system_zero_replay": null,
+  "worker_results_matched": true,
+  "worker_seed_exact_sha256": "62b95eb251a506784c9e303add9dc4309a11503bfcd6fa8bea474d3bb80f10d9",
+  "worker_seeds_matched": true,
+  "workers": {
+    "cold": {
+      "all_readers": {
+        "faults": [],
+        "independent_apply_calls": 8,
+        "instances": 1,
+        "new_instances": 1,
+        "pid": 43106,
+        "process_complete": true,
+        "scope": "all-record-instances-in-process",
+        "work": {
+          "append_apply_attempts": 0,
+          "read_calls": 3,
+          "ref_checks": 6,
+          "replay_apply_attempts": 8
+        }
+      },
+      "expected_replay_at_launch": 8,
+      "independent_apply_match": true,
+      "lifetime": {
+        "duration_seconds": 0.25285429100040346,
+        "exit_code": 0,
+        "job": "937b9ad237a76c03af7d4429d6605faff0784f88be6c1aff472903c0aa3fc4cf",
+        "pid": 43106,
+        "side": "cold",
+        "started_at": 1796103444.74702
+      },
+      "result_sha256": "790b1cb6d63c6c2fe19b72385c5ec806869df90ddf7bad97fffd4b67c62d0335",
+      "status": "observed",
+      "witness": {
+        "all_zero": false,
+        "observed": 1,
+        "unavailable": 0
+      },
+      "worker_record_work": {
+        "append_apply_attempts": 0,
+        "read_calls": 3,
+        "ref_checks": 6,
+        "replay_apply_attempts": 8
+      }
+    },
+    "warm": {
+      "all_readers": {
+        "faults": [],
+        "independent_apply_calls": 8,
+        "instances": 1,
+        "new_instances": 1,
+        "pid": 43234,
+        "process_complete": true,
+        "scope": "all-record-instances-in-process",
+        "work": {
+          "append_apply_attempts": 0,
+          "read_calls": 3,
+          "ref_checks": 6,
+          "replay_apply_attempts": 8
+        }
+      },
+      "expected_replay_at_launch": 8,
+      "independent_apply_match": true,
+      "lifetime": {
+        "duration_seconds": 0.27023820800241083,
+        "exit_code": 0,
+        "job": "937b9ad237a76c03af7d4429d6605faff0784f88be6c1aff472903c0aa3fc4cf",
+        "pid": 43234,
+        "side": "warm",
+        "started_at": 1796103445.143125
+      },
+      "result_sha256": "790b1cb6d63c6c2fe19b72385c5ec806869df90ddf7bad97fffd4b67c62d0335",
+      "status": "observed",
+      "witness": {
+        "all_zero": false,
+        "observed": 1,
+        "unavailable": 0
+      },
+      "worker_record_work": {
+        "append_apply_attempts": 0,
+        "read_calls": 3,
+        "ref_checks": 6,
+        "replay_apply_attempts": 8
+      }
+    }
+  },
+  "workload": {
+    "events": 6,
+    "pairs": 2,
+    "rooms": 1,
+    "rounds": 200
+  }
+}
