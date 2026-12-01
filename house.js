@@ -3631,13 +3631,16 @@ function renderStewardDesk(content) {
     }
   }
   const sources=html("p","small shelf-project-actions",undefined,panel);
-  for(const [id,label,path] of [["orders","Read the standing orders","STEWARD_ORDERS.md"],["wishes","Read the wishes","WISHES.md"]]) {
+  for(const [id,label,path] of [["orders","Read the standing orders","STEWARD_ORDERS.md"],["wishes","Read the wishes","WISHES.md"],["docs","Browse the documentation index","README.md"]]) {
     const link=html("a","room-shelf-link",label,sources);
     link.id=`steward-source-${id}`;
     link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${path}`;
   }
+  html("p","small","Task reports stay with the work they document. The documentation index lists lasting guides and designs by area.",panel);
+  const shelfOn=Boolean(frame.shelf?.enabled);
+  const doorAvailable=shelfOn&&openRoomIds.has("door");
   html("h3","","Wishes",panel);
-  html("p","small","Six wishes, in no order and with equal weight. The Door groups attempts by wish.",panel);
+  html("p","small","Six wishes, in no order and with equal weight."+(doorAvailable?" The Door groups attempts by wish.":""),panel);
   const wishes=[
     ["Make art","Something original the house made because it is beautiful or strange or moving."],
     ["Do mathematics","An argument or result another mind can check: a proof, a counterexample, a computation."],
@@ -3647,7 +3650,6 @@ function renderStewardDesk(content) {
     ["Be audacious or playful","An absurd thing done with complete seriousness, finished enough to use, check, run, read or watch."]
   ];
   const wishList=html("div","steward-wishes",undefined,panel);
-  const shelfOn=Boolean(frame.shelf?.enabled);
   const deskAttempts=shelfOn?wishAttempts(frame.shelf):{attempts:[],stopped:[]};
   wishes.forEach(([title,detail],wishIndex)=>{
     const row=html("div","steward-wish",undefined,wishList);
@@ -3664,9 +3666,12 @@ function renderStewardDesk(content) {
       .filter(([n])=>n).map(([n,word])=>`${n} ${word}`);
     const total=related.length+ended;
     const line=html("p","small steward-wish-count",undefined,row);
-    html("span","",total?`${total} related ${total===1?"attempt":"attempts"} recorded: ${parts.join(", ")}. `:"No related attempt recorded at this moment. ",line);
-    const link=html("a","room-shelf-link","See attempts at the Door",line);
-    link.id=`steward-wish-door-${wishIndex}`;link.href=`#room/door/door-wish-${wishIndex}`;
+    const count=total?`${total} related ${total===1?"attempt":"attempts"} recorded: ${parts.join(", ")}.`:"No related attempt recorded at this moment.";
+    html("span","",count+(doorAvailable?" ":""),line);
+    if(doorAvailable) {
+      const link=html("a","room-shelf-link","See attempts at the Door",line);
+      link.id=`steward-wish-door-${wishIndex}`;link.href=`#room/door/door-wish-${wishIndex}`;
+    }
   });
   html("h3","","Asked of the Steward",panel);
   const open=needs.filter(need=>need.status==="open");
@@ -3695,7 +3700,7 @@ function renderStewardDesk(content) {
     html("summary","",`Answered or withdrawn (${answered.length})`,earlier).id="steward-answered";
     answered.forEach(need=>askRow(need,earlier));
   }
-  html("p","room-record-note","Letters from this recorded moment. Orders and wishes are summaries; the documents hold the full text.",panel);
+  html("p","room-record-note","Letters and wish counts come from this recorded moment. The document links open today’s sources.",panel);
 }
 function repairAreas(item) {
   const [area]=item.where.split(" · ");
