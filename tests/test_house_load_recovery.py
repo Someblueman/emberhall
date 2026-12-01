@@ -20,17 +20,21 @@ class HouseLoadRecoveryTests(unittest.TestCase):
     def test_failure_retry_pending_success_and_snapshot_preservation(self):
         script = r'''
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const nodes={};
+const nodes={},views=['house-view','projects-view','gallery-view'];
+const links=views.map(id=>({hash:'#'+id,setAttribute(k,v){this[k]=v;},removeAttribute(k){delete this[k];}}));
 const document={activeElement:null,getElementById:id=>nodes[id]||null,
- querySelector:selector=>selector==='.page-view:not([hidden])'?nodes['house-view']:null};
-for(const id of ['skip-content','record-retry','record-load','record-load-status','error','presence-line','view-context','history','house-view','outside','moment-label','event-label','resident-pulse','present','previous','next']){
- nodes[id]={id,hidden:id==='record-load',textContent:'',listeners:{},
+ querySelector:selector=>selector==='.page-view:not([hidden])'?views.map(id=>nodes[id]).find(node=>!node.hidden):null,
+ querySelectorAll:selector=>selector==='.page-view'?views.map(id=>nodes[id]):links};
+for(const id of ['skip-content','record-retry','record-load','record-load-status','error','presence-line','view-context','history',...views,'outside','moment-label','event-label','resident-pulse','present','previous','next']){
+ nodes[id]={id,hidden:['record-load','projects-view','gallery-view'].includes(id),textContent:'',listeners:{},
   setAttribute(k,v){this[k]=v;},addEventListener(k,fn){assert(!this.listeners[k]);this.listeners[k]=fn;},
   focus(){document.activeElement=this;},scrollIntoView(){this.scrolled=true;}};
 }
 let respond,calls=0;
 const fetch=()=>{calls++;return new Promise(resolve=>{respond=resolve;});};
-const ctx=vm.createContext({document,fetch,AbortSignal});
+const listeners={};
+const window={location:{hash:'#projects-view'},addEventListener(k,fn){assert(!listeners[k]);listeners[k]=fn;}};
+const ctx=vm.createContext({document,window,fetch,AbortSignal});
 const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
 assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),ctx);
 const run=s=>vm.runInContext(s,ctx),get=id=>nodes[id];
@@ -42,7 +46,17 @@ const answer=async(pending,payload,ok=true)=>{respond({ok,status:503,json:async(
 const retry=()=>get('record-retry').listeners.click();
 const skip=()=>{let handled=false;get('skip-content').listeners.click?.({preventDefault(){handled=true;}});return handled;};
 (async()=>{
- await answer(ctx.refresh(),null,false);
+ const first=ctx.refresh();
+ assert.equal(get('projects-view').hidden,false);
+ window.location.hash='#house-view';listeners.hashchange();
+ assert.equal(get('house-view').hidden,false);
+ assert.equal(get('projects-view').hidden,true);
+ await answer(first,null,false);
+ window.location.hash='#gallery-view';listeners.hashchange();
+ assert.equal(get('house-view').hidden,true);
+ assert.equal(get('gallery-view').hidden,false);
+ assert.equal(links[2]['aria-current'],'page');
+ assert.equal(document.activeElement,get('gallery-view'));
  assert.equal(get('record-load').hidden,false);assert.match(get('error').textContent,/could not be loaded/);
  assert.equal(skip(),true);
  assert.equal(document.activeElement,get('record-load'));
@@ -64,7 +78,7 @@ const skip=()=>{let handled=false;get('skip-content').listeners.click?.({prevent
  assert.equal(get('record-load').hidden,true);assert.equal(get('error').textContent,'');
  assert.equal(skip(),false);
  assert.match(get('record-load-status').textContent,/available again/);
- assert.equal(document.activeElement,get('house-view'));assert.equal(get('house-view').scrolled,true);
+ assert.equal(document.activeElement,get('gallery-view'));assert.equal(get('gallery-view').scrolled,true);
  assert.equal(run('frame.seq'),1);assert.equal(run('controlsReady'),true);
  assert.equal(get('present').disabled,false);
  // A later failure keeps the accepted snapshot and does not steal a visitor's focus.
