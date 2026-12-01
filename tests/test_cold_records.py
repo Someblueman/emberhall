@@ -559,6 +559,43 @@ class InstalledModuleTests(unittest.TestCase):
         self.assertEqual(mailbox_archive.migrate_closed_run(self.src)["status"],
                          "already")
 
+    def test_migrate_publishes_interrupted_archive_only_after_source_matches(self):
+        from house import mailbox_archive
+
+        dest = mailbox_archive.archive_dir_for(self.src)
+        locator = dest / mailbox_archive.LOCATOR_NAME
+        with self.assertRaises(mailbox_archive.SimulatedCrash):
+            mailbox_archive.pack_closed_run(self.src, dest, _crash_at="before_locator")
+        self.assertFalse(locator.exists())
+        archive_before = {path.name: path.read_bytes() for path in dest.iterdir()}
+
+        original = self.src / "logs/stderr.log"
+        original_bytes = original.read_bytes()
+        changed = original_bytes + b"changed"
+        original.write_bytes(changed)
+        with self.assertRaisesRegex(mailbox_archive.ArchiveCorruptionError, "source mismatch"):
+            mailbox_archive.migrate_closed_run(self.src)
+        self.assertFalse(locator.exists())
+        self.assertEqual(original.read_bytes(), changed)
+        original.write_bytes(original_bytes)
+
+        extra = self.src / "logs/extra.log"
+        extra.write_bytes(b"extra")
+        with self.assertRaisesRegex(mailbox_archive.ArchiveCorruptionError, "inventory differs"):
+            mailbox_archive.migrate_closed_run(self.src)
+        self.assertFalse(locator.exists())
+        self.assertEqual(extra.read_bytes(), b"extra")
+        extra.unlink()
+        self.assertEqual({path.name: path.read_bytes() for path in dest.iterdir()}, archive_before)
+
+        report = mailbox_archive.migrate_closed_run(self.src)
+        self.assertTrue(locator.is_file())
+        self.assertTrue(report["receipt_checked"])
+        self.assertEqual(report["accounting"], self._oracle(0.0, float("inf")))
+        for rel, raw in self.files.items():
+            self.assertEqual(mailbox_archive.read_entry(dest, rel), raw)
+            self.assertEqual((self.src / rel).read_bytes(), raw)
+
     def test_migrate_maps_top_level_logs_into_logs(self):
         from house import mailbox_archive
         (self.src / "logs" / "stderr.log").unlink()
