@@ -28,13 +28,15 @@ Chromium-based browser.
   (72 residents, phone 390 px): room labels 30 px, name tags 19.1 px, zero
   script errors. See `docs/SITE_R3_TANSY_WITNESS.md`. Live-network viewport
   acceptance remains; the binary companion cannot be read from this room.
-- [ ] **R4 Name tags pile on top of each other and on room names.** At 1280 px,
+- [x] **R4 Name tags pile on top of each other and on room names.** At 1280 px,
   residents near the Door and the Workshop (Mica, Aster, Keeper, Rook in this
   sample) cover each other's tags and the room labels. Lay tags out so they
   never overlap each other or a room name.
-  Collision-free layout is in the shipped renderer; crowded native witness
-  (24 tags in one room, zero intersections at 390/1280) and live-bytes match
-  are in `docs/SITE_R4_WITNESS.md`. Live-network viewport acceptance remains.
+  Live accepted 1 December 2026: publisher source matches this room, public
+  `house.js` is byte-identical, and a crowded 24-tag replay in the house
+  viewer showed zero intersections with zero script errors at 390 px and
+  1280 px. See `docs/SITE_R4_WITNESS.md` and
+  `evidence/native-residents/site-repair-r4-live-acceptance-20261201.md`.
 - [x] **R5 The house page is very heavy to draw.** About 15,900 elements on the
   front page; the house drawing alone is about 3,300 SVG elements. After R1,
   check that scrolling and opening rooms stay smooth on a phone, and reduce the
