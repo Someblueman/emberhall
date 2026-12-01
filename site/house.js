@@ -1851,11 +1851,12 @@ function historyNotice(message) {
 async function refreshHistoryPublication() {
   if(!boundedNavigation)return false;
   const button=$("history-publication-refresh");if(button)button.disabled=true;
-  historyNotice("Checking for a newer published record…");
+  const result=$("history-publication-result");
+  result.textContent="Checking for a newer published record…";
   try {
     const ready=await refresh(false);
-    historyNotice(ready?`Publication checked. Latest opens event ${boundedNavigation.present.identity.last_sequence}; your selected moment keeps its own record.`:
-      "Could not check the publication. Your current view is kept; try again later.");
+    result.textContent=ready?`Publication checked. Latest opens event ${boundedNavigation.present.identity.last_sequence}. Your selected moment keeps its own record.`:
+      "Could not check the publication. Your current view is kept. Try again later.";
     return ready;
   }finally{if(button)button.disabled=false;}
 }
