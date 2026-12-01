@@ -4,12 +4,17 @@ import shutil
 import subprocess
 import unittest
 
+from house.home_work import git
+from house.publish import BRANCH, publish
+from tests.support import HouseCase
+
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS = r'''
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element {
  constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.listeners={};this.attrs={};this.textContent='';}
- appendChild(n){this.children.push(n);return n;} replaceChildren(){this.children=[];}
+ contains(n){return all(this).includes(n);}
+ appendChild(n){this.children.push(n);return n;} replaceChildren(...children){this.children=children;}
  setAttribute(k,v){this.attrs[k]=v;} addEventListener(k,fn){this.listeners[k]=fn;}
  focus(){document.activeElement=this;} scrollIntoView(){this.scrolled=true;}
 }
@@ -19,6 +24,7 @@ const document={createElement:t=>new Element(t),activeElement:null,querySelector
  getElementById:id=>all(root).find(n=>n.id===id)||nodes[id]||null};
 const manifest=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
 const ctx=vm.createContext({assert,document,URL,AbortSignal,root,all,text,nodes,Element,manifest});
+vm.runInContext(fs.readFileSync(require('node:path').join(require('node:path').dirname(process.argv[1]),'gallery-room.js'),'utf8'),ctx);
 const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
 assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),ctx);
 vm.runInContext(`
@@ -133,3 +139,72 @@ showViewForHash('#accounts-view',true);
 assert.equal(get('room-creation'),null,'the old exhibit no longer blocks the destination');
 assert.equal(document.activeElement,accountsView);
 ''')
+
+    def test_room_asset_failures_are_local_and_discard_partial_output(self):
+        self.run_renderer(r'''
+const asset=globalThis.EmberhallGalleryRoom;
+for(const id of ['room-content','room-kicker','room-title','room-description','room-context'])nodes[id]=new Element('div');
+const content=nodes['room-content'];
+frame.rooms.push({id:'workshop',name:'The Workshop',status:'open'});
+for(const broken of [
+  undefined,
+  {version:2,render(){assert.fail('Incompatible asset must never run');}},
+  {version:1,render(stage){html('p','','Partial output',stage);throw Error('Gallery failed');}},
+]){
+  globalThis.EmberhallGalleryRoom=broken;
+  selected='gallery';roomPanel();
+  assert.match(text(content),/This room’s display is unavailable/);
+  assert.doesNotMatch(text(content),/Partial output|Take something off the shelf/);
+  selected='workshop';roomPanel();
+  assert.doesNotMatch(text(content),/This room’s display is unavailable/);
+  assert.equal(mountedRoom,null);
+}
+globalThis.EmberhallGalleryRoom=asset;
+selected='gallery';roomPanel();
+assert.match(text(content),/Take something off the shelf/);
+''')
+
+    def test_failed_collection_update_replaces_the_display_and_keeps_focus_local(self):
+        self.run_renderer(r'''
+const asset=globalThis.EmberhallGalleryRoom;
+globalThis.EmberhallGalleryRoom={...asset,render(stage,services,moment){
+  asset.render(stage,services,moment);
+  if(moment.collectionAvailable)throw Error('Gallery failed during update');
+}};
+selected='gallery';catalog=null;show();
+assert.match(text(root),/Creation links are unavailable/);
+document.querySelector=()=>({id:'house-view'});
+get('gallery-room-catalog-retry').focus();
+catalog=manifest.projects;updateMountedRoom('catalog');
+assert.match(text(root),/This room’s display is unavailable/);
+assert.doesNotMatch(text(root),/Creation links are unavailable|Take something off the shelf/);
+assert.equal(document.activeElement,mountedRoom.slot);
+''')
+
+
+class GalleryRoomPublicationTests(HouseCase):
+    def test_room_asset_comes_from_the_same_committed_source_as_the_page(self):
+        site = self.repo / "site"
+        site.mkdir()
+        (site / "index.html").write_text('<script src="gallery-room.js?v=1" defer></script>')
+        (site / "house.js").touch()
+        (site / "house.css").touch()
+        asset = site / "gallery-room.js"
+        accepted = (ROOT / "site/gallery-room.js").read_bytes()
+        self.commit_fixture()
+        publish(self.record)
+        self.assertIn("index.html", self.record.git("ls-tree", "--name-only", BRANCH).decode())
+        self.assertNotIn("gallery-room.js", self.record.git("ls-tree", "--name-only", BRANCH).decode())
+
+        asset.write_bytes(accepted)
+        self.commit_fixture()
+        asset.write_text("Private working draft")
+
+        publish(self.record)
+
+        self.assertEqual(self.record.git("show", BRANCH + ":gallery-room.js"), accepted)
+
+    def commit_fixture(self):
+        git(self.repo, "add", "site")
+        git(self.repo, "-c", "commit.gpgsign=false", "-c", "user.name=Test",
+            "-c", "user.email=test@local", "commit", "-m", "Gallery publication fixture")

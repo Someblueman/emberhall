@@ -136,6 +136,8 @@ def build(repository: Path, output: Path, listing_path: Path, companion_path: Pa
                                  for name in previews):
         raise ValueError("Unsafe or excessive catalogue preview paths")
     files.update({name: git(repository, "show", source + ":" + name) for name in sorted(previews)})
+    if b"gallery-room.js?" in files["index.html"]:
+        files["gallery-room.js"] = git(repository, "show", source + ":site/gallery-room.js")
     if b"prepareHistoryCompanions" in files["house.js"]:
         files.update(sealed_companions(repository, publication, snapshot))
     files.update({"current.json": listing_bytes, companion: compressed})

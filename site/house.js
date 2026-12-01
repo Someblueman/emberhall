@@ -4493,6 +4493,7 @@ function openRoomCreation(entry,opener) {
   dialog.showModal();
 }
 function roomPanel(focusedHearthVisit=null) {
+  mountedRoom=null;
   reconcileRoomCreation();
   const room=frame.rooms.find(r=>r.id===selected);
   let content=$("room-content");
@@ -5052,7 +5053,9 @@ function loadCatalog(sourceHead) {
       if(next?.version!==1||!Array.isArray(next.projects))throw new Error("Invalid collection");
       if(!stillCurrent())return false;
       catalog=next.projects.filter(entry=>entry&&typeof entry.id==="string"&&typeof entry.title==="string"&&typeof entry.summary==="string"&&collectionUrl(entry));
-      catalogSource=sourceHead;return true;
+      catalogSource=sourceHead;
+      updateMountedRoom("catalog");
+      return true;
     } catch {
       if(stillCurrent()){catalog=null;catalogSource=null;}
       return false;
@@ -5072,8 +5075,11 @@ function renderCatalogRecovery(parent,prefix) {
   retry.addEventListener("click",async()=>{
     if(retry.disabled)return;
     const snapshot=data,ownedFocus=document.activeElement===retry||document.activeElement?.id===retry.id;
+    const roomMount=prefix==="gallery-room"?mountedRoom:null;
+    if(roomMount&&ownedFocus)roomMount.retryFocus=retry.id;
     retry.disabled=true;status.textContent="Loading collection links…";
     const loaded=await loadCatalog(data?.source_head);
+    if(roomMount)roomMount.retryFocus=null;
     retry.disabled=false;
     if(data!==snapshot)return;
     if(!loaded){status.textContent="Collection links could not be loaded. Try again when your connection is available.";return;}
@@ -5086,9 +5092,6 @@ function renderCatalogRecovery(parent,prefix) {
     if(prefix==="gallery"&&(!view||view==="gallery-view")) {
       renderCollection();
       if(keepFocus)($("gallery-search")||$("gallery-view"))?.focus?.({preventScroll:true});
-    } else if(prefix==="gallery-room"&&view==="house-view"&&selected==="gallery") {
-      if($(retry.id))roomPanel();
-      if(keepFocus)($("gallery-room-display")||document.querySelector?.(".room-card"))?.focus?.({preventScroll:true});
     }
   });
 }
@@ -5441,58 +5444,47 @@ function renderCollection() {
   }
   draw();
 }
-// A small working display inside the room, using the same cards as the full Gallery.
+// A room asset prepares a detached subtree so a failed update cannot leave
+// half of its new content mixed with the previous visit.
+const roomAssetVersion=1;
+let mountedRoom=null;
 let galleryRoomChoice=null;
+function paintMountedRoom(mount,focusId=null) {
+  const stage=html("div");
+  try {
+    if(mount.asset?.version!==roomAssetVersion)throw new Error("Room asset unavailable");
+    mount.paint(stage,mount.asset);
+  } catch {
+    stage.replaceChildren();
+    html("p","empty-note","This room’s display is unavailable. Reload the page to try again.",stage)
+      .setAttribute("role","status");
+  }
+  mount.slot.replaceChildren(stage);
+  if(focusId)($(focusId)||mount.slot).focus?.({preventScroll:true});
+}
+function updateMountedRoom(topic) {
+  const mount=mountedRoom;
+  if(mount?.topic!==topic||mount.room!==selected||mount.frame!==frame||mount.record!==data||
+     mount.slot.isConnected===false||
+     document.querySelector?.(".page-view:not([hidden])")?.id!=="house-view")return;
+  const active=document.activeElement;
+  const id=active?.id&&mount.slot.contains(active)?active.id:
+    active===document.body||active?.isConnected===false?mount.retryFocus:null;
+  paintMountedRoom(mount,id?mount.focusAfterUpdate(id):null);
+}
 function renderGalleryRoom(content) {
   reconcileCreationPicture();
-  const panel=composedRoom(content,"gallery","Try a creation");
-  panel.className+=" gallery-room";
-  panel.setAttribute("aria-label","Try a creation");
-  html("h3","","Take something off the shelf",panel);
-  html("p","small",current?"Finished works and completed chapters. Open one and try it.":"Finished by this recorded moment. Pictures are hidden; links open current published versions.",panel);
-  const entries=completedCatalog().filter(entry=>entry.category==="creation"&&entry.href.startsWith("projects/")&&entry.action!=="Read guide");
-  if(!catalog)renderCatalogRecovery(panel,"gallery-room");
-  else if(!entries.length)html("p","empty-note","No browser creations were completed by this moment.",panel);
-  else {
-    const within=entries.filter(entry=>current&&roomCreationUrl(entry));
-    if(within.length) {
-      const invitations=html("div","room-try-list",undefined,panel);
-      invitations.setAttribute("role","group");invitations.setAttribute("aria-label","Try a creation within this room");
-      for(const entry of within) {
-        const invite=workshopButton(invitations,`Try ${entry.title} here`,()=>{
-          position=entries.findIndex(item=>item.id===entry.id);draw();
-          openRoomCreation(entry,$(`gallery-room-try-${entry.id}`)||invite);
-        });
-        invite.id=`gallery-room-invite-${entry.id}`;
-      }
-    }
-    const display=html("div","gallery-room-display",undefined,panel);
-    display.id="gallery-room-display";display.tabIndex=-1;
-    const controls=html("div","workshop-pages",undefined,panel);
-    controls.setAttribute("role","group");controls.setAttribute("aria-label","Browse finished creations");
-    const previous=workshopButton(controls,"Previous creation",()=>turn(-1));
-    previous.id="gallery-room-previous";
-    const status=html("span","small",undefined,controls);
-    status.id="gallery-room-position";status.setAttribute("role","status");
-    const next=workshopButton(controls,"Next creation",()=>turn(1));
-    next.id="gallery-room-next";
-    for(const button of [previous,next])button.setAttribute("aria-controls",display.id);
-    let position=Math.max(0,entries.findIndex(entry=>entry.id===galleryRoomChoice));
-    function draw() {
-      const entry=entries[position];galleryRoomChoice=entry.id;
-      display.replaceChildren();renderCreationCard(entry,display);
-      status.textContent=`${position+1} of ${entries.length} · ${entry.title}`;
-      previous.disabled=position===0;next.disabled=position===entries.length-1;
-    }
-    function turn(delta) {
-      position=Math.max(0,Math.min(entries.length-1,position+delta));draw();
-      display.focus({preventScroll:true});display.scrollIntoView?.({block:"nearest"});
-    }
-    draw();
-  }
-  const link=html("a","room-shelf-link","Explore all creations in the Gallery →",panel);
-  link.href="#gallery-view";
-  roomPassages(panel,"gallery");
+  const slot=html("div","room-asset",undefined,content);
+  slot.tabIndex=-1;
+  mountedRoom={slot,room:"gallery",frame,record:data,topic:"catalog",asset:globalThis.EmberhallGalleryRoom,
+    focusAfterUpdate(id) {return id==="gallery-room-catalog-retry"?"gallery-room-display":id;},
+    paint(stage,asset) {
+      asset.render(stage,{html,composedRoom,renderCatalogRecovery,roomCreationUrl,workshopButton,
+        openRoomCreation,$,renderCreationCard,roomPassages},
+        {current,collectionAvailable:Boolean(catalog),entriesAtMoment:completedCatalog(),
+          choice:galleryRoomChoice,rememberChoice:id=>{galleryRoomChoice=id;}});
+    }};
+  paintMountedRoom(mountedRoom);
 }
 function renderViewContext() {
   const context=$("view-context");
@@ -7053,17 +7045,7 @@ async function loadRecord(useHistory) {
     loadCraftOutcomes(data);
     if(catalogSource!==data.source_head) {
       await loadCatalog(data.source_head);
-      if(catalog) {
-        preserveRefreshPosition(renderAuxiliaryViews);
-        // A retry may already have rebuilt this room and restored focus.
-        const roomRetry=$("gallery-room-catalog-retry");
-        if(selected==="gallery"&&roomRetry&&
-           document.querySelector?.(".page-view:not([hidden])")?.id==="house-view") {
-          const retryHadFocus=document.activeElement===roomRetry;
-          roomPanel();
-          if(retryHadFocus)($("gallery-room-display")||document.querySelector?.(".room-card"))?.focus({preventScroll:true});
-        }
-      }
+      if(catalog)preserveRefreshPosition(renderAuxiliaryViews);
     }
     const recovered=!recovery.hidden;
     const recoveryHadFocus=document.activeElement===retry||document.activeElement===recovery;
