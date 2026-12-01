@@ -215,8 +215,26 @@ ctx.fail=value=>failure=value;
  fetch=async()=>new Response(JSON.stringify(newest));recoveryReady=true;controlsReady=true;
  assert.equal(await refreshHistoryPublication(),true);assert.equal(data,selectedView);assert.equal(frame.seq,oldSequence);
  assert.equal(boundedNavigation.present.identity.last_sequence,12);
- assert.match($('event-number-result').textContent,/Latest opens event 12/);
+ const publicationResult=$('history-publication-result');
+ const successfulCheckMessage=publicationResult.textContent;
  await boundedVisit(()=>boundedNavigation.latest());assert.equal(frame.seq,12);assert.equal(data.journal_head,'newest');
+ // A deferred check must leave newer event feedback readable when it settles.
+ const realRefresh=refresh;let finishCheck;
+ refresh=()=>new Promise(resolve=>finishCheck=resolve);
+ const check=refreshHistoryPublication();
+ const pendingCheckMessage=publicationResult.textContent;
+ assert.equal($('history-publication-refresh').disabled,true);
+ assert.equal(await jumpToSequence(5),true);
+ const eventResult=$('event-number-result');
+ assert.match(eventResult.textContent,/Opened event 5/);
+ finishCheck(false);
+ assert.equal(await check,false);
+ assert.match(eventResult.textContent,/Opened event 5/);
+ assert.match(successfulCheckMessage,/Latest opens event 12/);
+ assert.match(pendingCheckMessage,/Checking for a newer published record/);
+ assert.match(publicationResult.textContent,/Could not check the publication/);
+ assert.equal($('history-publication-refresh').disabled,false);
+ refresh=realRefresh;
  // An unchanged publication does not cancel a later visitor's pending target.
  let done;pending.set(3,{promise:new Promise(r=>done=r)});const held=jumpToSequence(3);
  await Promise.resolve();const generation=boundedNavigation.generation;installBoundedNavigation(newest);
