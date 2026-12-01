@@ -2062,12 +2062,13 @@ function recentGrowth(frames, endIndex, endAt) {
   }
   return changes.reverse();
 }
-function renderChoiceProgress(box) {
+function renderChoiceProgress(box,linkIdPrefix) {
   const choices=(frame.voting?.choices||[]).filter(choice=>choice.status==="open");
   for(const choice of choices) {
     const counted=choice.votes.filter(vote=>vote.counted===true).length;
     const row=html("p","",`Council choosing: ${counted} of 3 counted votes · ${choice.candidates.length} candidates. `,box);
     const link=html("a","","See candidates and votes →",row);link.href="#voting-card";
+    if(linkIdPrefix)link.id=linkIdPrefix+choice.id;
   }
   return choices.length>0;
 }
@@ -2121,15 +2122,18 @@ function renderRecentGrowth() {
   const active=(frame.shelf?.projects||[]).filter(project=>project.status==="active");
   if(active.length) {
     const building=html("a","growth-building",`Building now: ${active.map(project=>titleFor(project,"project")).join("; ")}`,box);
+    building.id="growth-building-link";
     building.href="#shelf-card";
   }
   if(openNeeds().length){
     const asked=html("a","growth-building",`Asked of the Steward: ${openNeeds().length} ${openNeeds().length===1?"need waits":"needs wait"} for an answer`,box);
+    asked.id="growth-needs-link";
     asked.href="#shelf-card";
   }
-  const choosing=renderChoiceProgress(box);
+  const choosing=renderChoiceProgress(box,"growth-choice-");
   if(!active.length&&!choosing) {
     const link=html("a","growth-building","No selected project is active. See the shelf and council choices →",box);
+    link.id="growth-shelf-link";
     link.href="#shelf-card";
   }
   if(!boundedNavigation&&data.history?.current_only&&historyLength()>1) {

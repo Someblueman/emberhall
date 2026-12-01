@@ -59,6 +59,18 @@ for(const changed of [false,true]){
  assert.equal(document.activeElement,galleryLink(),'Gallery link keeps keyboard focus');
  assert.equal(galleryLink().href,'#gallery-view');
 }
+frame={...frame,shelf:{...frame.shelf,needs:[{status:'open'}]}};
+renderRecentGrowth();
+for(const changed of [false,true]){
+ for(const id of ['growth-building-link','growth-needs-link']){
+  const old=$(id);old.focus();refreshView(changed);
+  assert.notEqual($(id),old);
+  assert.equal(document.activeElement,$(id),id+' keeps keyboard focus');
+  assert.equal($(id).href,'#shelf-card');
+ }
+}
+frame=frames[3];refreshView(true);
+assert.equal(document.activeElement,$('growth-list'),'an answered need leaves focus in the card');
 const outside=document.createElement('button');outside.focus();refreshView(true);
 assert.equal(document.activeElement,outside);
 let jumped=null;jumpToSequence=seq=>jumped=seq;
@@ -68,6 +80,10 @@ index=0;frame=frames[0];current=false;renderRecentGrowth();
 assert(text(nodes['recent-growth']).includes('No selected project is active'));
 assert(text(nodes['recent-growth']).includes('No room or project milestone changed'));
 assert(!text(nodes['recent-growth']).includes('Shadow Theatre'));
+const inactiveShelf=$('growth-shelf-link');
+inactiveShelf.focus();renderRecentGrowth();
+assert.notEqual($('growth-shelf-link'),inactiveShelf);
+assert.equal(document.activeElement,$('growth-shelf-link'));
 // An open choice explains empty build slots, using only the selected frame.
 frame={...frames[0],voting:{choices:[{id:'internal-round',status:'open',candidates:[1,2,3,4,5],
  votes:[{counted:true},{counted:false},{counted:true}]}]}};
@@ -76,7 +92,16 @@ assert(text(nodes['recent-growth']).includes('Council choosing: 2 of 3 counted v
 assert(!text(nodes['recent-growth']).includes('No selected project is active'));
 assert(!text(nodes['recent-growth']).includes('internal-round'));
 assert(all(nodes['recent-growth']).some(node=>node.href==='#voting-card'));
+const choiceLink=$('growth-choice-internal-round');
+choiceLink.focus();
+frame.voting.choices.unshift({...frame.voting.choices[0],id:'new-round'});
+renderRecentGrowth();
+assert.notEqual($('growth-choice-internal-round'),choiceLink);
+assert.equal(document.activeElement,$('growth-choice-internal-round'));
+assert.equal(document.activeElement.href,'#voting-card');
+frame.voting.choices.shift();
 frame.voting.choices[0].status='closed';renderRecentGrowth();
+assert.equal(document.activeElement,galleryLink(),'a closed choice leaves focus in the card');
 assert(!text(nodes['recent-growth']).includes('Council choosing'));
 frame=frames[0];renderRecentGrowth(); // older snapshot with no voting projection
 assert(!text(nodes['recent-growth']).includes('Council choosing'));
