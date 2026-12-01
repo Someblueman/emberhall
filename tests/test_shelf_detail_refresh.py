@@ -15,7 +15,10 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 class Element {
   constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.dataset = {}; this.style = {}; this.attributes = {}; this.className = ''; this.id = ''; this.open = false; this.value = ''; }
   appendChild(node) { this.children.push(node); return node; }
-  replaceChildren(...nodes) { this.children = nodes; }
+  replaceChildren(...nodes) {
+    for (const child of this.children) for (const row of all(child)) row.isConnected = false;
+    this.children = nodes;
+  }
   setAttribute(k, v) { this.attributes[k] = String(v); if (k === 'id') this.id = String(v); if (k === 'class') this.className = String(v); }
   getAttribute(k) { return k in this.attributes ? this.attributes[k] : null; }
   addEventListener(k, fn) { this.listeners[k] = fn; }
@@ -30,6 +33,7 @@ class Element {
   focus() {}
 }
 function matches(node, sel) {
+  if (sel === 'details[data-shelf-key]') return node.tag === 'details' && node.getAttribute('data-shelf-key') !== null;
   const last = sel.split(/\s+/).filter(Boolean).pop();
   if (!last || !last.startsWith('.')) return false;
   return node.className.split(/\s+/).includes(last.slice(1));
@@ -72,11 +76,20 @@ assert(find('shelf-needs-answered')[0].open === true, 'answered group stays open
 assert(find('shelf-need')[1].open === false, 'unopened need stays closed');
 const summaries = all(box).filter(n => n.tag === 'summary' && n.id.startsWith('shelf-'));
 assert(summaries.length >= 3, `summaries carry stable ids (${summaries.length})`);
-const again = find('shelf-idea')[0]; again.open = false; again.listeners.toggle && again.listeners.toggle();
+const again = find('shelf-idea')[0];
+again.open = false;
 run(`shelf();`);
-assert(find('shelf-idea')[0].open === false, 'closed idea stays closed');
+const closed = find('shelf-idea')[0];
+assert.equal(closed.open, false, 'close survives a redraw before toggle delivery');
+closed.open = true;
+run(`shelf();`);
+assert.equal(find('shelf-idea')[0].open, true, 'open survives a redraw before toggle delivery');
+closed.open = false;
+closed.listeners.toggle();
+assert.equal(run(`shelfOpen.has('idea:idea-1')`), true, 'a detached callback cannot overwrite state');
 '''
-        self.assertEqual(subprocess.run(["node", "-e", script, str(source)], capture_output=True).returncode, 0)
+        result = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":
