@@ -1631,6 +1631,7 @@ function personRow(r, parent, moment=frame) {
   if(r.room==="door"&&r.pose!=="unconfirmed"&&r.pose!=="sleeping")
     html("span","small","Arrived · no later room activity recorded. Reading and waiting do not move a figure.",info);
   const runs=moment.runs.filter(run=>run.resident===r.id),history=html("details","resident-history",undefined,info);
+  history.dataset.resident=r.id;
   html("summary","",`${runs.length} recorded ${runs.length===1?"run":"runs"}`,history);
   // Run receipts can span thousands of entries across the house. Build this
   // resident's closed history only on demand, using the frame that made the row.
@@ -6617,9 +6618,25 @@ function preserveRefreshPosition(redraw) {
   if(searchSelection)$(searchSelection.id)?.setSelectionRange?.(searchSelection.start,searchSelection.end,searchSelection.direction);
 }
 function refreshView(changed=false) {
+  const room=selected,floor=selectedFloor;
+  const residentHistories=()=>Array.from($("room-content")?.querySelectorAll?.("details")||[])
+    .filter(item=>item.className==="resident-history"&&item.dataset?.resident);
+  const histories=current?residentHistories():[];
+  const openHistories=new Set(histories.filter(item=>item.open).map(item=>item.dataset.resident));
+  const focusedHistory=histories.find(item=>item.firstElementChild&&
+    item.firstElementChild===document.activeElement)?.dataset.resident;
   preserveRefreshPosition(()=>{
     if(changed)render();
     else {lighting();roomPanel();drawHouse();renderViewContext();renderAuxiliaryViews();renderRecentGrowth();renderLately();}
+    // Keep this visit's open rows through a live redraw, without carrying
+    // their state into a different room or an explicit history jump.
+    if(current&&room===selected&&floor===selectedFloor&&(openHistories.size||focusedHistory)){
+      for(const item of residentHistories()){
+        const id=item.dataset.resident;
+        if(openHistories.has(id))item.open=true;
+        if(focusedHistory&&id===focusedHistory)item.firstElementChild?.focus?.({preventScroll:true});
+      }
+    }
   });
 }
 function refresh(useHistory=historyOpened) {
