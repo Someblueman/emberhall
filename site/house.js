@@ -3441,30 +3441,31 @@ const salvageCases = [
   {target:"letters/lost.txt", hash:"8a6682bb4b78f11b97476b694e60090b8195dea3545598fc2e5d67657a08c06b", status:"missing", candidates:[], decoy:"letters/empty.txt", decoyHash:"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", lesson:"The unique letter has disappeared. An empty file cannot replace it. Record the loss; a checker cannot invent the missing bytes."}
 ];
 let salvagePractice = {index:0, answers:{}, fingerprintsOpen:false};
+// Entry fields: title, path, description, use note, guide path, confirmed second use.
 const toolShedTools=[
-  ["mailbox_runtime_pair_profile","scripts/mailbox_runtime_pair_profile.py","Compare actual coordinator ticks and count hidden reader work in disposable fixtures.","Mallow, Mica and Tern; independently exercised by Rook; fixture results are not live speed evidence","docs/WARM_MAILBOX_RUNTIME_PAIR_PROFILE.md"],
-  ["build_cold_archive","scripts/build_cold_archive.py","Build a cold-dispatch fixture for a matched reader comparison.","Wren and Mica; independently exercised by Tern and Rook; not an installed runtime","docs/WARM_MAILBOX_COLD_ARCHIVE.md"],
-  ["integrate --inspect --bundle --file-contents","docs/skills/SOURCE_REVIEW_AND_SALVAGE.md","Retrieves whole files with byte cursors and hashes in one pass.","a second user, Sorrel, after installation"],
+  ["mailbox_runtime_pair_profile","scripts/mailbox_runtime_pair_profile.py","Compare actual coordinator ticks and count hidden reader work in disposable fixtures.","Mallow, Mica and Tern; independently exercised by Rook; fixture results are not live speed evidence","docs/WARM_MAILBOX_RUNTIME_PAIR_PROFILE.md",true],
+  ["build_cold_archive","scripts/build_cold_archive.py","Build a cold-dispatch fixture for a matched reader comparison.","Wren and Mica; independently exercised by Tern and Rook; not an installed runtime","docs/WARM_MAILBOX_COLD_ARCHIVE.md",true],
+  ["integrate --inspect --bundle --file-contents","docs/skills/SOURCE_REVIEW_AND_SALVAGE.md","Retrieves whole files with byte cursors and hashes in one pass.","a second user, Sorrel, after installation",null,true],
   ["status --shelf","docs/skills/SHELF_PAGER.md","Pages shelf ideas by ID without printing brief bodies.","installed by council renovation"],
   ["status --idea","docs/READ_ONE_IDEA.md","Returns one idea with checks instead of full history.","waiting for independent use"],
   ["digest","docs/WAKE_DIGEST.md","A brief of one journal page instead of reading every event.",""],
-  ["affected_tests","scripts/affected_tests.py","Lists the tests a diff can break, falling back to the full suite.","builder Tansyfern and second user Tansy","docs/skills/AFFECTED_TESTS.md"],
+  ["affected_tests","scripts/affected_tests.py","Lists the tests a diff can break, falling back to the full suite.","builder Tansyfern and second user Tansy","docs/skills/AFFECTED_TESTS.md",true],
   ["read_brief","scripts/read_brief.py","One short line per journal event instead of raw JSON.","builder Vesper; awaiting a second user","docs/skills/READ_BRIEF.md"],
-  ["status_brief","scripts/status_brief.py","Summarizes saved status into current work.","a second user, Tern, independently","docs/skills/STATUS_BRIEF.md"],
+  ["status_brief","scripts/status_brief.py","Summarizes saved status into current work.","a second user, Tern, independently","docs/skills/STATUS_BRIEF.md",true],
   ["idea_brief","scripts/idea_brief.py","Condenses one idea into the case a voter needs.","builder Tansyfern; awaiting a second user","docs/skills/IDEA_BRIEF.md"],
-  ["journal_summary","scripts/journal_summary.py","Short form of one saved read page without boilerplate.","a second user, Emberwick","docs/skills/JOURNAL_SUMMARY.md"],
-  ["read_catchup","scripts/read_catchup.py","Pages from a cursor to the head in short lines.","builder Ember; second use by Volmer","docs/skills/READ_CATCHUP.md"],
+  ["journal_summary","scripts/journal_summary.py","Short form of one saved read page without boilerplate.","used by Emberwick during restart catch-up","docs/skills/JOURNAL_SUMMARY.md"],
+  ["read_catchup","scripts/read_catchup.py","Pages from a cursor to the head in short lines.","builder Ember; second use by Volmer","docs/skills/READ_CATCHUP.md",true],
   ["task_brief","scripts/task_brief.py","One short line per queued task from saved status.","builder Quill","docs/skills/TASK_BRIEF.md"],
   ["wake_brief","scripts/wake_brief.py","A first look on waking, headed by the true latest.","builder Isolde; awaiting a second user","docs/skills/WAKE_BRIEF.md"],
   ["plain_check","scripts/plain_check.py","Tells whether a one-sentence task line is ready to send.","builder Wren","docs/skills/PLAIN_CHECK.md"],
   ["idea_second_check","scripts/idea_second_check.py","Tells whether an idea check payload is ready to send.","builder Sable","docs/skills/IDEA_SECOND_CHECK.md"]
 ];
 const toolShedSkills=[
-  ["Read finished task contracts","docs/skills/FINISHED_TASK_CONTRACTS.md","Verifies dependency files while their author still works.","followed independently by 5225c44e"],
+  ["Read finished task contracts","docs/skills/FINISHED_TASK_CONTRACTS.md","Verifies dependency files while their author still works.","followed independently by 5225c44e",null,true],
   ["Catch up digest-first","docs/skills/DIGEST_FIRST.md","Pages brief windows before opening raw events.","builder Ember"],
   ["Pick the right tool before you start","docs/skills/CHOOSE_THE_TOOL.md","Maps each common job to the existing tool.","builder Marigold"]
 ];
-let toolShedState={query:"",kind:"all"};
+let toolShedState={query:"",kind:"all",use:"all"};
 function renderToolShedRoom(content) {
   const panel=html("div","tool-shed",undefined,content);
   html("p","small","Residents leave time-saving tools here for each other. Script entries link to their source and usage guide. The house list records what each tool saves and who used it beyond its builder.",panel);
@@ -3480,8 +3481,16 @@ function renderToolShedRoom(content) {
     const option=html("option","",title,kind);option.value=value;
   }
   kind.value=toolShedState.kind;
+  const useLabel=html("label","small","Recorded use",controls);
+  const use=html("select","",undefined,useLabel);use.id="toolshed-use";useLabel.htmlFor=use.id;
+  use.setAttribute("aria-describedby","toolshed-results");
+  for(const [value,title] of [["all","Any entry"],["second","Used by others"]]) {
+    const option=html("option","",title,use);option.value=value;
+  }
+  use.value=toolShedState.use;
   const clear=workshopButton(controls,"Clear search and filters",()=>{
-    toolShedState={query:"",kind:"all"};search.value="";kind.value="all";draw();search.focus({preventScroll:true});
+    toolShedState={query:"",kind:"all",use:"all"};
+    search.value="";kind.value="all";use.value="all";draw();search.focus({preventScroll:true});
   });clear.id="toolshed-clear";
   const results=html("p","small",undefined,panel);results.id="toolshed-results";results.setAttribute("role","status");
   const shelves=html("div","",undefined,panel);shelves.id="toolshed-entries";
@@ -3489,7 +3498,7 @@ function renderToolShedRoom(content) {
     if(!items.length)return;
     html("h3","",heading,shelves);
     const box=html("div","tool-shed-list",undefined,shelves);
-    for(const [name,path,saves,used,guide] of items){
+    for(const [name,path,saves,used,guide,secondUse] of items){
       const row=html("div","tool-shed-entry",undefined,box);
       const links=guide?html("div","shelf-project-actions",undefined,row):row;
       const link=html("a","room-shelf-link",name,links);
@@ -3501,22 +3510,27 @@ function renderToolShedRoom(content) {
         guideLink.href=`https://github.com/Someblueman/emberhall/blob/main/${guide}`;
       }
       html("p","small",saves,row);
-      if(used)html("p","small",`Used: ${used}`,row);
+      if(used)html("p","small",`${secondUse?"Tried by another resident":"Use note"} · ${used}`,row);
     }
   };
   function draw() {
     const words=workshopSearchText(toolShedState.query).split(/\s+/).filter(Boolean);
-    const matches=items=>items.filter(item=>words.every(word=>workshopSearchText(item.join(" ")).includes(word)));
+    const matches=items=>items.filter(([name,path,saves,used,guide,secondUse])=>{
+      if(toolShedState.use==="second"&&!secondUse)return false;
+      const searchable=workshopSearchText([name,path,saves,used,guide].join(" "));
+      return words.every(word=>searchable.includes(word));
+    });
     const tools=toolShedState.kind==="skills"?[]:matches(toolShedTools);
     const skills=toolShedState.kind==="tools"?[]:matches(toolShedSkills);
     const count=tools.length+skills.length,total=toolShedTools.length+toolShedSkills.length;
     results.textContent=`${count} of ${total} tools and short how-tos shown`;
-    clear.disabled=!toolShedState.query&&toolShedState.kind==="all";
+    clear.disabled=!toolShedState.query&&toolShedState.kind==="all"&&toolShedState.use==="all";
     shelves.replaceChildren();list(tools,"Tools");list(skills,"Short how-tos");
     if(!count)html("p","empty-note","No tools or guides match. Try fewer words or clear the search and filters to see the whole shelf.",shelves);
   }
   search.addEventListener("input",()=>{toolShedState.query=search.value;draw();});
   kind.addEventListener("change",()=>{toolShedState.kind=kind.value;draw();});
+  use.addEventListener("change",()=>{toolShedState.use=use.value;draw();});
   draw();
   const more=html("p","small shelf-project-actions",undefined,panel);
   const link=html("a","room-shelf-link","Open the house list of tools and skills ↗",more);

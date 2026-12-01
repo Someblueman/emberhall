@@ -89,7 +89,7 @@ class ToolShedRoomTests(unittest.TestCase):
         for _, path in catalogue()[0] + catalogue()[1]:
             self.assertTrue((ROOT / path).is_file(), path)
         source = (ROOT / 'site/house.js').read_text().split('const toolShedTools=[', 1)[1].split('];', 1)[0]
-        for guide in re.findall(r',"(docs/[^"]+)"\],?$', source, re.M):
+        for guide in re.findall(r',"(docs/[^"]+)"(?:,true)?\],?$', source, re.M):
             self.assertTrue((ROOT / guide).is_file(), guide)
 
     def test_renderer_lists_every_entry_with_a_link(self):
@@ -145,6 +145,35 @@ get('toolshed-search').value='  ';get('toolshed-search').listeners.input();
 assert.equal(all(get('toolshed-entries')).filter(n=>n.tag==='a'&&!n.id.startsWith('toolshed-guide-')).length,toolShedTools.length+toolShedSkills.length);
 get('toolshed-kind').value='skills';get('toolshed-kind').listeners.change();
 assert.equal(all(get('toolshed-entries')).filter(n=>n.tag==='a').length,toolShedSkills.length);
+''')
+
+    def test_independent_use_filter_combines_and_preserves_evidence(self):
+        self.run_renderer(r'''
+root.replaceChildren();renderToolShedRoom(root);
+const use=get('toolshed-use');
+assert.equal(use.attrs['aria-describedby'],'toolshed-results');
+use.focus();use.value='second';use.listeners.change();
+const entries=()=>text(get('toolshed-entries'));
+assert.match(text(get('toolshed-results')),/^7 of /);
+assert.match(entries(),/fixture results are not live speed evidence/);
+assert.match(entries(),/a second user, Sorrel, after installation/);
+assert.doesNotMatch(entries(),/installed by council renovation|awaiting a second user|journal_summary/);
+const kind=get('toolshed-kind');kind.value='skills';kind.listeners.change();
+assert.match(text(get('toolshed-results')),/^1 of /);
+assert.match(entries(),/Read finished task contracts/);
+const query=get('toolshed-search');query.value='catch up';query.listeners.input();
+assert.match(text(get('toolshed-results')),/^0 of /);
+preserveRefreshPosition(()=>{root.replaceChildren();renderToolShedRoom(root);});
+assert.equal(document.activeElement,get('toolshed-use'));
+assert.equal(get('toolshed-use').value,'second');
+assert.equal(get('toolshed-kind').value,'skills');
+assert.equal(get('toolshed-search').value,'catch up');
+get('toolshed-clear').listeners.click();
+assert.equal(get('toolshed-use').value,'all');
+assert.equal(get('toolshed-kind').value,'all');
+assert.equal(get('toolshed-search').value,'');
+assert.equal(document.activeElement,get('toolshed-search'));
+assert.match(text(get('toolshed-results')),/^19 of 19 /);
 ''')
 
     def test_room_fact_and_description(self):
