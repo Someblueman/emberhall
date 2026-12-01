@@ -122,15 +122,36 @@ const body=text(root);
 assert.match(body,/Repairs on the bench/);
 assert(body.includes(`${REPAIR_BENCH.filter(item=>item.open).length} repairs still open`));
 assert(body.includes(`${REPAIR_BENCH.filter(item=>!item.open).length} done`));
+const source=all(root).find(n=>n.id==='repair-source-list');
+assert.equal(source.textContent,'Read the full repair list');
+assert.match(source.href,/\/docs\/SITE_REPAIRS\.md$/);
 for(const entry of REPAIR_BENCH){
   assert(body.includes(entry.id+' '+entry.title), 'renders '+entry.id);
-  const link=all(root).find(n=>n.tag==='a'&&n.href===`https://github.com/Someblueman/emberhall/blob/main/docs/${entry.doc}`);
-  assert(link,'witness link '+entry.id);
+  const link=all(root).find(n=>n.id===`repair-doc-${entry.id}`);
+  assert.equal(link.textContent,`Read about ${entry.id} · ${entry.title}`);
+  assert.equal(link.href,`https://github.com/Someblueman/emberhall/blob/main/docs/${entry.doc}`);
 }
 assert.equal(all(root).filter(n=>n.className==='repair-item').length,REPAIR_BENCH.length);
 assert.equal(all(root).find(n=>n.tag==='summary').textContent,`Done (${REPAIR_BENCH.filter(item=>!item.open).length})`);
 """
         self.run_node_checks(checks)
+
+    @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
+    def test_full_repair_list_link_keeps_focus_on_both_updates(self) -> None:
+        self.run_node_checks(r"""
+roomPanel=()=>{root.replaceChildren();renderRepairBench(root);};
+render=roomPanel;
+lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
+roomPanel();
+for(const changed of [false,true]){
+  const old=document.getElementById('repair-source-list');
+  old.focus();
+  refreshView(changed);
+  const replacement=document.getElementById('repair-source-list');
+  assert.notEqual(replacement,old);
+  assert.equal(document.activeElement,replacement);
+}
+""")
 
     @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
     def test_bench_interior_draws_open_tickets(self) -> None:
