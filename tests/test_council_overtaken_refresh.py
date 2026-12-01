@@ -44,13 +44,24 @@ assert.equal(document.activeElement,summaryOf(folded()),'summary keeps focus aft
 frame={...frame,seq:4};refreshView(false);
 assert.equal(folded().open,true,'opened group stays open after an unchanged check');
 assert.equal(document.activeElement,summaryOf(folded()),'summary keeps focus after an unchanged check');
+// The browser changes .open immediately and dispatches toggle later.
+for (const changed of [true,false]) {
+  folded().open=false;
+  frame={...frame,seq:frame.seq+1};refreshView(changed);
+  assert.equal(folded().open,false,'a pending close survives refresh');
+  assert.equal(document.activeElement,summaryOf(folded()),'the closed summary keeps focus');
+  folded().open=true;
+  frame={...frame,seq:frame.seq+1};refreshView(changed);
+  assert.equal(folded().open,true,'a pending open survives refresh');
+  assert.equal(document.activeElement,summaryOf(folded()),'the open summary keeps focus');
+}
 // A proposal link inside the opened group also keeps its focus.
 link('council-proposal-old-two').focus();
-frame={...frame,seq:5};refreshView(true);
+frame={...frame,seq:frame.seq+1};refreshView(true);
 assert.equal(folded().open,true,'group stays open while a link inside it is focused');
 assert.equal(document.activeElement,link('council-proposal-old-two'),'overtaken proposal link keeps focus');
 folded().open=false;folded().dispatch('toggle');
-frame={...frame,seq:6};refreshView(true);
+frame={...frame,seq:frame.seq+1};refreshView(true);
 assert.equal(folded().open,false,'closed group stays closed');
 // Deliberate history visits start closed, like the proposal pages (R68).
 folded().open=true;folded().dispatch('toggle');
