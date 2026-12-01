@@ -64,6 +64,20 @@ assert.ok(all(nodes['room-content']).includes(focused));
 assert.match(text(focused),/View event 3/);
 focused.listeners.click();
 assert.deepEqual(visits,[3,3]);
+// Changing a native disclosure queues its toggle event. Redraw before delivery.
+const currentMarks=()=>all(nodes['room-content']).find(n=>n.className==='room-marks');
+const oldOpen=currentMarks();
+oldOpen.open=false;
+roomPanel();
+const oldClosed=currentMarks();
+assert.equal(oldClosed.open,false,'a close survives a redraw before its toggle event');
+oldClosed.open=true;
+roomPanel();
+assert.equal(currentMarks().open,true,'an open survives a redraw before its toggle event');
+assert.equal(all(currentMarks()).filter(n=>n.className==='scar').length,4);
+oldOpen.listeners.toggle();
+roomPanel();
+assert.equal(currentMarks().open,true,'a replaced disclosure cannot close the current one');
 // A room with no marks has no empty disclosure.
 frame={seq:1,at:100,rooms:[{id:'door',name:'Door'}],residents:[],runs:[],tasks:[],scars:[]};
 data={timezone:'Europe/London',frames:[frame]};roomPanel();

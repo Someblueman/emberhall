@@ -4367,6 +4367,7 @@ function composedRoom(content, room, title) {
 let openBenchAccounts=new Set();
 let openRoomReaders=new Set();
 let openRoomMarks=new Set(),openRoomRemembered=new Set();
+let renderedRoomMarks=null;
 const roomAboutStates=new Map();
 function roomPassages(panel, from) {
   const destinations=[["workshop","To the Workshop"],["gallery","To the Gallery"],["hearth","To the Hearth"]]
@@ -4477,6 +4478,12 @@ function roomPanel(focusedHearthVisit=null) {
   if(previousAbout?.dataset.room)roomAboutStates.set(previousAbout.dataset.room,{
     open:previousAbout.open,history:Boolean(previousAbout.querySelector(".room-history")?.open)
   });
+  if(renderedRoomMarks) {
+    const {id,element}=renderedRoomMarks;
+    if(element.open)openRoomMarks.add(id);
+    else openRoomMarks.delete(id);
+    renderedRoomMarks=null;
+  }
   const previousFingerprints=content.querySelector?.("#salvage-fingerprints");
   if(previousFingerprints)salvagePractice.fingerprintsOpen=previousFingerprints.open;
   content.replaceChildren();
@@ -4652,6 +4659,7 @@ function roomPanelRecord(content,room,focusedHearthVisit=null) {
     const rows=roomScars.map(s=>({scar:s,standing:scarStanding(s,markTasks),visit:canVisitScar(s)}));
     const marks=html("details","room-marks",undefined,content);
     const marksId=`room-marks-${room.id}`;
+    renderedRoomMarks={id:marksId,element:marks};
     marks.open=openRoomMarks.has(marksId);
     html("summary","",`${roomScars.length} old ${roomScars.length===1?"mark":"marks"} kept here`,marks).id=marksId;
     html("p","small","These marks are historical receipts, not alerts that a run is still failing.",marks);
@@ -4670,10 +4678,7 @@ function roomPanelRecord(content,room,focusedHearthVisit=null) {
         }
       });
     };
-    marks.addEventListener("toggle",()=>{
-      if(marks.open)openRoomMarks.add(marksId);else openRoomMarks.delete(marksId);
-      buildMarks();
-    });
+    marks.addEventListener("toggle",buildMarks);
     buildMarks();
   }
   if(room) {
