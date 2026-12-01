@@ -2917,7 +2917,7 @@ function renderCountingRoom(content) {
   const searchRow=html("div","workshop-search",undefined,panel);
   const searchLabel=html("label","small","Find a recorded run",searchRow);
   const search=html("input","",undefined,searchLabel);search.id="counting-search";search.type="search";
-  searchLabel.setAttribute("for",search.id);search.placeholder="Resident, model, run or handed-on work";
+  searchLabel.setAttribute("for",search.id);search.placeholder="Resident, model, run, outcome or handed-on work";
   search.value=countingState.query;search.setAttribute("aria-describedby","counting-results");
   html("p","small","A handoff means a finished task receipt was recorded by this moment. It does not mean the source was accepted or delivered; a successful process can have no handoffs.",panel).id="counting-handoff-help";
   html("p","small","Outcomes are the process results recorded here. An unrecorded outcome is unknown; task handoffs and source acceptance are separate.",panel).id="counting-outcome-help";
@@ -2934,6 +2934,8 @@ function renderCountingRoom(content) {
       (!countingState.outcome||countingState.outcome==="all"||countingOutcome(r)===countingState.outcome)&&
       (!countingState.handoffs||countingState.handoffs==="all"||(countingState.handoffs==="with") === (finishesOf(r).length>0))&&
       (!query||workshopSearchText([r.id,r.resident,residentName(r.resident),r.model,
+        r.outcome||r.status||"",countingOutcomeLabel(countingOutcome(r)),lane,
+        (kinds[r.agent]||kinds.unrecorded).name,r.agent,
         ...finishesOf(r).flatMap(receipt=>[receipt.task,taskNames.get(receipt.task)])].filter(Boolean).join(" ")).includes(query));
     });
   }
