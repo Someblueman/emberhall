@@ -4055,7 +4055,7 @@ function renderChronicleRoom(content) {
   const next=html("button","quiet-button","Next changes",pages);next.id="chronicle-next";next.type="button";
   for(const button of [previous,next])button.setAttribute("aria-controls",list.id);
   function draw() {
-    const query=workshopSearchText(chronicleState.query);
+    const queryWords=workshopSearchText(chronicleState.query).split(/\s+/).filter(Boolean);
     clear.disabled=!chronicleState.query;
     const matches=entries.filter(event=>{
       if(chronicleState.room!=="all"&&event.roomId!==chronicleState.room)return false;
@@ -4063,7 +4063,8 @@ function renderChronicleRoom(content) {
       const task=tasks.find(task=>task.id===event.task);
       const words=[event.roomName,event.roomId,verbs[event.kind],event.purpose,event.reason,
         event.actor?residentName(event.actor):"",event.task,task?.title,event.sequence];
-      return !query||workshopSearchText(words.filter(value=>value!==undefined&&value!==null).join(" ")).includes(query);
+      const searchable=workshopSearchText(words.filter(value=>value!==undefined&&value!==null).join(" "));
+      return queryWords.every(word=>searchable.includes(word));
     });
     if(chronicleState.order==="newest")matches.reverse();
     chronicleState.page=Math.max(0,Math.min(chronicleState.page,Math.ceil(matches.length/CHRONICLE_PAGE_SIZE)-1));
