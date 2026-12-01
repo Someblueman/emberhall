@@ -4,6 +4,7 @@ import hashlib
 import json
 import subprocess
 import tempfile
+import time
 import types
 import unittest
 
@@ -14,6 +15,7 @@ from unittest.mock import patch
 from house import home, home_work, maintenance, providers, source_delivery, staffing
 from house.body import export
 from tests.support import HouseCase
+from tests.test_project_work import projects, start_data
 
 GIT = ("git", "-c", "commit.gpgsign=false", "-c", "user.name=Test", "-c", "user.email=test@local")
 
@@ -505,6 +507,146 @@ class FrameCopyTests(HouseCase):
         self.assertGreater(len(fast), 3)
         self.assertEqual(json.dumps(fast), json.dumps(slow))
         self.assertEqual(fast, slow)
+
+
+class ReviewAdmissionTests(HouseCase):
+    """The real admission loop of Coordinator.tick with native starts replaced.
+
+    The journal is real (three or fewer ordinary runs, a ready project task); the migration and the review
+    requests are laid over each state read, because a review request needs a stopped contribution to be
+    admitted by the reducer. The start stub records its arguments and "starts" a fake active run that the
+    next read shows, so the loop sees the places it has used.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.record = projects(self)
+        self.runtime = self.root / "fixture.pyz"
+        self.runtime.write_bytes(b"inert")
+        self.coordinator = home.Coordinator(self.record, self.runtime)
+        self.addCleanup(self.coordinator.close)
+        self.addCleanup(self.coordinator.running.clear)    # the fake runs have no process or log to reap
+        self.coordinator.private.mkdir(exist_ok=True)
+        self.requests, self.fake_runs, self.calls = {}, {}, []
+        self.real_read = self.record.read
+
+    def regulars(self, count):
+        """Ordinary runs, each holding a task claim, so none is idle to cover the ready project task."""
+        for n in range(count):
+            resident = f"resident-busy{n}"
+            self.record.append("life", CONTROLLER, start_data(f"busy{n}"))
+            self.record.append("arrive", resident, {"name": resident})
+            self.record.append("task", "alice", {"task": f"busy-task{n}", "title": "Busy", "description": "Held"})
+            self.record.append("claim", resident, {"task": f"busy-task{n}", "expect": 0,
+                                                   "token": f"busy{n}", "seconds": 36000})
+
+    def offer(self):
+        self.record.append("task", "alice", {"task": "project-work", "title": "Project work",
+                                             "description": "One owned fixture", "ready": True,
+                                             "project": "earlier"})
+
+    def review(self, key, *, at, resident=CONTROLLER):
+        self.requests[key] = {"status": "pending", "review_run": "done-" + key, "resident": resident,
+                              "reason": "Review", "at": float(at)}
+
+    def read(self, after):
+        real = self.real_read()
+        state = json.loads(json.dumps(real[0]))
+        if after:
+            state.setdefault("maintenance", {}).setdefault("migrations", {})[providers.ROUTES] = {
+                "at": 0, "sequence": 1}
+        for key, item in self.requests.items():
+            state["life"]["requests"][key] = dict(item)
+            state["life"]["runs"].setdefault("done-" + key, {"status": "completed", "agent": "codex",
+                "model": "gpt-6.1-sol", "resident": "author-" + key, "ended_sequence": 1,
+                "started_sequence": 1, "mode": "work"})
+        state["life"]["runs"].update({key: dict(item) for key, item in self.fake_runs.items()})
+        return (state,) + tuple(real[1:])
+
+    def start(self, kind, help_id=None, **kwargs):
+        self.calls.append((kind, help_id, kwargs))
+        run = f"fake-{len(self.calls)}"
+        self.fake_runs[run] = {"status": "active", "agent": kind, "model": providers.DEFAULTS[kind],
+                               "resident": "resident-" + run, "started_sequence": 100 + len(self.calls), "started_at": time.time(),
+                               "mode": "work", **({"help_request": help_id} if help_id else {}),
+                               **({"task": kwargs["task_id"], "task_generation": kwargs["task_generation"]}
+                                  if kwargs.get("task_id") else {})}
+        if help_id in self.requests:
+            self.requests[help_id].update(status="assigned", run=run)
+        self.coordinator.running[run] = None
+        return run
+
+    def tick(self, *, after=True):
+        with patch.object(self.record, "read", side_effect=lambda: self.read(after)), \
+                patch.object(self.coordinator, "start", side_effect=self.start), \
+                patch.object(self.coordinator, "reap", return_value=[]), \
+                patch("house.source_delivery.queue_review"):
+            return self.coordinator.tick(poll=False)
+
+    def started_for(self):
+        return [(help_id, kwargs.get("task_id")) for _, help_id, kwargs in self.calls]
+
+    def test_reviews_start_beyond_the_usual_limit_oldest_first_and_never_the_project_task(self):
+        self.regulars(3)
+        self.offer()
+        self.review("source-review-late", at=300)
+        self.review("source-review-early", at=100)
+        state = self.read(True)[0]
+        limits = staffing.capacity(state)
+        self.assertEqual((3, 2), (limits["regular"], staffing.review_room(state)))
+        self.assertEqual(limits["regular_limit"] - 2, limits["regular"])
+        result = self.tick()
+        self.assertEqual([("source-review-early", None), ("source-review-late", None)], self.started_for())
+        self.assertEqual(2, len(result["started"]))
+        self.assertTrue(all(kwargs["scheduled"] and not kwargs["backlog"] for _, _, kwargs in self.calls))
+        self.assertNotIn("project-work", [task for _, task in self.started_for()])
+        self.assertEqual(5, staffing.capacity(self.read(True)[0])["regular"], "the usual three plus the two reviews")
+
+    def test_before_the_migration_nothing_starts_beyond_the_usual_limit(self):
+        self.regulars(3)
+        self.offer()
+        self.review("source-review-a", at=100)
+        self.review("source-review-b", at=200)
+        self.assertEqual(0, staffing.review_room(self.read(False)[0]))
+        result = self.tick(after=False)
+        self.assertEqual([], self.calls)
+        self.assertEqual([], result["started"])
+
+    def test_a_review_a_resident_filed_adds_no_place_and_starts_nothing_beyond_the_limit(self):
+        self.regulars(3)
+        self.offer()
+        self.review("filed-by-fern", at=100, resident="fern")
+        self.assertEqual(0, staffing.review_room(self.read(True)[0]))
+        result = self.tick()
+        self.assertEqual([], self.calls)
+        self.assertEqual([], result["started"])
+
+    def test_a_resident_filed_review_does_not_use_the_places_the_coordinators_add(self):
+        self.regulars(3)
+        self.review("filed-by-fern", at=1, resident="fern")
+        self.review("source-review-a", at=500)
+        self.tick()
+        self.assertEqual(["source-review-a"], [help_id for _, help_id, _ in self.calls])
+
+    def test_below_the_usual_limit_the_project_task_still_starts_as_before(self):
+        self.regulars(2)
+        self.offer()
+        for after in (False, True):
+            with self.subTest(after=after):
+                self.calls.clear()
+                self.fake_runs.clear()
+                self.coordinator.running.clear()
+                self.tick(after=after)
+                self.assertEqual([(None, "project-work")], self.started_for(),
+                                 "one place left under the usual limit, and the project task takes it")
+
+    def test_below_the_limit_the_project_task_takes_the_usual_place_and_the_review_the_extra_one(self):
+        self.regulars(2)
+        self.offer()
+        self.review("source-review-a", at=100)
+        self.tick()
+        self.assertEqual([(None, "project-work"), ("source-review-a", None)], self.started_for())
+        self.assertEqual(4, staffing.capacity(self.read(True)[0])["regular"])
 
 
 class KeepDocsPromptTests(unittest.TestCase):
