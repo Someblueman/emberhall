@@ -725,6 +725,28 @@ process.stdout.write(JSON.stringify({
         self.assertEqual(res["refreshedResults"], cleared["results"])
         self.assertTrue(res["frameUnchanged"])
 
+    def test_search_matches_outcome_lane_and_family_words(self) -> None:
+        data = self.paging_data()
+        # A run remembered by what happened to it, not by its id or resident.
+        data["frames"][1]["runs"][2]["outcome"] = "quota"
+        data["frames"][1]["runs"][2]["assignment"] = {"lane": "explore"}
+        res = self.run_harness({
+            "data": data, "index": 1, "current": False, "selected": "counting",
+            "testFocusId": "counting-search",
+            "actions": [
+                {"id": "counting-search", "value": "quota", "event": "input"},
+                {"id": "counting-search", "value": "explore", "event": "input"},
+                {"id": "counting-search", "value": "codex", "event": "input"}],
+        })
+        outcome, lane, family = res["pageStates"][-3:]
+        self.assertIn("1 of 17", outcome["results"])
+        self.assertTrue(outcome["runs"][0].endswith("fixture-3"))
+        self.assertIn("1 of 17", lane["results"])
+        self.assertTrue(lane["runs"][0].endswith("fixture-3"))
+        self.assertIn("9 of 17", family["results"])
+        self.assertEqual(res["focusPreserved"], "counting-search")
+        self.assertTrue(res["frameUnchanged"])
+
     def test_handoff_filter_counts_receipts_not_process_success(self) -> None:
         data = self.paging_data()
         runs = data["frames"][1]["runs"]
