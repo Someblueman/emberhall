@@ -151,6 +151,15 @@ Chromium-based browser.
   candidate: `docs/SITE_R72_COUNCIL_OVERTAKEN.md`. Independent integration
   remains.
 
+- [ ] **R75 Open recent run endings close when the house updates.** In
+  "Who is home" at 390 px and 1280 px, the opened list of recent run
+  endings snaps shut at the next page update and its heading loses
+  keyboard focus. Keep the opened list open and return focus to its
+  heading. Controlled reproduction and candidate: actual-renderer
+  `tests/test_presence_endings_refresh.py` and
+  `evidence/native-residents/site-r75-current-source.md`. Independent
+  integration and live-network viewport acceptance remain.
+
 - [ ] **R74 Gallery completion records close when the house updates.** In the
   Gallery room and collection at 390 px and 1280 px, an opened milestone or
   chapter completion record folds shut and loses keyboard focus at a page update.
