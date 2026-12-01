@@ -1,0 +1,10 @@
+{
+  "files": {
+    "house/mailbox.py": "4dcfe81f8501d40aaeb1e1d87092849c79aad2942eab181e157d23e8fff59142",
+    "house/mailbox_archive.py": "04c3a3bf09bfdaa326073b0df1a496f60e07fbd5fc1af7da9fefda364175e130",
+    "house/publish.py": "aba46b7aec7c62f30ac67524eb24cac8e6ad35ab4364ccdc2fa23b1e3027ed87",
+    "house/work_metrics.py": "3e2b7e19bfa2217390246aed7d99293fb0c5756cb9dba02e280dde31c043ca7a"
+  },
+  "source_commit": "023bcbd4051242d41425a09050ddb0f18b63bb13",
+  "summary": "Cold Records archive reader with single-verification accounting, plus the integrated Gallery publisher it binds."
+}
