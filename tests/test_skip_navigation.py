@@ -38,6 +38,7 @@ const nodes={};
 function node(id) {
  return nodes[id] ||= {id, listeners:{}, hidden:false,
   addEventListener(k,fn){this.listeners[k]=fn;},
+  setAttribute(){},
   focus(){document.activeElement=this;},
   scrollIntoView(){this.scrolled=true;}};
 }
@@ -47,13 +48,29 @@ const document={activeElement:null,getElementById:node,
  querySelector:s=>s==='.room-card'?card:views.find(v=>!v.hidden),
  querySelectorAll:s=>s==='.page-view'?views:[]};
 const window={location:{hash:''},addEventListener(){}};
-const ctx=vm.createContext({assert,document,window,views,card});
+const ctx=vm.createContext({assert,document,window,views,card,
+ fetch:()=>new Promise(()=>{}),AbortSignal});
 const source=fs.readFileSync(process.argv[1],'utf8');
 const tail='refresh();\nsetInterval(watch,10000);\n';
 assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),ctx);
 vm.runInContext(`
+$('record-load').hidden=true;
+window.location.hash='#room/hearth';
+loadRecord(false);
+let startupSkips=0;
+const skip=()=> $('skip-content').listeners.click({preventDefault(){startupSkips++;}});
+skip();
+assert.equal(document.activeElement,card,'Loading keeps the room bookmark');
+assert.equal(window.location.hash,'#room/hearth');
+$('record-load').hidden=false;
+skip();
+assert.equal(document.activeElement,$('record-load'),'Failed first load goes to recovery');
+assert.equal(window.location.hash,'#room/hearth');
+assert.equal(startupSkips,2,'Both clicks suppress the native hash change');
+$('record-load').hidden=true;
+data={};
+window.location.hash='';
 bindControls();
-assert.equal($('skip-content').listeners.click,skipToContent);
 const original={seq:17};frame=original;index=16;current=false;selected='hearth';
 let prevented=0;
 for(const hash of ['', '#house-view', '#projects-view', '#gallery-view',

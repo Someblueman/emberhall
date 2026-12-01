@@ -6860,7 +6860,11 @@ async function loadRecord(useHistory) {
   const retry=$("record-retry"), recovery=$("record-load"), notice=$("record-load-status");
   if(!recoveryReady) {
     $("skip-content")?.addEventListener("click",event=>{
-      if(data||recovery.hidden)return;
+      if(data)return;
+      if(recovery.hidden) {
+        skipToContent(event);
+        return;
+      }
       event.preventDefault();
       recovery.focus({preventScroll:true});
       recovery.scrollIntoView({block:"start"});
