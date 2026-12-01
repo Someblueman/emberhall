@@ -4411,6 +4411,12 @@ function roomPanel() {
   if(room) {
     const link=html("a","room-shelf-link",`Link to ${room.name}`,content);
     link.href=`#room/${encodeURIComponent(room.id)}`;
+    link.addEventListener("click",event=>{
+      if(current||event.defaultPrevented||event.button!==0||
+        event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+      event.preventDefault();
+      showLatestMoment(()=>focusRoomLink());
+    });
     html("p","small","Bookmark this room or copy its link. It opens at the latest published moment.",content);
     // Lead with who is here and what the room holds; the room's own record goes last.
     const here=roomOccupants(frame,room.id).filter(r=>!["sleeping","unconfirmed"].includes(r.pose)).length;
@@ -6583,6 +6589,12 @@ function render() {
   const known=data.commits.filter(c=>c.at<=(current?data.observed_at:frame.at)).slice(-3);
   known.forEach(c=>{const stone=html("div","source-stone",undefined,commits);html("span","",c.id.slice(0,9),stone);html("div","",c.title,stone);});
 }
+function showLatestMoment(afterJump) {
+  if(boundedNavigation)return boundedVisit(()=>boundedNavigation.latest(),afterJump);
+  const show=()=>{index=data.frames.length-1;current=true;render();afterJump?.();};
+  if(data.history?.current_only&&frame.seq!==lastHistorySequence())return withHistory(show);
+  historyNavigation++;show();
+}
 function bindControls() {
   $("skip-content")?.addEventListener("click",skipToContent);
   $("history-publication-refresh")?.addEventListener("click",refreshHistoryPublication);
@@ -6594,12 +6606,6 @@ function bindControls() {
     render();
   });
   const visitIndex=target=>{index=target;current=false;render();};
-  const latest=afterJump=>{
-    if(boundedNavigation)return boundedVisit(()=>boundedNavigation.latest(),afterJump);
-    const show=()=>{index=data.frames.length-1;current=true;render();afterJump?.();};
-    if(data.history?.current_only&&frame.seq!==lastHistorySequence())return withHistory(show);
-    historyNavigation++;show();
-  };
   $("history").addEventListener("input",e=>{
     const sequence=Number(e.target.value);
     if(boundedNavigation)return jumpToSequence(sequence);
@@ -6608,8 +6614,8 @@ function bindControls() {
       if(target>=0)visitIndex(target);
     });
   });
-  $("present").addEventListener("click",()=>latest());
-  $("view-latest")?.addEventListener("click",()=>latest(restoreCraftFocus));
+  $("present").addEventListener("click",()=>showLatestMoment());
+  $("view-latest")?.addEventListener("click",()=>showLatestMoment(restoreCraftFocus));
   $("previous").addEventListener("click",()=>boundedNavigation?boundedVisit(()=>boundedNavigation.previous()):withHistory(()=>visitIndex(Math.max(0,index-1))));
   $("next").addEventListener("click",()=>boundedNavigation?boundedVisit(()=>boundedNavigation.next()):withHistory(()=>visitIndex(Math.min(data.frames.length-1,index+1))));
   const showOverview=()=>{choose(null);$("house-view")?.focus?.({preventScroll:true});$("stage")?.scrollIntoView?.({block:"nearest",behavior:"instant"});};
