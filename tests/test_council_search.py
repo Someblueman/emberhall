@@ -151,7 +151,7 @@ assert.match(rendered,/No project ballots recorded/);
 votingState.query='';
 """)
 
-    def test_refresh_view_preserves_voting_focus_and_selection(self):
+    def test_refresh_view_preserves_search_selection_and_record_heading_focus(self):
         self.run_renderer(r"""
 const mara={name:'Mara',agent:'codex',id:'resident-mara'};
 frame={seq:1,at:100,event:{actor:mara.id,op:'vote'},residents:[mara],rooms:[],tasks:[],ambitions:[],runs:[],scars:[],
@@ -159,7 +159,8 @@ frame={seq:1,at:100,event:{actor:mara.id,op:'vote'},residents:[mara],rooms:[],ta
     choices:[{id:'choice-beta',status:'closed',owner:mara,opened_sequence:9,selection_version:2,winner:'idea-beta',
       candidates:[{id:'idea-beta',title:'Observatory lens',author:mara,milestone:'Build it',seconds:172800}],
       votes:[{resident:mara,idea:'idea-beta',counted:true,reason:'Seen years ahead',sequence:10,at:110}]}],
-    proposals:[]}};
+    proposals:[{id:'rule-bell',title:'Bell at dusk',mode:'rule',author:mara,status:'pending',stale:false,
+      reason:'Quiet hours',text:'Soft wording',trial:null,endorsements:[],notice:null}]}};
 data={timezone:'UTC',frames:[frame],commits:[],observed_at:100,journal_head:'abcdef1234567890',source_head:'1234567890abcdef'};
 index=0;
 floorControls=renderViewContext=drawHouse=roomPanel=dormControls=accounts=shelf=renderCollection=renderResidentPulse=renderRecentGrowth=renderLately=lighting=()=>{};
@@ -185,6 +186,24 @@ const nextClear=byId('voting-clear');
 assert.notEqual(nextClear,clearBtn);
 assert.equal(document.activeElement,nextClear);
 votingState.query='';
+voting();
+const records=['vote-choice-choice-beta','vote-candidates-choice-beta','vote-rule-rule-bell','vote-wording-rule-bell'];
+for(const id of records) {
+ const disclosure=byId(id);
+ const heading=disclosure.children.find(node=>node.tag==='summary');
+ // Outer records are open so that the still-closed nested headings are reachable.
+ disclosure.open=id===records[0]||id===records[2];
+ heading.focus();
+ for(const changed of [true,false]) {
+   const oldHeading=document.activeElement;
+   refreshView(changed);
+   const rebuilt=byId(id);
+   const rebuiltHeading=rebuilt.children.find(node=>node.tag==='summary');
+   assert.notEqual(oldHeading,rebuiltHeading,id);
+   assert.equal(document.activeElement,rebuiltHeading,`Council focus lost: ${id}`);
+   assert.equal(rebuilt.open,disclosure.open,id);
+ }
+}
 """)
 
     def test_open_state_survives_full_rerender_while_filtered(self):
