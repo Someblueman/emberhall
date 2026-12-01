@@ -16,9 +16,10 @@ class Element {
   replaceChildren(){this.children=[];}
   setAttribute(k,v){this.attrs[k]=String(v);}
   addEventListener(type,handler){this.listeners[type]=handler;}
+  focus(){document.activeElement=this;}
 }
 const nodes={},get=id=>(nodes[id]||(nodes[id]=new Element('div')));
-const document={getElementById:get,createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag)};
+const document={getElementById:id=>all(get('room-content')).find(n=>n.id===id)||get(id),createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag)};
 const text=n=>[n.textContent,...n.children.map(text)].join(' ');
 const all=n=>[n,...n.children.flatMap(all)];
 const context=vm.createContext({assert,document,nodes,text,all});
@@ -39,6 +40,7 @@ const marks=all(nodes['room-content']).find(n=>n.className==='room-marks');
 const rows=()=>all(marks).filter(n=>n.className==='scar');
 const buttons=()=>all(marks).filter(n=>n.className==='scar-jump');
 assert.match(text(marks),/4 old marks kept here/);assert.equal(rows().length,0);
+const originalFrame=frame,originalData=data;
 marks.listeners.toggle();assert.equal(rows().length,0,'closed toggle builds nothing');
 // A delayed native toggle must keep the original frame, standings and links.
 frame={seq:1,rooms:[],residents:[],tasks:[],scars:[]};data={frames:[frame]};
@@ -51,6 +53,17 @@ buttons()[1].listeners.click();assert.deepEqual(visits,[3]);
 const first=rows()[0];marks.open=false;marks.listeners.toggle();marks.open=true;marks.listeners.toggle();
 assert.equal(rows().length,4);assert.equal(rows()[0],first,'reopening retains the original rows');
 assert.match(text(rows()[3]),/Inferred lease/);
+// The refresh replaces the button but keeps keyboard focus on the same event.
+frame=originalFrame;data=originalData;
+const originalButton=buttons()[1];
+originalButton.focus();
+preserveRefreshPosition(roomPanel);
+const focused=document.activeElement;
+assert.notEqual(focused,originalButton);
+assert.ok(all(nodes['room-content']).includes(focused));
+assert.match(text(focused),/View event 3/);
+focused.listeners.click();
+assert.deepEqual(visits,[3,3]);
 // A room with no marks has no empty disclosure.
 frame={seq:1,at:100,rooms:[{id:'door',name:'Door'}],residents:[],runs:[],tasks:[],scars:[]};
 data={timezone:'Europe/London',frames:[frame]};roomPanel();

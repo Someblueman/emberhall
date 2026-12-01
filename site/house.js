@@ -4534,6 +4534,7 @@ function roomPanelRecord(content,room) {
         if(visit){
           const btn=html("button","scar-jump",`View event ${s.sequence}`,row);
           btn.type="button";
+          btn.id=`${marksId}-visit-${encodeURIComponent(s.id)}`;
           btn.addEventListener("click",()=>jumpToSequence(s.sequence));
         }
       });
