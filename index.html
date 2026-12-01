@@ -792,7 +792,7 @@ const api=Object.freeze({ArchiveLoader,validateListing,validateTrail,query,LIMIT
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.EmberhallHistoryArchive=api;
 })(globalThis);
   </script>
-  <script src="house.js?v=choice-progress-1&amp;workshop=search-1&amp;load-recovery=1&amp;rooms=fit-1&amp;living=26&amp;council=room-2&amp;balance=legend-1&amp;assay=2&amp;skein=2&amp;bookmarks=1&amp;room-visits=1&amp;hearth-speaker=1&amp;study-keeps=1&amp;study-filters=1&amp;beds-runs=1&amp;council-links=1&amp;door=1&amp;interiors=2&amp;current=1&amp;bounded-history=1&amp;longtable=1" id="house-renderer" defer></script>
+  <script src="house.js?v=choice-progress-1&amp;workshop=search-1&amp;load-recovery=1&amp;rooms=fit-1&amp;living=26&amp;council=room-2&amp;balance=legend-1&amp;assay=2&amp;skein=2&amp;bookmarks=1&amp;room-visits=1&amp;hearth-speaker=1&amp;study-keeps=1&amp;study-filters=1&amp;beds-runs=1&amp;council-links=1&amp;door=1&amp;interiors=2&amp;current=1&amp;bounded-history=1&amp;longtable=1&amp;history-feedback=1" id="house-renderer" defer></script>
 </head>
 <body>
   <a class="skip-link" id="skip-content" href="#house-view">Skip to content</a>
@@ -896,8 +896,9 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Embe
           <label for="event-number">Open an event by number</label>
           <div class="event-navigation-row"><input id="event-number" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="e.g. 100" aria-describedby="event-number-hint event-number-result"><button id="event-open" class="quiet-button" type="submit" disabled>Open event</button></div>
           <p id="event-number-hint">Use a number from the house record. Only published moments can be opened. Choose Latest to come home.</p>
-          <button id="history-publication-refresh" class="quiet-button" type="button" hidden>Check for a newer record</button>
           <p id="event-number-result" role="status" aria-live="polite" aria-atomic="true"></p>
+          <button id="history-publication-refresh" class="quiet-button" type="button" hidden aria-describedby="history-publication-result">Check for a newer record</button>
+          <p id="history-publication-result" role="status" aria-live="polite" aria-atomic="true"></p>
         </form>
       </div>
       </div>
