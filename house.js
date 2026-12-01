@@ -3987,6 +3987,19 @@ function renderChronicleRoom(content) {
     .filter(event=>verbs[event.kind]&&Number.isInteger(event.sequence)&&event.sequence>0&&event.sequence<=frame.seq)
     .map(event=>({...event,roomId:room.id,roomName:event.name||room.name})))
     .sort((a,b)=>a.sequence-b.sequence||a.roomId.localeCompare(b.roomId));
+  const construction=new Map();
+  for(const event of entries) {
+    if(event.kind==="room-plan"||event.kind==="room-repurpose") {
+      construction.set(event.roomId,event);
+      continue;
+    }
+    const start=construction.get(event.roomId);
+    construction.delete(event.roomId);
+    if(event.kind==="room-open"&&start?.task&&start.task===event.task&&
+        Number.isFinite(start.at)&&start.at>0&&Number.isFinite(event.at)&&event.at>=start.at) {
+      event.constructionMinutes=Math.floor((event.at-start.at)/60);
+    }
+  }
   const tasks=workshopTasks(data.frames,frame,observationTime());
   const workshop=frame.rooms.find(room=>room.id==="workshop"&&roomStatus(room)==="open");
   const searchRow=html("div","workshop-search",undefined,panel);
@@ -4049,6 +4062,12 @@ function renderChronicleRoom(content) {
       const entry=html("article","room-history-entry",undefined,list);
       html("h4","",`${verbs[event.kind]} · ${event.roomName}`,entry);
       html("p","small",`Event ${event.sequence}${Number.isFinite(event.at)&&event.at>0?` · ${clock(event.at,{year:"numeric"})}`:" · date unrecorded"}${event.actor?` · ${residentName(event.actor)}`:""}`,entry);
+      if(event.constructionMinutes!==undefined) {
+        const minutes=event.constructionMinutes;
+        const elapsed=[[Math.floor(minutes/1440),"day"],[Math.floor(minutes/60)%24,"hour"],[minutes%60,"minute"]]
+          .filter(([value])=>value>0).map(([value,unit])=>`${value} ${unit}${value===1?"":"s"}`).join(", ");
+        html("p","small",`Opened ${elapsed||"less than a minute"} after construction began.`,entry);
+      }
       if(event.purpose)html("p","",event.purpose,entry);
       if(event.task) {
         const task=tasks.find(task=>task.id===event.task);
