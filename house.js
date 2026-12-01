@@ -1860,6 +1860,11 @@ function historyLength() {
 function lastHistorySequence() {
   return data.history?.last_sequence??data.frames.at(-1).seq;
 }
+function updateHistoryBounds() {
+  const last=boundedNavigation?.present.identity.last_sequence??lastHistorySequence();
+  $("history").max=last;
+  $("next").disabled=frame.seq>=last;
+}
 function hasPublishedSequence(seq) {
   if(data?.history?.current_only)return Number.isSafeInteger(seq)&&seq>=1&&seq<=lastHistorySequence();
   return data?.frames?.some(moment=>moment.seq===seq);
@@ -1874,7 +1879,9 @@ function historyNotice(message) {
 }
 async function refreshHistoryPublication() {
   if(!boundedNavigation)return false;
-  const button=$("history-publication-refresh");if(button)button.disabled=true;
+  const button=$("history-publication-refresh");
+  if(button?.getAttribute("aria-disabled")==="true")return false;
+  button?.setAttribute("aria-disabled","true");
   const result=$("history-publication-result");
   result.textContent="Checking for a newer published record…";
   try {
@@ -1882,7 +1889,7 @@ async function refreshHistoryPublication() {
     result.textContent=ready?`Publication checked. Latest opens event ${boundedNavigation.present.identity.last_sequence}. Your selected moment keeps its own record.`:
       "Could not check the publication. Your current view is kept. Try again later.";
     return ready;
-  }finally{if(button)button.disabled=false;}
+  }finally{button?.removeAttribute("aria-disabled");}
 }
 function installBoundedNavigation(snapshot) {
   if(!snapshot.history?.current_only)return;
@@ -6526,12 +6533,12 @@ function render() {
   const stopped=frame.residents.filter(r=>r.pose==="unconfirmed").length;
   $("presence-line").textContent=`${awake} recorded awake. ${sleepers} recorded asleep. ${stopped} stopped without sleep. ${(t=>t.idle===null?`${t.active} unfinished ${t.active===1?"thread":"threads"}.`:`${t.active} ${t.active===1?"thread":"threads"} in hand or queued, ${t.idle} left idle.`)(threadCounts())}${openNeeds().length ? ` ${openNeeds().length} ${openNeeds().length === 1 ? "need waits" : "needs wait"} for the Steward.` : ""}`;
   renderViewContext();
-  $("history").max=lastHistorySequence();$("history").value=frame.seq;$("present").classList.toggle("active",current);
+  updateHistoryBounds();$("history").value=frame.seq;$("present").classList.toggle("active",current);
   $("moment-label").textContent=current?"The latest remembered moment":clock(frame.at);
   const actor=frame.residents.find(r=>r.id===frame.event.actor)?.name||frame.event.actor;
   $("event-label").textContent=`${frame.seq} / ${historyLength()} · ${actor} · ${frame.event.op.replaceAll("-"," ")}`;
   $("previous").disabled=data.history?.current_only?frame.seq===1:index===0;
-  $("next").disabled=frame.seq===lastHistorySequence();$("overview").hidden=!selected;if($("room-overview"))$("room-overview").hidden=!selected;
+  $("overview").hidden=!selected;if($("room-overview"))$("room-overview").hidden=!selected;
   const navigation=$("room-nav");navigation.replaceChildren();
   floorRooms(frame,selectedFloor).forEach(room=>{const button=html("button",`room-${roomStatus(room)}`,room.name+(roomStatus(room)==="construction"?" · building":roomStatus(room)==="closed"?" · closed":""),navigation);button.id=`room-link-${encodeURIComponent(room.id)}`;button.dataset.room=room.id;button.setAttribute("aria-pressed",String(selected===room.id));button.addEventListener("click",()=>choose(room.id));});
   drawHouse();roomPanel();dormControls();renderAuxiliaryViews();renderResidentPulse();renderRecentGrowth();renderLately();lighting();
@@ -6810,6 +6817,7 @@ async function loadRecord(useHistory) {
     // Read the selection after the fetch so navigation during it still wins.
     if(boundedNavigation&&!current) {
       installBoundedNavigation(next);
+      updateHistoryBounds();
       recovery.hidden=true;return true;
     }
     const nextIndex=current?next.frames.length-1:next.frames.findIndex(moment=>moment.seq===frame.seq);
