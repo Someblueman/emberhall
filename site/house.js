@@ -4273,7 +4273,7 @@ function renderDoorAttempt(parent,{record,project},wishIndex) {
   link.addEventListener("click",()=>{
     if(finished) {
       galleryState.query=entry.title;galleryState.activity="all";galleryState.toolsOpen=true;
-      galleryState.filteredToolsOpen=null;renderCollection();
+      galleryState.filteredToolsOpen=null;galleryToolsMounted=null;renderCollection();
     } else {projectsFindState.query=title;shelf();}
   });
 }
@@ -5358,9 +5358,18 @@ function completedCatalog() {
     .map(entry=>chapters.has(entry.id)?{...entry,...chapters.get(entry.id)}:entry);
 }
 let galleryState={query:"",activity:"all",toolsOpen:false,filteredToolsOpen:null};
+let galleryToolsMounted=null;
 function renderCollection() {
   reconcileCreationPicture();
   const box=$("creations");if(!box)return;
+  // Native details state can change before the browser delivers toggle.
+  // Read it while the old disclosure is still attached to the Gallery.
+  if(galleryToolsMounted?.details.isConnected) {
+    const {details,filtered}=galleryToolsMounted;
+    if(filtered)galleryState.filteredToolsOpen=details.open;
+    else galleryState.toolsOpen=details.open;
+  }
+  galleryToolsMounted=null;
   const known=catalog?completedCatalog():[];
   const exhibit=$("gallery-signal-trial");
   if(exhibit?.tagName==="IFRAME") {
@@ -5416,6 +5425,7 @@ function renderCollection() {
     const matches=known.filter(entry=>(galleryState.activity==="all"||collectionAction(entry)===galleryState.activity)&&
       (!query||[entry.title,entry.summary].some(value=>workshopSearchText(value).includes(query))));
     status.textContent=`${matches.length} of ${known.length} published works match`;
+    galleryToolsMounted=null;
     results.replaceChildren();
     if(!matches.length)html("p","empty-note","Nothing matches. Try another word or choose Show everything.",results);
     const creations=matches.filter(entry=>entry.category==="creation"&&entry.action!=="Read guide");
@@ -5449,6 +5459,7 @@ function renderCollection() {
         if(filtered)galleryState.filteredToolsOpen=lastOpen;
         else galleryState.toolsOpen=lastOpen;
       });
+      galleryToolsMounted={details,filtered};
       const toolGrid=html("div","creation-grid house-tools-grid",undefined,details);
       tools.forEach(entry=>renderCreationCard(entry,toolGrid));
     }
