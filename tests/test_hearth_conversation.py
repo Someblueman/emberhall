@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HARNESS = r'''
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element {
-  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attrs={};this.textContent='';}
+  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attrs={};this.dataset={};this.textContent='';}
   appendChild(node){this.children.push(node);return node;}
   replaceChildren(...nodes){this.children=[...nodes];}
   setAttribute(k,v){this.attrs[k]=v;}
@@ -28,7 +28,7 @@ assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),ctx);
 vm.runInContext(`
 const get=id=>document.getElementById(id);
 const articles=()=>all(root).filter(n=>n.tag==='article');
-const show=()=>{root.replaceChildren();renderHearth(root);};
+const show=focusedVisit=>{root.replaceChildren();renderHearth(root,focusedVisit);};
 const search=value=>{get('hearth-search').value=value;get('hearth-search').listeners.input();};
 const voice=n=>({seq:n,at:1000+n,resident:'r'+n,name:'Resident '+n,text:'Message '+n});
 const voices=Array.from({length:13},(_,i)=>voice(i+1));
@@ -121,6 +121,44 @@ assert.equal(articles().length,0);
 frame.hearth=[{name:'No receipt',text:'Kept words',at:1}];show();
 assert.equal(articles().length,1);assert.match(text(root),/Kept words/);
 assert(!all(root).some(n=>(n.id||'').startsWith('hearth-visit-')));
+''')
+
+    def test_live_refresh_keeps_a_focused_visit_when_it_moves_to_the_next_page(self):
+        self.run_renderer(r'''
+show();
+const find=document.getElementById;
+const headings=Object.fromEntries(['room-kicker','room-title','room-description']
+  .map(id=>[id,document.createElement('div')]));
+document.getElementById=id=>id==='room-content'?root:find(id)||headings[id]||null;
+const hearth={id:'hearth',name:'The Hearth',status:'open'};
+const nextFrame=seq=>({seq,at:1000+seq,hearth:[voice(seq)],rooms:[hearth],residents:[]});
+selected='hearth';openRoomReaders.add('hearth');
+renderHearthInterior=roomRecord=()=>{};visibleScars=()=>[];
+render=visit=>roomPanel(visit);
+lighting=accounts=drawHouse=renderViewContext=renderCollection=renderRecentGrowth=renderLately=()=>{};
+get('hearth-visit-10').focus();
+frame=nextFrame(14);data.frames.push(frame);refreshView(false);
+assert.equal(hearthState.page,1);
+assert.equal(document.activeElement,get('hearth-visit-10'));
+assert(get('hearth-visit-10').scrolled);
+get('hearth-visit-7').focus();
+frame=nextFrame(15);data.frames.push(frame);refreshView(true);
+assert.equal(hearthState.page,2);
+assert.equal(document.activeElement,get('hearth-visit-7'));
+get('hearth-newer').listeners.click();
+assert.equal(hearthState.page,1);
+assert.equal(document.activeElement,get('hearth-messages'));
+''')
+
+    def test_live_refresh_returns_focus_to_results_if_the_focused_visit_is_gone(self):
+        self.run_renderer(r'''
+show();get('hearth-visit-10').focus();
+roomPanel=show;
+lighting=accounts=drawHouse=renderViewContext=renderCollection=renderRecentGrowth=renderLately=()=>{};
+frame={seq:14,at:1014,hearth:[voice(14)]};data.frames=[frame];
+refreshView();
+assert.equal(document.activeElement,get('hearth-messages'));
+assert.match(text(get('hearth-results')),/1 of 1 public messages/);
 ''')
 
     def test_speaker_identity_combines_with_search_and_distinguishes_names(self):
