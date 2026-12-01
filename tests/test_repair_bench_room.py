@@ -24,9 +24,24 @@ def write_fixture(destination):
     source = HOUSE_JS.read_text().removesuffix('refresh();\nsetInterval(watch,10000);\n')
     setup = r'''
 const target=document.getElementById('fixture');
-roomPanel=()=>{target.replaceChildren();renderRepairBench(target);};
+frame={rooms:[
+  {id:'bench',name:'The Repair Bench'},
+  {id:'gallery',name:'The Gallery'},
+  {id:'archive',name:'The Archive',status:'closed'},
+]};
+roomPanel=()=>{
+  target.replaceChildren();
+  const card=html('div','room-card',undefined,target);card.tabIndex=-1;
+  const room=frame.rooms.find(room=>room.id===selected);
+  if(room)html('h2','',room.name,card);
+  if(selected==='bench')renderRepairBench(card);
+};
+render=()=>{selected=linkedRoom();roomPanel();};
 lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
-roomPanel();
+window.addEventListener('hashchange',()=>showViewForHash(window.location.hash,true));
+history.replaceState(null,'','#room/bench');
+render();
+document.getElementById('trial-back').addEventListener('click',()=>history.back());
 document.getElementById('trial-redraw').addEventListener('click',()=>refreshView());
 // Let a native keyboard trial exercise a timed update without moving focus.
 document.getElementById('trial-schedule').addEventListener('click',()=>{
@@ -36,11 +51,12 @@ document.getElementById('trial-schedule').addEventListener('click',()=>{
     Path(destination).write_text(
         '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">'
         '<style>' + (ROOT / 'site/house.css').read_text() +
-        'body{padding:20px}main{max-width:850px;margin:auto}</style></head><body><main>'
+        'body{padding:20px}main{max-width:850px;margin:auto}</style></head><body><main id="house-view" class="page-view">'
         '<h1>Synthetic Repair Bench trial</h1><p>Actual room renderer and catalogue; '
         'offline trial, not live delivery. Other page renderers are disabled.</p>'
         '<button id="trial-redraw">Redraw room for trial</button>'
         '<button id="trial-schedule">Refresh room after a pause</button>'
+        '<button id="trial-back">Back in browser history</button>'
         '<p id="trial-state" role="status"></p><div id="fixture"></div></main><script>' +
         source + setup + '</script></body></html>')
 
@@ -135,6 +151,33 @@ assert.equal(all(root).filter(n=>n.className==='repair-item').length,REPAIR_BENC
 assert.equal(all(root).find(n=>n.tag==='summary').textContent,`Done (${REPAIR_BENCH.filter(item=>!item.open).length})`);
 """
         self.run_node_checks(checks)
+
+    @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
+    def test_repair_links_visit_open_rooms_and_keep_bench_filters(self) -> None:
+        self.run_node_checks(r"""
+frame={rooms:[
+  {id:'gallery',name:'The Gallery'},
+  {id:'archive',name:'The Archive',status:'closed'},
+  {id:'toolshed',name:'The Tool Shed',status:'construction'},
+  {id:'steward',name:'The Steward’s Desk'},
+]};
+const showBench=()=>{root.replaceChildren();renderRepairBench(root);};
+const find=id=>document.getElementById(id);
+showBench();
+assert.equal(find('repair-visit-R58-gallery').href,'#room/gallery');
+assert.equal(find('repair-visit-R67-gallery').textContent,'Visit The Gallery');
+assert.equal(find('repair-visit-R64-steward').href,'#room/steward');
+assert(!find('repair-visit-R61-archive'));
+assert(!find('repair-visit-R70-toolshed'));
+assert(!find('repair-visit-R68-council'));
+find('repair-search').value='R67';find('repair-search').listeners.input();
+find('repair-status').value='open';find('repair-status').listeners.change();
+showBench();
+assert.equal(find('repair-search').value,'R67');
+assert.equal(find('repair-status').value,'open');
+assert(find('repair-visit-R67-gallery'));
+assert(!find('repair-visit-R58-gallery'));
+""")
 
     @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
     def test_full_repair_list_link_keeps_focus_on_both_updates(self) -> None:
