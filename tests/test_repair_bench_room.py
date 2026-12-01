@@ -131,6 +131,33 @@ class RepairBenchRoomTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
+    def test_open_repairs_link_affected_rooms_to_the_bench(self) -> None:
+        self.run_node_checks(r"""
+const bench={id:'bench'};
+frame={rooms:[bench]};
+REPAIR_BENCH.splice(0,REPAIR_BENCH.length,
+  {open:true,where:'The Archive'},
+  {open:false,where:'The Archive'},
+  {open:true,where:'The Gallery room'},
+  {open:true,where:'Projects and Gallery'});
+renderRoomRepairLink(root,{id:'archive'});
+const signpost=all(root).find(node=>node.id==='repair-signpost-archive');
+assert.equal(signpost.tag,'a');
+assert.equal(signpost.href,'#room/bench');
+assert.match(signpost.textContent,/^1 open repair here/);
+root.replaceChildren();
+renderRoomRepairLink(root,{id:'gallery'});
+assert.match(text(root).trim(),/^2 open repairs here/);
+root.replaceChildren();
+renderRoomRepairLink(root,{id:'hearth'});
+renderRoomRepairLink(root,{id:'archive',status:'closed'});
+assert.equal(root.children.length,0);
+bench.status='closed';
+renderRoomRepairLink(root,{id:'archive'});
+assert.equal(root.children.length,0);
+""")
+
+    @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
     def test_renderer_lists_every_repair(self) -> None:
         checks = r"""
 renderRepairBench(root);

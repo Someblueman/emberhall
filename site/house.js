@@ -3670,6 +3670,25 @@ function repairAreas(item) {
   if(area==="Projects and Gallery")return ["Projects","The Gallery room"];
   return [area];
 }
+const repairRoomByArea=new Map([
+  ["The Archive","archive"],
+  ["The Council room","council"],
+  ["The Gallery room","gallery"],
+  ["The Steward's Desk","steward"],
+  ["The Tool Shed","toolshed"],
+]);
+function renderRoomRepairLink(content,room) {
+  if(!room||roomStatus(room)!=="open"||
+     !frame.rooms?.some(entry=>entry.id==="bench"&&roomStatus(entry)==="open"))return;
+  const count=REPAIR_BENCH.filter(item=>item.open&&
+    repairAreas(item).some(area=>repairRoomByArea.get(area)===room.id)).length;
+  if(!count)return;
+  const link=html("a","room-shelf-link",
+    `${count} open ${count===1?"repair":"repairs"} here · Visit the Repair Bench`,
+    html("p","small",undefined,content));
+  link.id=`repair-signpost-${room.id}`;
+  link.href="#room/bench";
+}
 let repairBenchState={query:"",room:"all",status:"all",doneOpen:false};
 function renderRepairBench(content) {
   const panel=html("div","repair-bench",undefined,content);
@@ -3707,13 +3726,6 @@ function renderRepairBench(content) {
   });clear.id="repair-clear";
   const results=html("p","small",undefined,panel);results.id="repair-results";results.setAttribute("role","status");
   const list=html("div","",undefined,panel);list.id="repair-entries";
-  const roomByArea=new Map([
-    ["The Archive","archive"],
-    ["The Council room","council"],
-    ["The Gallery room","gallery"],
-    ["The Steward's Desk","steward"],
-    ["The Tool Shed","toolshed"],
-  ]);
   const openRooms=new Map((frame?.rooms||[]).filter(room=>roomStatus(room)==="open")
     .map(room=>[room.id,room]));
   const rowFor=(item,parent)=>{
@@ -3725,7 +3737,7 @@ function renderRepairBench(content) {
     link.id=`repair-doc-${encodeURIComponent(item.id)}`;
     link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${item.doc}`;
     for(const area of repairAreas(item)) {
-      const destination=openRooms.get(roomByArea.get(area));
+      const destination=openRooms.get(repairRoomByArea.get(area));
       if(!destination)continue;
       const visit=html("a","room-shelf-link",`Visit ${destination.name}`,html("p","small",undefined,row));
       visit.id=`repair-visit-${item.id}-${destination.id}`;
@@ -4570,6 +4582,7 @@ function roomPanelRecord(content,room,focusedHearthVisit=null) {
     const link=html("a","room-shelf-link","View the public shelf",summary);
     link.href="#shelf-card";
   }
+  if(current)renderRoomRepairLink(content,room);
   if(room?.id==="steward"&&roomStatus(room)==="open") renderStewardDesk(content);
   if(room?.id==="toolshed"&&roomStatus(room)==="open") renderToolShedRoom(content);
   if(room?.id==="bench"&&roomStatus(room)==="open") renderRepairBench(content);
