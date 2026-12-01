@@ -2253,6 +2253,11 @@ class Coordinator:
                         break
                     at = max(time.time(), state["at"])
                     helper_plan = staffing.select(state, at, demand)
+                    room, limits = staffing.review_room(state), staffing.capacity(state)
+                    if helper_plan and room and limits["total"] >= limits["total_limit"] - room and (
+                            "review_run" not in (review := state["life"]["requests"].get(
+                                helper_plan.get("help_request"), {})) or review.get("resident") != CONTROLLER):
+                        helper_plan = None    # a review's extra place is not for other helper work
                     if helper_plan:
                         help_id = helper_plan.get("help_request")
                         run = service_trace.call(self, "admission.start", self.start, "codex", help_id, backlog=help_id is None, scheduled=True,
@@ -2272,6 +2277,18 @@ class Coordinator:
                                if not staffing.helper(state["life"]["requests"][key]) or
                                (not provider_available(state, "codex", at) and
                                 "target_resident" not in state["life"]["requests"][key])]
+                    # The places a waiting review adds are the review's (staffing.review_room): past the usual
+                    # limit only the coordinator's own reviews start, oldest first, so building work cannot
+                    # take them and a review that finds no reviewer holds only its own place.
+                    room = staffing.review_room(state)
+                    if room and limits["regular"] >= limits["regular_limit"] - room:
+                        reviews = sorted((item.get("at", 0), key) for key, item in pending
+                                         if "review_run" in item and item.get("resident") == CONTROLLER)
+                        if not reviews:
+                            break
+                        pending = [(reviews[0][1], state["life"]["requests"][reviews[0][1]])]
+                        demand = {**demand, "uncovered_tasks": 0, "uncovered_task_ids": [], "ready_tasks": [],
+                                  "explore_generation": None}
                     if (limits["regular"] >= limits["baseline"] and not pending
                             and not demand["uncovered_tasks"] and demand["explore_generation"] is None):
                         break
