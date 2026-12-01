@@ -66,6 +66,33 @@ assert.doesNotMatch(text(root),/Room 2|Room 8/);assert.equal(JSON.stringify(fram
 change('chronicle-room','door');assert.match(text(root),/No room changes.*No opening date is guessed/);
 ''')
 
+    def test_opening_shows_elapsed_time_from_its_recorded_construction(self):
+        self.run_js(r'''
+const history=rooms[1].history;
+Object.assign(history[0],{task:'build-study',at:1000});
+Object.assign(history[1],{task:'build-study',at:4720});
+Object.assign(history[3],{task:'rebuild-study',at:5000});
+Object.assign(history[4],{task:'rebuild-study',at:91700});
+Object.assign(history[5],{task:'rebuild-study',at:91800});
+draw();change('chronicle-kind','room-open');
+const row=sequence=>all(root).find(n=>n.tag==='article'&&text(n).includes('Event '+sequence+' '));
+assert.match(text(row(3)),/Opened 1 hour, 2 minutes after construction began/);
+assert.match(text(row(7)),/Opened 1 day, 5 minutes after construction began/);
+assert.doesNotMatch(text(row(8)),/after construction began/);
+assert.doesNotMatch(text(row(4)),/after construction began/);
+history[3].at=null;
+draw();assert.doesNotMatch(text(row(7)),/after construction began/);
+history[3].at=92000;
+draw();assert.doesNotMatch(text(row(7)),/after construction began/);
+history[3].at=91690;
+draw();assert.match(text(row(7)),/Opened less than a minute after construction began/);
+history[3].task='other-task';
+draw();assert.doesNotMatch(text(row(7)),/after construction began/);
+history[2].kind='room-repurpose';
+Object.assign(history[2],{task:'rebuild-study',at:5000});
+draw();assert.doesNotMatch(text(row(7)),/after construction began/);
+''')
+
     def test_search_uses_viewed_record_and_combines_with_room_filter(self):
         self.run_js(r'''
 rooms[1].history[1].reason='A quiet corner for algebra';
