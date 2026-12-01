@@ -9,6 +9,35 @@ from tests import test_beds_directory as directory
 class BedsRunTests(unittest.TestCase):
     run_renderer = directory.BedsDirectoryTests.run_renderer
 
+    def test_pending_native_disclosure_changes_survive_refresh(self):
+        self.run_renderer(r'''
+selected='bedroom';show();
+const card=id=>get('beds-person-'+id);
+const summary=id=>get('beds-name-'+id);
+for(const changed of [false,true]) {
+  // The browser updates the named group before delivering its toggle events.
+  summary('r0').focus();card('r0').open=true;
+  refreshView(changed);
+  assert(card('r0').open,'pending open survives');
+  assert.equal(document.activeElement,summary('r0'));
+  const previous=card('r0');
+  previous.open=false;card('r1').open=true;summary('r1').focus();
+  const detached=card('r1');
+  refreshView(changed);
+  assert(!card('r0').open);assert(card('r1').open,'pending switch survives');
+  assert.equal(document.activeElement,summary('r1'));
+  card('r1').open=false;
+  refreshView(changed);
+  detached.isConnected=false;detached.listeners.toggle();
+  refreshView(changed);
+  assert(!card('r1').open,'pending close survives');
+  assert.equal(document.activeElement,summary('r1'));
+}
+card('r0').open=true;card('r0').listeners.toggle();
+search('Resident 01');refreshView(false);search('Fern');
+assert(card('r0').open,'a filtered-out card remains remembered');
+''')
+
     def test_pages_reach_every_run_once_and_keep_residents_independent(self):
         self.run_renderer(r'''
 const records=Array.from({length:14},(_,i)=>({...runs[0],id:'stay'+i,

@@ -1836,7 +1836,11 @@ function renderBedsDirectory(content) {
       "No residents match these filters. Try another name or recorded state, or show everyone.",list);
     view.visible.forEach(r=>{
       const card=html("details","beds-person",undefined,list);card.id=`beds-person-${r.id}`;card.name="beds-residents";card.open=bedsState.open===r.id;
-      card.addEventListener("toggle",()=>{if(card.open)bedsState.open=r.id;else if(bedsState.open===r.id)bedsState.open=null;});
+      card.addEventListener("toggle",()=>{
+        if(card.isConnected===false)return;
+        if(card.open)bedsState.open=r.id;
+        else if(bedsState.open===r.id)bedsState.open=null;
+      });
       const summary=html("summary","",undefined,card);summary.id=`beds-name-${r.id}`;
       html("strong","",r.name,summary);
       const kind=Object.hasOwn(kinds,r.agent)?kinds[r.agent]:kinds.unrecorded;
@@ -6877,6 +6881,14 @@ function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
 }
 function refreshView(changed=false) {
   const room=selected,floor=selectedFloor;
+  if(current&&room==="bedroom") {
+    // A named disclosure group changes immediately, before toggle is delivered.
+    const cards=Array.from($("beds-list")?.children||[])
+      .filter(card=>card.className==="beds-person");
+    const opened=cards.find(card=>card.open);
+    if(opened)bedsState.open=opened.id.slice("beds-person-".length);
+    else if(cards.some(card=>card.id===`beds-person-${bedsState.open}`))bedsState.open=null;
+  }
   const visibleView=document.querySelector?.(".page-view:not([hidden])");
   if(visibleView?.id==="gallery-view"||(visibleView?.id==="house-view"&&room==="gallery")) {
     // A native disclosure changes before its asynchronous toggle event fires.
