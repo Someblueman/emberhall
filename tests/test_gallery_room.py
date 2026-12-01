@@ -154,6 +154,8 @@ for(const broken of [
   globalThis.EmberhallGalleryRoom=broken;
   selected='gallery';roomPanel();
   assert.match(text(content),/This room’s display is unavailable/);
+  const collection=all(content).find(node=>node.tag==='a'&&node.href==='#gallery-view');
+  assert.equal(collection?.textContent,'Browse the Gallery collection');
   assert.doesNotMatch(text(content),/Partial output|Take something off the shelf/);
   selected='workshop';roomPanel();
   assert.doesNotMatch(text(content),/This room’s display is unavailable/);
@@ -177,6 +179,7 @@ document.querySelector=()=>({id:'house-view'});
 get('gallery-room-catalog-retry').focus();
 catalog=manifest.projects;updateMountedRoom('catalog');
 assert.match(text(root),/This room’s display is unavailable/);
+assert(all(root).some(node=>node.tag==='a'&&node.href==='#gallery-view'));
 assert.doesNotMatch(text(root),/Creation links are unavailable|Take something off the shelf/);
 assert.equal(document.activeElement,mountedRoom.slot);
 ''')

@@ -5469,6 +5469,7 @@ function paintMountedRoom(mount,focusId=null) {
     stage.replaceChildren();
     html("p","empty-note","This room’s display is unavailable. Reload the page to try again.",stage)
       .setAttribute("role","status");
+    mount.addFailureLink?.(stage);
   }
   mount.slot.replaceChildren(stage);
   if(focusId)($(focusId)||mount.slot).focus?.({preventScroll:true});
@@ -5489,6 +5490,9 @@ function renderGalleryRoom(content) {
   slot.tabIndex=-1;
   mountedRoom={slot,room:"gallery",frame,record:data,topic:"catalog",asset:globalThis.EmberhallGalleryRoom,
     focusAfterUpdate(id) {return id==="gallery-room-catalog-retry"?"gallery-room-display":id;},
+    addFailureLink(stage) {
+      html("a","","Browse the Gallery collection",stage).href="#gallery-view";
+    },
     paint(stage,asset) {
       asset.render(stage,{html,composedRoom,renderCatalogRecovery,roomCreationUrl,workshopButton,
         openRoomCreation,$,renderCreationCard,roomPassages},
