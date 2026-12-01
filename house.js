@@ -2074,11 +2074,18 @@ function renderChoiceProgress(box,linkIdPrefix) {
 }
 const GROWTH_PAGE_SIZE=5;
 let growthMoment=null,growthPage=0;
-function renderGrowthPages(box,changes) {
+function growthEventId(change) {
+  return `growth-event-${change.kind}-${change.seq}-${encodeURIComponent(change.id)}`;
+}
+function renderGrowthPages(box,changes,focusedEventId) {
   const list=html("ul","growth-list",undefined,box);
   list.id="growth-list";list.tabIndex=-1;
   list.setAttribute("aria-label","Recorded room and project changes");
   const lastPage=Math.ceil(changes.length/GROWTH_PAGE_SIZE)-1;
+  if(focusedEventId?.startsWith("growth-event-")) {
+    const position=changes.findIndex(change=>growthEventId(change)===focusedEventId);
+    if(position>=0)growthPage=Math.floor(position/GROWTH_PAGE_SIZE);
+  }
   growthPage=Math.min(growthPage,lastPage);
   let newer,earlier,range;
   function draw() {
@@ -2089,7 +2096,7 @@ function renderGrowthPages(box,changes) {
       const button=workshopButton(item,`${change.verb}: ${change.title}`,()=>{
         jumpToSequence(change.seq,()=>($(button.id)||$("growth-list"))?.focus({preventScroll:true}));
       },"growth-event");
-      button.id=`growth-event-${change.kind}-${change.seq}-${encodeURIComponent(change.id)}`;
+      button.id=growthEventId(change);
       html("span","small",clock(change.at),item);
     }
     if(range) {
@@ -2114,7 +2121,8 @@ function renderRecentGrowth() {
   if(!box)return;
   const focusId=document.activeElement?.id;
   const moment=current?"latest":frame.seq;
-  if(moment!==growthMoment){growthMoment=moment;growthPage=0;}
+  const sameMoment=moment===growthMoment;
+  if(!sameMoment){growthMoment=moment;growthPage=0;}
   box.replaceChildren();
   const endAt=current?data.observed_at:frame.at;
   const changes=recentGrowth(data.frames,index,endAt);
@@ -2138,7 +2146,7 @@ function renderRecentGrowth() {
   }
   if(!boundedNavigation&&data.history?.current_only&&historyLength()>1) {
     workshopButton(box,"Load room and project history",ensureHistory);
-  }else if(changes.length)renderGrowthPages(box,changes);
+  }else if(changes.length)renderGrowthPages(box,changes,sameMoment?focusId:null);
   else {
     growthPage=0;
     html("p","growth-empty","No room or project milestone changed in this window. Task activity alone does not count as growth.",box);
