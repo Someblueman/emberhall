@@ -4387,6 +4387,7 @@ let openBenchAccounts=new Set();
 let openRoomReaders=new Set();
 let openRoomMarks=new Set(),openRoomRemembered=new Set();
 let renderedRoomMarks=null;
+let renderedRoomRemembered=null;
 const roomAboutStates=new Map();
 function roomPassages(panel, from) {
   const destinations=[["workshop","To the Workshop"],["gallery","To the Gallery"],["hearth","To the Hearth"]]
@@ -4503,6 +4504,12 @@ function roomPanel(focusedHearthVisit=null) {
     else openRoomMarks.delete(id);
     renderedRoomMarks=null;
   }
+  if(renderedRoomRemembered) {
+    const {id,element}=renderedRoomRemembered;
+    if(element.open)openRoomRemembered.add(id);
+    else openRoomRemembered.delete(id);
+    renderedRoomRemembered=null;
+  }
   const previousFingerprints=content.querySelector?.("#salvage-fingerprints");
   if(previousFingerprints)salvagePractice.fingerprintsOpen=previousFingerprints.open;
   content.replaceChildren();
@@ -4591,6 +4598,7 @@ function roomPanelRecord(content,room,focusedHearthVisit=null) {
   if(stopped.length&&room?.id!=="bedroom") {
     const remembered=html("details","remembered-residents",undefined,content);
     const rememberedId=`room-remembered-${room?.id||"overview"}`;
+    renderedRoomRemembered={id:rememberedId,element:remembered};
     remembered.open=openRoomRemembered.has(rememberedId);
     html("summary","",`Remembered here · ${stopped.length} stopped ${stopped.length===1?"resident":"residents"}`,remembered).id=rememberedId;
     html("p","small","Their runs ended without a sleep event. This is their last recorded room, not current occupancy. Their receipts and scars remain; a later wake brings the figure back.",remembered);
@@ -4604,8 +4612,7 @@ function roomPanelRecord(content,room,focusedHearthVisit=null) {
       stopped.forEach(r=>personRow(r,remembered,moment));
     };
     remembered.addEventListener("toggle",()=>{
-      if(remembered.open)openRoomRemembered.add(rememberedId);else openRoomRemembered.delete(rememberedId);
-      buildRemembered();
+      if(renderedRoomRemembered?.element===remembered)buildRemembered();
     });
     buildRemembered();
   }
