@@ -123,6 +123,21 @@ assert.equal(document.activeElement,$(focusedId));
 events().at(-1).listeners.click();assert.equal(jumped,2);
 $('growth-newer').listeners.click();
 assert.match(text(nodes['recent-growth']),/Changes 1–5 of 9/);
+// A new change moves the fifth entry onto the second page while it has focus.
+const boundaryId=events().at(-1).id;
+$(boundaryId).focus();
+const next={...frame,seq:11,at:50011,shelf:{projects:[
+ ...frame.shelf.projects,{id:'new',title:'New project',status:'active'}]}};
+data.frames.push(next);data.observed_at=50011;index=10;frame=next;
+refreshView(true);
+assert.match(text(nodes['recent-growth']),/Changes 6–10 of 10/);
+assert.equal(document.activeElement,$(boundaryId),'the selected change stays visible and focused');
+$(boundaryId).listeners.click();
+assert.equal(jumped,6);
+data.frames.pop();data.observed_at=50010;index=9;frame=data.frames[9];
+refreshView(false);
+assert.match(text(nodes['recent-growth']),/Changes 1–5 of 9/);
+assert.equal(document.activeElement,$(boundaryId));
 $('growth-earlier').listeners.click();
 current=false;index=4;frame=data.frames[index];renderRecentGrowth();
 assert.equal(events().length,4);assert.equal($('growth-earlier'),null);
