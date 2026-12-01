@@ -73,6 +73,25 @@ assert.match(text(root),/1 of 6 ideas match/);assert.match(text(root),/Checked i
 change('study-search','Rowan','input');assert.match(text(root),/6 of 6 ideas match/);
 ''')
 
+    def test_visiting_history_clears_an_unavailable_house_work_filter(self):
+        self.run_js(r'''
+const houseIdea={...ideas[0],id:'house',title:'Later house idea',scale:'house'};
+const latest={...shelfData,house_work:true,ideas:[...ideas,houseIdea]};
+renderStudyDesk(root,latest);
+change('study-scale','house','change');
+assert.match(text(root),/1 of 7 ideas match/);
+assert.match(text(root),/Later house idea/);
+root.replaceChildren();renderStudyDesk(root,shelfData);
+assert.equal(find('study-scale').value,'all');
+assert(!find('study-scale').children.some(option=>option.value==='house'));
+assert.match(text(root),/6 of 6 ideas match/);
+assert.match(text(root),/Checked idea/);
+assert.doesNotMatch(text(root),/Later house idea/);
+change('study-scale','small','change');
+root.replaceChildren();renderStudyDesk(root,shelfData);
+assert.equal(find('study-scale').value,'small');
+''')
+
     def test_historical_isolation_safe_sources_and_empty_state(self):
         self.run_js(r'''
 ideas[0].title='<img src=x onerror=alert(1)>';

@@ -3310,7 +3310,9 @@ function renderStudyDesk(content, dataShelf) {
   filter.value=studyState.filter;
   const scaleLabel=html("label","small","Scale",controls),scale=html("select","",undefined,scaleLabel);
   scale.id="study-scale";scaleLabel.htmlFor=scale.id;
-  [["all","All scales"],["great","Great work"],["small","Small project"],...(houseWorkOn(dataShelf)?[["house","House work"]]:[])].forEach(([value,title])=>{
+  const houseScaleAvailable=houseWorkOn(dataShelf);
+  if(!houseScaleAvailable&&studyState.scale==="house")studyState.scale="all";
+  [["all","All scales"],["great","Great work"],["small","Small project"],...(houseScaleAvailable?[["house","House work"]]:[])].forEach(([value,title])=>{
     const option=html("option","",title,scale);option.value=value;
   });
   scale.value=studyState.scale;
