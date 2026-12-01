@@ -4102,7 +4102,8 @@ function renderDoorAttempt(parent,{record,project},wishIndex) {
   link.id=`door-attempt-${key}`;link.href=finished?"#gallery-view":"#projects-view";
   link.addEventListener("click",()=>{
     if(finished) {
-      galleryState.query=entry.title;galleryState.activity="all";galleryState.toolsOpen=true;renderCollection();
+      galleryState.query=entry.title;galleryState.activity="all";galleryState.toolsOpen=true;
+      galleryState.filteredToolsOpen=null;renderCollection();
     } else {projectsFindState.query=title;shelf();}
   });
 }
@@ -5129,7 +5130,7 @@ function completedCatalog() {
     .sort((a,b)=>(sequence.get(b.id)||0)-(sequence.get(a.id)||0))
     .map(entry=>chapters.has(entry.id)?{...entry,...chapters.get(entry.id)}:entry);
 }
-let galleryState={query:"",activity:"all",toolsOpen:false};
+let galleryState={query:"",activity:"all",toolsOpen:false,filteredToolsOpen:null};
 function renderCollection() {
   reconcileCreationPicture();
   const box=$("creations");if(!box)return;
@@ -5172,10 +5173,15 @@ function renderCollection() {
   const status=html("p","small",undefined,box);status.id="gallery-status";
   status.setAttribute("role","status");
   const results=html("div","",undefined,box);results.id="gallery-results";
-  search.addEventListener("input",()=>{galleryState.query=search.value;draw();});
-  activity.addEventListener("change",()=>{galleryState.activity=activity.value;draw();});
+  search.addEventListener("input",()=>{
+    galleryState.query=search.value;galleryState.filteredToolsOpen=null;draw();
+  });
+  activity.addEventListener("change",()=>{
+    galleryState.activity=activity.value;galleryState.filteredToolsOpen=null;draw();
+  });
   reset.addEventListener("click",()=>{
-    galleryState.query="";galleryState.activity="all";search.value="";activity.value="all";
+    galleryState.query="";galleryState.activity="all";galleryState.filteredToolsOpen=null;
+    search.value="";activity.value="all";
     draw();search.focus({preventScroll:true});
   });
   function draw() {
@@ -5203,11 +5209,19 @@ function renderCollection() {
     }
     const tools=matches.filter(entry=>entry.category==="house-tool");
     if(tools.length) {
+      const filtered=Boolean(query||galleryState.activity!=="all");
       const details=html("details","house-tools",undefined,results);
-      details.open=Boolean(query||galleryState.activity!=="all"||galleryState.toolsOpen);
+      let lastOpen=filtered?(galleryState.filteredToolsOpen??true):galleryState.toolsOpen;
+      details.open=lastOpen;
       const summary=html("summary","",`Tools for the house (${tools.length})`,details);
       summary.id="gallery-tools";
-      details.addEventListener("toggle",()=>{galleryState.toolsOpen=details.open;});
+      details.addEventListener("toggle",()=>{
+        // Browsers also send toggle when an open disclosure is first rendered.
+        if(details.isConnected===false||details.open===lastOpen)return;
+        lastOpen=details.open;
+        if(filtered)galleryState.filteredToolsOpen=lastOpen;
+        else galleryState.toolsOpen=lastOpen;
+      });
       const toolGrid=html("div","creation-grid house-tools-grid",undefined,details);
       tools.forEach(entry=>renderCreationCard(entry,toolGrid));
     }
