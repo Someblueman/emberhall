@@ -98,6 +98,36 @@ assert.equal(all(root).find(n=>n.tag==='details').open,true);
 assert.equal(document.activeElement,find('gallery-tools'));
 ''')
 
+    def test_filtered_tools_respect_manual_close_across_live_redraws(self):
+        self.run_js(r'''
+const tools=()=>all(root).find(n=>n.className==='house-tools');
+lighting=accounts=roomPanel=drawHouse=renderViewContext=renderRecentGrowth=renderLately=()=>{};
+render=renderCollection;
+activity('Read guide');
+assert.equal(tools().open,true);
+tools().listeners.toggle(); // The browser reports the initial automatic open.
+tools().open=false;
+tools().listeners.toggle();
+find('gallery-tools').focus();
+for(const changed of [false,true]) {
+    refreshView(changed);
+    assert.equal(tools().open,false,'A live update must respect the manual close');
+    assert.equal(document.activeElement,find('gallery-tools'));
+}
+activity('Open');
+assert.equal(tools().open,true,'A new filter reveals matching tools');
+tools().listeners.toggle();
+find('gallery-reset').listeners.click();
+assert.equal(tools().open,false,'An automatic open must not change the unfiltered choice');
+tools().open=true;
+tools().listeners.toggle();
+query('history');
+tools().open=false;
+tools().listeners.toggle();
+find('gallery-reset').listeners.click();
+assert.equal(tools().open,true,'Reset returns to a manually opened unfiltered list');
+''')
+
     def test_guide_only_creation_is_a_searchable_archive_link(self):
         self.run_js(r'''
 const guide={id:'sow-ledger',title:'Sow Ledger',summary:'Earlier seed inventory experiment',
