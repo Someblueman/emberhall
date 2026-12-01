@@ -3940,6 +3940,7 @@ function renderSalvageRoom(content) {
   const reset=html("button","quiet-button","Start again",controls);reset.id="salvage-reset";reset.type="button";
   const links=html("p","small",undefined,bench);
   const worksheet=html("a","room-shelf-link","Read the complete recovery worksheet ↗",links);
+  worksheet.id="salvage-worksheet";
   worksheet.href="https://github.com/Someblueman/emberhall/blob/main/projects/blackout/examples/recovery-drill/recovery-worksheet.md";
   html("p","small","A byte match does not prove authorship or authenticity. A real recovery also needs a trustworthy inventory and a separate destination.",bench);
   const record=html("section","salvage-record",undefined,bench);
