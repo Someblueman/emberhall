@@ -74,8 +74,16 @@ const fail=()=>({ok:false,status:503});
  const end=source.indexOf('    const recovered=',start);
  assert(start>=0&&end>start);
  const arrival=()=>run('(async()=>{'+source.slice(start,end)+'})()');
+ const automaticRetry=document.getElementById('gallery-room-catalog-retry');
+ automaticRetry.focus();
  let loading=arrival();requests.shift()(response());await loading;
  assert(document.getElementById('gallery-room-display'),'Direct Gallery room must show cards when its catalog arrives');
+ assert.equal(document.activeElement,document.getElementById('gallery-room-display'),
+   'Automatic recovery must move focus from the disappearing retry into the loaded display');
+ run(`catalog=null;catalogSource=null;roomPanel();`);
+ const outside=get('house-view');outside.focus();
+ loading=arrival();requests.shift()(response());await loading;
+ assert.equal(document.activeElement,outside,'Automatic recovery must leave outside focus alone');
  // A delayed catalog can redraw Projects after the visitor has started typing.
  active='projects-view';get('projects-view').id=active;
  const shelf=get('shelf');shelf.id='shelf';
