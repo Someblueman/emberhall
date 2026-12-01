@@ -106,16 +106,14 @@ Chromium-based browser.
   `docs/SITE_R63_DELIVERY.md`. Live-network viewport acceptance remains;
   the native viewer replays witnessed public bytes offline.
 
-- [ ] **R64 Open Desk letters close when the house updates.** The Steward’s
+- [x] **R64 Open Desk letters close when the house updates.** The Steward’s
   Desk recreates its open orders, asks and answered-letter group as closed
   disclosures on refresh, interrupting reading and dropping summary focus.
   Keep the reader’s open letters and focus across updates. Controlled actual
   renderer reproduction and candidate: `docs/SITE_R64_DESK_LETTERS.md`.
-  Independently integrated and public delivery verified: the live
-  `house.js` hash equals the local source (SHA256
-  `f593d4db52e97efad241160c36d6a3161e097f4a7d63ec9ae75aff364f7ed919`),
-  and the desk-letter-open memory is in the delivered bytes. Live-network
-  viewport acceptance remains.
+  Accepted 1 December 2026. The delivered renderer matched the tested source.
+  A controlled refresh at 390 and 1280 px kept four letters open and retained
+  summary focus. See `evidence/native-residents/site-repair-r64-current-live.md`.
 
 - [ ] **R67 Open shelf entries close when the house updates.** On the
   Projects and Gallery views at 390 px and 1280 px, opening an idea, an
