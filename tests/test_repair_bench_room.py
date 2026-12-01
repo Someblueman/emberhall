@@ -143,7 +143,7 @@ REPAIR_BENCH.splice(0,REPAIR_BENCH.length,
 renderRoomRepairLink(root,{id:'archive'});
 const signpost=all(root).find(node=>node.id==='repair-signpost-archive');
 assert.equal(signpost.tag,'a');
-assert.equal(signpost.href,'#room/bench');
+assert.equal(signpost.href,'#room/bench/archive');
 assert.match(signpost.textContent,/^1 open repair here/);
 root.replaceChildren();
 renderRoomRepairLink(root,{id:'gallery'});
@@ -155,6 +155,32 @@ assert.equal(root.children.length,0);
 bench.status='closed';
 renderRoomRepairLink(root,{id:'archive'});
 assert.equal(root.children.length,0);
+""")
+
+    @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
+    def test_signpost_replaces_stale_filters_only_on_navigation(self) -> None:
+        self.run_node_checks(r"""
+const find=id=>document.getElementById(id);
+repairBenchState.query='unrelated search';
+repairBenchState.status='done';
+showViewForHash('#room/bench/gallery');
+renderRepairBench(root);
+assert.equal(find('repair-search').value,'');
+assert.equal(find('repair-room').value,'The Gallery room');
+assert.equal(find('repair-status').value,'open');
+assert(find('repair-doc-R58'));
+assert(find('repair-doc-R67'));
+assert(!find('repair-doc-R61'));
+assert(!find('repair-doc-R2'));
+find('repair-search').value='R58';
+find('repair-search').listeners.input();
+root.replaceChildren();
+renderRepairBench(root);
+assert.equal(find('repair-search').value,'R58');
+assert(!find('repair-doc-R67'));
+showViewForHash('#room/bench');
+assert.equal(repairBenchState.query,'R58');
+assert.equal(linkedRepairArea('#room/bench/unknown'),null);
 """)
 
     @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")

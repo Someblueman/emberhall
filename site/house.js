@@ -1564,6 +1564,7 @@ function linkedRoom() {
   const fragment=typeof window!=="undefined"?window.location?.hash:"";
   if(!fragment?.startsWith("#room/"))return null;
   if(linkedDoorWish(fragment))return "door";
+  if(linkedRepairArea(fragment))return "bench";
   try{return decodeURIComponent(fragment.slice(6));}catch{return "";}
 }
 function backToRooms() {
@@ -1618,6 +1619,8 @@ function showViewForHash(hash, focusTarget=false) {
   const targetId=String(hash||"").replace(/^#/,"");
   const roomRoute=targetId.startsWith("room/");
   const wish=linkedDoorWish(hash);
+  const repairArea=linkedRepairArea(hash);
+  if(repairArea)Object.assign(repairBenchState,{query:"",room:repairArea,status:"open"});
   pendingDoorWish=focusTarget&&!frame?wish:null;
   const routes={"house-view":"house-view","projects-view":"projects-view","shelf-card":"projects-view",
     "gallery-view":"gallery-view","creations-card":"gallery-view","finished-card":"gallery-view",
@@ -3692,6 +3695,12 @@ const repairRoomByArea=new Map([
   ["The Steward's Desk","steward"],
   ["The Tool Shed","toolshed"],
 ]);
+function linkedRepairArea(hash) {
+  const roomId=/^#room\/bench\/([a-z]+)$/.exec(hash||"")?.[1];
+  if(!roomId)return null;
+  for(const [area,id] of repairRoomByArea)if(id===roomId)return area;
+  return null;
+}
 function renderRoomRepairLink(content,room) {
   if(!room||roomStatus(room)!=="open"||
      !frame.rooms?.some(entry=>entry.id==="bench"&&roomStatus(entry)==="open"))return;
@@ -3702,7 +3711,7 @@ function renderRoomRepairLink(content,room) {
     `${count} open ${count===1?"repair":"repairs"} here · Visit the Repair Bench`,
     html("p","small",undefined,content));
   link.id=`repair-signpost-${room.id}`;
-  link.href="#room/bench";
+  link.href=`#room/bench/${room.id}`;
 }
 let repairBenchState={query:"",room:"all",status:"all",doneOpen:false};
 function renderRepairBench(content) {
