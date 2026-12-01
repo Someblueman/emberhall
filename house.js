@@ -6750,11 +6750,17 @@ function showLatestMoment(afterJump) {
   if(data.history?.current_only&&frame.seq!==lastHistorySequence())return withHistory(show);
   historyNavigation++;show();
 }
+let viewRoutingReady=false;
+function bindViewRouting() {
+  if(viewRoutingReady||typeof window==="undefined"||!window.location)return;
+  viewRoutingReady=true;
+  window.addEventListener("hashchange",()=>showViewForHash(window.location.hash,true));
+  showViewForHash(window.location.hash,Boolean(window.location.hash));
+}
 function bindControls() {
   $("skip-content")?.addEventListener("click",skipToContent);
   $("history-publication-refresh")?.addEventListener("click",refreshHistoryPublication);
-  window.addEventListener("hashchange",()=>showViewForHash(window.location.hash,true));
-  showViewForHash(window.location.hash,Boolean(window.location.hash));
+  bindViewRouting();
   $("floor-picker").addEventListener("change",e=>{
     selectedFloor=Number(e.target.value);selected=null;
     if(linkedRoom()!==null)window.history?.pushState(null,"","#house-view");
@@ -6982,6 +6988,8 @@ async function readCurrentSnapshot(response,retryMissing=true) {
 async function loadRecord(useHistory) {
   const retry=$("record-retry"), recovery=$("record-load"), notice=$("record-load-status");
   if(!recoveryReady) {
+    // Tabs only need the page shell. History controls still wait for a record.
+    bindViewRouting();
     $("skip-content")?.addEventListener("click",event=>{
       if(data)return;
       if(recovery.hidden) {
