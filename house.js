@@ -580,18 +580,12 @@ function dormControls() {
   let controls=$("dorm-pager");
   if(!controls) {
     controls=html("div","dorm-pager");controls.id="dorm-pager";controls.setAttribute("role","group");controls.setAttribute("aria-label","Resting and remembered residents");
+    controls.setAttribute("tabindex","-1");
     $("room-nav").before(controls);
     const count=html("p","",undefined,controls);count.id="dorm-count";count.setAttribute("role","status");
     const row=html("div","dorm-buttons",undefined,controls);
     [-1,1].forEach(delta=>{const button=html("button","",delta<0?"← Previous":"Next →",row);button.id=delta<0?"dorm-previous":"dorm-next";button.setAttribute("aria-label",delta<0?"Previous remembered residents":"Next remembered residents");button.addEventListener("click",()=>{
-      const hadFocus=document.activeElement===button;
       dormPage+=delta;drawHouse();roomPanel();dormControls();
-      // Disabling the focused end-page button otherwise drops keyboard focus
-      // onto the document body. Keep the return journey within this pager.
-      if(hadFocus&&button.disabled) {
-        const other=$(delta>0?"dorm-previous":"dorm-next");
-        if(!other.disabled)other.focus();
-      }
     });});
     const page=html("span","small",undefined,controls);page.id="dorm-page";
   }
@@ -599,7 +593,15 @@ function dormControls() {
   controls.hidden=!floorRooms(frame,selectedFloor).some(r=>r.id==="bedroom")||(selected!==null&&selected!=="bedroom");
   $("dorm-count").textContent=`${dormSummary(view)} · page ${view.page+1} of ${view.pages}`;
   $("dorm-page").textContent=`Six display bunks · ${view.members.length} remembered identities${view.members.length>view.asleep?` (${view.members.length-view.asleep} other recorded room traces)`:""}`;
-  $("dorm-previous").disabled=view.page===0;$("dorm-next").disabled=view.page===view.pages-1;
+  const previous=$("dorm-previous"),next=$("dorm-next");
+  const active=document.activeElement;
+  previous.disabled=view.page===0;
+  next.disabled=view.page===view.pages-1;
+  // A click or a new record can disable the focused button.
+  if(!controls.hidden&&(active===previous||active===next)&&active.disabled) {
+    const other=active===previous?next:previous;
+    (other.disabled?controls:other).focus({preventScroll:true});
+  }
 }
 // One house, not a row of boxes: a shared footing, a hall between the two wings,
 // a door from every room onto it, a front path, a chimney and a garden. All of
