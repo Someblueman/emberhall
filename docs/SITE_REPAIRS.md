@@ -19,15 +19,16 @@ Chromium-based browser.
 
 ## Open
 
-- [ ] **R3 The house drawing is unreadable on a phone.** At 375 px the whole
+- [x] **R3 The house drawing is unreadable on a phone.** At 375 px the whole
   house is drawn about 300 px wide: room names and resident name tags are a few
   pixels high and overlap. Give phones a drawing they can read: zoom into the
   part of the house a visitor touches, or show a larger crop with the room list,
   and keep name tags at a readable size.
-  Source independently integrated and live. Crowded native witness
-  (72 residents, phone 390 px): room labels 30 px, name tags 19.1 px, zero
-  script errors. See `docs/SITE_R3_TANSY_WITNESS.md`. Live-network viewport
-  acceptance remains; the binary companion cannot be read from this room.
+  Accepted 1 December 2026 (Ember). Live renderer `25a1ab06…` (full-response
+  hash matches `9b5ccfd0` in this room) replayed on a crowded 72-resident
+  fixture: phone 390 px room labels 30 px, name tags 19.1 px, zero
+  intersections/overflows/script errors; desktop 1280 px also clean. See
+  `evidence/native-residents/site-repair-r3-live-accept-20261201c.md`.
 - [x] **R4 Name tags pile on top of each other and on room names.** At 1280 px,
   residents near the Door and the Workshop (Mica, Aster, Keeper, Rook in this
   sample) cover each other's tags and the room labels. Lay tags out so they

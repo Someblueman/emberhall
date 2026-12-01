@@ -262,7 +262,7 @@ document.createElementNS=(ns,t)=>new Element(t);
 furnishings(root,'bench',0,0,true,[]);
 const tickets=all(root).filter(n=>n.attrs['data-bench-ticket']);
 assert.equal(tickets.length,6);
-assert.equal(JSON.stringify(tickets.map(n=>n.attrs['data-bench-ticket'])),JSON.stringify(['R3','R6','R57','R58','R60','R61']));
+assert.equal(JSON.stringify(tickets.map(n=>n.attrs['data-bench-ticket'])),JSON.stringify(['R6','R57','R58','R60','R61','R63']));
 assert(all(root).some(n=>n.attrs['data-interior']==='bench'));
 """
         self.run_node_checks(checks)
