@@ -1,4 +1,4 @@
-"""Exercise the shipped SVG furnishings with historical, bounded record data."""
+"""Exercise room furnishings and panels with historical, bounded record data."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,10 +11,13 @@ class RoomInteriorTests(unittest.TestCase):
         script = r'''
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element {
- constructor(tag){this.tag=tag;this.children=[];this.attrs={};this.textContent='';}
+ constructor(tag){this.tag=tag;this.children=[];this.attrs={};this.textContent='';this.dataset={};}
  appendChild(node){this.children.push(node);} setAttribute(k,v){this.attrs[k]=String(v);}
+ replaceChildren(){this.children=[];} addEventListener(){}
 }
-const document={createElementNS:(_,tag)=>new Element(tag)};
+const nodes=new Map();
+const document={createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),
+ getElementById(id){if(!nodes.has(id))nodes.set(id,new Element('div'));return nodes.get(id);}};
 const all=node=>[node,...node.children.flatMap(all)];
 const text=node=>[node.textContent,...node.children.map(text)].join(' ');
 const context=vm.createContext({document,assert,Element,all,text});
@@ -65,4 +68,27 @@ assert.match(text(earlier),/0 room entries/);assert(!text(earlier).includes('eve
 // Furniture remains recognizable without claiming historical activity.
 assert(all(earlier).filter(n=>n.tag==='polygon').length>3);
 assert.notEqual(JSON.stringify(earlier),JSON.stringify(render('gallery')));
+''')
+
+    def test_reading_a_closed_council_keeps_history_and_restores_work_on_reopening(self):
+        self.render_check(r'''
+const history=[{kind:'room-close',at:100,sequence:3,actor:'builder',generation:2}];
+const moment=(seq,status,entries)=>({seq,at:100+seq,rooms:[{
+  id:'council',name:'The Council',status,history:entries
+}],residents:[],tasks:[],scars:[]});
+data={timezone:'UTC',frames:[
+  moment(1,undefined,[]),moment(3,'closed',history),
+  moment(4,'construction',history),moment(5,'open',history)
+]};
+selected='council';current=false;
+for(const [i,status] of [[0,'Open'],[1,'Closed · history kept'],[2,'Under construction'],[3,'Open']]){
+  frame=data.frames[i];
+  roomPanel();
+  const panel=$('room-content'), elements=all(panel);
+  assert.equal(elements.some(n=>n.id==='council-room-panel'),status==='Open',status);
+  assert(elements.some(n=>n.href==='#room/council'),status+' keeps its bookmark');
+  assert(elements.some(n=>n.id==='room-reader-about-council'),status+' keeps its record');
+  assert(elements.some(n=>n.textContent===status),status+' is shown in the record');
+  if(i>0)assert.match(text(panel),/room-close/);
+}
 ''')
