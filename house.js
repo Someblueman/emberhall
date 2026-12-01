@@ -5238,6 +5238,14 @@ function openCreationPicture(entry,opener) {
   dialog.showModal();
 }
 const galleryCompletionOpen=new Set();
+const galleryCompletionRecords=new WeakMap();
+function rememberGalleryCompletion(record) {
+  const state=galleryCompletionRecords.get(record);
+  if(!state||record.isConnected===false||state.open===record.open)return;
+  state.open=record.open;
+  if(record.open)galleryCompletionOpen.add(state.id);
+  else galleryCompletionOpen.delete(state.id);
+}
 function renderCreationCard(entry,parent) {
   const article=html("article","creation-card",undefined,parent);
   html("h3","",entry.title,article);
@@ -5279,10 +5287,8 @@ function renderCreationCard(entry,parent) {
     const recordSummary=html("summary","",entry.id==="what-a-blended-colour-can-say"?"Milestone completion record":"Chapter completion record",record);
     // The hidden room stays mounted beside the collection during refresh.
     recordSummary.id=`gallery-completion-${parent.id==="gallery-room-display"?"room":"collection"}-${encodeURIComponent(entry.id)}`;
-    record.addEventListener("toggle",()=>{
-      if(record.isConnected===false)return;
-      if(record.open)galleryCompletionOpen.add(entry.id);else galleryCompletionOpen.delete(entry.id);
-    });
+    galleryCompletionRecords.set(record,{id:entry.id,open:record.open});
+    record.addEventListener("toggle",()=>rememberGalleryCompletion(record));
     html("p","",entry.completedChapter.milestone,record);
     html("p","",`Recorded at event ${entry.completedChapter.sequence} · Evidence: ${entry.completedChapter.evidence}`,record);
   }
@@ -6873,6 +6879,11 @@ function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
 }
 function refreshView(changed=false) {
   const room=selected,floor=selectedFloor;
+  const visibleView=document.querySelector?.(".page-view:not([hidden])");
+  if(visibleView?.id==="gallery-view"||(visibleView?.id==="house-view"&&room==="gallery")) {
+    // A native disclosure changes before its asynchronous toggle event fires.
+    for(const record of visibleView.querySelectorAll("details"))rememberGalleryCompletion(record);
+  }
   if(current&&room==="council"&&councilRoomState.moment==="live") {
     // The browser may have changed .open while its toggle event is still queued.
     const disclosures=$("room-content")?.querySelectorAll?.("details")||[];
