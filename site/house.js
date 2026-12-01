@@ -4859,7 +4859,7 @@ function renderCatalogRecovery(parent,prefix) {
       renderCollection();
       if(keepFocus)($("gallery-search")||$("gallery-view"))?.focus?.({preventScroll:true});
     } else if(prefix==="gallery-room"&&view==="house-view"&&selected==="gallery") {
-      roomPanel();
+      if($(retry.id))roomPanel();
       if(keepFocus)($("gallery-room-display")||document.querySelector?.(".room-card"))?.focus?.({preventScroll:true});
     }
   });
@@ -6758,8 +6758,13 @@ async function loadRecord(useHistory) {
       if(catalog) {
         preserveRefreshPosition(renderAuxiliaryViews);
         // A retry may already have rebuilt this room and restored focus.
-        if(selected==="gallery"&&$("gallery-room-catalog-retry")&&
-           document.querySelector?.(".page-view:not([hidden])")?.id==="house-view")roomPanel();
+        const roomRetry=$("gallery-room-catalog-retry");
+        if(selected==="gallery"&&roomRetry&&
+           document.querySelector?.(".page-view:not([hidden])")?.id==="house-view") {
+          const retryHadFocus=document.activeElement===roomRetry;
+          roomPanel();
+          if(retryHadFocus)($("gallery-room-display")||document.querySelector?.(".room-card"))?.focus({preventScroll:true});
+        }
       }
     }
     const recovered=!recovery.hidden;
