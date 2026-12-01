@@ -3631,7 +3631,10 @@ function renderRepairBench(content) {
   const panel=html("div","repair-bench",undefined,content);
   const open=REPAIR_BENCH.filter(item=>item.open),done=REPAIR_BENCH.filter(item=>!item.open);
   html("h3","","Repairs on the bench",panel);
-  html("p","small",`${open.length} ${open.length===1?"repair still open":"repairs still open"} · ${done.length} done. This card mirrors the house's canonical repair list; the list holds the full text.`,panel);
+  html("p","small",`${open.length} ${open.length===1?"repair still open":"repairs still open"} · ${done.length} done.`,panel);
+  const source=html("a","room-shelf-link","Read the full repair list",html("p","small",undefined,panel));
+  source.id="repair-source-list";
+  source.href="https://github.com/Someblueman/emberhall/blob/main/docs/SITE_REPAIRS.md";
   const controls=html("div","workshop-search counting-controls",undefined,panel);
   const label=html("label","small","Find a repair",controls);
   const search=html("input","",undefined,label);search.id="repair-search";search.type="search";
@@ -3665,7 +3668,7 @@ function renderRepairBench(content) {
     html("strong","",`${item.id} ${item.title}`,row);
     html("p","small",`${item.where} · ${item.open?"Open":"Done"}`,row);
     html("p","small",item.note,row);
-    const link=html("a","room-shelf-link",`Read ${item.doc}`,row);
+    const link=html("a","room-shelf-link",`Read about ${item.id} · ${item.title}`,row);
     link.id=`repair-doc-${encodeURIComponent(item.id)}`;
     link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${item.doc}`;
   };
