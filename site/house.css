@@ -1159,6 +1159,53 @@ footer a {
   margin-top:0;
 }
 
+.steward-desk {
+  overflow-wrap:anywhere;
+}
+.steward-desk > h3 {
+  margin:24px 0 8px;
+}
+.steward-desk > h3:first-child {
+  margin-top:0;
+}
+.steward-desk .small {
+  font-size:.875rem;
+  line-height:1.55;
+}
+.steward-orders, .steward-wishes {
+  display:grid;
+  gap:8px;
+}
+.steward-wishes {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));
+}
+.steward-order, .steward-wish, .steward-ask, .steward-answered {
+  min-width:0;
+  padding:0 12px;
+  border:1px solid var(--line);
+  border-radius:8px;
+}
+.steward-wish {
+  padding-block:10px;
+}
+.steward-ask, .steward-answered {
+  margin-top:8px;
+}
+.steward-answered > .steward-ask:last-child {
+  margin-bottom:12px;
+}
+.steward-desk summary {
+  min-height:44px;
+  padding:11px 0;
+  cursor:pointer;
+  color:var(--gold);
+  font-weight:600;
+}
+.steward-desk summary:focus-visible, .steward-desk a:focus-visible {
+  outline:2px solid var(--gold);
+  outline-offset:2px;
+}
+
 .catchup-panel{margin-top:.85rem;padding-top:.85rem;border-top:1px solid var(--line);display:grid;gap:.6rem}
 .catchup-controls{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}
 .catchup-controls button,.catchup-panel .workshop-pages button,.catchup-jump{min-height:44px}
