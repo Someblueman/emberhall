@@ -87,6 +87,18 @@ assert.equal(prevented,true);
 assert.equal(run('selected'),'hearth');
 assert.equal(document.activeElement,card);
 assert.equal(window.location.hash,'#room/hearth');
+run(`
+const door={id:'door',name:'Door'};
+data.frames.forEach(moment=>moment.rooms.push(door));
+`);
+window.location.hash='#room/door/door-wish-0';listeners.hashchange();
+run("$('previous').listeners.click();");
+assert.equal(run('frame.seq'),1);
+const doorBookmark=all(get('room-content')).find(n=>n.href==='#room/door');
+doorBookmark.listeners.click({button:0,preventDefault(){}});
+assert.equal(run('frame.seq'),2);
+assert.equal(window.location.hash,'#room/door','The bookmark leaves the wish-specific address');
+assert.equal(document.activeElement,card);
 window.location.hash='#room/future';listeners.hashchange();
 assert.equal(run('selected'),null);assert.match(text(get('room-content')),/not recorded/);
 window.location.hash='#room/%E0%A4%A';listeners.hashchange(); // malformed escape

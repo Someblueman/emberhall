@@ -4410,12 +4410,18 @@ function roomPanel() {
   if(context)context.textContent=room?`${floor?floor.name:"Ground floor"} · ${room.name}`:(floor?`${floor.name} · whole house`:"Whole house");
   if(room) {
     const link=html("a","room-shelf-link",`Link to ${room.name}`,content);
-    link.href=`#room/${encodeURIComponent(room.id)}`;
+    const bookmark=`#room/${encodeURIComponent(room.id)}`;
+    link.href=bookmark;
     link.addEventListener("click",event=>{
       if(current||event.defaultPrevented||event.button!==0||
         event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
       event.preventDefault();
-      showLatestMoment(()=>focusRoomLink());
+      const previousAddress=window.location.hash;
+      showLatestMoment(()=>{
+        if(window.location.hash!==previousAddress)return;
+        if(previousAddress!==bookmark)window.history?.pushState(null,"",bookmark);
+        focusRoomLink();
+      });
     });
     html("p","small","Bookmark this room or copy its link. It opens at the latest published moment.",content);
     // Lead with who is here and what the room holds; the room's own record goes last.
