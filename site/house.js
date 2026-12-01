@@ -6580,7 +6580,7 @@ async function readHistory(response,notice) {
   if(wire?.version===3||wire?.version===4)return loadHistoryParts(wire,notice);
   return decodePublicHistory(wire);
 }
-function refreshView(changed=false) {
+function preserveRefreshPosition(redraw) {
   // Capture immediately before the redraw, after the fetch and any visitor edits.
   const input=$("catchup-seq");
   const draft=input&&input.value!==input.defaultValue?input.value:null;
@@ -6591,8 +6591,7 @@ function refreshView(changed=false) {
   const selectionId=activeId==="repair-search"||activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||activeId==="toolshed-search"||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"||activeId==="long-table-search"?activeId:null;
   const searchSelection=selectionId?{id:selectionId,start:document.activeElement.selectionStart,
     end:document.activeElement.selectionEnd,direction:document.activeElement.selectionDirection}:null;
-  if(changed)render();
-  else {lighting();roomPanel();drawHouse();renderViewContext();renderAuxiliaryViews();renderRecentGrowth();renderLately();}
+  redraw();
   const replacement=$("catchup-seq");
   if(replacement&&draft!==null)replacement.value=draft;
   if(focusId) {
@@ -6600,6 +6599,12 @@ function refreshView(changed=false) {
     (target||(councilProposal?$("council-active-proposals"):null))?.focus({preventScroll:true});
   }
   if(searchSelection)$(searchSelection.id)?.setSelectionRange?.(searchSelection.start,searchSelection.end,searchSelection.direction);
+}
+function refreshView(changed=false) {
+  preserveRefreshPosition(()=>{
+    if(changed)render();
+    else {lighting();roomPanel();drawHouse();renderViewContext();renderAuxiliaryViews();renderRecentGrowth();renderLately();}
+  });
 }
 function refresh(useHistory=historyOpened) {
   if(!refreshPending)refreshPending=loadRecord(useHistory).finally(()=>{refreshPending=null;});
@@ -6732,7 +6737,7 @@ async function loadRecord(useHistory) {
     if(catalogSource!==data.source_head) {
       await loadCatalog(data.source_head);
       if(catalog) {
-        renderAuxiliaryViews();
+        preserveRefreshPosition(renderAuxiliaryViews);
         // A retry may already have rebuilt this room and restored focus.
         if(selected==="gallery"&&$("gallery-room-catalog-retry")&&
            document.querySelector?.(".page-view:not([hidden])")?.id==="house-view")roomPanel();

@@ -76,6 +76,26 @@ const fail=()=>({ok:false,status:503});
  const arrival=()=>run('(async()=>{'+source.slice(start,end)+'})()');
  let loading=arrival();requests.shift()(response());await loading;
  assert(document.getElementById('gallery-room-display'),'Direct Gallery room must show cards when its catalog arrives');
+ // A delayed catalog can redraw Projects after the visitor has started typing.
+ active='projects-view';get('projects-view').id=active;
+ const shelf=get('shelf');shelf.id='shelf';
+ run(`catalog=null;catalogSource=null;selected=null;
+ renderAuxiliaryViews=()=>{
+   const shelf=$('shelf');shelf.replaceChildren();
+   const input=html('input','',undefined,shelf);
+   input.id='projects-find-search';input.value='Tessera Loom';
+   input.setSelectionRange=(start,end,direction)=>Object.assign(input,{selectionStart:start,selectionEnd:end,selectionDirection:direction});
+ };
+ renderAuxiliaryViews();`);
+ const search=document.getElementById('projects-find-search');
+ loading=arrival();
+ search.focus();search.setSelectionRange(2,6,'backward');
+ requests.shift()(response());await loading;
+ const replacement=document.getElementById('projects-find-search');
+ assert.notEqual(replacement,search);
+ assert.equal(document.activeElement,replacement,'Catalog arrival must preserve Projects search focus');
+ assert.deepEqual([replacement.selectionStart,replacement.selectionEnd,replacement.selectionDirection],[2,6,'backward']);
+ active='house-view';run(`selected='gallery';renderAuxiliaryViews=()=>{};`);
  // A retry shares the initial refresh request. Disabling it moves native focus to body.
  run(`catalog=null;catalogSource=null;roomPanel();`);
  let retry=document.getElementById('gallery-room-catalog-retry');
