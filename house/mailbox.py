@@ -24,6 +24,7 @@ ALLOWED = frozenset({"status", "rules", "verify", "read", "digest", "lens", "wai
 MUTATIONS = ALLOWED - {"status", "rules", "verify", "read", "digest", "lens", "wait", "receipt", "lesson"}
 MAX_REQUEST, MAX_RESPONSE = 256_000, 12_000_000
 ID = re.compile(r"[0-9a-f]{64}")
+RUN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 ERRORS = (OSError, ValueError, KeyError, TypeError, RecursionError)
 
@@ -95,6 +96,75 @@ def fingerprint(argv: list[str]) -> str:
 
 def alias_id(value: str) -> str:
     return hashlib.sha256(("request\0" + value).encode()).hexdigest()
+
+
+def _receipt_key(run: str, request: str) -> str:
+    if not isinstance(request, str) or not request:
+        raise ValueError("invalid receipt request id")
+    if ID.fullmatch(request):
+        return request
+    prefix = "mailbox-" + run + "-"
+    if request.startswith(prefix) and ID.fullmatch(request[len(prefix):]):
+        return request[len(prefix):]
+    return alias_id(request)
+
+
+def archive_dir_for_closed_run(private: Path, run: str) -> Path | None:
+    """Return ``private/<run>/archive`` when present as a real directory, never following symlinks."""
+    from . import mailbox_archive
+    if not isinstance(run, str) or RUN.fullmatch(run) is None:
+        raise ValueError("invalid run id")
+    try:
+        with directory(Path(private), run) as run_fd:
+            try:
+                info = os.stat(mailbox_archive.ARCHIVE_DIR_NAME, dir_fd=run_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                return None
+            if not stat.S_ISDIR(info.st_mode):
+                raise mailbox_archive.ArchiveCorruptionError("archive path is not a directory")
+    except FileNotFoundError:
+        return None
+    try:
+        with directory(Path(private), run, mailbox_archive.ARCHIVE_DIR_NAME):
+            pass
+    except OSError as exc:
+        raise mailbox_archive.ArchiveCorruptionError("archive directory unreadable") from exc
+    return Path(private) / run / mailbox_archive.ARCHIVE_DIR_NAME
+
+
+def lookup_receipt(private: Path, run: str, request: str) -> dict:
+    """Read one saved receipt from live ``mailbox/`` or, when absent, a verified closed-run archive."""
+    from . import mailbox_archive
+    if not isinstance(run, str) or RUN.fullmatch(run) is None:
+        raise ValueError("invalid run id")
+    key = _receipt_key(run, request)
+    try:
+        ctx = directory(Path(private), run, "mailbox")
+        receipts = ctx.__enter__()
+    except FileNotFoundError:
+        receipts = None
+    if receipts is not None:
+        try:
+            item = read_json(receipts, key + ".json", MAX_REQUEST + MAX_RESPONSE)
+            if not isinstance(item, dict):
+                raise ValueError("invalid saved mailbox receipt")
+            return item
+        finally:
+            ctx.__exit__(None, None, None)
+    archive_dir = archive_dir_for_closed_run(Path(private), run)
+    if archive_dir is None:
+        raise FileNotFoundError(f"receipt not found: {key}")
+    entries = mailbox_archive.list_entries(archive_dir)
+    rel = f"mailbox/{key}.json"
+    if not any(entry["name"] == rel for entry in entries):
+        raise FileNotFoundError(f"receipt not found in archive: {key}")
+    raw = mailbox_archive.read_entry(archive_dir, rel)
+    if len(raw) > MAX_REQUEST + MAX_RESPONSE:
+        raise ValueError("mailbox entry must be a bounded regular file")
+    item = json.loads(raw)
+    if not isinstance(item, dict):
+        raise ValueError("invalid saved mailbox receipt")
+    return item
 
 
 def parse(argv: list[str], repo: Path, workspace: Path, resident: str):
@@ -226,7 +296,7 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
 
 def service(record: Record, private: Path, run: str) -> int:
     """Service at most 32 requests for one accepted active run, without waiting."""
-    if private != record.common / "house-home" or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", run) is None:
+    if private != record.common / "house-home" or RUN.fullmatch(run) is None:
         raise ValueError("invalid coordinator mailbox root or run")
     state = snapshot(record)[0]
     item = state.get("life", {}).get("runs", {}).get(run)
