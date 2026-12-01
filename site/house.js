@@ -5968,7 +5968,8 @@ function renderCouncilRoom(content) {
   const record = frame.voting;
   if (!record) {
     const pending = frame.council?.pending || 0, enacted = frame.council?.enacted || 0;
-    html("p", "small", `${pending} pending ${pending === 1 ? "proposal" : "proposals"} · ${enacted} enacted at this moment.`, panel);
+    const summary = html("p", "small", `${pending} pending ${pending === 1 ? "proposal" : "proposals"} · ${enacted} enacted at this moment.`, panel);
+    summary.id = "council-room-summary"; summary.tabIndex = -1;
     const link = html("a", "room-shelf-link", "Read voting history and rule notices →", panel);
     link.href = "#voting-card";
     return;
@@ -5980,7 +5981,8 @@ function renderCouncilRoom(content) {
   const overtaken = proposals.filter(p => p.status === "pending" && p.stale);
   const activeRules = proposals.filter(p => p.mode !== "renovation" && (p.rule_status === "active" || (p.status === "enacted" && !p.rule_status))).length;
   const installedRenos = proposals.filter(p => p.mode === "renovation" && p.rule_status === "installed").length;
-  html("p", "small", `${openChoices.length} open project ${openChoices.length === 1 ? "choice" : "choices"} · ${waiting.length} active ${waiting.length === 1 ? "proposal" : "proposals"} · ${activeRules} active ${activeRules === 1 ? "rule" : "rules"} · ${installedRenos} installed ${installedRenos === 1 ? "renovation" : "renovations"}`, panel);
+  const summary = html("p", "small", `${openChoices.length} open project ${openChoices.length === 1 ? "choice" : "choices"} · ${waiting.length} active ${waiting.length === 1 ? "proposal" : "proposals"} · ${activeRules} active ${activeRules === 1 ? "rule" : "rules"} · ${installedRenos} installed ${installedRenos === 1 ? "renovation" : "renovations"}`, panel);
+  summary.id = "council-room-summary"; summary.tabIndex = -1;
   if (openChoices.length || waiting.length || overtaken.length) {
     const list = html("div", "council-room-list", undefined, panel);
     openChoices.forEach(choice => {
@@ -6605,6 +6607,7 @@ function preserveRefreshPosition(redraw) {
   const draft=input&&input.value!==input.defaultValue?input.value:null;
   const activeId=document.activeElement?.id;
   const councilProposal=current&&selected==="council"&&activeId?.startsWith("council-proposal-");
+  const councilPager=current&&selected==="council"&&(activeId==="council-previous"||activeId==="council-next");
   if(councilProposal)councilRoomState.anchor=activeId.slice("council-proposal-".length);
   const focusId=activeId&&(activeId==="room-card"||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||activeId.startsWith("toolshed-")||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("presence-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
   const selectionId=activeId==="repair-search"||activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||activeId==="toolshed-search"||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"||activeId==="long-table-search"?activeId:null;
@@ -6614,8 +6617,11 @@ function preserveRefreshPosition(redraw) {
   const replacement=$("catchup-seq");
   if(replacement&&draft!==null)replacement.value=draft;
   if(focusId) {
-    const target=councilProposal?document.getElementById(focusId):$(focusId);
-    (target||(councilProposal?$("council-active-proposals"):null))?.focus({preventScroll:true});
+    let target=councilProposal||councilPager?document.getElementById(focusId):$(focusId);
+    if((councilProposal||councilPager)&&(!target||target.disabled)) {
+      target=document.getElementById("council-active-proposals")||document.getElementById("council-room-summary");
+    }
+    target?.focus({preventScroll:true});
   }
   if(searchSelection)$(searchSelection.id)?.setSelectionRange?.(searchSelection.start,searchSelection.end,searchSelection.direction);
 }
