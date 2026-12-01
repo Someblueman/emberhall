@@ -154,5 +154,68 @@ assert.match(text(get('room-content')),/No project shelf is recorded/);
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
+    def test_open_door_list_survives_stale_toggle(self):
+        script = r'''
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+class Element {
+ constructor(tag,id=''){this.tag=tag;this.id=id;this.children=[];this.attrs={};this.listeners={};this.dataset={};this.style={};this.textContent='';this.classList={toggle(){}};}
+ appendChild(n){this.children.push(n);return n;} replaceChildren(){this.children=[];}
+ setAttribute(k,v){this.attrs[k]=String(v);} removeAttribute(k){delete this.attrs[k];}
+ addEventListener(k,fn){this.listeners[k]=fn;}
+ focus(){document.activeElement=this;} scrollIntoView(){}
+}
+const all=n=>[n,...n.children.flatMap(all)],text=n=>[n.textContent,...n.children.map(text)].join(' '),nodes={};
+const get=id=>Object.values(nodes).flatMap(all).find(n=>n.id===id)||nodes[id]||(nodes[id]=new Element('div',id));
+const card=new Element('section');
+const document={activeElement:null,body:new Element('body'),getElementById:get,
+ createElement:t=>new Element(t),createElementNS:(_,t)=>new Element(t),
+ querySelector:s=>s==='.room-card'?card:null,querySelectorAll:()=>[]};
+const window={innerHeight:900,location:{hash:'#house-view'},addEventListener:()=>{},
+ history:{pushState(a,b,hash){window.location.hash=hash;}}};
+const ctx=vm.createContext({assert,document,window,Date,URL,Intl});
+const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
+assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),ctx);
+const run=s=>vm.runInContext(s,ctx);
+const wishDetails=()=>all(get('room-content')).find(n=>n.tag==='details'&&n.children.some(c=>c.id==='door-wish-0'));
+run(`
+drawHouse=()=>{};dormControls=()=>{};accounts=()=>{};shelf=()=>{};voting=()=>{};
+renderCollection=()=>{};renderResidentPulse=()=>{};renderRecentGrowth=()=>{};renderLately=()=>{};lighting=()=>{};
+const base={at:1000,event:{op:'say',actor:'r'},floors:[{level:0,name:'Ground floor'}],residents:[],tasks:[],scars:[],ambitions:[],runs:[]};
+const door={id:'door',name:'The Door',status:'open'},hearth={id:'hearth',name:'The Hearth',status:'open'};
+const idea={id:'art',title:'A moth',status:'project',brief:{field:'art',for:'play'}};
+data={timezone:'UTC',observed_at:1000,journal_head:'head',commits:[],frames:[
+ {...base,seq:1,rooms:[door,hearth],shelf:{enabled:true,ideas:[idea],projects:[{id:'art-work',idea:'art',title:idea.title,status:'done'}]}}]};
+index=0;current=true;bindControls();render();
+selected='door';roomPanel();
+`);
+const first=wishDetails();
+assert(first,'door wish disclosure rendered');
+assert.equal(first.open,false);
+first.open=true;first.listeners.toggle();
+assert(run("doorWishesOpen.has('door-wish-0')"));
+run('roomPanel()');
+const rebuilt=wishDetails();
+assert(rebuilt&&rebuilt!==first,'refresh rebuilds the disclosure');
+assert.equal(rebuilt.open,true,'opened list survives the update');
+// A toggle queued before the refresh, firing on the removed node, must not
+// close the list the reader is still reading.
+first.isConnected=false;first.open=false;first.listeners.toggle();
+assert(run("doorWishesOpen.has('door-wish-0')"),'stale toggle does not close the open list');
+run('roomPanel()');
+assert(wishDetails().open);
+// And a stale open toggle must not reopen a list the reader closed.
+const live=wishDetails();
+live.open=false;live.listeners.toggle();
+assert(!run("doorWishesOpen.has('door-wish-0')"));
+first.open=true;first.listeners.toggle();
+assert(!run("doorWishesOpen.has('door-wish-0')"),'stale toggle does not reopen the closed list');
+'''
+        result = subprocess.run(
+            ["node", "-e", script, str(Path(__file__).parents[1] / "site/house.js")],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
