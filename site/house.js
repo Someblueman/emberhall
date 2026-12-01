@@ -3456,6 +3456,7 @@ function renderToolShedRoom(content) {
     for(const [name,path,saves,used] of items){
       const row=html("div","tool-shed-entry",undefined,box);
       const link=html("a","room-shelf-link",name,row);
+      link.id=`toolshed-entry-${path}`;
       link.href=`https://github.com/Someblueman/emberhall/blob/main/${path}`;
       html("p","small",saves,row);
       if(used)html("p","small",`Used: ${used}`,row);

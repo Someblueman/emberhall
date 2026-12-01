@@ -78,6 +78,22 @@ for(const changed of [false,true])for(const id of ['toolshed-kind','toolshed-cle
 }
 ''')
 
+    def test_filtered_result_links_keep_focus_on_both_refresh_paths(self):
+        self.run_renderer(r'''
+for(const [query,kindValue] of [['journal_summary','tools'],['Catch up digest-first','skills']]){
+ const input=get('toolshed-search');input.value=query;input.listeners.input();
+ const kind=get('toolshed-kind');kind.value=kindValue;kind.listeners.change();
+ for(const changed of [false,true]){
+  const link=all(get('toolshed-entries')).find(n=>n.tag==='a'&&n.textContent===query);
+  assert(link,query);link.focus();refreshView(changed);
+  const replacement=all(get('toolshed-entries')).find(n=>n.tag==='a'&&n.textContent===query);
+  assert.notEqual(replacement,link);
+  assert.equal(replacement.href,link.href);
+  assert.equal(document.activeElement,replacement,query);
+ }
+}
+''')
+
     def test_refresh_does_not_steal_outside_focus(self):
         self.run_renderer(r'''
 const outside=new Element('button');outside.id='outside';nodes.outside=outside;
