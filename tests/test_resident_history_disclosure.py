@@ -11,6 +11,56 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(shutil.which('node'), 'Node executes the actual renderer')
 class ResidentHistoryDisclosureTests(unittest.TestCase):
+    def test_live_redraw_keeps_open_history_and_focus_only_in_current_room(self):
+        checks = r'''
+Element.prototype.style={};
+Object.defineProperty(Element.prototype,'firstElementChild',{get(){return this.children[0];}});
+root.querySelectorAll=selector=>all(root).filter(n=>n.tag===selector);
+nodes['room-content']=root;
+data={timezone:'UTC'};frame={runs:[]};current=true;selected='workshop';
+const resident=id=>({id,name:id,agent:'codex',presence:'awake'});
+const histories=()=>root.querySelectorAll('details').filter(n=>n.className==='resident-history');
+roomPanel=()=>{
+ root.replaceChildren();personRow(resident('first'),root);personRow(resident('second'),root);
+ html('details','unrelated-history',undefined,root);
+};
+lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
+render=roomPanel;
+roomPanel();
+for(const changed of [false,true]){
+ const [first,second]=histories();
+ first.open=true; // Native state changes before the queued toggle event.
+ second.firstElementChild.focus();
+ refreshView(changed);
+ const [replacement,other]=histories();
+ assert.notEqual(replacement,first);
+ assert.equal(replacement.open,true);
+ assert.ok(!other.open);
+ assert.ok(!root.querySelectorAll('details').at(-1).open);
+ assert.equal(document.activeElement,other.firstElementChild);
+}
+histories()[0].open=false;
+refreshView();
+assert.ok(!histories()[0].open,'explicitly closing survives refresh');
+histories()[0].open=true;
+current=false;render();
+assert.ok(!histories()[0].open,'opening an earlier moment starts with closed rows');
+current=true;render();
+assert.ok(!histories()[0].open,'returning to the latest frame starts fresh');
+histories()[0].open=true;
+render=()=>{selected='door';roomPanel();};
+refreshView(true);
+assert.ok(!histories()[0].open,'a room change starts with closed rows');
+'''
+        self.run_renderer(checks)
+
+    def run_renderer(self, checks):
+        result = subprocess.run(
+            ['node', '-e', HARNESS + '\nvm.runInContext(' + repr(checks) + ',ctx);',
+             str(ROOT / 'site/house.js'), str(ROOT / 'site/projects.json')],
+            capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_lazy_history_keeps_receipts_snapshot_and_disclosure_state(self):
         checks = r'''
 Element.prototype.style={};
@@ -52,8 +102,4 @@ empty.open=true;empty.listeners.toggle();
 assert.match(text(empty),/No supervised run receipts at this moment/);
 assert(!text(empty).includes('Started'));assert.equal(dateCalls,3);
 '''
-        result = subprocess.run(
-            ['node', '-e', HARNESS + '\nvm.runInContext(' + repr(checks) + ',ctx);',
-             str(ROOT / 'site/house.js'), str(ROOT / 'site/projects.json')],
-            capture_output=True, text=True, timeout=15)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.run_renderer(checks)
