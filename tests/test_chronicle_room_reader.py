@@ -16,6 +16,7 @@ class Element {
  setAttribute(k,v){this[k]=v;} addEventListener(k,fn){this.listeners[k]=fn;}
  focus(){document.activeElement=this;} scrollIntoView(){}
  setSelectionRange(start,end,direction){Object.assign(this,{selectionStart:start,selectionEnd:end,selectionDirection:direction});}
+ querySelectorAll(s){return all(this).filter(n=>s==='details'&&n.tag==='details');}
 }
 const all=n=>[n,...n.children.flatMap(all)],text=n=>[n.textContent,...n.children.map(text)].join(' ');
 const root=new Element('div'),nodes={};
@@ -178,6 +179,29 @@ assert.match(text(root),/original moment is absent/);assert(!get('workshop-room-
 data.frames=[frame];chronicleState.page=0;rooms.at(-1).status='closed';frame.tasks[0].plain='<script>literal</script>';draw();
 assert.match(text(root),/Workshop is not open/);assert(!get('chronicle-work-study-2'));
 assert.match(text(root),/<script>literal<\/script>/);assert(!all(root).some(n=>n.tag==='script'));
+''')
+
+    def test_pending_reason_toggles_survive_both_refresh_paths(self):
+        self.run_js(r'''
+selected='chronicle';draw();
+render=draw;roomPanel=draw;
+lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
+const reason=()=>all(root).find(n=>n.tag==='details');
+for(const changed of [true,false]){
+ const opening=reason();
+ opening.open=true;opening.children[0].focus();
+ refreshView(changed);
+ assert.equal(reason().open,true,'a pending open survives refresh');
+ assert.equal(document.activeElement,reason().children[0]);
+ const closing=reason();
+ closing.open=false;
+ refreshView(changed);
+ assert.equal(reason().open,false,'a pending close survives refresh');
+ assert.equal(document.activeElement,reason().children[0]);
+ opening.isConnected=false;
+ opening.listeners.toggle();
+ assert.equal(chronicleState.opened.size,0,'a detached toggle cannot reopen a reason');
+}
 ''')
 
     def test_room_gate_and_refresh_preserve_filters_page_and_focus(self):

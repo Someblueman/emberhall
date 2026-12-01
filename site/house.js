@@ -4095,6 +4095,12 @@ function renderSalvageRoom(content) {
 }
 
 let chronicleState={room:"all",kind:"all",order:"newest",query:"",page:0,opened:new Set()};
+function rememberChronicleReason(reason) {
+  const key=reason.dataset.chronicleReason;
+  if(!key||reason.isConnected===false)return;
+  if(reason.open)chronicleState.opened.add(key);
+  else chronicleState.opened.delete(key);
+}
 let chronicleWorkTrail=null;
 const CHRONICLE_PAGE_SIZE=5;
 function renderChronicleReturn(detail) {
@@ -4236,9 +4242,10 @@ function renderChronicleRoom(content) {
       if(event.reason) {
         const reason=html("details","record-details",undefined,entry);
         const key=`${encodeURIComponent(event.roomId)}-${event.sequence}`;
+        reason.dataset.chronicleReason=key;
         reason.open=chronicleState.opened.has(key);
         html("summary","","Read the recorded reason",reason).id=`chronicle-reason-${key}`;
-        reason.addEventListener("toggle",()=>{if(reason.open)chronicleState.opened.add(key);else chronicleState.opened.delete(key);});
+        reason.addEventListener("toggle",()=>rememberChronicleReason(reason));
         html("p","small",event.reason,reason);
       }
       if(hasPublishedSequence(event.sequence)) {
@@ -6937,6 +6944,11 @@ function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
 }
 function refreshView(changed=false) {
   const room=selected,floor=selectedFloor;
+  if(room==="chronicle") {
+    // Refresh may replace a reason before its queued toggle event fires.
+    for(const reason of $("chronicle-entries")?.querySelectorAll?.("details")||[])
+      rememberChronicleReason(reason);
+  }
   if(current&&room==="bedroom") {
     // A named disclosure group changes immediately, before toggle is delivered.
     const cards=Array.from($("beds-list")?.children||[])
