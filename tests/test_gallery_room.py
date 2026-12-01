@@ -110,3 +110,26 @@ for(const status of ['construction','closed']){
  assert.doesNotMatch(text(nodes['room-content']),/Take something off the shelf|Play Night Ferry/);
 }
 ''')
+
+    def test_leaving_the_room_route_dismisses_the_open_exhibit(self):
+        self.run_renderer(r'''
+selected='gallery';show();
+document.body=root;
+globalThis.window={scrollY:0,scrollTo(){}};
+
+document.querySelectorAll=()=>[];
+const accountsView=nodes['accounts-view']=new Element('section');
+renderAuxiliaryViews=()=>{};
+const opener=get('gallery-room-invite-tessera-loom');
+Element.prototype.showModal=function(){this.open=true;};
+Element.prototype.close=function(){this.open=false;this.listeners.close();};
+Element.prototype.remove=function(){root.children=root.children.filter(node=>node!==this);};
+opener.listeners.click();
+const dialog=get('room-creation');
+assert(dialog.open);
+reconcileRoomCreation();
+assert(dialog.open,'refreshing the same room keeps the exhibit open');
+showViewForHash('#accounts-view',true);
+assert.equal(get('room-creation'),null,'the old exhibit no longer blocks the destination');
+assert.equal(document.activeElement,accountsView);
+''')
