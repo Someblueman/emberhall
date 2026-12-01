@@ -366,3 +366,98 @@ class InspectionPagingJobTests(MailboxCase):
                 resident_actions.execute(self.record, self.workspace, self.resident, self.run,
                                          base + bad, "bad-req")
 
+
+class ArchivedWorkerEvidenceTests(MailboxCase):
+    """Archived completed-worker evidence without host process inspection.
+
+    These tests never call ``tick``/``recover``/``interrupt`` and never need
+    ``ps``, so they run under the native sandbox where ``ps`` is denied.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.record.append("arrive", self.resident, {"name": "Archive fixture"})
+        self.record._mailbox_runtime = self.runtime
+        self.job = mailbox_jobs.enqueue(self.record, self.run,
+            ["council", "--as", self.resident, "status"], "archive-fixture-job")
+        self.path = self.private / "jobs" / self.job
+        self.item = mailbox_jobs.read(self.path / "job.json")
+        self.item.update(status="running", pgid=os.getpid(), started_at=time.time())
+        mailbox_jobs.write(self.path / "job.json", self.item)
+
+    def invoke(self):
+        reader, writer = os.pipe()
+        os.write(writer, b"go")
+        os.close(writer)
+        try:
+            with patch.dict(os.environ):
+                return mailbox_jobs.main(["--repo", str(self.repo), "--job", self.job,
+                                          "--gate", str(reader)])
+        finally:
+            try:
+                os.close(reader)
+            except OSError:
+                pass
+
+    def complete(self):
+        self.assertEqual(0, self.invoke())
+        response = mailbox_jobs.read(self.path / "result.json")
+        mailbox_jobs.complete(self.record, self.item, response)
+        return mailbox_jobs.read(self.path / "record-work.json")
+
+    def test_archived_evidence_is_readable_without_host_ps(self):
+        work = self.complete()
+        self.assertTrue(work["runtime_verified"])
+        self.assertTrue(work["action_ok"])
+        # Even if the host process table is denied, reading completed evidence works.
+        with patch("house.mailbox_jobs.group_members",
+                   side_effect=PermissionError("ps denied")):
+            self.assertEqual(work, mailbox_jobs.worker_work(self.record, self.job))
+            self.assertEqual(work, mailbox_jobs.worker_work(
+                self.record, self.job, run=self.run,
+                runtime_sha256=self.item["runtime_sha256"]))
+
+    def test_archived_evidence_validates_run_job_runtime_identities(self):
+        work = self.complete()
+        # Exact counters are preserved against caller mutation of a prior read.
+        first = mailbox_jobs.worker_work(self.record, self.job)
+        self.assertEqual(work["record_work"], first["record_work"])
+        first["record_work"]["read_calls"] = 999999
+        self.assertEqual(work["record_work"],
+            mailbox_jobs.worker_work(self.record, self.job)["record_work"])
+        # Wrong expected run/runtime are refused, not guessed.
+        self.assertIsNone(mailbox_jobs.worker_work(
+            self.record, self.job, run="0" * 32))
+        self.assertIsNone(mailbox_jobs.worker_work(
+            self.record, self.job, runtime_sha256="a" * 64))
+        # Tampered stored identities are refused. Run tampering is caught
+        # only when the caller checks the expected run, since the job hash
+        # binds the requestid, not the run field itself.
+        tampered = dict(self.item, run="0" * 32)
+        mailbox_jobs.write(self.path / "job.json", tampered)
+        self.assertIsNone(mailbox_jobs.worker_work(
+            self.record, self.job, run=self.run))
+        tampered = dict(self.item, requestid="mailbox-x-y")
+        mailbox_jobs.write(self.path / "job.json", tampered)
+        self.assertIsNone(mailbox_jobs.worker_work(self.record, self.job))
+        tampered = dict(self.item, runtime_sha256="a" * 64)
+        mailbox_jobs.write(self.path / "job.json", tampered)
+        self.assertIsNone(mailbox_jobs.worker_work(self.record, self.job))
+        mailbox_jobs.write(self.path / "job.json", self.item)
+        self.assertEqual(work, mailbox_jobs.worker_work(self.record, self.job))
+
+    def test_active_malformed_and_oversized_evidence_is_refused(self):
+        # Active worker: before completion the evidence reader must refuse.
+        self.assertEqual(0, self.invoke())
+        self.assertIsNone(mailbox_jobs.worker_work(self.record, self.job))
+        response = mailbox_jobs.read(self.path / "result.json")
+        mailbox_jobs.complete(self.record, self.item, response)
+        self.assertIsNotNone(mailbox_jobs.worker_work(self.record, self.job))
+        # Malformed counters and oversized diagnostics stay unavailable.
+        work = mailbox_jobs.worker_work(self.record, self.job)
+        mailbox_jobs.write(self.path / "record-work.json",
+            dict(work, record_work=None))
+        self.assertIsNone(mailbox_jobs.worker_work(self.record, self.job))
+        (self.path / "record-work.json").write_text(" " * 4097)
+        self.assertIsNone(mailbox_jobs.worker_work(self.record, self.job))
+
