@@ -115,7 +115,7 @@ Chromium-based browser.
   A controlled refresh at 390 and 1280 px kept four letters open and retained
   summary focus. See `evidence/native-residents/site-repair-r64-current-live.md`.
 
-- [ ] **R67 Open shelf entries close when the house updates.** On the
+- [x] **R67 Open shelf entries close when the house updates.** On the
   Projects and Gallery views at 390 px and 1280 px, opening an idea, an
   ask of the Steward, a project's milestone, a graveyard entry, or the
   answered-asks group does not last: the next page update rebuilds the

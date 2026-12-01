@@ -160,6 +160,9 @@ assert.equal(root.children.length,0);
     @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
     def test_signpost_replaces_stale_filters_only_on_navigation(self) -> None:
         self.run_node_checks(r"""
+for (const repair of REPAIR_BENCH.filter(item=>['R58','R67'].includes(item.id))) {
+  repair.open = true;
+}
 const find=id=>document.getElementById(id);
 repairBenchState.query='unrelated search';
 repairBenchState.status='done';
@@ -208,6 +211,9 @@ assert.equal(all(root).find(n=>n.tag==='summary').textContent,`Done (${REPAIR_BE
     @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
     def test_repair_links_visit_open_rooms_and_keep_bench_filters(self) -> None:
         self.run_node_checks(r"""
+for (const repair of REPAIR_BENCH.filter(item=>['R58','R67'].includes(item.id))) {
+  repair.open = true;
+}
 frame={rooms:[
   {id:'gallery',name:'The Gallery'},
   {id:'archive',name:'The Archive',status:'closed'},
