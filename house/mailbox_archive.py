@@ -288,8 +288,8 @@ def _verify_locator(dest_dir: Path) -> dict:
     return locator
 
 
-def recover(dest_dir: Path) -> dict:
-    """Publish only a complete verified inventory; never deletes originals."""
+def recover(dest_dir: Path, *, source_dir: Path | None = None) -> dict:
+    """Verify the archive and, if supplied, its source before publication."""
     dest = Path(dest_dir)
     published = (dest / LOCATOR_NAME).is_file()
     if published:
@@ -298,6 +298,8 @@ def recover(dest_dir: Path) -> dict:
     # Verify every promised payload before claiming recovery, including when
     # a locator already exists. Failure leaves all files exactly as found.
     _verify_archive(dest, doc, entries, payloads=True)
+    if source_dir is not None:
+        _verify_source_entries(source_dir, entries)
     if published:
         return {"status": "published", "recovered": False}
     locator = {
@@ -414,18 +416,23 @@ def waiting_from_archive(dest_dir: Path, run: str,
             "unmeasured_requests": unknown}
 
 
-def verify_archive_matches_source(source_dir: Path, dest_dir: Path) -> dict:
-    """Gate: every archived entry must match the fresh source read exactly."""
+def _verify_source_entries(source_dir: Path, entries: list[dict]) -> None:
     sources = collect_sources(Path(source_dir))
-    entries = list_entries(Path(dest_dir))
-    names = [entry["name"] for entry in entries]
-    if sorted(names) != sorted(sources):
+    if {entry["name"] for entry in entries} != sources.keys():
         raise ArchiveCorruptionError("archive inventory differs from source")
     for entry in entries:
-        raw = read_entry(Path(dest_dir), entry["name"])
         want = sources[entry["name"]]
-        if len(raw) != len(want) or _sha256(raw) != _sha256(want):
+        if entry["bytes"] != len(want) or entry["sha256"] != _sha256(want):
             raise ArchiveCorruptionError(f"source mismatch: {entry['name']}")
+
+
+def verify_archive_matches_source(source_dir: Path, dest_dir: Path) -> dict:
+    """Gate: every archived entry must match the fresh source read exactly."""
+    dest = Path(dest_dir)
+    _verify_locator(dest)
+    doc, entries = _load_manifest(dest)
+    _verify_archive(dest, doc, entries, payloads=True)
+    _verify_source_entries(source_dir, entries)
     return {"entries": len(entries)}
 
 
@@ -476,7 +483,7 @@ def migrate_closed_run(run_dir: Path, *,
     if dest.exists() and not dest.is_dir():
         raise ArchiveCorruptionError("archive path is not a directory")
     if dest.is_dir() and not (dest / LOCATOR_NAME).is_file():
-        recover(dest)
+        recover(dest, source_dir=run_dir)
     tmp: Path | None = None
     try:
         if dest.is_dir():
