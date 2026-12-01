@@ -88,15 +88,30 @@ class ToolShedRoomTests(unittest.TestCase):
     def test_catalogue_links_exist(self):
         for _, path in catalogue()[0] + catalogue()[1]:
             self.assertTrue((ROOT / path).is_file(), path)
+        source = (ROOT / 'site/house.js').read_text().split('const toolShedTools=[', 1)[1].split('];', 1)[0]
+        for guide in re.findall(r',"(docs/[^"]+)"\],?$', source, re.M):
+            self.assertTrue((ROOT / guide).is_file(), guide)
 
     def test_renderer_lists_every_entry_with_a_link(self):
         self.run_renderer(r'''
 root.replaceChildren();renderToolShedRoom(root);
 const links=all(root).filter(n=>n.tag==='a'&&n.className==='room-shelf-link');
-assert.equal(links.length,toolShedTools.length+toolShedSkills.length+1);
+assert.equal(links.length,toolShedTools.length+toolShedSkills.length+toolShedTools.filter(entry=>entry[4]).length+1);
 assert.match(text(root),/Tools/);assert.match(text(root),/Short how-tos/);
 const expected=[...toolShedTools,...toolShedSkills].map(([n,p])=>[n,`https://github.com/Someblueman/emberhall/blob/main/${p}`]);
-for(const link of links.slice(0,expected.length))assert.ok(expected.some(([n,h])=>n===link.textContent&&h===link.href),link.textContent);
+for(const [name,href] of expected)assert.ok(links.some(link=>link.textContent===name&&link.href===href),name);
+for(const [name,path,,,guide] of toolShedTools) {
+  if(!path.startsWith('scripts/'))continue;
+  assert.ok(guide,name);
+  const link=get(`toolshed-guide-${path}`);
+  assert.equal(link.textContent,`Usage guide for ${name}`);
+  assert.equal(link.href,`https://github.com/Someblueman/emberhall/blob/main/${guide}`);
+}
+const focused=get('toolshed-guide-scripts/read_brief.py');
+focused.focus();
+preserveRefreshPosition(()=>{root.replaceChildren();renderToolShedRoom(root);});
+assert.notEqual(document.activeElement,focused);
+assert.equal(document.activeElement,get(focused.id));
 assert.equal(links.at(-1).href,'https://github.com/Someblueman/emberhall/blob/main/docs/skills/README.md');
 ''')
 
@@ -122,12 +137,12 @@ assert.equal(get('toolshed-search').value,'');
 assert.equal(get('toolshed-kind').value,'all');
 assert.equal(document.activeElement,get('toolshed-search'));
 assert.equal(get('toolshed-clear').disabled,true);
-assert.equal(all(get('toolshed-entries')).filter(n=>n.tag==='a').length,toolShedTools.length+toolShedSkills.length);
+assert.equal(all(get('toolshed-entries')).filter(n=>n.tag==='a'&&!n.id.startsWith('toolshed-guide-')).length,toolShedTools.length+toolShedSkills.length);
 get('toolshed-search').value='Sorrel';get('toolshed-search').listeners.input();
 assert.match(text(get('toolshed-results')),/^1 of /);
 assert.match(text(get('toolshed-entries')),/integrate --inspect/);
 get('toolshed-search').value='  ';get('toolshed-search').listeners.input();
-assert.equal(all(get('toolshed-entries')).filter(n=>n.tag==='a').length,toolShedTools.length+toolShedSkills.length);
+assert.equal(all(get('toolshed-entries')).filter(n=>n.tag==='a'&&!n.id.startsWith('toolshed-guide-')).length,toolShedTools.length+toolShedSkills.length);
 get('toolshed-kind').value='skills';get('toolshed-kind').listeners.change();
 assert.equal(all(get('toolshed-entries')).filter(n=>n.tag==='a').length,toolShedSkills.length);
 ''')
