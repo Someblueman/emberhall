@@ -1597,7 +1597,7 @@ function renderAuxiliaryViews() {
     if($("voting"))voting();if($("creations"))renderCollection();return;
   }
   const clear=id=>$(id)?.replaceChildren();
-  if(view!=="accounts-view")clear("budgets");
+  if(view!=="accounts-view")clearCountingContents($("budgets"));
   if(view!=="projects-view"&&view!=="gallery-view") {
     clearShelfContents($("shelf"));
     clearShelfContents($("finished"));
@@ -4516,7 +4516,7 @@ function roomPanel(focusedHearthVisit=null) {
   }
   const previousFingerprints=content.querySelector?.("#salvage-fingerprints");
   if(previousFingerprints)salvagePractice.fingerprintsOpen=previousFingerprints.open;
-  content.replaceChildren();
+  clearCountingContents(content);
   renderLongTableHistoryReturn(content);
   renderCatchupHistoryReturn(content);
   if(!room) {
@@ -4792,13 +4792,30 @@ function renderCraftOutcomes(parent) {
 // by key so an opened row does not fold shut under its reader. Summaries take
 // counting- ids (countingSummaryId) so refreshView returns keyboard focus.
 const countingOpen=new Set();
+const countingDisclosureState=new WeakMap();
 function countingSummaryId(key) {return `counting-${encodeURIComponent(key)}`;}
+function rememberCountingDisclosure(row,onlyChanged=false) {
+  const state=countingDisclosureState.get(row);
+  if(!state)return;
+  const open=Boolean(row.open);
+  if(onlyChanged&&open===state.open)return;
+  state.open=open;
+  if(open)countingOpen.add(state.key);else countingOpen.delete(state.key);
+}
+function clearCountingContents(parent) {
+  // Native open state changes before the browser dispatches toggle.
+  for(const row of parent?.querySelectorAll?.("details")||[])
+    rememberCountingDisclosure(row,true);
+  parent?.replaceChildren();
+}
 function countingDisclosure(parent,cls,key) {
   const row=html("details",cls,undefined,parent);
-  row.open=countingOpen.has(key);
+  const open=countingOpen.has(key);
+  row.open=open;
+  countingDisclosureState.set(row,{key,open});
   row.addEventListener?.("toggle",()=>{
     if(row.isConnected===false)return;
-    if(row.open)countingOpen.add(key);else countingOpen.delete(key);
+    rememberCountingDisclosure(row,false);
   });
   return row;
 }
@@ -4836,7 +4853,7 @@ function renderCraftReceiving(panel,receiving,names) {
   html("p","small",`${receiving.excluded_reserved} bound starts used reserved routes; ${receiving.unconfirmed} could not be confirmed from this interval. Neither is counted as an ordinary offer.`,panel);
 }
 function fillCraftOutcomes(panel) {
-  panel.replaceChildren();
+  clearCountingContents(panel);
   html("h3","","Work and its first review",panel);
   const report=data.craft;
   if(!report||report.through!==frame.seq) {
@@ -4877,7 +4894,7 @@ function fillCraftOutcomes(panel) {
 }
 function accounts() {
   loadBalance(data?.source_head);
-  const box=$("budgets");box.replaceChildren();
+  const box=$("budgets");clearCountingContents(box);
   Object.keys(kinds).filter(k=>k!=="unrecorded").forEach(agent=>{
     const runs=frame.runs.filter(r=>r.agent===agent),backoff=frame.budgets.find(b=>b.agent===agent);
     const seconds=runs.reduce((sum,r)=>sum+(Number.isFinite(r.elapsed_seconds)?r.elapsed_seconds:0),0);
