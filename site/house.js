@@ -3550,8 +3550,9 @@ function renderStewardDesk(content) {
     html("p","small",detail,row);
   }
   const sources=html("p","small shelf-project-actions",undefined,panel);
-  for(const [label,path] of [["Read the standing orders","STEWARD_ORDERS.md"],["Read the wishes","WISHES.md"]]) {
+  for(const [id,label,path] of [["orders","Read the standing orders","STEWARD_ORDERS.md"],["wishes","Read the wishes","WISHES.md"]]) {
     const link=html("a","room-shelf-link",label,sources);
+    link.id=`steward-source-${id}`;
     link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${path}`;
   }
   html("h3","","Wishes",panel);

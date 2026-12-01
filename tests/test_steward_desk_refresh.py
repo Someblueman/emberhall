@@ -62,6 +62,18 @@ assert.equal(document.activeElement,summary(rows('steward-ask')[0]),'The replace
 assert.equal(JSON.stringify(frame),original);
 refreshView(true);assert.equal(rows('steward-ask')[0].open,true);
 assert.equal(document.activeElement,summary(rows('steward-ask')[0]));
+for(const changed of [false,true]) {
+  for(const file of ['STEWARD_ORDERS.md','WISHES.md']) {
+    const href='https://github.com/Someblueman/emberhall/blob/main/docs/'+file;
+    const sourceLink=()=>all(root).find(node=>node.tag==='a'&&node.href===href);
+    const before=sourceLink();
+    before.focus();
+    refreshView(changed);
+    assert.notEqual(sourceLink(),before,'The redraw replaced the old link');
+    assert.equal(document.activeElement,sourceLink(),'Focus returns to the same source');
+    assert.equal(JSON.stringify(frame),original);
+  }
+}
 toggle(rows('steward-ask')[0],false);refreshView();assert.equal(rows('steward-ask')[0].open,false);
 // A queued toggle from a detached old letter cannot undo newer reading state.
 const detached=rows('steward-order')[0];detached.isConnected=false;detached.open=false;
