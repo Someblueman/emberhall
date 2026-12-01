@@ -17,27 +17,40 @@ class RendererFailureTests(unittest.TestCase):
 const vm=require('node:vm'),assert=require('node:assert/strict');
 const source=process.argv[1];
 function setup({mounted=true,drawn=false,recovery=false,focused=false}={}) {
- const events={},classes=new Set();let focus=0;
+ const events={},classes=new Set(),reloadButton={};let focus=0,reloaded;
  const renderer={src:'https://example.invalid/house.js?v=1'};
  const refuge={hidden:true,focus(){focus++;}};
  const skip={href:'#house-view'};
  const document={
   getElementById(id){return ({'house-renderer':renderer,
-   'renderer-failure':mounted?refuge:null,'record-load':{hidden:!recovery},'skip-content':skip})[id];},
+   'renderer-failure':mounted?refuge:null,'renderer-reload':reloadButton,
+   'record-load':{hidden:!recovery},'skip-content':skip})[id];},
   querySelector(){return drawn?{}:null;},
   activeElement:{closest(){return focused?{}:null;}},
   body:{classList:{add(c){classes.add(c);}}},
   addEventListener(k,fn){events[k]=fn;}
  };
- const window={addEventListener(k,fn,capture){assert.equal(capture,true);events[k]=fn;}};
+ const location={
+  href:'https://example.invalid/emberhall/?edition=latest#room/gallery',
+  reload(){reloaded=this.href;}
+ };
+ const window={location,addEventListener(k,fn,capture){assert.equal(capture,true);events[k]=fn;}};
  vm.runInNewContext(source,{document,window});
- return {events,renderer,refuge,classes,skip,focus:()=>focus,mount(){mounted=true;}};
+ return {events,renderer,refuge,classes,skip,reloadButton,
+  focus:()=>focus,reloaded:()=>reloaded,mount(){mounted=true;}};
 }
 // A resource error can precede the body; settlement waits for parsed markup.
 let x=setup({mounted:false});x.events.error({target:x.renderer});
 assert.equal(x.refuge.hidden,true);x.mount();x.events.DOMContentLoaded();
 assert.equal(x.refuge.hidden,false);assert(x.classes.has('renderer-unavailable'));
 assert.equal(x.skip.href,'#renderer-failure');assert.equal(x.focus(),0);
+assert.equal(x.reloadButton.href,'https://example.invalid/emberhall/?edition=latest#room/gallery');
+x.reloadButton.onclick({ctrlKey:true,preventDefault(){assert.fail('modified activation was intercepted');}});
+assert.equal(x.reloaded(),undefined);
+let prevented=false;
+x.reloadButton.onclick({preventDefault(){prevented=true;}});
+assert(prevented);
+assert.equal(x.reloaded(),'https://example.invalid/emberhall/?edition=latest#room/gallery');
 // Syntax/runtime errors name the script URL rather than a script element.
 x=setup({focused:true});x.events.error({filename:x.renderer.src});
 assert.equal(x.refuge.hidden,false);assert.equal(x.focus(),1);
