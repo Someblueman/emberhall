@@ -73,6 +73,29 @@ const record=()=>all(root).find(n=>n.tag==='details'&&text(n).includes('completi
 const summaryOf=d=>d&&d.children.find(n=>n.tag==='summary');
 '''
 
+    def test_action_link_focus_survives_refresh_in_each_mounted_view(self):
+        self.run_renderer(self.SETUP + r'''
+const room=root,collection=new Element('section');
+document.body.appendChild(room);document.body.appendChild(collection);
+nodes.creations=collection;
+roomPanel=show;
+renderAuxiliaryViews=renderCollection;
+render=()=>{roomPanel();renderAuxiliaryViews();};
+render();
+const action=host=>all(host).find(n=>n.className==='creation-action'&&n.href===chapter.href);
+assert(action(room)&&action(collection),'both views show the same project link');
+assert.notEqual(action(room).id,action(collection).id,'mounted copies have distinct identities');
+for(const host of [room,collection]) {
+  for(const changed of [true,false]) {
+    const before=action(host);
+    before.focus();
+    refreshView(changed);
+    assert.notEqual(action(host),before,'refresh replaces the action link');
+    assert.equal(document.activeElement,action(host),'focus returns to the link in the same view');
+  }
+}
+''')
+
     def test_open_record_and_summary_focus_survive_both_refresh_paths(self):
         self.run_renderer(self.SETUP + r'''
 roomPanel=show;render=show;
