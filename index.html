@@ -972,6 +972,10 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Embe
       form.addEventListener("submit", async event => {
         event.preventDefault();
         const request = ++submission;
+        // Even an invalid submission supersedes a visit that is still loading.
+        if (typeof boundedNavigation !== "undefined" && boundedNavigation?.pending != null) {
+          boundedNavigation.cancel();
+        }
         const value = input.value.trim();
         const sequence = Number(value);
         if (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(sequence) || sequence < 1) {
