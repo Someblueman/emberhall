@@ -4056,6 +4056,8 @@ function doorDisclosure(parent,cls,id,label) {
   const details=html("details",cls,undefined,parent);
   details.open=doorWishesOpen.has(id);
   details.addEventListener("toggle",()=>{
+    // A toggle can be queued before refresh removes the old disclosure.
+    if(details.isConnected===false)return;
     if(details.open)doorWishesOpen.add(id);else doorWishesOpen.delete(id);
   });
   html("summary","",label,details).id=id;
