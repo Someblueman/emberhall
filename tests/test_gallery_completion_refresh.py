@@ -152,6 +152,32 @@ assert.notEqual(summaryIn(roomHost).id,summaryIn(collectionHost).id,'mounted sum
 assert(detailIn(host).open,'focused completion stays open');
 '''.replace('FOCUSED', repr(focused)).replace('CHANGED', str(changed).lower()))
 
+    def test_pending_toggle_survives_either_live_refresh_in_the_visible_gallery(self):
+        self.run_renderer(self.SETUP + r"""
+const room=root,collection=new Element('section');
+nodes.creations=collection;
+roomPanel=show;renderAuxiliaryViews=renderCollection;
+render=()=>{roomPanel();renderAuxiliaryViews();};
+const detail=host=>all(host).find(n=>n.tag==='details'&&text(n).includes('Chapter completion record'));
+selected='gallery';
+document.body.appendChild(room);document.body.appendChild(collection);
+for(const [host,id] of [[room,'house-view'],[collection,'gallery-view']]) {
+  document.querySelector=()=>({id,querySelectorAll:()=>all(host).filter(n=>n.tag==='details')});
+  for(const changed of [true,false]) {
+    render();
+    const before=detail(host);
+    before.open=true;
+    summaryOf(before).focus();
+    refreshView(changed);
+    assert(detail(host).open,'pending open survives');
+    assert.equal(document.activeElement,summaryOf(detail(host)));
+    detail(host).open=false;
+    refreshView(changed);
+    assert(!detail(host).open,'pending close survives despite the hidden copy');
+  }
+}
+""")
+
     def test_removed_toggle_cannot_erase_open_state_or_affect_another_entry(self):
         self.run_renderer(self.SETUP + r'''
 show();const old=record();old.open=true;old.listeners.toggle();
