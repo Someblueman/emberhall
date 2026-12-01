@@ -2409,7 +2409,7 @@ function hearthSpeakerKey(voice) {
   return voice.resident?`resident:${voice.resident}`:`name:${voice.name||"Unnamed resident"}`;
 }
 // The Hearth: find a voice and follow it back to the moment it spoke.
-function renderHearth(content) {
+function renderHearth(content,focusedVisit=null) {
   renderHearthReturn(content);
   if(!Array.isArray(frame.hearth)){html("p","empty-note","This earlier snapshot recorded that residents spoke, not what they said.",content);return;}
   const voices=hearthConversation(data?.frames,frame);
@@ -2468,10 +2468,14 @@ function renderHearth(content) {
   function turnPage(delta) {
     hearthState.page+=delta;draw();box.focus({preventScroll:true});box.scrollIntoView?.({block:"nearest"});
   }
-  function draw() {
+  function draw(keepVisit=null) {
     const query=workshopSearchText(hearthState.query);
     const matches=voices.filter(voice=>(!hearthState.speaker||hearthSpeakerKey(voice)===hearthState.speaker)&&
       (!query||[voice.name,voice.text].some(value=>workshopSearchText(value).includes(query))));
+    if(keepVisit!==null) {
+      const position=matches.findIndex(voice=>voice.seq===keepVisit);
+      if(position>=0)hearthState.page=Math.floor(position/HEARTH_PAGE_SIZE);
+    }
     hearthState.page=Math.max(0,Math.min(hearthState.page,Math.ceil(matches.length/HEARTH_PAGE_SIZE)-1));
     const start=hearthState.page*HEARTH_PAGE_SIZE;
     results.textContent=`${matches.length} of ${voices.length} public messages · ${matches.length?`${start+1}–${Math.min(start+HEARTH_PAGE_SIZE,matches.length)}`:"0"} shown · latest first`;
@@ -2513,7 +2517,7 @@ function renderHearth(content) {
     pages.hidden=matches.length<=HEARTH_PAGE_SIZE;
     pages.setAttribute("style",pages.hidden?"display:none":"");
   }
-  draw();
+  draw(focusedVisit);
 }
 let archiveState={query:"",status:"all",page:0,compare:[],legacyMoment:null,trailId:null,trailPage:0};
 let archiveReturn=null;
@@ -4392,7 +4396,7 @@ function openRoomCreation(entry,opener) {
   });
   dialog.showModal();
 }
-function roomPanel() {
+function roomPanel(focusedHearthVisit=null) {
   reconcileRoomCreation();
   const room=frame.rooms.find(r=>r.id===selected);
   let content=$("room-content");
@@ -4455,14 +4459,14 @@ function roomPanel() {
     }
   }
   const foldedRecord=!room||(roomStatus(room)==="open"&&["workshop","hearth","gallery"].includes(room.id));
-  if(!foldedRecord)roomPanelRecord(content,room);
+  if(!foldedRecord)roomPanelRecord(content,room,focusedHearthVisit);
   else {
     // Build folded records in place, preserving native summary focus.
     let built=false;
     const build=()=>{
       if(!content.open||built)return;
       built=true;
-      roomPanelRecord(content,room);
+      roomPanelRecord(content,room,focusedHearthVisit);
     };
     content.addEventListener("toggle",()=>{
       if(!Array.from($("room-content").children).includes(content))return;
@@ -4474,7 +4478,7 @@ function roomPanel() {
     build();
   }
 }
-function roomPanelRecord(content,room) {
+function roomPanelRecord(content,room,focusedHearthVisit=null) {
   const rooms=floorRooms(frame,selectedFloor);
   const inView=r=>room?r.room===room.id:rooms.some(place=>place.id===r.room);
   const residents=frame.residents.filter(r=>inView(r)&&r.pose!=="unconfirmed"&&(room||r.pose!=="sleeping"));
@@ -4554,7 +4558,7 @@ function roomPanelRecord(content,room) {
   if(room?.id==="longtable"&&roomStatus(room)==="open") renderLongTableRoom(content);
   if(room?.id==="salvage"&&roomStatus(room)==="open") renderSalvageRoom(content);
   if(room?.id==="archive") {renderCraftOutcomes(content);renderLessons(content);}
-  if(room?.id==="hearth") renderHearth(content);
+  if(room?.id==="hearth") renderHearth(content,focusedHearthVisit);
   if(room?.id==="council") renderCouncilRoom(content);
   if(room?.id==="chronicle"&&room.status==="open") {
     renderChronicleRoom(content);
@@ -6572,7 +6576,7 @@ function renderResidentPulse() {
     occupancy);
   if(!intervals.length)html("p","presence-empty","No recorded run interval overlaps this hour. The gap is not proof that the house was empty.",occupancy);
 }
-function render() {
+function render(focusedHearthVisit=null) {
   frame=data.frames[index];
   const roomLink=linkedRoom();
   if(roomLink!==null) {
@@ -6596,7 +6600,7 @@ function render() {
   $("overview").hidden=!selected;if($("room-overview"))$("room-overview").hidden=!selected;
   const navigation=$("room-nav");navigation.replaceChildren();
   floorRooms(frame,selectedFloor).forEach(room=>{const button=html("button",`room-${roomStatus(room)}`,room.name+(roomStatus(room)==="construction"?" · building":roomStatus(room)==="closed"?" · closed":""),navigation);button.id=`room-link-${encodeURIComponent(room.id)}`;button.dataset.room=room.id;button.setAttribute("aria-pressed",String(selected===room.id));button.addEventListener("click",()=>choose(room.id));});
-  drawHouse();roomPanel();dormControls();renderAuxiliaryViews();renderResidentPulse();renderRecentGrowth();renderLately();lighting();
+  drawHouse();roomPanel(focusedHearthVisit);dormControls();renderAuxiliaryViews();renderResidentPulse();renderRecentGrowth();renderLately();lighting();
   const ambitions=$("ambitions");ambitions.replaceChildren();
   if(!frame.ambitions.length)html("p","empty-note","No ambition has been recorded at this point. The next resident can leave a long thread.",ambitions);
   frame.ambitions.forEach(a=>{const item=html("div","ambition",undefined,ambitions);html("strong","",a.title,item);html("p","",a.description,item);html("span","small",`${a.status} · Next: ${a.next_step}`,item);});
@@ -6713,11 +6717,12 @@ async function readHistory(response,notice) {
   if(wire?.version===3||wire?.version===4)return loadHistoryParts(wire,notice);
   return decodePublicHistory(wire);
 }
-function preserveRefreshPosition(redraw) {
+function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
   // Capture immediately before the redraw, after the fetch and any visitor edits.
   const input=$("catchup-seq");
   const draft=input&&input.value!==input.defaultValue?input.value:null;
   const activeId=document.activeElement?.id;
+  const hearthPage=hearthState.page;
   const councilProposal=current&&selected==="council"&&activeId?.startsWith("council-proposal-");
   const councilPager=current&&selected==="council"&&(activeId==="council-previous"||activeId==="council-next");
   if(councilProposal)councilRoomState.anchor=activeId.slice("council-proposal-".length);
@@ -6733,12 +6738,17 @@ function preserveRefreshPosition(redraw) {
     if((councilProposal||councilPager)&&(!target||target.disabled)) {
       target=document.getElementById("council-active-proposals")||document.getElementById("council-room-summary");
     }
+    if(focusedHearthVisit!==null&&!target)target=$("hearth-messages")||$("room-card");
     target?.focus({preventScroll:true});
+    if(focusedHearthVisit!==null&&(target?.id!==focusId||hearthState.page!==hearthPage))
+      target?.scrollIntoView?.({block:"nearest"});
   }
   if(searchSelection)$(searchSelection.id)?.setSelectionRange?.(searchSelection.start,searchSelection.end,searchSelection.direction);
 }
 function refreshView(changed=false) {
   const room=selected,floor=selectedFloor;
+  const focusedVisit=current&&document.activeElement?.id?.match(/^hearth-visit-(\d+)$/);
+  const focusedHearthVisit=focusedVisit?Number(focusedVisit[1]):null;
   const residentHistories=()=>Array.from($("room-content")?.querySelectorAll?.("details")||[])
     .filter(item=>item.className==="resident-history"&&item.dataset?.resident);
   const histories=current?residentHistories():[];
@@ -6746,8 +6756,8 @@ function refreshView(changed=false) {
   const focusedHistory=histories.find(item=>item.firstElementChild&&
     item.firstElementChild===document.activeElement)?.dataset.resident;
   preserveRefreshPosition(()=>{
-    if(changed)render();
-    else {lighting();roomPanel();drawHouse();renderViewContext();renderAuxiliaryViews();renderRecentGrowth();renderLately();}
+    if(changed)render(focusedHearthVisit);
+    else {lighting();roomPanel(focusedHearthVisit);drawHouse();renderViewContext();renderAuxiliaryViews();renderRecentGrowth();renderLately();}
     // Keep this visit's open rows through a live redraw, without carrying
     // their state into a different room or an explicit history jump.
     if(current&&room===selected&&floor===selectedFloor&&(openHistories.size||focusedHistory)){
@@ -6757,7 +6767,7 @@ function refreshView(changed=false) {
         if(focusedHistory&&id===focusedHistory)item.firstElementChild?.focus?.({preventScroll:true});
       }
     }
-  });
+  },focusedHearthVisit);
   if(pendingDoorWish&&frame) {
     const wish=pendingDoorWish;
     pendingDoorWish=null;

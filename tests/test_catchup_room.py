@@ -25,7 +25,7 @@ class CatchupRoomTests(unittest.TestCase):
 const fs = require("fs");
 const vm = require("vm");
 const code = fs.readFileSync({json.dumps(str(HOUSE_JS))}, "utf8");
-const marker = "function roomPanel()";
+const marker = "function roomPanel(";
 const slice = code.slice(0, code.indexOf(marker));
 const ctx = vm.createContext({{
   console, Math, Number, Set, Map, Array, Object, String, Boolean, JSON,
@@ -73,7 +73,7 @@ console.log(JSON.stringify({{ early, custom }}));
 const fs = require("fs");
 const vm = require("vm");
 const code = fs.readFileSync({json.dumps(str(HOUSE_JS))}, "utf8");
-const slice = code.slice(0, code.indexOf("function roomPanel()"));
+const slice = code.slice(0, code.indexOf("function roomPanel("));
 const ctx = vm.createContext({{console, Math, Number, Set, Map, Array, Object, String, Boolean, JSON, document: {{ getElementById: () => null }}, window: {{}}}});
 vm.runInContext(slice, ctx);
 const frames = JSON.parse(fs.readFileSync({json.dumps(str(HISTORY_JSON))}, "utf8")).frames;
@@ -109,7 +109,7 @@ console.log(JSON.stringify({{ full, scoped, edge, latest }}));
 const fs = require("fs");
 const vm = require("vm");
 const code = fs.readFileSync({json.dumps(str(HOUSE_JS))}, "utf8");
-const marker = "function roomPanel()";
+const marker = "function roomPanel(";
 const slice = code.slice(0, code.indexOf(marker));
 
 function makeEl(tag) {{

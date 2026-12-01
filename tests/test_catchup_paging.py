@@ -27,7 +27,7 @@ const root=new Element('div'),document={activeElement:null,createElement:tag=>ne
 const find=id=>document.getElementById(id),click=id=>find(id).listeners.click();
 const ctx=vm.createContext({assert,document,root,all,text,find,click,URL});
 const code=fs.readFileSync(process.argv[1],'utf8');
-vm.runInContext(code.slice(0,code.indexOf('function roomPanel()')),ctx);
+vm.runInContext(code.slice(0,code.indexOf('function roomPanel(')),ctx);
 vm.runInContext(`
 data={frames:[]};
 for(let i=1;i<=18;i++){
