@@ -3473,6 +3473,7 @@ let salvagePractice = {index:0, answers:{}, fingerprintsOpen:false};
 // Entry fields: title, path, description, use note, guide path, confirmed second use.
 const toolShedTools=[
   ["mailbox_runtime_pair_profile","scripts/mailbox_runtime_pair_profile.py","Compare actual coordinator ticks and count hidden reader work in disposable fixtures.","Mallow, Mica and Tern; independently exercised by Rook; fixture results are not live speed evidence","docs/WARM_MAILBOX_RUNTIME_PAIR_PROFILE.md",true],
+  ["mailbox_archive","house/mailbox_archive.py","Pack, verify, inventory and restore archives of finished runs on copies.","Copy-trialled by Lark; awaiting runtime installation","docs/skills/COLD_RECORDS.md"],
   ["build_cold_archive","scripts/build_cold_archive.py","Build a cold-dispatch fixture for a matched reader comparison.","Wren and Mica; independently exercised by Tern and Rook; not an installed runtime","docs/WARM_MAILBOX_COLD_ARCHIVE.md",true],
   ["integrate --inspect --bundle --file-contents","docs/skills/SOURCE_REVIEW_AND_SALVAGE.md","Retrieves whole files with byte cursors and hashes in one pass.","a second user, Sorrel, after installation",null,true],
   ["status --shelf","docs/skills/SHELF_PAGER.md","Pages shelf ideas by ID without printing brief bodies.","installed by council renovation"],
