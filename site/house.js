@@ -83,6 +83,7 @@ let catalog = null, catalogSource = null, catalogPending = null;
 let controlsReady = false, selectedFloor = 0, dormPage = 0;
 let overviewRecordOpen=false;
 let presenceEndingsOpen=false;
+let renderedPresenceEndings=null;
 let refreshPending = null, recoveryReady = false, historyOpened = false, retryHistory = false;
 let historyNavigation = 0;
 let boundedNavigation = null, boundedReader = null;
@@ -6516,6 +6517,10 @@ function lighting() {
 function renderResidentPulse() {
   const host=$("resident-pulse");
   if(!host)return;
+  // The browser may still owe the old disclosure its toggle event.
+  if(renderedPresenceEndings&&renderedPresenceEndings.isConnected!==false)
+    presenceEndingsOpen=renderedPresenceEndings.open;
+  renderedPresenceEndings=null;
   host.replaceChildren();
   const residents=Array.isArray(frame.residents)?frame.residents:[];
   const tasks=Array.isArray(frame.tasks)?frame.tasks:[];
@@ -6583,12 +6588,8 @@ function renderResidentPulse() {
   }
   if(ended.length) {
     const details=html("details","",undefined,host);
-    details.open=presenceEndingsOpen===true;
-    details.addEventListener("toggle",()=>{
-      // A toggle can be queued before refresh removes the old disclosure.
-      if(details.isConnected===false)return;
-      presenceEndingsOpen=details.open;
-    });
+    renderedPresenceEndings=details;
+    details.open=presenceEndingsOpen;
     html("summary","",`${ended.length} recent run ending${ended.length===1?"":"s"}`,details).id="presence-endings-toggle";
     ended.forEach(run=>{
       const entry=html("div","presence-run",undefined,details);
