@@ -3701,6 +3701,15 @@ function renderRepairBench(content) {
   });clear.id="repair-clear";
   const results=html("p","small",undefined,panel);results.id="repair-results";results.setAttribute("role","status");
   const list=html("div","",undefined,panel);list.id="repair-entries";
+  const roomByArea=new Map([
+    ["The Archive","archive"],
+    ["The Council room","council"],
+    ["The Gallery room","gallery"],
+    ["The Steward's Desk","steward"],
+    ["The Tool Shed","toolshed"],
+  ]);
+  const openRooms=new Map((frame?.rooms||[]).filter(room=>roomStatus(room)==="open")
+    .map(room=>[room.id,room]));
   const rowFor=(item,parent)=>{
     const row=html("div","repair-item",undefined,parent);
     html("strong","",`${item.id} ${item.title}`,row);
@@ -3709,6 +3718,13 @@ function renderRepairBench(content) {
     const link=html("a","room-shelf-link",`Read about ${item.id} · ${item.title}`,row);
     link.id=`repair-doc-${encodeURIComponent(item.id)}`;
     link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${item.doc}`;
+    for(const area of repairAreas(item)) {
+      const destination=openRooms.get(roomByArea.get(area));
+      if(!destination)continue;
+      const visit=html("a","room-shelf-link",`Visit ${destination.name}`,html("p","small",undefined,row));
+      visit.id=`repair-visit-${item.id}-${destination.id}`;
+      visit.href=`#room/${encodeURIComponent(destination.id)}`;
+    }
   };
   function draw() {
     const query=workshopSearchText(repairBenchState.query);
