@@ -1597,7 +1597,10 @@ function renderAuxiliaryViews() {
   }
   const clear=id=>$(id)?.replaceChildren();
   if(view!=="accounts-view")clear("budgets");
-  if(view!=="projects-view"&&view!=="gallery-view") {clear("shelf");clear("finished");}
+  if(view!=="projects-view"&&view!=="gallery-view") {
+    clearShelfContents($("shelf"));
+    clearShelfContents($("finished"));
+  }
   if(view!=="council-view") {
     // Preserve the same expanded-card memory used by voting() before discarding rows.
     for(const node of $("voting")?.querySelectorAll("details")||[]) {
@@ -3591,14 +3594,25 @@ function stewardLetter(parent,cls,key) {
 // Shelf disclosures rebuild on every page update; remember the open ones by
 // key so an opened idea, ask, or project does not fold shut under its reader.
 const shelfOpen=new Set();
+function rememberShelfDisclosure(row) {
+  const key=row.id;
+  if(row.open)shelfOpen.add(key);else shelfOpen.delete(key);
+}
+function clearShelfContents(box) {
+  // The browser can change open before delivering its queued toggle event.
+  for(const row of box?.querySelectorAll?.("details[data-shelf-key]")||[])
+    rememberShelfDisclosure(row);
+  box?.replaceChildren();
+}
 function shelfDisclosure(parent,cls,key) {
   const row=html("details",cls,undefined,parent);
   row.id=key;
+  row.setAttribute?.("data-shelf-key","");
   row.open=shelfOpen.has(key);
   row.addEventListener?.("toggle",()=>{
     // A toggle can be queued before refresh removes the old disclosure.
     if(row.isConnected===false)return;
-    if(row.open)shelfOpen.add(key);else shelfOpen.delete(key);
+    rememberShelfDisclosure(row);
   });
   return row;
 }
@@ -5774,8 +5788,8 @@ function shelf() {
   if (!box) return;
   // Finished projects live on the Gallery view; without that box they stay here, folded.
   const gallery = $("finished"), finishedBox = gallery && gallery !== box ? gallery : null;
-  box.replaceChildren();
-  if (finishedBox) finishedBox.replaceChildren();
+  clearShelfContents(box);
+  clearShelfContents(finishedBox);
   const dataShelf = frame && frame.shelf;
   if (!dataShelf || !dataShelf.enabled) {
     html("p", "empty-note", "The idea shelf is not activated at this moment.", box);
