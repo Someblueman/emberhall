@@ -3614,6 +3614,13 @@ function renderStewardDesk(content) {
   }
   html("p","room-record-note","Letters from this recorded moment. Orders and wishes are summaries; the documents hold the full text.",panel);
 }
+function repairAreas(item) {
+  const [area]=item.where.split(" · ");
+  if(area==="The front page drawing")return ["The house drawing"];
+  if(area==="Changed in the last 12 hours")return ["The front page"];
+  if(area==="Projects and Gallery")return ["Projects","The Gallery room"];
+  return [area];
+}
 let repairBenchState={query:"",room:"all",status:"all",doneOpen:false};
 function renderRepairBench(content) {
   const panel=html("div","repair-bench",undefined,content);
@@ -3625,13 +3632,13 @@ function renderRepairBench(content) {
   const search=html("input","",undefined,label);search.id="repair-search";search.type="search";
   label.htmlFor=search.id;search.placeholder="Words or repair number";search.value=repairBenchState.query;
   search.setAttribute("aria-describedby","repair-results");
-  const roomLabel=html("label","small","Room",controls);
+  const roomLabel=html("label","small","Affected area",controls);
   const room=html("select","",undefined,roomLabel);room.id="repair-room";roomLabel.htmlFor=room.id;
   room.setAttribute("aria-describedby","repair-results");
-  const rooms=[...new Set(REPAIR_BENCH.map(item=>item.where))].sort();
+  const rooms=[...new Set(REPAIR_BENCH.flatMap(repairAreas))].sort();
   if(repairBenchState.room!=="all"&&!rooms.includes(repairBenchState.room))rooms.push(repairBenchState.room);
   for(const value of ["all",...rooms]) {
-    const option=html("option","",value==="all"?"All rooms":value,room);option.value=value;
+    const option=html("option","",value==="all"?"All areas":value,room);option.value=value;
   }
   room.value=repairBenchState.room;
   const statusLabel=html("label","small","Repair status",controls);
@@ -3659,7 +3666,7 @@ function renderRepairBench(content) {
   };
   function draw() {
     const words=workshopSearchText(repairBenchState.query).split(/\s+/).filter(Boolean);
-    const matches=item=>(repairBenchState.room==="all"||item.where===repairBenchState.room)&&
+    const matches=item=>(repairBenchState.room==="all"||repairAreas(item).includes(repairBenchState.room))&&
       words.every(word=>workshopSearchText([item.id,item.title,item.where,item.note,item.doc].join(" ")).includes(word));
     const shownOpen=repairBenchState.status==="done"?[]:open.filter(matches);
     const shownDone=repairBenchState.status==="open"?[]:done.filter(matches),count=shownOpen.length+shownDone.length;
