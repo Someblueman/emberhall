@@ -216,11 +216,16 @@ for (const step of input.steps || []) {
     if (step.action === "input" || step.action === "change") node.value = step.value;
     if (step.selection) { node.focus(); node.setSelectionRange(...step.selection); }
     if (step.action === "refresh") {
-      vm.runInContext("refreshView(false)", context);
+      if (step.disclosureOpen !== undefined) {
+        walk(getEl("room-content")).find(n => n.className === "assay-scars").open = step.disclosureOpen;
+        node.focus();
+      }
+      vm.runInContext(`refreshView(${Boolean(step.changed)})`, context);
     } else if (step.action) node.listeners[step.action]();
   }
   const panel = getEl("room-content"), nodes = walk(panel), active = document.activeElement;
   interactions.push({ text:textOf(panel), focus:active?.id, selection:[active?.selectionStart,active?.selectionEnd,active?.selectionDirection],
+    scarsOpen:nodes.find(n=>n.className==="assay-scars")?.open,
     jumps:nodes.map(n=>n.id).filter(id=>id.startsWith("assay-jump-")), reviews:textOf(findById(panel,"assay-reviews")), commits:textOf(findById(panel,"assay-commits")),
     disabled:nodes.filter(n=>n.disabled).map(n=>n.id), query:findById(panel,"assay-search").value });
 }
