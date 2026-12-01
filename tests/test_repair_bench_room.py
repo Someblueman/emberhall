@@ -163,11 +163,11 @@ for(const area of ['Projects','The Gallery room']) {
 }
 room.value='all';room.listeners.change();
 search.value='  FRONT   page ';search.listeners.input();
-const expected=REPAIR_BENCH.filter(item=>/front/i.test([item.id,item.title,item.where,item.note,item.doc].join(' '))&&/page/i.test([item.id,item.title,item.where,item.note,item.doc].join(' ')));
+const expected=REPAIR_BENCH.filter(item=>/front/i.test([item.id,item.title,item.where,item.note,item.doc,...repairAreas(item)].join(' '))&&/page/i.test([item.id,item.title,item.where,item.note,item.doc,...repairAreas(item)].join(' ')));
 assert(expected.length>0);assert(expected.length<REPAIR_BENCH.length);
 assert.equal(all(find('repair-entries')).filter(n=>n.className==='repair-item').length,expected.length);
 room.value='The front page';room.listeners.change();
-assert.equal(visibleRepairs().map(row=>text(row).match(/R\d+/)[0]).join(' '),'R63 R1 R2');
+assert.equal(visibleRepairs().map(row=>text(row).match(/R\d+/)[0]).join(' '),'R6 R63 R1 R2');
 search.value='no repair could match this sentence';search.listeners.input();
 assert.match(text(find('repair-results')),/^0 of/);
 assert.match(text(find('repair-entries')),/No repairs match/);
@@ -206,6 +206,29 @@ find('repair-status').value='done';find('repair-status').listeners.change();
 assert(!all(root).some(n=>n.tag==='details'));
 find('repair-clear').listeners.click();
 assert(all(root).find(n=>n.tag==='details').open);
+""")
+
+    @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
+    def test_exact_repair_number_and_affected_area_search(self) -> None:
+        self.run_node_checks(r"""
+renderRepairBench(root);
+const find=id=>document.getElementById(id);
+const search=find('repair-search');
+function lookup(query) {
+  search.value=query;search.listeners.input();
+  return all(find('repair-entries')).filter(n=>n.className==='repair-item')
+    .map(n=>all(n).find(child=>child.tag==='strong').textContent.split(' ')[0]).join(' ');
+}
+assert.equal(lookup(' r6 '),'R6');
+assert.equal(lookup('6'),'R6');
+assert.equal(lookup('1'),'R1');
+assert.equal(lookup('R999'),'');
+assert.equal(lookup('front page wrapped links'),'R6');
+find('repair-status').value='open';find('repair-status').listeners.change();
+assert.equal(lookup('1'),'');
+find('repair-room').value='The Tool Shed';find('repair-room').listeners.change();
+assert.equal(lookup('6'),'');
+assert.equal(lookup('70'),'R70');
 """)
 
     @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")

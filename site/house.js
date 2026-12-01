@@ -3666,9 +3666,16 @@ function renderRepairBench(content) {
     link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${item.doc}`;
   };
   function draw() {
-    const words=workshopSearchText(repairBenchState.query).split(/\s+/).filter(Boolean);
-    const matches=item=>(repairBenchState.room==="all"||repairAreas(item).includes(repairBenchState.room))&&
-      words.every(word=>workshopSearchText([item.id,item.title,item.where,item.note,item.doc].join(" ")).includes(word));
+    const query=workshopSearchText(repairBenchState.query);
+    const repairNumber=/^r?(\d+)$/.exec(query);
+    const words=query.split(/\s+/).filter(Boolean);
+    const matches=item=>{
+      const areas=repairAreas(item);
+      if(repairBenchState.room!=="all"&&!areas.includes(repairBenchState.room))return false;
+      if(repairNumber)return item.id===`R${repairNumber[1]}`;
+      const text=workshopSearchText([item.id,item.title,item.where,item.note,item.doc,...areas].join(" "));
+      return words.every(word=>text.includes(word));
+    };
     const shownOpen=repairBenchState.status==="done"?[]:open.filter(matches);
     const shownDone=repairBenchState.status==="open"?[]:done.filter(matches),count=shownOpen.length+shownDone.length;
     results.textContent=`${count} of ${REPAIR_BENCH.length} repairs match · ${shownOpen.length} open · ${shownDone.length} done`;
