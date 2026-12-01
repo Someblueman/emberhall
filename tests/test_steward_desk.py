@@ -61,12 +61,15 @@ assert.match(text(root),/The Steward's answer: It is in place/);
 const links=all(root).filter(n=>n.tag==='a');
 assert(links.some(n=>n.href.endsWith('/docs/STEWARD_ORDERS.md')));
 assert(links.some(n=>n.href.endsWith('/docs/WISHES.md')));
+assert(links.some(n=>n.id==='steward-source-docs'&&n.href.endsWith('/docs/README.md')));
+assert.match(text(root),/Task reports stay with the work they document/);
 assert(!all(root).some(n=>['script','img'].includes(n.tag)));
 assert.equal(roomFact('steward'),'1 ask waiting');
 ''')
 
     def test_wish_attempt_counts_match_door_grouping(self):
         self.run_js(r'''
+frame.rooms=[{id:'door',status:'open'}];
 frame.shelf={enabled:true,needs:[],ideas:[
  {id:'i-math',status:'chosen',brief:{field:'mathematics',for:'field'}},
  {id:'i-play',status:'shelved',brief:{for:'play'}},
@@ -95,6 +98,15 @@ const {attempts,stopped}=wishAttempts(frame.shelf);
 const doorTotals=WISH_MATCHES.map(m=>attempts.filter(a=>a.brief&&m(a.brief)).length
  +stopped.filter(a=>a.brief&&m(a.brief)).length);
 assert.deepEqual(doorTotals,[1,1,0,1,1,1]);
+// Older records can lack the Door or show it shut or still being built.
+for(const rooms of [[],[{id:'door',status:'closed'}],[{id:'door',status:'construction'}]]){
+ frame.rooms=rooms;
+ root.replaceChildren();renderStewardDesk(root);
+ assert.deepEqual(all(root).filter(n=>n.className==='small steward-wish-count').map(n=>text(n).trim()),
+                  counts.map(count=>count.split('See attempts at the Door')[0].trim()));
+ assert(!all(root).some(n=>n.id?.startsWith('steward-wish-door-')));
+ assert(!text(root).includes('The Door groups attempts by wish.'));
+}
 // Without a recorded shelf the desk keeps the plain static wishes.
 frame.shelf={needs:[]};
 root.replaceChildren();renderStewardDesk(root);
