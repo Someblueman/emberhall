@@ -376,39 +376,53 @@ def waiting_from_archive(dest_dir: Path, run: str,
     intervals: list[tuple[float, float]] = []
     voluntary: list[tuple[float, float]] = []
     measured = unknown = 0
-    _, entries = _load_manifest(Path(dest_dir))
-    _verify_locator(Path(dest_dir))
-    for entry in sorted(entries, key=lambda e: e["name"]):
-        rel = entry["name"]
-        # Match the live reader's immediate mailbox entries exactly. Other
-        # files remain archived and restorable, but are not receipts.
-        parts = rel.split("/")
-        if (len(parts) != 2 or parts[0] != "mailbox"
-                or not parts[1].endswith(".json")
-                or not mailbox.ID.fullmatch(parts[1][:-5])):
-            continue
-        data = _read_entry(Path(dest_dir), rel)
-        try:
-            if len(data) > mailbox.MAX_REQUEST + mailbox.MAX_RESPONSE:
-                raise ValueError("mailbox entry must be bounded")
-            item = json.loads(data)
-            if not isinstance(item, dict):
-                raise ValueError("invalid saved mailbox receipt")
-            begin, stop = item.get("queued_at"), item.get("response_ready_at")
-            if (not work_metrics.finite(begin) or not work_metrics.finite(stop)
-                    or stop < begin or "response" not in item):
-                unknown += 1
+    dest = Path(dest_dir)
+    _, entries = _load_manifest(dest)
+    _verify_locator(dest)
+    archive_path = dest / ARCHIVE_NAME
+    try:
+        zf = zipfile.ZipFile(archive_path)
+    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile,
+            RuntimeError, NotImplementedError) as exc:
+        raise ArchiveCorruptionError("archive unreadable") from exc
+    with zf:
+        for entry in sorted(entries, key=lambda e: e["name"]):
+            rel = entry["name"]
+            # Match the live reader's immediate mailbox entries exactly.
+            # Other files remain archived and restorable, not receipts.
+            parts = rel.split("/")
+            if (len(parts) != 2 or parts[0] != "mailbox"
+                    or not parts[1].endswith(".json")
+                    or not mailbox.ID.fullmatch(parts[1][:-5])):
                 continue
-            measured += 1
-            interval = (max(start, begin), min(end, stop))
-            if interval[1] >= interval[0]:
-                intervals.append(interval)
-                request = item.get("request", {})
-                argv = request.get("argv") if isinstance(request, dict) else None
-                if isinstance(argv, list) and argv[:1] == ["wait"]:
-                    voluntary.append(interval)
-        except mailbox.ERRORS:
-            unknown += 1
+            try:
+                data = zf.read(rel)
+            except (KeyError, zipfile.BadZipFile, RuntimeError) as exc:
+                raise ArchiveCorruptionError(
+                    f"archive entry unreadable: {rel}") from exc
+            if len(data) != entry["bytes"] or _sha256(data) != entry["sha256"]:
+                raise ArchiveCorruptionError(f"entry hash mismatch: {rel}")
+            try:
+                if len(data) > mailbox.MAX_REQUEST + mailbox.MAX_RESPONSE:
+                    raise ValueError("mailbox entry must be bounded")
+                item = json.loads(data)
+                if not isinstance(item, dict):
+                    raise ValueError("invalid saved mailbox receipt")
+                begin, stop = item.get("queued_at"), item.get("response_ready_at")
+                if (not work_metrics.finite(begin) or not work_metrics.finite(stop)
+                        or stop < begin or "response" not in item):
+                    unknown += 1
+                    continue
+                measured += 1
+                interval = (max(start, begin), min(end, stop))
+                if interval[1] >= interval[0]:
+                    intervals.append(interval)
+                    request = item.get("request", {})
+                    argv = request.get("argv") if isinstance(request, dict) else None
+                    if isinstance(argv, list) and argv[:1] == ["wait"]:
+                        voluntary.append(interval)
+            except mailbox.ERRORS:
+                unknown += 1
     return {"run": run,
             "mailbox_seconds": work_metrics.seconds(intervals),
             "voluntary_seconds": work_metrics.seconds(voluntary),

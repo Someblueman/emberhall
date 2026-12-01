@@ -1,0 +1,10 @@
+{
+  "files": {
+    "house/mailbox.py": "4dcfe81f8501d40aaeb1e1d87092849c79aad2942eab181e157d23e8fff59142",
+    "house/mailbox_archive.py": "0d71315db43f809e036fe587e749bbd99694356f90f8b74e48c873073b8f1beb",
+    "house/publish.py": "aba46b7aec7c62f30ac67524eb24cac8e6ad35ab4364ccdc2fa23b1e3027ed87",
+    "house/work_metrics.py": "3e2b7e19bfa2217390246aed7d99293fb0c5756cb9dba02e280dde31c043ca7a"
+  },
+  "source_commit": "3cec16334eaa919ca1d738b453fb3839322194e2",
+  "summary": "Cold Records archive reader: keep finished runs receipts and wait totals readable from the archive after copied originals leave the live tier, plus the integrated Gallery publisher it binds."
+}
