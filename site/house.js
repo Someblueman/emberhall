@@ -6873,6 +6873,12 @@ function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
 }
 function refreshView(changed=false) {
   const room=selected,floor=selectedFloor;
+  if(current&&room==="council"&&councilRoomState.moment==="live") {
+    // The browser may have changed .open while its toggle event is still queued.
+    const disclosures=$("room-content")?.querySelectorAll?.("details")||[];
+    const overtaken=Array.from(disclosures).find(item=>item.className==="council-overtaken");
+    if(overtaken)councilRoomState.overtakenOpen=overtaken.open;
+  }
   const focusedVisit=current&&document.activeElement?.id?.match(/^hearth-visit-(\d+)$/);
   const focusedHearthVisit=focusedVisit?Number(focusedVisit[1]):null;
   const residentHistories=()=>Array.from($("room-content")?.querySelectorAll?.("details")||[])
