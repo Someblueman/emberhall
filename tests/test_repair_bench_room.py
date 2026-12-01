@@ -151,12 +151,23 @@ renderRepairBench(root);
 const find=id=>document.getElementById(id);
 const search=find('repair-search'),room=find('repair-room');
 assert(find('repair-clear').disabled);
+const visibleRepairs=()=>all(find('repair-entries')).filter(n=>n.className==='repair-item');
+assert(!all(room).some(option=>option.value?.includes('px')));
+room.value='The house drawing';room.listeners.change();
+assert.equal(visibleRepairs().map(row=>text(row).match(/R\d+/)[0]).join(' '),'R3 R4 R5');
+assert.match(text(visibleRepairs()[0]),/375 px/);
+assert.match(text(visibleRepairs()[1]),/1280 px/);
+for(const area of ['Projects','The Gallery room']) {
+  room.value=area;room.listeners.change();
+  assert(visibleRepairs().some(row=>text(row).trimStart().startsWith('R67')));
+}
+room.value='all';room.listeners.change();
 search.value='  FRONT   page ';search.listeners.input();
 const expected=REPAIR_BENCH.filter(item=>/front/i.test([item.id,item.title,item.where,item.note,item.doc].join(' '))&&/page/i.test([item.id,item.title,item.where,item.note,item.doc].join(' ')));
 assert(expected.length>0);assert(expected.length<REPAIR_BENCH.length);
 assert.equal(all(find('repair-entries')).filter(n=>n.className==='repair-item').length,expected.length);
-room.value=expected[0].where;room.listeners.change();
-assert.equal(all(find('repair-entries')).filter(n=>n.className==='repair-item').length,expected.filter(item=>item.where===room.value).length);
+room.value='The front page';room.listeners.change();
+assert.equal(visibleRepairs().map(row=>text(row).match(/R\d+/)[0]).join(' '),'R63 R1 R2');
 search.value='no repair could match this sentence';search.listeners.input();
 assert.match(text(find('repair-results')),/^0 of/);
 assert.match(text(find('repair-entries')),/No repairs match/);
@@ -176,10 +187,10 @@ showBench();let disclosure=all(root).find(n=>n.tag==='details');
 assert.equal(disclosure.open,false);
 const completed=REPAIR_BENCH.find(item=>!item.open);
 find('repair-search').value=completed.id;find('repair-search').listeners.input();
-find('repair-room').value=completed.where;find('repair-room').listeners.change();
+find('repair-room').value='The front page';find('repair-room').listeners.change();
 showBench();
 assert.equal(find('repair-search').value,completed.id);
-assert.equal(find('repair-room').value,completed.where);
+assert.equal(find('repair-room').value,'The front page');
 assert(!all(root).some(n=>n.tag==='details'));
 assert(text(find('repair-entries')).includes(completed.title));
 find('repair-clear').listeners.click();
@@ -212,7 +223,7 @@ for(const status of ['open','done']) {
   assert(rows().every(row=>text(row).includes(status==='open'?' · Open':' · Done')));
 }
 const completed=REPAIR_BENCH.find(item=>!item.open);
-find('repair-room').value=completed.where;find('repair-room').listeners.change();
+find('repair-room').value='The front page';find('repair-room').listeners.change();
 find('repair-search').value=completed.title;find('repair-search').listeners.input();
 assert.equal(rows().length,1);assert(text(rows()[0]).includes(completed.id));
 find('repair-status').value='open';find('repair-status').listeners.change();
