@@ -3896,7 +3896,8 @@ function renderSalvageRoom(content) {
   record.setAttribute("aria-labelledby",recordTitle.id);
   html("p","small","Your latest decision for each practice file, kept only while this page stays open. Review a file to change your answer. A matching fingerprint does not establish where a copy came from.",record);
   const decisions=html("ol","salvage-decisions",undefined,record);
-  function draw() {
+  function draw(fingerprintsOpen=detail.querySelector?.("#salvage-fingerprints")?.open??salvagePractice.fingerprintsOpen) {
+    salvagePractice.fingerprintsOpen=fingerprintsOpen;
     const item=salvageCases[salvagePractice.index],answer=salvagePractice.answers[item.target];
     const completed=salvageCases.filter(c=>salvagePractice.answers[c.target]?.correct).length;
     const tried=salvageCases.filter(c=>salvagePractice.answers[c.target]).length;
@@ -3938,7 +3939,6 @@ function renderSalvageRoom(content) {
       html("dt","small",label,fingerprints);
       const value=html("dd","",undefined,fingerprints);html("code","",fingerprint,value);
     }
-    comparison.addEventListener("toggle",()=>{salvagePractice.fingerprintsOpen=comparison.open;});
     result.textContent=answer?(answer.correct?`✓ ${item.lesson}`:item.candidates.length?"Look again: matching bytes survive. Compare the fingerprints, not just the names.":"Look again: these bytes do not match the inventory. Admitting the loss is safer than calling damaged or empty bytes recovered."):"Compare the fingerprints, then choose. The exercise keeps your decision only while this page stays open.";
     if(completed===6)result.textContent+=" You matched all six: 7 of 9 files can match in a fresh destination; 2 remain missing. That is an incomplete recovery, honestly reported.";
     decisions.replaceChildren();
@@ -3958,7 +3958,7 @@ function renderSalvageRoom(content) {
     });
   }
   next.addEventListener("click",()=>{salvagePractice.index=(salvagePractice.index+1)%salvageCases.length;draw();$("salvage-file-"+salvagePractice.index)?.focus({preventScroll:true});});
-  reset.addEventListener("click",()=>{salvagePractice={index:0,answers:{},fingerprintsOpen:false};draw();reset.focus({preventScroll:true});});
+  reset.addEventListener("click",()=>{salvagePractice={index:0,answers:{},fingerprintsOpen:false};draw(false);reset.focus({preventScroll:true});});
   draw();
 }
 
@@ -4401,6 +4401,8 @@ function roomPanel() {
   if(previousAbout?.dataset.room)roomAboutStates.set(previousAbout.dataset.room,{
     open:previousAbout.open,history:Boolean(previousAbout.querySelector(".room-history")?.open)
   });
+  const previousFingerprints=content.querySelector?.("#salvage-fingerprints");
+  if(previousFingerprints)salvagePractice.fingerprintsOpen=previousFingerprints.open;
   content.replaceChildren();
   renderLongTableHistoryReturn(content);
   renderCatchupHistoryReturn(content);
