@@ -2883,11 +2883,34 @@ function providerAllowanceWords(agent,now) {
   if(!parts.length)return null;
   return `${parts.join(" · ")} · as its provider reported ${ago(seen.observed_at)}`;
 }
+function formatRunDuration(seconds) {
+  if(!Number.isFinite(seconds)||seconds<0)return null;
+  const total=Math.round(seconds);
+  if(total<60)return `${total}s`;
+  if(total<3600) {
+    const minutes=Math.floor(total/60),rest=total%60;
+    return rest?`${minutes}m ${rest}s`:`${minutes}m`;
+  }
+  const hours=Math.floor(total/3600),minutes=Math.floor((total%3600)/60);
+  return minutes?`${hours}h ${minutes}m`:`${hours}h`;
+}
+function countingDurationSummary(runs) {
+  const durations=runs.map(r=>r.elapsed_seconds).filter(s=>Number.isFinite(s)&&s>=0).sort((a,b)=>a-b);
+  if(!durations.length)return "Session duration unreported";
+  const total=durations.reduce((sum,s)=>sum+s,0);
+  if(durations.length===1)return `${formatRunDuration(total)} across 1 timed run`;
+  const mid=Math.floor(durations.length/2);
+  const median=durations.length%2?durations[mid]:(durations[mid-1]+durations[mid])/2;
+  const longest=durations[durations.length-1];
+  return `${formatRunDuration(total)} across ${durations.length} timed runs · median ${formatRunDuration(median)} · longest ${formatRunDuration(longest)}`;
+}
 function countingBackoffLabel(backoff,now) {
   const resting=quotaRestWords(backoff?.agent,now);
   if(resting)return resting;
   const until=backoff?.until||0;
   if(until>now)return /credential|key expired|401/i.test(backoff?.reason||"")?"Credential unavailable":`Resting until ${clock(until)}`;
+  const allowance=providerAllowanceWords(backoff?.agent,now);
+  if(allowance)return allowance;
   if(Number.isFinite(backoff?.until)&&backoff.until>0)return "Availability unknown · prior backoff ended";
   return "Availability unknown · no backoff recorded";
 }
@@ -2919,8 +2942,10 @@ function renderCountingRoom(content) {
     card.setAttribute("data-family",agent);
     html("strong","",`${kind.mark} ${kind.name}`,card);
     html("span","small",`${familyRuns.length} ${familyRuns.length===1?"run":"runs"} · ${finishes} task ${finishes===1?"finish":"finishes"} · ${models.length?models.join(", "):"model unrecorded"}`,card);
+    html("span","small",countingDurationSummary(familyRuns),card);
     html("span","small",countingBackoffLabel(backoff,now),card);
   }
+  html("p","small","Session durations are whole recorded runs, including waiting; not active work time.",panel);
   const controls=html("div","counting-controls",undefined,panel);
   const outcomes=[...new Set(allRuns.map(countingOutcome))].sort();
   // Keep an absent selection visible when visiting an earlier moment.
@@ -2986,7 +3011,7 @@ function renderCountingRoom(content) {
     const start=countingState.page*COUNTING_PAGE_SIZE;
     const showing=filtered.length?`${start+1}–${Math.min(start+COUNTING_PAGE_SIZE,filtered.length)}`:"0";
     results.textContent=`${filtered.length} of ${allRuns.length} recorded runs match filters at this moment · showing ${showing}, newest first`;
-    list.replaceChildren();
+    clearCountingContents(list);
     if(!filtered.length)html("p","empty-note","No recorded runs match these filters at this moment.",list);
     filtered.slice().reverse().slice(start,start+COUNTING_PAGE_SIZE).forEach(run=>{
       const row=html("div","counting-run",undefined,list);
@@ -2994,14 +3019,18 @@ function renderCountingRoom(content) {
       const finishes=finishesOf(run);
       const hasFrame=Number.isInteger(run.sequence)&&run.sequence>0&&run.sequence<=frame.seq&&hasPublishedSequence(run.sequence);
       const info=html("div","counting-run-info",undefined,row);
+      const duration=formatRunDuration(run.elapsed_seconds);
       html("strong","",`${residentName(run.resident)} · ${kind.name}${run.model?` · ${run.model}`:""}`,info);
-      html("span","small",`Lane: ${lane} · ${run.outcome||run.status||"recorded"}${!hasFrame&&Number.isInteger(run.sequence)&&run.sequence>0&&run.sequence<=frame.seq?` · event ${run.sequence}`:""}`,info);
+      html("span","small",`Lane: ${lane} · ${run.outcome||run.status||"recorded"}${duration?` · ${duration}`:""}${!hasFrame&&Number.isInteger(run.sequence)&&run.sequence>0&&run.sequence<=frame.seq?` · event ${run.sequence}`:""}`,info);
       if(finishes.length) {
         const handoffs=html("details","",undefined,info);
         handoffs.id=`counting-handoffs-${encodeURIComponent(run.id)}`;
-        handoffs.open=countingHandoffsOpen.has(run.id);
+        const open=countingHandoffsOpen.has(run.id);
+        handoffs.open=open;
+        countingHandoffState.set(handoffs,{id:run.id,open});
         handoffs.addEventListener("toggle",()=>{
-          if(handoffs.open)countingHandoffsOpen.add(run.id);else countingHandoffsOpen.delete(run.id);
+          if(handoffs.isConnected===false)return;
+          rememberCountingHandoff(handoffs);
         });
         const first=taskNames.get(finishes[0].task)||"Task name not retained";
         const summary=html("summary","",`Handed on: ${first}${finishes.length>1?` · ${finishes.length-1} more`:""}`,handoffs);
@@ -4799,6 +4828,7 @@ function renderCraftOutcomes(parent) {
 // counting- ids (countingSummaryId) so refreshView returns keyboard focus.
 const countingOpen=new Set();
 const countingDisclosureState=new WeakMap();
+const countingHandoffState=new WeakMap();
 function countingSummaryId(key) {return `counting-${encodeURIComponent(key)}`;}
 function rememberCountingDisclosure(row,onlyChanged=false) {
   const state=countingDisclosureState.get(row);
@@ -4808,10 +4838,20 @@ function rememberCountingDisclosure(row,onlyChanged=false) {
   state.open=open;
   if(open)countingOpen.add(state.key);else countingOpen.delete(state.key);
 }
+function rememberCountingHandoff(row,onlyChanged=false) {
+  const state=countingHandoffState.get(row);
+  if(!state)return;
+  const open=Boolean(row.open);
+  if(onlyChanged&&open===state.open)return;
+  state.open=open;
+  if(open)countingHandoffsOpen.add(state.id);else countingHandoffsOpen.delete(state.id);
+}
 function clearCountingContents(parent) {
   // Native open state changes before the browser dispatches toggle.
-  for(const row of parent?.querySelectorAll?.("details")||[])
+  for(const row of parent?.querySelectorAll?.("details")||[]) {
     rememberCountingDisclosure(row,true);
+    rememberCountingHandoff(row,true);
+  }
   parent?.replaceChildren();
 }
 function countingDisclosure(parent,cls,key) {
