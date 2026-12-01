@@ -5157,6 +5157,7 @@ function renderCreationCard(entry,parent) {
   }
   const action=collectionAction(entry);
   const link=html("a","creation-action",`${action} ${entry.title} →`,article);
+  link.id=`gallery-action-${parent.id==="gallery-room-display"?"room":"collection"}-${encodeURIComponent(entry.id)}`;
   link.href=collectionUrl(entry);
 }
 function completedCatalog() {
