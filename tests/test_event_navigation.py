@@ -29,6 +29,7 @@ const ctx=vm.createContext({assert,document,get,nodes});
 const source=fs.readFileSync(process.argv[1]+'/site/house.js','utf8');
 const tail='refresh();\nsetInterval(watch,10000);\n';
 assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),ctx);
+vm.runInContext(fs.readFileSync(process.argv[1]+'/site/history-navigation.js','utf8'),ctx);
 vm.runInContext(inline,ctx);assert.equal(loaded.length,1);loaded[0]();
 vm.runInContext(`
 let renders=0;
@@ -38,8 +39,9 @@ lighting=accounts=roomPanel=drawHouse=renderViewContext=renderCollection=renderA
 const input=get('event-number'),result=get('event-number-result');
 const submit=value=>{
  input.value=value;let prevented=false;
- get('event-navigation').listeners.submit({preventDefault(){prevented=true;}});
+ const completion=get('event-navigation').listeners.submit({preventDefault(){prevented=true;}});
  assert(prevented);
+ return completion;
 };
 const seed=()=>{data={frames:[{seq:10},{seq:20},{seq:50}]};index=2;current=true;
  frame=data.frames[index];selected='hearth';};
@@ -78,6 +80,39 @@ for(const value of ['1','15','51']) {
  assert.equal(frame.seq,50);assert.equal(renders,0);assert.equal(selected,'hearth');
 }
 submit('20');assert(!input.attrs['aria-invalid']);assert.equal(frame.seq,20);
+''')
+
+    def test_invalid_submission_cancels_pending_history_visit(self):
+        self.run_js(r'''
+(async()=>{
+ const identity={house_id:'house',journal_head:'journal',source_head:'source',
+   total_frames:50,first_sequence:1,last_sequence:50};
+ const projection=seq=>({...identity,frames:[{seq}]});
+ for(const [invalid,message] of [['oops',/whole event number/],['51',/not in this published snapshot/]]) {
+  seed();
+  let complete;
+  boundedNavigation=new EmberhallHistoryNavigation.HistoryNavigation({
+   present:{identity,projection:projection(50)},
+   reader:{cancel(){},visit(seq){
+    return new Promise(resolve=>{complete=()=>resolve({identity,projection:projection(seq)});});
+   }},
+   onSelect(next){frame=next.projection.frames[0];historyNotice(`Opened event ${frame.seq}.`);}
+  });
+  const older=submit('20');
+  await submit(invalid);
+  assert.match(result.textContent,message);
+  complete();
+  await older;
+  assert.equal(frame.seq,50);
+  assert.match(result.textContent,message);
+  assert.equal(document.activeElement,input);
+  const next=submit('30');
+  complete();
+  await next;
+  assert.equal(frame.seq,30);
+  assert.match(result.textContent,/Opened event 30/);
+ }
+})().catch(error=>{throw error;});
 ''')
 
     def test_unloaded_history_and_draft_survives_redraw(self):
