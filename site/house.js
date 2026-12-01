@@ -6193,7 +6193,7 @@ function voting() {
       item.id = `vote-choice-${choice.id}`;
       item.setAttribute("tabindex","-1");
       item.setAttribute("style","scroll-margin-top:120px");
-      html("summary", "", `${choiceLabel} · ${outcome}`, item);
+      html("summary", "", `${choiceLabel} · ${outcome}`, item).id = `vote-summary-${item.id}`;
       recordId(item,choice.id);
       html("p", "small", `Opened by ${person(choice.owner)} at event ${choice.opened_sequence}${choice.closed_sequence ? ` · closed at event ${choice.closed_sequence}` : ""}.`, item);
       const ruleText = choice.selection_version >= 2
@@ -6202,7 +6202,7 @@ function voting() {
       html("p", "small", ruleText, item);
       const alternatives = html("details", "vote-alternatives", undefined, item);
       alternatives.id = `vote-candidates-${choice.id}`;
-      html("summary", "", `Frozen alternatives (${choice.candidates.length})`, alternatives);
+      html("summary", "", `Frozen alternatives (${choice.candidates.length})`, alternatives).id = `vote-summary-${alternatives.id}`;
       choice.candidates.forEach(c => {
         const candidate=html("div","vote-candidate",undefined,alternatives);
         html("strong", "", `${title(c.id)} · by ${person(c.author)}`, candidate);
@@ -6234,6 +6234,7 @@ function voting() {
       item.setAttribute("style","scroll-margin-top:120px");
       const status = proposalStatusLabel(proposal);
       const summary = html("summary", "vote-summary", undefined, item);
+      summary.id = `vote-summary-${item.id}`;
       html("span", "vote-summary-title", `${titleFor(proposal,"proposal")} · ${status}`, summary);
       const tags = proposalSummaryTags(proposal, nowSec);
       if (tags.length) {
@@ -6259,7 +6260,7 @@ function voting() {
       } else html("p", "small", "No public notice recorded.", item);
       const text = html("details", "vote-alternatives", undefined, item);
       text.id = `vote-wording-${proposal.id}`;
-      html("summary", "", proposal.mode === "renovation" ? "Renovation details" : "Proposed wording", text);
+      html("summary", "", proposal.mode === "renovation" ? "Renovation details" : "Proposed wording", text).id = `vote-summary-${text.id}`;
       renderProposalWording(proposal, text);
     }
     lists.querySelectorAll("details").forEach(node => { node.open = Boolean(node.id) && opened.has(node.id); });
