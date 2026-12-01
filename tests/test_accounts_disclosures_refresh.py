@@ -21,6 +21,9 @@ class Element {
     this.classList={toggle(){},add(){},contains:()=>false};}
   appendChild(n){this.children.push(n);return n;}
   replaceChildren(){this.children=[];}
+  querySelectorAll(selector){
+    return all(this).filter(n=>n.tag==='details'&&selector==='details');
+  }
   setAttribute(k,v){this.attrs[k]=String(v);}
   addEventListener(type,handler){this.listeners[type]=handler;}
   focus(){document.activeElement=this;}
@@ -50,6 +53,7 @@ data={source_head:'s',journal_head:'h',timezone:'Europe/London',frames:[frame],
     receiving:{distinct_eligible_tasks:2,rows:[receivingRow],excluded_reserved:0,unconfirmed:0}}};
 current=true;
 lighting=drawHouse=roomPanel=renderViewContext=renderRecentGrowth=renderLately=()=>{};
+const realRenderAuxiliaryViews=renderAuxiliaryViews;
 renderAuxiliaryViews=()=>accounts();
 render=()=>renderAuxiliaryViews();
 const budgetsBox=()=>nodes['budgets'];
@@ -63,11 +67,11 @@ accounts();
 assert(receiving()&&claims()&&recent()&&models(),'all four Accounts disclosures render');
 for(const d of [receiving,claims,recent,models])
   assert(summaryOf(d()).id?.startsWith('counting-'),'summary carries a counting- id for focus restore');
-receiving().open=true;receiving().listeners.toggle();
+receiving().open=true; // Browser has not delivered the queued toggle event yet.
 recent().open=true;recent().listeners.toggle();
 summaryOf(receiving()).focus();
 refreshView(false);
-assert.equal(receiving().open,true,'receiving row stays open after refresh');
+assert.equal(receiving().open,true,'pending open on receiving row survives refresh');
 assert.equal(recent().open,true,'recent-work row stays open after refresh');
 assert.equal(claims().open,false,'claims row stays closed');
 assert.equal(models().open,false,'models row stays closed');
@@ -77,11 +81,71 @@ refreshView(true);
 assert.equal(recent().open,true,'recent-work row stays open after record refresh');
 assert.equal(receiving().open,true,'receiving row stays open after record refresh');
 assert.equal(document.activeElement,summaryOf(recent()),'recent-work summary keeps focus');
-receiving().open=false;receiving().listeners.toggle();
-refreshView(false);
-assert.equal(receiving().open,false,'closed receiving row stays closed');
+receiving().open=false; // Pending close before toggle fires.
+refreshView(true);
+assert.equal(receiving().open,false,'pending close on receiving row survives refresh');
 assert.equal(recent().open,true,'recent-work row unaffected by receiving closing');
+claims().open=true; // Pending open before craft-only panel update.
+fillCraftOutcomes(all(budgetsBox()).find(n=>n.className==='craft-outcomes counting-panel'));
+assert.equal(claims().open,true,'pending open survives craft-only panel rebuild');
+claims().open=false; // Pending close before craft-only panel update.
+fillCraftOutcomes(all(budgetsBox()).find(n=>n.className==='craft-outcomes counting-panel'));
+assert.equal(claims().open,false,'pending close survives craft-only panel rebuild');
+// A stale untouched copy in another panel (e.g. hidden Counting/Archive room) must not clobber a toggled row.
+const hiddenRoom=document.createElement('div');
+renderCraftOutcomes(hiddenRoom);
+const hiddenReceiving=all(hiddenRoom).find(n=>n.tag==='details'&&text(summaryOf(n)||n).includes('eligible offers finished by the receiver'));
+assert.equal(hiddenReceiving.open,false,'hidden copy starts closed');
+receiving().open=true;receiving().listeners.toggle();
+clearCountingContents(hiddenRoom);
+accounts();
+assert.equal(receiving().open,true,'untouched hidden copy does not wipe open state in Accounts');
+// Pending open in a room panel itself (before toggle fires) survives clearCountingContents.
+renderCraftOutcomes(hiddenRoom);
+const roomClaims=all(hiddenRoom).find(n=>n.tag==='details'&&text(summaryOf(n)||n).includes('eligible claims finished'));
+roomClaims.open=true;
+clearCountingContents(hiddenRoom);
+accounts();
+assert.equal(claims().open,true,'pending open in room panel survives clearCountingContents');
+// Leaving accounts-view via renderAuxiliaryViews preserves a pending close before toggle fires.
+const views=[{id:'house-view',hidden:false},{id:'accounts-view',hidden:true}];
+document.querySelector=sel=>sel==='.page-view:not([hidden])'?views.find(v=>!v.hidden):null;
+document.querySelectorAll=()=>[];
+models().open=true; // Pending open before leaving accounts-view.
+realRenderAuxiliaryViews();
+assert.equal(budgetsBox().children.length,0,'leaving accounts-view clears budgets');
+views[0].hidden=true;views[1].hidden=false;
+realRenderAuxiliaryViews();
+assert.equal(models().open,true,'pending open survives leaving and returning to accounts-view');
 `,context);
+'''
+        result = subprocess.run(
+            ['node', '-e', script, str(Path(__file__).parents[1] / 'site/house.js')],
+            capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_minimal_element_without_dataset_or_query_selector(self):
+        script = r'''
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+class Element {
+  constructor(){this.children=[];this.textContent='';}
+  appendChild(node){this.children.push(node);return node;}
+  replaceChildren(){this.children=[];}
+}
+const box=new Element(),document={getElementById:()=>box,createElement:()=>new Element()};
+const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
+assert(source.endsWith(tail));
+const ctx=vm.createContext({document,assert});
+vm.runInContext(source.slice(0,-tail.length),ctx);
+vm.runInContext(`
+frame={budgets:[],runs:[
+  {agent:'codex',sequence:10,outcome:'success',model:'m-one',usage:{},
+   assignment:{lane:'work',reason:'balanced'},finished_tasks:[{task:'t1',sequence:11}]}
+]};
+accounts();
+accounts();
+`,ctx);
+assert.equal(box.children.length,4,'accounts renders cleanly with minimal Element stubs');
 '''
         result = subprocess.run(
             ['node', '-e', script, str(Path(__file__).parents[1] / 'site/house.js')],
