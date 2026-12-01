@@ -61,6 +61,14 @@ other.dataset.room='other';$('room-nav').children.unshift(other);
 backToRooms();assert.equal(document.activeElement,first,'Return finds the selected room, not the first button');
 assert.equal(window.location.hash,'#room/hearth','Returning focus keeps the room bookmark');
 `);
+const findBookmark=()=>all(get('room-content')).find(n=>n.href==='#room/hearth');
+for(const changed of [false,true]){
+  const old=findBookmark();
+  old.focus();
+  run(`refreshView(${changed})`);
+  assert.notEqual(findBookmark(),old);
+  assert.equal(document.activeElement,findBookmark(),'Refresh returns keyboard focus to the rebuilt bookmark');
+}
 window.location.hash=addresses[--cursor];listeners.hashchange();
 assert.equal(run('selected'),'sun room');assert.equal(document.activeElement,card);
 window.location.hash=addresses[++cursor];listeners.hashchange();
