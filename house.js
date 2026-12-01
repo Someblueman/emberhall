@@ -1640,7 +1640,10 @@ function showViewForHash(hash, focusTarget=false) {
   if(frame&&(roomRoute||targetId==="house-view"||!targetId)) {
     if(!roomRoute)selected=null;
     render();
-  } else if(frame)renderAuxiliaryViews();
+  } else if(frame) {
+    reconcileRoomCreation(false);
+    renderAuxiliaryViews();
+  }
   if(focusTarget) {
     if(roomRoute) {
       if(!wish||frame)focusRoomLink(wish);
@@ -4459,9 +4462,9 @@ function roomCreationUrl(entry) {
   const files=Object.prototype.hasOwnProperty.call(paths,entry.id)?paths[entry.id]:null;
   return collectionUrl(entry)&&files&&Array.isArray(entry.files)&&files.every(path=>entry.files.includes(path))?files[0]:null;
 }
-function reconcileRoomCreation() {
+function reconcileRoomCreation(inHouseView=true) {
   if(!roomCreation)return;
-  if(current&&selected==="gallery"&&frame.rooms?.some(room=>room.id==="gallery"&&roomStatus(room)==="open")&&
+  if(inHouseView&&current&&selected==="gallery"&&frame.rooms?.some(room=>room.id==="gallery"&&roomStatus(room)==="open")&&
       completedCatalog().some(entry=>entry.id===roomCreation.id&&roomCreationUrl(entry)===roomCreation.href))return;
   roomCreation.restore=false;roomCreation.dialog.close();
 }
