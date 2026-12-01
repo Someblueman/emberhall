@@ -3986,6 +3986,15 @@ function renderChronicleRoom(content) {
   const panel=html("section","chronicle-reader",undefined,content);
   html("h3","","How the house grew",panel);
   html("p","small",`Follow the rooms being built, opened and changed. Recorded through event ${frame.seq}; earlier opening dates stay unknown. Page delivery is recorded separately.`,panel);
+  {
+    const plural=(n,singular,pluralForm)=>`${n} ${n===1?singular:pluralForm}`;
+    const total=frame.rooms.length;
+    const open=frame.rooms.filter(room=>roomStatus(room)==="open").length;
+    const building=frame.rooms.filter(room=>roomStatus(room)==="construction").length;
+    const closed=frame.rooms.filter(room=>roomStatus(room)==="closed").length;
+    const summary=html("p","small",`House growth: ${plural(total,"room","rooms")} · ${plural(open,"room open","rooms open")} · ${plural(building,"room under construction","rooms under construction")} · ${plural(closed,"room closed","rooms closed")}`,panel);
+    summary.id="chronicle-room-summary";
+  }
   const verbs={"room-plan":"Building began","room-open":"Room opened","room-close":"Room closed","room-repurpose":"A new purpose"};
   const entries=frame.rooms.flatMap(room=>(room.history||[])
     .filter(event=>verbs[event.kind]&&Number.isInteger(event.sequence)&&event.sequence>0&&event.sequence<=frame.seq)
