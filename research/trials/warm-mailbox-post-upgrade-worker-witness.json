@@ -1,0 +1,72 @@
+{
+  "conclusion": "The installed archive produced matching worker diagnostics for a completed read-only action. The fresh worker replayed journal events during its Record lifetime.",
+  "follow_up": "Measure unchanged reads on the persistent coordinator separately. Compare responsiveness only against a matched control and assess authority behavior independently.",
+  "installation": {
+    "action": "reedbank status",
+    "analyzer_sha256": "c6df626bae337225e3627d48b647525553daad579bddd3127e78498723ff609b",
+    "archived_reader_agreed": true,
+    "exact_input_sha256": {
+      "job": "f77f6e7ab318987c2423606656b719c5ade646eb6da715eb0162cd27dc865a95",
+      "observation": "89a40c9344bd822f2c18a951e10d88757d5982b7f941525f233c5f6aa1d2f340",
+      "request": "9bc174b8155c04c41dd9fad40a0b5d36a607eaae7afe758c1be84ed5a06118d9",
+      "response": "2ac16d0a09873a2aa40fc48cd417d9814ba9dc32655c5c4933c380313ee23e29",
+      "result": "18ded539e13e3b760d0e34c4e3246d5c997301cbe3cc9ab67fc7f0eb24e41f92"
+    },
+    "independent_worker_review_sequence": 71319,
+    "installed_receipt_sha256": "e625edee6479fb5f0d9730fb90f3970bc0918ed1d09e1eb72fa2dcc5d279f901",
+    "manifest_members_verified": 80,
+    "manifest_sha256": "cd450c7025af77ac6482a8d7d45727556fb44446f3e22b53f0cc760f6ea63e4a",
+    "owner_migration_sequence": 71364,
+    "owner_scope": "upgrade-20261130-routes-and-reviews",
+    "selected_receipt_sha256": "05c956ce5a694c2336b634664892819bc4c5008da78ad0f417317f684bfbb2f6",
+    "source_head": "72ce2385536228581b2e5d8a8a6dd71b232986ff",
+    "worker_sha256": "6bd01b7432c3ed1bb0c2b27f0f0c17f93e6d98da9f1d057dde6f7e93d14b7611"
+  },
+  "partial_attempt": {
+    "action": "council status",
+    "archive_reader_record_work": {
+      "append_apply_attempts": 0,
+      "read_calls": 3,
+      "ref_checks": 6,
+      "replay_apply_attempts": 71801
+    },
+    "exact_input_sha256": {
+      "job": "79c3c2a355a7ef2366e6ee7f1094d8811aa4a72f924f9c837ad2e3a5e2d20722",
+      "observation": "2746204f61055d914b19b0d1620e207228300602a02a2cfc643f68bc3bef988c",
+      "request": null,
+      "response": "0db1f76593a3c1e2e1ab9a3236d28115411195418e0aecd15d8e1cee3941340d",
+      "result": "a9ddece8546f1a4f14b26cafd9b56c793ddabf39f93d806165bd1cfc2494f479"
+    },
+    "job": "64a8abc6924f6fb9bbfac91ce69a03096780b837fa9530826f82aa5fd840ea70",
+    "reason": "The client removed the saved request after success before it was copied. The analyzer rejected the missing request.",
+    "status": "completed; excluded from exact join"
+  },
+  "reviewed_analyzer_report": {
+    "all_selected_workers_observed_zero_apply": false,
+    "attempts": [
+      {
+        "job": "8cc54aad41a5464a08477c20f8e1715a2738ca9ebff6e4acf9804e27fde80301",
+        "pid": 30343,
+        "record_work": {
+          "append_apply_attempts": 0,
+          "read_calls": 2,
+          "ref_checks": 4,
+          "replay_apply_attempts": 71817
+        },
+        "request_key": "68f0bf92f2bdc7a58fc98abf526219940a627ab088abb11eac9e971c451bde02",
+        "started_at": 1796093055.9793558,
+        "status": "observed"
+      }
+    ],
+    "input_sha256": "6b98190a0f7224406e0d1a143cd87a082572afe449a188cf8fa55d692046b2a1",
+    "kind": "matched saved worker Record observations",
+    "limits": "Supplied-byte consistency only; independently verify installation and private capture provenance. Inclusive worker Record lifetime counts; never add to coordinator or nested counts. No latency, speedup, fairness, authority-mutation audit or whole-system coverage claim.",
+    "milestone_acceptance": false,
+    "observed": 1,
+    "run": "6ab3fadcd92a4869bb64001cb05ff969",
+    "runtime_sha256": "9f7bd4fe6c40e0a1f48eacda4072d2853488391fbb5a65548d88e277fbe40309",
+    "unavailable": 0,
+    "version": 1,
+    "whole_system_zero_replay": null
+  }
+}
