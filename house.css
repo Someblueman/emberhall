@@ -1297,6 +1297,7 @@ footer a {
 .view-nav { position:sticky; top:0; z-index:20; padding-top:10px; padding-bottom:10px; background:var(--night); border-bottom:1px solid var(--line); }
 .view-status { position:sticky; top:57px; z-index:19; padding:8px 0; background:var(--night); }
 .page-view,#shelf-card,#voting-card { scroll-margin-top:115px; }
+.room-card summary[id^="door-wish-"] { scroll-margin-top:120px; }
 
 /* Recorded outcomes stay visible above the day-to-day household activity. */
 .growth-section { border-left: 3px solid var(--gold, #bba16b); padding-left: .85rem; }
