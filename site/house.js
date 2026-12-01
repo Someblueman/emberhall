@@ -4800,10 +4800,11 @@ function craftMatches(report,snapshot) {
       fields.every(key=>count(row[key]))&&row.first_pass<=row.reviewed_runs&&row.eligible_finishes<=row.eligible_claims&&
       row.taken_dispatches<=row.dispatches&&row.eligible_taken_dispatches<=row.eligible_dispatches);
 }
-async function loadCraftOutcomes(snapshot) {
+async function loadCraftOutcomes(snapshot,retry=false) {
   if(!document.querySelector?.(".craft-outcomes")||!snapshot?.journal_head||
-     snapshot.craft||craftPending===snapshot)return;
+     snapshot.craft!==(retry?null:undefined)||craftPending===snapshot)return;
   craftPending=snapshot;
+  if(retry)document.querySelectorAll?.(".craft-outcomes")?.forEach(fillCraftOutcomes);
   try {
     const response=await fetch("craft.json",{cache:"no-cache",signal:AbortSignal.timeout(5000)});
     if(!response.ok)throw new Error("Work counts unavailable");
@@ -4899,12 +4900,27 @@ function renderCraftReceiving(panel,receiving,names) {
   html("p","small",`${receiving.excluded_reserved} bound starts used reserved routes; ${receiving.unconfirmed} could not be confirmed from this interval. Neither is counted as an ordinary offer.`,panel);
 }
 function fillCraftOutcomes(panel) {
+  const active=document.activeElement;
+  const retryFocused=active?.dataset?.craftRetry==="true"&&panel.contains(active);
   clearCountingContents(panel);
-  html("h3","","Work and its first review",panel);
+  const heading=html("h3","","Work and its first review",panel);
   const report=data.craft;
   if(!report||report.through!==frame.seq) {
-    html("p","small",report===undefined?"Loading recent work outcomes…":"Work counts are unavailable for this publication.",panel);
+    const pending=craftPending===data;
+    html("p","small",report===undefined||pending?"Loading recent work outcomes…":"Work counts are unavailable for this publication.",panel);
+    if(report===null) {
+      const button=html("button","quiet-button","Retry work results",panel);
+      button.type="button";
+      button.dataset.craftRetry="true";
+      button.setAttribute("aria-disabled",String(pending));
+      button.addEventListener("click",()=>loadCraftOutcomes(data,true));
+      if(retryFocused)button.focus({preventScroll:true});
+    }
     return;
+  }
+  if(retryFocused) {
+    heading.tabIndex=-1;
+    heading.focus({preventScroll:true});
   }
   html("p","small",`Events ${report.first}–${report.through} · ${clock(frame.at,{year:"numeric"})}. Claims count attempts; offered-task results follow the receiving run. First reviews cover whole contributions.`,panel);
   if(!report.rows.length)html("p","empty-note","This interval has no recorded run starts or task claims.",panel);

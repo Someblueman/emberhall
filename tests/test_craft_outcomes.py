@@ -101,10 +101,13 @@ class DeferredCraftOutcomes(unittest.TestCase):
         script = r'''
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element {
- constructor(tag='div'){this.tagName=tag;this.children=[];this.style={};this.dataset={};this.textContent='';}
+ constructor(tag='div'){this.tagName=tag;this.children=[];this.style={};this.dataset={};this.textContent='';this.attributes={};this.listeners={};}
  appendChild(n){this.children.push(n);return n;}
  replaceChildren(){this.children=[];}
- setAttribute(){} addEventListener(){}
+ setAttribute(name,value){this.attributes[name]=value;}
+ addEventListener(name,handler){this.listeners[name]=handler;}
+ contains(node){return walk(this).includes(node);}
+ focus(){document.activeElement=this;}
 }
 const root=new Element(),walk=n=>[n,...n.children.flatMap(walk)];
 const panels=()=>walk(root).filter(n=>n.className?.includes('craft-outcomes'));
@@ -145,6 +148,27 @@ ctx.root=root;
  run('data=snapshot;frame={seq:3,at:1};renderCraftOutcomes(root)');
  settle({ok:false});await flush();
  assert(text().includes('Work counts are unavailable for this publication'));
+ const failedRequests=requests;
+ root.replaceChildren();run('renderCraftOutcomes(root)');
+ assert.equal(requests,failedRequests,'a redraw must leave the explicit retry available');
+ const retry=()=>walk(root).find(n=>n.textContent==='Retry work results');
+ const failed=retry();
+ assert(failed,'the error must offer a retry in place');
+ failed.focus();failed.listeners.click();
+ const pending=retry();
+ assert.equal(document.activeElement,pending);
+ assert.equal(pending.attributes['aria-disabled'],'true');
+ assert(text().includes('Loading recent work outcomes'));
+ const pendingRequests=requests;
+ pending.listeners.click();
+ assert.equal(requests,pendingRequests,'repeat clicks must share the retry');
+ settle({ok:false});await flush();
+ assert.equal(document.activeElement,retry(),'a failed retry must return focus to the retry');
+ retry().listeners.click();
+ settle({ok:true,json:async()=>report(3)});await flush();
+ assert.equal(retry(),undefined);
+ assert.equal(document.activeElement.textContent,'Work and its first review');
+ assert(text().includes('This interval has no recorded run starts or task claims'));
  // A late response must never repaint a newer snapshot's panel.
  root.replaceChildren();ctx.snapshot=snapshot(4);
  run('data=snapshot;frame={seq:4,at:1};renderCraftOutcomes(root)');
