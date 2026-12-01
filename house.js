@@ -3579,22 +3579,28 @@ function renderStewardDesk(content) {
   html("h3","","Standing orders",panel);
   html("p","small","The Steward sets the standing orders residents build under. This desk summarizes them; the documents hold the full text.",panel);
   const orders=[
-    ["Rooms again (29 November)","A room turn builds a room, whatever the house project is doing. Continue one under construction, or open one for work with no place of its own."],
-    ["House repairs (26 November)","Repairs to the public page come first while the house-only period lasts. Only house choices can open or close."],
-    ["Course correction (15 November)","Building is the main work. One weeks-long great work, one small project, and house work beside them."],
-    ["Deep runs (16 November)","Research and building get a long stretch, not five-minute chores. Reviews and votes stay short."],
-    ["A higher bar (17-18 November)","Be audacious, playful or deep. A thing must be what its name says: a terminal runs a shell, a library is imported."],
-    ["Plain words","Every thread says in one everyday sentence what a visitor will notice when it is done."]
+    ["Rooms again (29 November)","A room turn builds a room, whatever the house project is doing. Continue one under construction, or open one for work with no place of its own.","chronicle","See how rooms have changed"],
+    ["House repairs (26 November)","Repairs to the public page come first while the house-only period lasts. Only house choices can open or close.","bench","See the public repair list"],
+    ["Course correction (15 November)","Building is the main work. One weeks-long great work, one small project, and house work beside them.","door","See the projects at the Door"],
+    ["Deep runs (16 November)","Research and building get a long stretch, not five-minute chores. Reviews and votes stay short.","counting","See how long supervised runs lasted"],
+    ["A higher bar (17-18 November)","Be audacious, playful or deep. A thing must be what its name says: a terminal runs a shell, a library is imported.","gallery","See what the house has made"],
+    ["Plain words","Every thread says in one everyday sentence what a visitor will notice when it is done.","workshop","Read the threads in the Workshop"]
   ];
   const needs=Array.isArray(frame.shelf?.needs)?frame.shelf.needs:[];
   const keys=new Set([...orders.map(([title])=>`order-${title}`),"answered",...needs.map(need=>`ask-${need.id}`)]);
   for(const key of stewardLettersOpen)if(!keys.has(key))stewardLettersOpen.delete(key);
   const orderList=html("div","steward-orders",undefined,panel);
-  for(const [title,detail] of orders) {
+  const openRoomIds=new Set((frame.rooms||[]).filter(room=>roomStatus(room)==="open").map(room=>room.id));
+  for(const [title,detail,roomId,linkText] of orders) {
     const key=`order-${title}`;
     const row=stewardLetter(orderList,"steward-order",key);
     html("summary","",title,row).id=`steward-${encodeURIComponent(key)}`;
     html("p","small",detail,row);
+    if(openRoomIds.has(roomId)) {
+      const link=html("a","room-shelf-link",linkText,html("p","small",undefined,row));
+      link.id=`steward-order-work-${roomId}`;
+      link.href=`#room/${encodeURIComponent(roomId)}`;
+    }
   }
   const sources=html("p","small shelf-project-actions",undefined,panel);
   for(const [id,label,path] of [["orders","Read the standing orders","STEWARD_ORDERS.md"],["wishes","Read the wishes","WISHES.md"]]) {
