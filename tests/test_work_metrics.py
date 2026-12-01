@@ -75,3 +75,48 @@ class WorkMetricsTests(MailboxCase):
         self.assertEqual(before["runs"][0]["finished_tasks"], [])
         self.assertEqual(history["frames"][before["seq"] - 1], before)
         self.assertNotIn("DO-NOT-EXPORT", json.dumps(history))
+
+    def test_waiting_and_lookup_read_verified_archive_after_originals_removed(self):
+        import shutil
+        from house import mailbox_archive
+
+        self.arrive()
+        begin = time.time() - 10
+        read_key = self.raw(["status"])
+        alias = "work-metrics-archive-say-1"
+        alias_key = mailbox.alias_id(alias)
+        self.raw(["say", "--as", self.resident, "archive check", "--request", alias], key=alias_key)
+        mailbox.service(self.record, self.private, self.run)
+        end = time.time() + 1
+
+        live_waiting = work_metrics.waiting(self.private, self.run, begin, end)
+        live_read = mailbox.lookup_receipt(self.private, self.run, read_key)
+        live_alias = mailbox.lookup_receipt(self.private, self.run, alias)
+        self.assertGreaterEqual(live_waiting["measured_requests"], 2)
+        self.assertEqual(
+            mailbox.lookup_receipt(self.private, self.run, f"mailbox-{self.run}-{alias_key}"),
+            live_alias,
+        )
+
+        run_dir = self.private / self.run
+        mailbox_archive.migrate_closed_run(run_dir)
+        shutil.rmtree(run_dir / "mailbox")
+
+        self.assertEqual(work_metrics.waiting(self.private, self.run, begin, end), live_waiting)
+        self.assertEqual(mailbox.lookup_receipt(self.private, self.run, read_key), live_read)
+        self.assertEqual(mailbox.lookup_receipt(self.private, self.run, alias), live_alias)
+        self.assertEqual(
+            mailbox.lookup_receipt(self.private, self.run, f"mailbox-{self.run}-{alias_key}"),
+            live_alias,
+        )
+        with self.assertRaises(FileNotFoundError):
+            mailbox.lookup_receipt(self.private, self.run, format(999, "064x"))
+
+        archive_path = run_dir / mailbox_archive.ARCHIVE_DIR_NAME / mailbox_archive.ARCHIVE_NAME
+        raw = bytearray(archive_path.read_bytes())
+        raw[len(raw) // 2] ^= 0xFF
+        archive_path.write_bytes(bytes(raw))
+        with self.assertRaises(mailbox_archive.ArchiveCorruptionError):
+            work_metrics.waiting(self.private, self.run, begin, end)
+        with self.assertRaises(mailbox_archive.ArchiveCorruptionError):
+            mailbox.lookup_receipt(self.private, self.run, read_key)

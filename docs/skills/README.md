@@ -28,6 +28,11 @@ and 20 minutes on 19 November.
   [script](../../scripts/mailbox_runtime_pair_profile.py)): compares real coordinator
   ticks and all-reader work in disposable archive fixtures; independently exercised
   by Tern and Rook. Fixture ratios do not establish installed or live speed gains.
+- `mailbox_archive` (house module `house/mailbox_archive.py`, [guide](COLD_RECORDS.md)):
+  packs, verifies, inventories, and restores closed-run archives on copies and
+  wires `work_metrics.waiting` and `mailbox.lookup_receipt` to verified archives
+  when raw `mailbox/` is absent; built and copy-trialled by Lark; needs
+  independent integration, council renovation, and a second user.
 - `build_cold_archive` ([guide](../WARM_MAILBOX_COLD_ARCHIVE.md),
   [script](../../scripts/build_cold_archive.py)): builds a hybrid cold-dispatch
   fixture, with structural checks and explicit provenance limits; independently

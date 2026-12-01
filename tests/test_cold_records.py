@@ -1,6 +1,7 @@
 """Copy-only cold-records archive trial: byte-exact, crash-safe, loud on corrupt."""
 import hashlib
 import json
+import os
 import shutil
 import tempfile
 import time
@@ -409,6 +410,59 @@ class InventoryTests(unittest.TestCase):
         parsed = json.loads(out.getvalue())
         self.assertEqual(parsed["runs"][0]["state"], "live-not-migrated")
 
+    def test_inventory_reports_archive_only_corrupt_and_symlink_runs(self):
+        ma = self.ma
+        ma.migrate_closed_run(self.store / "run-a")
+
+        only = self.store / "run-archived-only"
+        cold_records.build_fixture(only)
+        only_report = ma.migrate_closed_run(only)
+        for sub in ("mailbox", "logs", "jobs"):
+            shutil.rmtree(only / sub)
+
+        corrupt = self.store / "run-archived-corrupt"
+        cold_records.build_fixture(corrupt)
+        ma.migrate_closed_run(corrupt)
+        shutil.rmtree(corrupt / "mailbox")
+        zip_path = ma.archive_dir_for(corrupt) / ma.ARCHIVE_NAME
+        raw = bytearray(zip_path.read_bytes())
+        raw[len(raw) // 2] ^= 0xFF
+        zip_path.write_bytes(bytes(raw))
+
+        sym_only = self.store / "run-archived-symlink"
+        sym_only.mkdir()
+        os.symlink(ma.archive_dir_for(self.store / "run-a"), ma.archive_dir_for(sym_only))
+
+        sym_live = self.store / "run-live-symlink-archive"
+        cold_records.build_fixture(sym_live)
+        os.symlink(ma.archive_dir_for(self.store / "run-a"), ma.archive_dir_for(sym_live))
+
+        (self.store / "stray").mkdir()
+
+        before = self._snapshot()
+        result = ma.inventory(self.store)
+        self.assertEqual(self._snapshot(), before)
+        states = {r["run"]: r["state"] for r in result["runs"]}
+        self.assertEqual(states, {
+            "run-a": "migrated-verified",
+            "run-archived-only": "archived-only",
+            "run-archived-corrupt": "archive-corrupt",
+            "run-archived-symlink": "archive-corrupt",
+            "run-live-symlink-archive": "archive-corrupt",
+        })
+        by_run = {r["run"]: r for r in result["runs"]}
+        self.assertEqual(by_run["run-archived-only"]["live_bytes"], 0)
+        self.assertEqual(by_run["run-archived-only"]["entries"], only_report["entries"])
+        self.assertGreater(by_run["run-archived-only"]["archive_bytes"], 0)
+        for name in ("run-archived-corrupt", "run-archived-symlink", "run-live-symlink-archive"):
+            self.assertIn("error", by_run[name])
+        self.assertEqual(result["totals"]["runs"], 5)
+        self.assertEqual(result["totals"]["migrated_verified"], 1)
+        self.assertEqual(result["totals"]["archived_only"], 1)
+        self.assertEqual(result["totals"]["archive_corrupt"], 3)
+        self.assertEqual(result["totals"]["archive_stale"], 0)
+        self.assertEqual(result["totals"]["live_not_migrated"], 0)
+
 
 class RestoreTests(unittest.TestCase):
     """Restore rebuilds byte-exact copies and refuses to clobber."""
@@ -660,6 +714,235 @@ class InstalledModuleTests(unittest.TestCase):
         self.assertGreater(sizes["archive_bytes"], 0)
         self.assertAlmostEqual(sizes["ratio"],
                                sizes["live_bytes"] / sizes["archive_bytes"])
+
+
+class StandardReaderArchiveTests(unittest.TestCase):
+    """Standard work_metrics.waiting and mailbox.lookup_receipt on archive-only copies."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cold-standard-readers-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.private = Path(self.tmp) / "private"
+        self.private.mkdir()
+        self.src = self.private / "trial-run"
+        self.files = cold_records.build_fixture(self.src)
+
+    def _remove_originals(self, run_dir: Path) -> None:
+        for sub in ("mailbox", "logs", "jobs"):
+            target = run_dir / sub
+            if target.exists():
+                shutil.rmtree(target)
+
+    def test_standard_waiting_and_lookup_match_live_after_removing_originals(self):
+        from house import mailbox, mailbox_archive
+
+        alias = "trial-alias-finish-1"
+        alias_key = mailbox.alias_id(alias)
+        alias_env = {
+            "queued_at": 42.0,
+            "response_ready_at": 45.0,
+            "request": {"version": 1, "id": alias_key, "argv": ["say", "hi"]},
+            "response": {"id": alias_key, "ok": True, "result": {"sequence": 1}},
+        }
+        (self.src / "mailbox" / f"{alias_key}.json").write_text(
+            json.dumps(alias_env, sort_keys=True)
+        )
+        (self.src / "mailbox" / "stay.json").write_text(json.dumps({"refused": 1}))
+
+        windows = [(0.0, 1000.0), (1.0, 15.0), (19.0, 46.0)]
+        live_waiting = {w: work_metrics.waiting(self.private, "trial-run", *w) for w in windows}
+        valid_keys = [format(i + 1, "064x") for i in range(6)] + [alias_key]
+        live_receipts = {k: mailbox.lookup_receipt(self.private, "trial-run", k) for k in valid_keys}
+        self.assertEqual(mailbox.lookup_receipt(self.private, "trial-run", alias), alias_env)
+        self.assertEqual(
+            mailbox.lookup_receipt(self.private, "trial-run", f"mailbox-trial-run-{alias_key}"),
+            alias_env,
+        )
+
+        mailbox_archive.migrate_closed_run(self.src)
+        self._remove_originals(self.src)
+
+        for w in windows:
+            self.assertEqual(work_metrics.waiting(self.private, "trial-run", *w), live_waiting[w])
+        for k in valid_keys:
+            self.assertEqual(mailbox.lookup_receipt(self.private, "trial-run", k), live_receipts[k])
+        self.assertEqual(mailbox.lookup_receipt(self.private, "trial-run", alias), alias_env)
+        self.assertEqual(
+            mailbox.lookup_receipt(self.private, "trial-run", f"mailbox-trial-run-{alias_key}"),
+            alias_env,
+        )
+        # Corrupt JSON receipt inside a verified archive raises ValueError (matching live read_json).
+        with self.assertRaises(ValueError):
+            mailbox.lookup_receipt(self.private, "trial-run", format(7, "064x"))
+        # Absent receipt in a verified archive raises FileNotFoundError (matching live).
+        with self.assertRaises(FileNotFoundError):
+            mailbox.lookup_receipt(self.private, "trial-run", format(99, "064x"))
+
+    def test_standard_readers_keep_live_primary_when_both_exist(self):
+        from house import mailbox, mailbox_archive
+
+        mailbox_archive.migrate_closed_run(self.src)
+        extra_key = format(88, "064x")
+        extra_env = {
+            "queued_at": 100.0,
+            "response_ready_at": 105.0,
+            "request": {"argv": ["read"]},
+            "response": {"ok": True},
+        }
+        (self.src / "mailbox" / f"{extra_key}.json").write_text(json.dumps(extra_env))
+        live = work_metrics.waiting(self.private, "trial-run", 0.0, 200.0)
+        archived = mailbox_archive.waiting_from_archive(
+            self.src / mailbox_archive.ARCHIVE_DIR_NAME, "trial-run", 0.0, 200.0
+        )
+        self.assertEqual(live["measured_requests"], archived["measured_requests"] + 1)
+        self.assertEqual(mailbox.lookup_receipt(self.private, "trial-run", extra_key), extra_env)
+
+        # Removing one receipt from a still-present live mailbox/ does not silently read archive/.
+        first_key = format(1, "064x")
+        (self.src / "mailbox" / f"{first_key}.json").unlink()
+        with self.assertRaises(FileNotFoundError):
+            mailbox.lookup_receipt(self.private, "trial-run", first_key)
+
+    def test_standard_readers_fail_loudly_on_interrupted_corrupt_and_symlink_archives(self):
+        from house import mailbox, mailbox_archive
+
+        expected = work_metrics.waiting(self.private, "trial-run", 0.0, 1000.0)
+        rid = format(2, "064x")
+        expected_receipt = mailbox.lookup_receipt(self.private, "trial-run", rid)
+
+        # Interruption before locator: without originals, archive is loud until recovered.
+        run_before = self.private / "crash-before"
+        shutil.copytree(self.src, run_before)
+        dest_before = mailbox_archive.archive_dir_for(run_before)
+        with self.assertRaises(mailbox_archive.SimulatedCrash):
+            mailbox_archive.pack_closed_run(run_before, dest_before, _crash_at="before_locator")
+        self._remove_originals(run_before)
+        with self.assertRaises(mailbox_archive.ArchiveCorruptionError):
+            work_metrics.waiting(self.private, "crash-before", 0.0, 1000.0)
+        with self.assertRaises(mailbox_archive.ArchiveCorruptionError):
+            mailbox.lookup_receipt(self.private, "crash-before", rid)
+        mailbox_archive.recover(dest_before)
+        got = work_metrics.waiting(self.private, "crash-before", 0.0, 1000.0)
+        self.assertEqual(got, {**expected, "run": "crash-before"})
+        self.assertEqual(mailbox.lookup_receipt(self.private, "crash-before", rid), expected_receipt)
+
+        # Interruption after locator: archive is already complete and readable without originals.
+        run_after = self.private / "crash-after"
+        shutil.copytree(self.src, run_after)
+        dest_after = mailbox_archive.archive_dir_for(run_after)
+        with self.assertRaises(mailbox_archive.SimulatedCrash):
+            mailbox_archive.pack_closed_run(run_after, dest_after, _crash_at="after_locator")
+        self._remove_originals(run_after)
+        self.assertEqual(
+            work_metrics.waiting(self.private, "crash-after", 0.0, 1000.0),
+            {**expected, "run": "crash-after"},
+        )
+        self.assertEqual(mailbox.lookup_receipt(self.private, "crash-after", rid), expected_receipt)
+
+        # Missing manifest raises corruption, never zero.
+        (dest_after / mailbox_archive.MANIFEST_NAME).unlink()
+        with self.assertRaises(mailbox_archive.ArchiveCorruptionError):
+            work_metrics.waiting(self.private, "crash-after", 0.0, 1000.0)
+        with self.assertRaises(mailbox_archive.ArchiveCorruptionError):
+            mailbox.lookup_receipt(self.private, "crash-after", rid)
+
+        # Regular file or symlink at archive path raises corruption, never zero.
+        run_file = self.private / "archive-is-file"
+        run_file.mkdir()
+        (run_file / mailbox_archive.ARCHIVE_DIR_NAME).write_text("not a dir")
+        with self.assertRaises(mailbox_archive.ArchiveCorruptionError):
+            work_metrics.waiting(self.private, "archive-is-file", 0.0, 1000.0)
+        with self.assertRaises(mailbox_archive.ArchiveCorruptionError):
+            mailbox.lookup_receipt(self.private, "archive-is-file", rid)
+
+        run_link = self.private / "archive-is-symlink"
+        run_link.mkdir()
+        os.symlink(dest_before, run_link / mailbox_archive.ARCHIVE_DIR_NAME)
+        with self.assertRaises(mailbox_archive.ArchiveCorruptionError):
+            work_metrics.waiting(self.private, "archive-is-symlink", 0.0, 1000.0)
+        with self.assertRaises(mailbox_archive.ArchiveCorruptionError):
+            mailbox.lookup_receipt(self.private, "archive-is-symlink", rid)
+
+        # Genuinely absent run still returns zero accounting and FileNotFoundError on lookup.
+        self.assertEqual(
+            work_metrics.waiting(self.private, "never-existed", 0.0, 1000.0),
+            {"run": "never-existed", "mailbox_seconds": 0.0, "voluntary_seconds": 0.0,
+             "measured_requests": 0, "unmeasured_requests": 0},
+        )
+        with self.assertRaises(FileNotFoundError):
+            mailbox.lookup_receipt(self.private, "never-existed", rid)
+
+        # Empty archive directory (e.g. partial mkdir) raises corruption, never zero.
+        run_empty = self.private / "archive-is-empty"
+        (run_empty / mailbox_archive.ARCHIVE_DIR_NAME).mkdir(parents=True)
+        with self.assertRaises(mailbox_archive.ArchiveCorruptionError):
+            work_metrics.waiting(self.private, "archive-is-empty", 0.0, 1000.0)
+        with self.assertRaises(mailbox_archive.ArchiveCorruptionError):
+            mailbox.lookup_receipt(self.private, "archive-is-empty", rid)
+
+        # Invalid run IDs and empty request IDs are refused without traversal.
+        for bad_run in ("", "../escape", "nested/run"):
+            with self.assertRaises(ValueError):
+                mailbox.lookup_receipt(self.private, bad_run, rid)
+            with self.assertRaises(ValueError):
+                mailbox.archive_dir_for_closed_run(self.private, bad_run)
+        with self.assertRaises(ValueError):
+            mailbox.lookup_receipt(self.private, "trial-run", "")
+
+        # Non-dict JSON receipt inside a verified archive raises ValueError (matching live read_json).
+        run_nondict = self.private / "nondict-receipt"
+        (run_nondict / "mailbox").mkdir(parents=True)
+        bad_key = format(11, "064x")
+        (run_nondict / "mailbox" / f"{bad_key}.json").write_text("[1, 2, 3]")
+        mailbox_archive.migrate_closed_run(run_nondict)
+        self._remove_originals(run_nondict)
+        with self.assertRaises(ValueError):
+            mailbox.lookup_receipt(self.private, "nondict-receipt", bad_key)
+
+    def test_standard_readers_work_from_house_only_runtime_archive(self):
+        import subprocess
+        import sys
+        import zipfile
+
+        room = Path(__file__).resolve().parents[1]
+        pyz = Path(self.tmp) / "runtime.pyz"
+        with zipfile.ZipFile(pyz, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for path in sorted((room / "house").rglob("*.py")):
+                zf.write(path, path.relative_to(room).as_posix())
+        probe = (
+            "import json, pathlib, shutil, sys\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "from house import mailbox, mailbox_archive, work_metrics\n"
+            "private = pathlib.Path(sys.argv[2])\n"
+            "run_dir = private / 'trial-run'\n"
+            "live = work_metrics.waiting(private, 'trial-run', 0.0, 1000.0)\n"
+            "rid = format(2, '064x')\n"
+            "live_rec = mailbox.lookup_receipt(private, 'trial-run', rid)\n"
+            "mailbox_archive.migrate_closed_run(run_dir)\n"
+            "shutil.rmtree(run_dir / 'mailbox')\n"
+            "arc = work_metrics.waiting(private, 'trial-run', 0.0, 1000.0)\n"
+            "arc_rec = mailbox.lookup_receipt(private, 'trial-run', rid)\n"
+            "assert arc == live and arc_rec == live_rec\n"
+            "p = run_dir / 'archive' / 'archive.zip'\n"
+            "b = bytearray(p.read_bytes()); b[len(b)//2] ^= 0xff; p.write_bytes(bytes(b))\n"
+            "corrupt_ok = False\n"
+            "try:\n"
+            "    work_metrics.waiting(private, 'trial-run', 0.0, 1000.0)\n"
+            "except mailbox_archive.ArchiveCorruptionError:\n"
+            "    corrupt_ok = True\n"
+            "assert corrupt_ok\n"
+            "print(json.dumps({'ok': True, 'measured': arc['measured_requests']}))\n"
+        )
+        empty = Path(self.tmp) / "elsewhere"
+        empty.mkdir()
+        proc = subprocess.run(
+            [sys.executable, "-I", "-S", "-c", probe, str(pyz), str(self.private)],
+            cwd=empty, capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertTrue(out["ok"])
+        self.assertGreater(out["measured"], 0)
 
 
 if __name__ == "__main__":

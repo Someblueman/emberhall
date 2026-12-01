@@ -173,7 +173,8 @@ assert.equal(get('toolshed-use').value,'all');
 assert.equal(get('toolshed-kind').value,'all');
 assert.equal(get('toolshed-search').value,'');
 assert.equal(document.activeElement,get('toolshed-search'));
-assert.match(text(get('toolshed-results')),/^19 of 19 /);
+const total=toolShedTools.length+toolShedSkills.length;
+assert.match(text(get('toolshed-results')),new RegExp(`^${total} of ${total} `));
 ''')
 
     def test_room_fact_and_description(self):

@@ -48,9 +48,10 @@ def finite(value) -> bool:
 
 
 def waiting(private, run: str, start: float, end: float) -> dict:
-    """Only completed, timestamped receipts; old/pending requests remain unknown."""
+    """Only completed, timestamped receipts; reads verified closed-run archive when raw mailbox is absent."""
     intervals, voluntary = [], []
     measured = unknown = 0
+    missing_live = False
     try:
         with mailbox.directory(private, run, "mailbox") as directory:
             for name in os.listdir(directory):
@@ -75,9 +76,14 @@ def waiting(private, run: str, start: float, end: float) -> dict:
                 except mailbox.ERRORS:
                     unknown += 1
     except FileNotFoundError:
-        pass
+        missing_live = True
     except OSError:
         return {"run": run, "unavailable": True}
+    if missing_live:
+        archive_dir = mailbox.archive_dir_for_closed_run(private, run)
+        if archive_dir is not None:
+            from . import mailbox_archive
+            return mailbox_archive.waiting_from_archive(archive_dir, run, start, end)
     return {"run": run, "mailbox_seconds": seconds(intervals),
             "voluntary_seconds": seconds(voluntary), "measured_requests": measured,
             "unmeasured_requests": unknown}

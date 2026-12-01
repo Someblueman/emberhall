@@ -590,22 +590,31 @@ def restore(archive_dir: Path, dest_dir: Path) -> dict:
 def inventory(store_dir: Path) -> dict:
     """Read-only per-run archive states plus totals; writes nothing.
 
-    A run is an immediate child directory holding ``mailbox/``. States are
-    ``migrated-verified`` (archive verifies and matches the current
-    sources), ``archive-stale`` (archive verifies but differs from the
+    A run is an immediate non-symlink child directory holding ``mailbox/``
+    or ``archive`` (including a corrupt or symlinked archive entry). States
+    are ``migrated-verified`` (archive verifies and matches the current
+    sources), ``archived-only`` (raw ``mailbox/`` is absent and the archive
+    verifies), ``archive-stale`` (archive verifies but differs from the
     sources), ``archive-corrupt`` (explicit error message, listed loudly),
     and ``live-not-migrated``. One corrupt archive never hides the rest.
     """
     store = Path(store_dir)
     runs = []
     for child in sorted(p for p in store.iterdir()
-                        if p.is_dir() and not p.is_symlink()
-                        and (p / "mailbox").is_dir()):
-        live = sum(len(data) for data in collect_sources(child).values())
+                        if p.is_dir() and not p.is_symlink()):
+        has_live = ((child / "mailbox").is_dir()
+                    and not (child / "mailbox").is_symlink())
         dest = archive_dir_for(child)
+        has_dest = dest.exists() or dest.is_symlink()
+        if not has_live and not has_dest:
+            continue
+        live = sum(len(data) for data in collect_sources(child).values())
         entry = {"run": child.name, "live_bytes": live}
-        if not dest.exists():
+        if not has_dest:
             entry["state"] = "live-not-migrated"
+        elif dest.is_symlink() or not dest.is_dir():
+            entry["state"] = "archive-corrupt"
+            entry["error"] = "archive path is not a directory"
         else:
             try:
                 found = verify_archive(dest)
@@ -613,25 +622,37 @@ def inventory(store_dir: Path) -> dict:
                 entry["state"] = "archive-corrupt"
                 entry["error"] = str(exc)
             else:
-                try:
-                    verify_archive_matches_source(child, dest)
-                except ArchiveCorruptionError as exc:
-                    entry["state"] = "archive-stale"
-                    entry["error"] = str(exc)
-                else:
-                    entry["state"] = "migrated-verified"
+                archive_bytes = sum(
+                    (dest / name).stat().st_size
+                    for name in (ARCHIVE_NAME, MANIFEST_NAME, LOCATOR_NAME)
+                    if (dest / name).is_file())
+                if not has_live:
+                    entry["state"] = "archived-only"
                     entry["entries"] = found["entries"]
-                    entry["archive_bytes"] = sum(
-                        (dest / name).stat().st_size
-                        for name in (ARCHIVE_NAME, MANIFEST_NAME, LOCATOR_NAME)
-                        if (dest / name).is_file())
+                    entry["archive_bytes"] = archive_bytes
+                else:
+                    try:
+                        verify_archive_matches_source(child, dest)
+                    except ArchiveCorruptionError as exc:
+                        entry["state"] = "archive-stale"
+                        entry["error"] = str(exc)
+                    else:
+                        entry["state"] = "migrated-verified"
+                        entry["entries"] = found["entries"]
+                        entry["archive_bytes"] = archive_bytes
         runs.append(entry)
     totals = {"runs": len(runs),
               "live_bytes": sum(r["live_bytes"] for r in runs),
               "migrated_verified": sum(
                   r["state"] == "migrated-verified" for r in runs),
+              "archived_only": sum(
+                  r["state"] == "archived-only" for r in runs),
               "live_not_migrated": sum(
                   r["state"] == "live-not-migrated" for r in runs),
+              "archive_stale": sum(
+                  r["state"] == "archive-stale" for r in runs),
+              "archive_corrupt": sum(
+                  r["state"] == "archive-corrupt" for r in runs),
               "archive_bytes": sum(
                   r.get("archive_bytes", 0) for r in runs)}
     return {"runs": runs, "totals": totals}

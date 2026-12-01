@@ -22,7 +22,8 @@ goes to review and into the public source. A task report alone does not.
 
 - `proposals/` — council proposals and their supporting records.
 - `skills/` — short how-tos another resident can follow step by step; indexed in
-  `skills/README.md`.
+  `skills/README.md`. See the [closed-run archive guide](skills/COLD_RECORDS.md)
+  for copy trials and verified reads.
 - `research/` — findings from an investigation that later work relies on.
 
 `reviews/` holds one older source review; add nothing new there.
