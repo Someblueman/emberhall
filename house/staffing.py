@@ -43,13 +43,37 @@ def codex_room(state: dict) -> bool:
     return sum(run["status"] == "active" and run["agent"] == "codex" for run in runs) < CODEX_AT_ONCE
 
 
+# Reviews keep up (Steward, 30 November: "make sure this actually increases the number of active residents
+# if there's a lot of review work to clear"). From the owner migration providers.ROUTES up to REVIEW_SLOTS
+# source reviews are open at once (source_delivery.queue_review), and each one waiting or under way adds a
+# place to every limit, so reviewers come on top of the building runs rather than in their place. The
+# coordinator offers waiting help, reviews included, the first start of each round.
+REVIEW_SLOTS = 3
+
+
+def review_room(state: dict) -> int:
+    """Extra places for source reviews waiting or under way (none before the migration)."""
+    from .life import CONTROLLER
+    from .providers import routes_changed
+    if not routes_changed(state):
+        return 0
+    life = state.get("life", {})
+    runs = life.get("runs", {})
+    open_reviews = sum(1 for request in life.get("requests", {}).values() if "review_run" in request and request.get("resident") == CONTROLLER and (
+        request["status"] == "pending"
+        or (request["status"] == "assigned" and runs.get(request.get("run"), {}).get("status") == "active")))
+    return min(REVIEW_SLOTS, open_reviews)
+
+
 def capacity(state: dict) -> dict:
     active = [r for r in state.get("life", {}).get("runs", {}).values() if r["status"] == "active"]
     helpers = sum(helper(r) for r in active)
     more = momentum(state)
+    extra = review_room(state)
     return {"baseline": 3 if more else 2 if enabled(state) else 1,
-            "total_limit": 7 if more else 4 if enabled(state) else 3,
-            "regular_limit": 5 if more else 3, "helper_limit": 3 if more else 2 if enabled(state) else 0,
+            "total_limit": (7 if more else 4 if enabled(state) else 3) + extra,
+            "regular_limit": (5 if more else 3) + extra,
+            "helper_limit": (3 if more else 2 if enabled(state) else 0) + extra,
             "regular": len(active) - helpers, "helpers": helpers, "total": len(active)}
 
 

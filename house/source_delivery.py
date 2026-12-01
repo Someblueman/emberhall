@@ -58,20 +58,40 @@ def queue_review(record, private: Path) -> None:
     state = record.read()[0]
     if not enabled(state):
         return
-    if integration_inflight(record, private):
+    from .providers import routes_changed
+    from .staffing import REVIEW_SLOTS
+    keeping_up = routes_changed(state)
+    if not keeping_up and integration_inflight(record, private):
         return
+    def opened(requests: dict) -> int:
+        # After the migration only the coordinator's own review requests fill the slots, so requests a resident
+        # files cannot hold the queue (or, in staffing.review_room, the extra places) shut.
+        return sum("review_run" in r and r["status"] in {"pending", "assigned"}
+                   and (not keeping_up or r.get("resident") == CONTROLLER) for r in requests.values())
+
+    def under_review(requests: dict, run: str) -> bool:
+        return keeping_up and any(r.get("review_run") == run and r["status"] in {"pending", "assigned"}
+                                  for r in requests.values())
+
     requests = state["life"]["requests"]
-    if any("review_run" in r and r["status"] in {"pending", "assigned"} for r in requests.values()):
-        return  # One review assignment at a time; keep capacity for building.
-    candidates = sorted(pending_contributions(private), key=lambda c:
-                        (not any(p.startswith("projects/") for p in c["paths"]), c["run"]))
+    open_reviews = opened(requests)
+    if open_reviews >= (REVIEW_SLOTS if keeping_up else 1):
+        return  # Before the Steward's migration of 30 November, one review assignment at a time.
+    runs = state["life"]["runs"]
+    if keeping_up:
+        # Oldest finished contribution first: a run id is random, so ordering by it could leave one waiting forever.
+        candidates = sorted(pending_contributions(private), key=lambda c:
+                            (runs.get(c["run"], {}).get("ended_sequence", 0), c["run"]))
+    else:
+        candidates = sorted(pending_contributions(private), key=lambda c:
+                            (not any(p.startswith("projects/") for p in c["paths"]), c["run"]))
     for candidate in candidates:
         run = candidate["run"]
         item = state["life"]["runs"].get(run)
         if not item or item["status"] != "completed" or review_result(private, run):
             continue
         key = "source-review-" + run
-        if key in requests:
+        if key in requests or under_review(requests, run):
             continue
         reason = (
             f"Independently review stopped contribution {run}, commit {candidate['commit']}, "
@@ -91,7 +111,13 @@ def queue_review(record, private: Path) -> None:
             "Leave a brief journal handoff and sleep after this bounded review; no redundant report file.")
         record.append("life", CONTROLLER, {"kind": "help", "request": key,
             "review_run": run, "reason": reason}, key)
-        return
+        if not keeping_up:
+            return
+        state = record.read()[0]
+        requests = state["life"]["requests"]
+        open_reviews = opened(requests)    # counted afresh: others may have written meanwhile
+        if open_reviews >= REVIEW_SLOTS:
+            return
 
 
 def git(root: Path, *args: str) -> str:

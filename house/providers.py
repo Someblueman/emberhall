@@ -25,6 +25,15 @@ MODELS = {
 }
 DEFAULTS = {kind: models[0] for kind, models in MODELS.items()}
 DEFAULTS["opencode"] = "opencode-go/deepseek-v4.1-flash"
+# Routes the Steward added on 30 November (ROUTES below). They are appended, never put in front, so the
+# defaults above and every model the journal already names stay valid.
+ADDED = {"codex": ("gpt-6.2-sol",), "opencode": ("opencode-go/mimo-v2.6-flash",), "agy": ("gemini-4-neon-high",),
+         "muse": ("muse-ember-1.0-xhigh",)}
+# A Muse route that names an effort: the model it runs and the effort it is given (muse exec
+# --reasoning-effort). Without one Ember runs at its own default, high.
+MUSE_EFFORT = {"muse-ember-1.0-xhigh": ("muse-ember-1.0", "xhigh")}
+for _kind, _models in ADDED.items():
+    MODELS[_kind] += _models
 # Steward course correction (15 November): ordinary runs rotate across these
 # routes instead of always taking the default. No route defaults to the lowest
 # effort. Helpers keep their own Codex routes in staffing.HELPER_MODELS.
@@ -60,6 +69,102 @@ WEIGHTS = {"gpt-6.1-sol": 2, "gpt-6.2-astra": 1}
 # Codex route from then on.
 RETIRED = {"codex": {"gpt-6.2-astra": "gpt-6.1-sol"}}
 
+# Steward, 30 November: "We should also add 6.2-sol as a model, and also add gemini-4-neon as the only
+# agy model for now, and also trim the opencode versions to only use deepseek v4.1-flash as well as
+# similarly prized, cheap models". Sol 6.2 is listed at the same price as Sol 6.1 and replaces it. In
+# OpenCode Kimi K3.1 Pro cost about 26 times what DeepSeek v4.1 Flash costs for the same work (the
+# Steward's own usage table: $25.49 for 544 runs against $4.48 for 4,099), so it goes; MiMo v2.6 Flash
+# (about DeepSeek's price) joins, and MiniMax m3.1 Flash (about twice it) stays. Gemini 4 Neon at high
+# effort is the one Antigravity route, in place of Hydrogen and Argon. Later the same evening: "could we
+# swap Muse to only run muse-ember-1.0 at xhigh?" Ember at xhigh effort is the one Muse route, in place
+# of Ember at its default (high) and Wonder.
+#
+# From the owner migration ROUTES the house uses the lists below: no run starts on a route retired here
+# (life.model_available), each resident who lived on one returns on its successor (life.lived), so
+# the residents who came to Sol 6.1 from Astra 6.2 go on to Sol 6.2, and a request that named a retired
+# route asks for its successor (life.requested). The added routes start nothing before the migration. Before the migration
+# every list above is used unchanged, so the journal replays exactly as before. Explorers and great
+# works on OpenCode take DeepSeek, the cheapest route with the longest record in the house.
+ROUTES = "upgrade-20261130-routes-and-reviews"
+ROUTES_ROTATION = {
+    "codex": ("gpt-6.2-sol",),
+    "opencode": ("opencode-go/deepseek-v4.1-flash", "opencode-go/mimo-v2.6-flash",
+                 "opencode-go/minimax-m3.1-flash"),
+    "muse": ("muse-ember-1.0-xhigh",),
+    "agy": ("gemini-4-neon-high",),
+}
+ROUTES_STRONG = {"codex": "gpt-6.2-sol", "opencode": "opencode-go/deepseek-v4.1-flash",
+                 "muse": "muse-ember-1.0-xhigh", "agy": "gemini-4-neon-high"}
+ROUTES_DEFAULTS = {"codex": "gpt-6.2-sol", "opencode": "opencode-go/deepseek-v4.1-flash",
+                   "muse": "muse-ember-1.0-xhigh", "agy": "gemini-4-neon-high"}
+ROUTES_RETIRED = {
+    "codex": {"gpt-6.1-sol": "gpt-6.2-sol", "gpt-6.2-astra": "gpt-6.2-sol"},
+    "opencode": {"opencode-go/kimi-k3.1-pro": "opencode-go/deepseek-v4.1-flash"},
+    "agy": {model: "gemini-4-neon-high" for model in MODELS["agy"] if model != "gemini-4-neon-high"},
+    "muse": {"muse-ember-1.0": "muse-ember-1.0-xhigh", "muse-wonder-full-1.0": "muse-ember-1.0-xhigh"},
+}
+
+
+def routes_changed(state: dict) -> bool:
+    return ROUTES in state.get("maintenance", {}).get("migrations", {})
+
+
+def rotation(state: dict, kind: str) -> tuple:
+    """This family's ordinary routes, as the house's state has them."""
+    return (ROUTES_ROTATION if routes_changed(state) else ROTATION)[kind]
+
+
+def strong(state: dict, kind: str) -> str:
+    """The route Explorers and great-work builders of this family take."""
+    return (ROUTES_STRONG if routes_changed(state) else STRONG)[kind]
+
+
+def default(state: dict, kind: str) -> str:
+    """The route a request that names none starts on."""
+    return (ROUTES_DEFAULTS if routes_changed(state) else DEFAULTS)[kind]
+
+
+# Steward, 30 November: "this should give us the ability to display remaining usage for Muse". Muse
+# reports its own subscription allowance (`muse usage`): "Window: 18% used, resets in 2h 21m" and
+# "Weekly: 62% used, resets in 6d 1h". Since the owner migration ROUTES the coordinator reads it every
+# ALLOWANCE_SECONDS and records the two percentages and reset times, nothing else, as a house
+# observation (ALLOWANCE_PREFIX); the page shows the latest in place of "Remaining unknown".
+ALLOWANCE_PREFIX = "house-allowance-v1 "
+ALLOWANCE_SECONDS = 900
+_ALLOWANCE_LINE = r"^{name}:[ \t]*(\d{{1,3}}(?:\.\d+)?)% used, resets in ((?:\d+[dhms][ \t]*)+)[ \t]*$"
+
+
+def muse_allowance(text: str, now: float) -> dict | None:
+    """The used share and reset time of Muse's window and week, from `muse usage`; None if unclear."""
+    report = {}
+    for name, key in (("Window", "window"), ("Weekly", "weekly")):
+        found = re.findall(_ALLOWANCE_LINE.format(name=name), text, re.M)
+        if len(found) != 1:
+            return None    # missing, or two that could disagree
+        used = float(found[0][0])
+        seconds = sum(int(amount) * {"d": 86400, "h": 3600, "m": 60, "s": 1}[unit]
+                      for amount, unit in re.findall(r"(\d+)([dhms])", found[0][1]))
+        if used > 100 or seconds > RESET_CEILING_SECONDS:
+            return None
+        report[key] = {"used_percent": used, "resets_at": round(now + seconds)}
+    return report
+
+
+def read_muse_allowance(now: float, timeout: float = 10) -> dict | None:
+    executable = shutil.which("muse")
+    if not executable:
+        return None
+    env = dict(os.environ)
+    for key in ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENROUTER_API_KEY"):
+        env.pop(key, None)
+    import subprocess
+    try:
+        done = subprocess.run([executable, "usage"], env=env, capture_output=True, text=True,
+                              timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return muse_allowance(done.stdout, now) if done.returncode == 0 else None
+
 
 def validate_model(kind, model):
     if kind not in MODELS or model not in MODELS[kind]:
@@ -84,7 +189,9 @@ def command(kind: str, model: str, workspace: Path, private: Path,
         if web:
             argv.insert(1, "--search")
     elif kind == "muse":
-        argv = [executable, "exec", "--provider", "meta", "--model", model,
+        native, effort = MUSE_EFFORT.get(model, (model, None))
+        argv = [executable, "exec", "--provider", "meta", "--model", native,
+                *(["--reasoning-effort", effort] if effort else []),
                 "--json", "--workspace", str(workspace), "--worktree", "off",
                 "--trust-workspace",
                 "--sandbox-network", "proxy-only", "--disable-web-tools",

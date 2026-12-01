@@ -36,9 +36,9 @@ def route(state: dict, kind: str, *, strong: bool = False, at: float | None = No
     """
     from .life import model_available, open_models
     # A route resting on its quota is passed over; the stronger route falls back to the ordinary ones.
-    if strong and (at is None or model_available(state, kind, providers.STRONG[kind], at)):
-        return providers.STRONG[kind]
-    pool = providers.ROTATION[kind]
+    if strong and (at is None or model_available(state, kind, providers.strong(state, kind), at)):
+        return providers.strong(state, kind)
+    pool = providers.rotation(state, kind)
     if at is not None:
         pool = tuple(open_models(state, kind, at)) or pool
     runs = sorted((run for run in state.get("life", {}).get("runs", {}).values()

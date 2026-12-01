@@ -19,7 +19,7 @@ import uuid
 
 from . import home_work, inbox, mailbox, mailbox_jobs, project_work, providers, staffing, work_metrics
 from . import service_trace
-from .life import (CONTROLLER, NOTES, waiting_notes, PROBE_SECONDS, latest_run, lived, model_available, open_models, provider_available,
+from .life import (CONTROLLER, NOTES, waiting_notes, PROBE_SECONDS, latest_run, lived, model_available, open_models, provider_available, requested,
                    quota_rest, return_eligible, unknown_rest, workload)
 from .record import Record
 from .wake_policy import active_policy, active_prompt
@@ -141,7 +141,7 @@ def provider_shares(state: dict, now: float) -> dict:
         rests = state.get("life", {}).get("model_budgets", {}).get(kind)
         if kind == "codex" or not rests:
             continue
-        open_now = len(open_models(state, kind, now)) / len(providers.ROTATION[kind])
+        open_now = len(open_models(state, kind, now)) / len(providers.rotation(state, kind))
         share[kind] = open_now
         share["codex"] += 1 - open_now
     return share
@@ -163,9 +163,13 @@ def pending_contributions(private: Path) -> list[dict]:
 def review_demand(state: dict, demand: dict, private: Path, busy: bool) -> dict:
     """Exclude reviews already in flight or terminal without suppressing other work."""
     from .source_delivery import review_result
+    from .providers import routes_changed
+    # Since the Steward's migration of 30 November a reviewer may start while another review integrates: its
+    # own integration waits its turn for the integration lock.
+    holding = busy and not routes_changed(state)
     def blocked(item):
         target = item.get("review_run")
-        return target is not None and (busy or review_result(private, target))
+        return target is not None and (holding or review_result(private, target))
     demand["pending_help"] = [key for key in demand["pending_help"]
         if not blocked(state["life"]["requests"][key])]
     demand["ready_tasks"] = [key for key in demand["ready_tasks"]
@@ -448,6 +452,18 @@ LIGHT_RUN = (
     "Never print a whole file, JSON document, diff or listing longer than about 150 lines: search with rg, "
     "print the lines you need (sed -n, head) or run a short script that prints only the answer. Do not "
     "re-check what the record already shows accepted or finished. When your piece is done, finish and sleep. ")
+
+# The Steward, 30 November 2026: "We should really have the residents follow some structure when it comes to docs
+# and at least keep it organized". docs/ had gained 286 files in a week, most of them one task's review,
+# integration note, handoff or trial, each of which then waited for a source review of its own.
+KEEP_DOCS = (
+    "KEEP docs/ ORGANISED (the Steward, 30 November: 'We should really have the residents follow some structure "
+    "when it comes to docs and at least keep it organized'). A report about one task (a review, integration "
+    "note, handoff, trial, acceptance, endorsement, audit or plan) is that task's finish artifact: write it under "
+    "evidence/native-residents/ and name it when you finish. Never put one in docs/. docs/ holds only lasting "
+    "documents a later resident needs (how part of the house works, a standing rule, a design), each in an area "
+    "folder listed in docs/README.md. Prefer updating an existing document to adding one; when you add one, add "
+    "its line to docs/README.md in the same task. ")
 
 
 # Empty rounds (Steward, 20 November: "Don't see any new research"). Overnight 25 research rounds in a
@@ -1380,6 +1396,7 @@ class Coordinator:
                     home_work.contribution(workspace, item["source_head"],
                                            self.private / run / "contribution.json",
                                            journal_artifacts=home_work.finished_reports(events, item),
+                                           wide_reports=providers.routes_changed(state),
                                            message=home_work.contribution_message(
                                                home_work.finished_titles(state, events, item)))
                 except (OSError, ValueError, subprocess.SubprocessError) as contribution_error:
@@ -1475,6 +1492,7 @@ class Coordinator:
             "event 8163). A renovation enacted after one hour is lawful, not a breach: do not raise needs or "
             "block work on it. "
             + (LIGHT_RUN if staffing.LIGHT in state.get("maintenance", {}).get("migrations", {}) else "") +
+            (KEEP_DOCS if providers.routes_changed(state) else "") +
             "Ask other residents through a life help request; do not bypass the single controller. "
             + ("A help request with target_resident and no task or review_run is a note: it wakes nobody and "
                "reaches that resident at its next wake. Do not send notes to coordinate or to confirm; to get "
@@ -1731,7 +1749,7 @@ class Coordinator:
         repairing = shelf_model.house_only(state)
         if repairing and not shelf_model.house_research(state):
             explore_generation = None
-        model = request.get("model", providers.DEFAULTS[kind]) if request.get("agent") == kind else providers.DEFAULTS[kind]
+        model = requested(state, kind, request.get("model", providers.default(state, kind))) if request.get("agent") == kind else providers.default(state, kind)
         if helper_model is not None:
             if kind != "codex" or helper_model not in staffing.HELPER_MODELS:
                 raise ValueError("invalid helper route")
@@ -1753,7 +1771,7 @@ class Coordinator:
         # An untargeted request that names a resting model takes another open route of its kind.
         named = (request.get("agent") == kind and "model" in request and (
             "target_resident" in request
-            or model_available(state, kind, request["model"], max(time.time(), state["at"]))))
+            or model_available(state, kind, requested(state, kind, request["model"]), max(time.time(), state["at"]))))
         if course.enabled(state) and helper_model is None and not named:
             # Course correction: rotate ordinary routes; stronger routes for
             # Explorers and great-work builders. Explicit requests are kept.
@@ -1786,7 +1804,7 @@ class Coordinator:
         # Targeted help must use its exact resident/route; never substitute an older eligible or new identity.
         if "target_resident" in request:
             target = request["target_resident"]
-            if kind != request.get("agent") or model != request.get("model"):
+            if kind != request.get("agent") or model != requested(state, kind, request.get("model")):
                 return None
             if target in authors or not ballot_work.eligible(state, bound_task, target):
                 return None
@@ -2123,6 +2141,72 @@ class Coordinator:
             self.stopping = True
         return True
 
+    def reclassify_recorded(self) -> dict | None:
+        """Once, after the Steward's migration of 30 November: contributions already waiting for review that
+        only add reports this run recorded in the journal are recorded instead (home_work.RECORDED_REPORT).
+        A contribution with a review open is left alone."""
+        state, events, _ = self.record.read()
+        if not providers.routes_changed(state):
+            return None    # not yet: checked again next round, until the migration is recorded
+        from .source_delivery import review_result
+        requests, runs = state["life"]["requests"], state["life"]["runs"]
+        recorded, errors = [], {}
+        for path in sorted(self.private.glob("*/contribution.json")):
+            run = path.parent.name
+            try:
+                item = json.loads(path.read_text())
+                if not isinstance(item, dict) or item.get("status") != "pending-review" or run not in runs:
+                    continue
+                if review_result(self.private, run) or any(
+                        request.get("review_run") == run and request["status"] in {"pending", "assigned"}
+                        for request in requests.values()):
+                    continue    # a review is open, under whichever request id
+                source = path.parent / ("source-" + item["commit"] + ".git")
+                if not source.is_dir():
+                    continue
+                found = home_work.recorded_report_changes(source, item["base"], item["commit"],
+                                                          home_work.finished_reports(events, runs[run]), True)
+                if found and not review_result(self.private, run):    # a reviewer may have finished meanwhile
+                    write_private(path, item | {"status": "journal-recorded", "journal_artifacts": found,
+                                                "reclassified_at": time.time()})
+                    recorded.append(run)
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+                errors[run] = f"{type(error).__name__}: {error}"[:200]
+        return {"recorded": recorded, "errors": errors}
+
+    def observe_allowance(self) -> None:
+        """Record Muse's own allowance report every providers.ALLOWANCE_SECONDS (Steward, 30 November).
+
+        A failed or unclear check records nothing and never stops the coordinator; the time of the last
+        attempt is kept privately, so a restart does not check again at once."""
+        now = time.time()
+        marker = self.private / "allowance-checked.json"
+        last = getattr(self, "allowance_at", None)
+        if last is None:
+            try:
+                last = float(json.loads(marker.read_text())["at"])
+            except (OSError, ValueError, KeyError, TypeError):
+                last = 0.0
+        if now - last < providers.ALLOWANCE_SECONDS:
+            return
+        self.allowance_at = now
+        try:
+            write_private(marker, {"at": now})
+            if not providers.routes_changed(self.record.read_state()):
+                return
+            report = providers.read_muse_allowance(now)
+            if report is None or self.stopping:
+                return
+            observation = {"agent": "muse", "observed_at": round(now), **report}
+            self.record.append("say", CONTROLLER, {"text": providers.ALLOWANCE_PREFIX + json.dumps(
+                observation, sort_keys=True)}, "allowance-muse-" + uuid.uuid4().hex)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            try:
+                write_private(self.private / "allowance-error.json",
+                              {"error": type(error).__name__, "reason": str(error)[:300], "at": now})
+            except OSError:
+                pass
+
     @service_trace.traced("tick", batch=True)
     def tick(self, *, start: bool = True, poll: bool = True) -> dict:
         ended = service_trace.call(self, "reap", self.reap)
@@ -2133,6 +2217,19 @@ class Coordinator:
         if start and not self.stopping and service_trace.call(self, "renovation", self.renovate):
             start = False
         self.service_mailboxes()
+        if start and not self.stopping:
+            service_trace.call(self, "allowance", self.observe_allowance)
+        if start and not self.stopping and not getattr(self, "recorded_checked", False):
+            self.recorded_checked = True
+            try:
+                report = self.reclassify_recorded()
+                if report is None:
+                    self.recorded_checked = False
+                elif report["recorded"] or report["errors"]:
+                    write_private(self.private / "reclassified-reports.json", report | {"at": time.time()})
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                write_private(self.private / "reclassified-reports.json",
+                              {"error": f"{type(error).__name__}: {error}"[:300], "at": time.time()})
         if start and not self.stopping:
             from .source_delivery import queue_review
             try:
@@ -2156,6 +2253,11 @@ class Coordinator:
                         break
                     at = max(time.time(), state["at"])
                     helper_plan = staffing.select(state, at, demand)
+                    room, limits = staffing.review_room(state), staffing.capacity(state)
+                    if helper_plan and room and limits["total"] >= limits["total_limit"] - room and (
+                            "review_run" not in (review := state["life"]["requests"].get(
+                                helper_plan.get("help_request"), {})) or review.get("resident") != CONTROLLER):
+                        helper_plan = None    # a review's extra place is not for other helper work
                     if helper_plan:
                         help_id = helper_plan.get("help_request")
                         run = service_trace.call(self, "admission.start", self.start, "codex", help_id, backlog=help_id is None, scheduled=True,
@@ -2175,6 +2277,18 @@ class Coordinator:
                                if not staffing.helper(state["life"]["requests"][key]) or
                                (not provider_available(state, "codex", at) and
                                 "target_resident" not in state["life"]["requests"][key])]
+                    # The places a waiting review adds are the review's (staffing.review_room): past the usual
+                    # limit only the coordinator's own reviews start, oldest first, so building work cannot
+                    # take them and a review that finds no reviewer holds only its own place.
+                    room = staffing.review_room(state)
+                    if room and limits["regular"] >= limits["regular_limit"] - room:
+                        reviews = sorted((item.get("at", 0), key) for key, item in pending
+                                         if "review_run" in item and item.get("resident") == CONTROLLER)
+                        if not reviews:
+                            break
+                        pending = [(reviews[0][1], state["life"]["requests"][reviews[0][1]])]
+                        demand = {**demand, "uncovered_tasks": 0, "uncovered_task_ids": [], "ready_tasks": [],
+                                  "explore_generation": None}
                     if (limits["regular"] >= limits["baseline"] and not pending
                             and not demand["uncovered_tasks"] and demand["explore_generation"] is None):
                         break

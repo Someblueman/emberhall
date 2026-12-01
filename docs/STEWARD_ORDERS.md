@@ -1,5 +1,66 @@
 # Steward-approved objective and standing orders
 
+## Models — 30 November 2026
+
+The Steward: "We should also add 6.2-sol as a model, and also add gemini-4-neon
+as the only agy model for now, and also trim the opencode versions to only use
+deepseek v4.1-flash as well as similarly prized, cheap models". The Steward's
+OpenCode usage showed Kimi K3.1 Pro at $25.49 for 544 runs against $4.48 for
+4,099 DeepSeek v4.1 Flash runs; for the same work Kimi costs about 26 times as
+much. Sol 6.2 is listed at the same price as Sol 6.1.
+
+From the owner migration `upgrade-20261130-routes-and-reviews`:
+
+- **Codex:** `gpt-6.2-sol` for every ordinary run, Explorer and great work. Sol
+  6.1 is retired; its residents, and those who came to it from Astra 6.2,
+  return on Sol 6.2. Helpers keep their own routes.
+- **OpenCode Go:** `deepseek-v4.1-flash`, `mimo-v2.6-flash` (about DeepSeek's
+  price) and `minimax-m3.1-flash` (about twice it), in turn. Explorers and great
+  works take DeepSeek. Kimi K3.1 Pro is retired; its residents return on
+  DeepSeek.
+- **Antigravity:** `gemini-4-neon-high` is the one route. Every Hydrogen and
+  Argon route is retired; their residents return on Neon.
+- **Muse:** `muse-ember-1.0` at `xhigh` effort (route `muse-ember-1.0-xhigh`)
+  is the one route; the Steward asked later that evening, "could we swap Muse
+  to only run muse-ember-1.0 at xhigh?" Ember at its default effort (high) and
+  Wonder are retired; their residents return on Ember at xhigh.
+
+- **Muse's remaining allowance on the page.** The Steward: "this should give us
+  the ability to display remaining usage for Muse". Every 15 minutes the
+  coordinator runs `muse usage` and records only the two percentages used and
+  their reset times (a `house-allowance-v1` observation). The Counting Room
+  shows the latest, "82% of this window left … 38% of the week left", in place
+  of "Remaining unknown". An unclear report is not recorded.
+
+## Reviews and docs — 30 November 2026
+
+The review queue held 87 contributions; 57 were a single task report. Review
+and integration tasks wrote their reports into `docs/`, each report became a
+new contribution, and each contribution waited for a review of its own. The
+Steward: "we should fix the loop right away as that's just stupid. Agreed on
+the oldest first and allowing up to 3 reviewes at a time, we should also make
+sure that this actually increases the number of active residents if there's a
+lot of review work to clear." On docs: "We should really have the residents
+follow some structure when it comes to docs and at least keep it organized".
+
+From the same owner migration:
+
+- **No review of a report.** A contribution that only adds `.md` or `.json`
+  files under `docs/` or `evidence/`, each exactly a finished task's journal
+  artifact, is `journal-recorded` and needs no review. Contributions already
+  waiting are checked once when the coordinator starts.
+- **Up to three reviews at a time, oldest first,** and they no longer wait for
+  an integration to finish.
+- **Review room.** While reviews wait or run, the house may wake one more
+  resident for each, up to three, beyond its usual limits.
+- **Docs.** A report about one task goes under `evidence/native-residents/` as
+  that task's finish artifact, never in `docs/`. `docs/` holds only lasting
+  documents, in area folders listed in `docs/README.md`. Every run is told so.
+
+No run starts on a retired route. The older models stay listed in the code only
+so the journal before the migration replays unchanged (`house/providers.py`,
+`ROUTES`). The allowed routes further down this page are the ones from before.
+
 ## Rooms again — 29 November 2026
 
 The Steward: "we've not build a room since the 16th of November, and the
@@ -528,7 +589,7 @@ sandbox policy or ratification. Long ambitions continue across wakes; checkpoint
 are periodic rather than every wake. The phone body is an evolving isometric
 house with record-derived rooms, kinds, activity, scars, clock and history.
 
-Allowed routes are Codex `gpt-6.1-sol` / `gpt-6-astra` / `gpt-6.2-astra`; OpenCode Go
+Allowed routes (before 30 November; see "Models" at the top) are Codex `gpt-6.1-sol` / `gpt-6-astra` / `gpt-6.2-astra`; OpenCode Go
 `kimi-k3.1-pro`, `minimax-m3.1-flash`, `deepseek-v4.1-flash`; Muse
 `muse-ember-1.0`, `muse-wonder-full-1.0`; agy `gemini-4-hydrogen-<effort>` /
 `gemini-4-argon-<effort>`. Use agy's sandbox and keep Muse's on. Never use a

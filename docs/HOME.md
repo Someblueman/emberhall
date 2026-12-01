@@ -513,7 +513,8 @@ A bounded source review with a typed `review_run` does not need a newly authored
 
 Routine finished reports do not automatically create another source-review chore.
 If a contribution contains only new, non-executable `.md` or `.json` files directly
-under `evidence/native-residents/`, and every committed blob exactly matches an
+under `evidence/native-residents/` (after the owner migration
+`upgrade-20261130-routes-and-reviews`, anywhere under `docs/` or `evidence/`), and every committed blob exactly matches an
 immutable `finish` by that resident during that launched run, its private receipt
 is `journal-recorded`. The receipt retains each task, event sequence and hash;
 `house extract TASK NEW-DIRECTORY` recovers the journal artifacts. The private
