@@ -6837,6 +6837,12 @@ async function loadRecord(useHistory) {
     // Verify both history answers before replacing either the present or visible selection.
     if(boundedNavigation||boundedHistoryEnabled) {
       const companions=await prepareHistoryCompanions(publicationIdentity(next));
+      // Installing a publication cancels the reader for the previous one.
+      // Let the visitor's pending event open before the next publication check.
+      if(boundedNavigation?.snapshot().pendingSequence!=null) {
+        recovery.hidden=true;
+        return false;
+      }
       boundedPresentCompanions=companions;
       if(!boundedNavigation)boundedSelectedCompanions=companions;
     }
