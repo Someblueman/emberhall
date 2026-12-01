@@ -165,6 +165,16 @@ const svgNodes = walk(svgRoot);
 vm.runInContext("roomPanel();", context);
 const roomContent = getEl("room-content");
 
+const findGuide = () => walk(roomContent).find(node => node.href.endsWith("/projects/assay-room/README.md"));
+const guide = findGuide();
+let guideFocus = false;
+if (guide) {
+  guide.focus();
+  vm.runInContext("refreshView(false)", context);
+  const replacement = findGuide();
+  guideFocus = replacement !== guide && document.activeElement === replacement;
+}
+
 let afterSearch = null;
 if (input.searchQuery !== undefined) {
   const searchEl = findById(roomContent, "assay-search");
@@ -229,6 +239,7 @@ process.stdout.write(JSON.stringify({
   svgText: svgNodes.map(n => n.textContent).filter(Boolean),
   panelText: textOf(getEl("room-content")),
   panelIds: walk(getEl("room-content")).map(n => n.id).filter(Boolean),
+  guideFocus,
   hasScriptTag: walk(getEl("room-content")).some(n => n.tagName === "SCRIPT"),
   afterSearch,
   afterFamilyFilter,
@@ -341,6 +352,7 @@ process.stdout.write(JSON.stringify({
         self.assertIn("assay-family", out["panelIds"])
         self.assertIn("assay-outcome", out["panelIds"])
         self.assertEqual(out["refreshFocusId"], "assay-family")
+        self.assertTrue(out["guideFocus"])
         self.assertIn("Polish Counting Room", out["afterSearch"])
         self.assertNotIn("Add Parlor digest", out["afterSearch"])
 

@@ -3250,6 +3250,7 @@ function renderAssayRoom(content) {
     drawScars();
   }
   const guideLink=html("a","room-shelf-link","Read the Assay Auditor guide ↗",panel);
+  guideLink.id="assay-guide";
   guideLink.href="https://github.com/Someblueman/emberhall/blob/main/projects/assay-room/README.md";
   guideLink.target="_blank";
   guideLink.rel="noopener noreferrer";
