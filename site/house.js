@@ -5117,18 +5117,21 @@ function renderCatalogRecovery(parent,prefix) {
   const retry=html("button","quiet-button","Try collection again",parent);
   retry.id=`${prefix}-catalog-retry`;retry.type="button";
   retry.setAttribute("aria-describedby",status.id);
+  let waiting=false;
   retry.addEventListener("click",async()=>{
-    if(retry.disabled)return;
+    if(waiting)return;
     const snapshot=data,ownedFocus=document.activeElement===retry||document.activeElement?.id===retry.id;
     const roomMount=prefix==="gallery-room"?mountedRoom:null;
     if(roomMount&&ownedFocus)roomMount.retryFocus=retry.id;
-    retry.disabled=true;status.textContent="Loading collection links…";
+    // Keep the button focusable so a failed request can be retried from the keyboard.
+    waiting=true;retry.setAttribute("aria-disabled","true");
+    status.textContent="Loading collection links…";
     const loaded=await loadCatalog(data?.source_head);
     if(roomMount)roomMount.retryFocus=null;
-    retry.disabled=false;
+    waiting=false;retry.removeAttribute("aria-disabled");
     if(data!==snapshot)return;
     if(!loaded){status.textContent="Collection links could not be loaded. Try again when your connection is available.";return;}
-    // Disabling the button can blur it; a shared refresh can also remove it.
+    // A shared refresh can remove the button while the request is pending.
     const focused=document.activeElement;
     const keepFocus=ownedFocus&&(focused===retry||focused?.id===retry.id||
       focused===document.body||focused?.isConnected===false);
