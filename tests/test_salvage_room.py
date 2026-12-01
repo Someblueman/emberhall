@@ -19,6 +19,7 @@ class Element {
  constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.textContent='';this.listeners={};this.style={};this.attrs={};}
  appendChild(n){this.children.push(n);return n;} replaceChildren(){this.children=[];}
  setAttribute(k,v){this.attrs[k]=String(v);} addEventListener(k,fn){this.listeners[k]=fn;}
+ querySelector(selector){return all(this).find(n=>n.id===selector.slice(1));}
  focus(){document.activeElement=this;}
 }
 const root=new Element('div'),nodes={};
@@ -68,7 +69,8 @@ assert(text(comparison).includes(salvageCases[0].hash));
 assert(text(comparison).includes(salvageCases[0].decoyHash));
 assert.equal(all(comparison).filter(n=>n.tag==='code').length,3);
 assert.equal(Object.keys(salvagePractice.answers).length,0);
-comparison.open=true;comparison.listeners.toggle();
+// Native details changes immediately, before its queued toggle event.
+comparison.open=true;
 click('salvage-file-2');comparison=find('salvage-fingerprints');
 assert.equal(comparison.open,true);
 assert.equal(all(comparison).filter(n=>n.tag==='code').length,4);
@@ -82,10 +84,29 @@ refreshView(true);
 assert.equal(document.activeElement.id,'salvage-fingerprints-toggle');
 assert.equal(find('salvage-fingerprints').open,true);
 assert.equal(find('salvage-choice-1').attrs['aria-pressed'],'true');
-find('salvage-fingerprints').open=false;find('salvage-fingerprints').listeners.toggle();
+find('salvage-fingerprints').open=false;
 click('salvage-file-5');assert.equal(find('salvage-fingerprints').open,false);
 assert.equal(all(find('salvage-fingerprints')).filter(n=>n.tag==='code').length,2);
+find('salvage-fingerprints').open=true;
 click('salvage-reset');assert.equal(find('salvage-fingerprints').open,false);
+''')
+
+    def test_room_redraw_keeps_the_current_disclosure_before_toggle(self):
+        self.run_js(r'''
+nodes['room-content']=root;
+frame={rooms:[{id:'salvage',name:'The Salvage Room'}],residents:[]};
+selected='salvage';
+roomPanelRecord=content=>renderSalvageRoom(content);
+render=()=>roomPanel();
+render();
+find('salvage-fingerprints').open=true;
+find('salvage-fingerprints-toggle').focus();
+refreshView(true);
+assert.equal(find('salvage-fingerprints').open,true);
+assert.equal(document.activeElement.id,'salvage-fingerprints-toggle');
+find('salvage-fingerprints').open=false;
+refreshView(true);
+assert.equal(find('salvage-fingerprints').open,false);
 ''')
 
     def test_choices_ambiguity_loss_completion_reset_and_refresh(self):
