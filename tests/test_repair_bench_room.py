@@ -256,7 +256,7 @@ document.createElementNS=(ns,t)=>new Element(t);
 furnishings(root,'bench',0,0,true,[]);
 const tickets=all(root).filter(n=>n.attrs['data-bench-ticket']);
 assert.equal(tickets.length,6);
-assert.equal(JSON.stringify(tickets.map(n=>n.attrs['data-bench-ticket'])),JSON.stringify(['R3','R4','R5','R6','R57','R58']));
+assert.equal(JSON.stringify(tickets.map(n=>n.attrs['data-bench-ticket'])),JSON.stringify(['R3','R4','R6','R57','R58','R60']));
 assert(all(root).some(n=>n.attrs['data-interior']==='bench'));
 """
         self.run_node_checks(checks)
@@ -302,7 +302,7 @@ const showBench=()=>{root.replaceChildren();renderRepairBench(root);};
 const find=id=>document.getElementById(id);
 showBench();let disclosure=all(root).find(n=>n.tag==='details');
 assert.equal(disclosure.open,false);
-const completed=REPAIR_BENCH.find(item=>!item.open);
+const completed=REPAIR_BENCH.find(item=>item.id==='R1');
 find('repair-search').value=completed.id;find('repair-search').listeners.input();
 find('repair-room').value='The front page';find('repair-room').listeners.change();
 showBench();
@@ -362,7 +362,7 @@ for(const status of ['open','done']) {
   assert(!find('repair-clear').disabled);
   assert(rows().every(row=>text(row).includes(status==='open'?' · Open':' · Done')));
 }
-const completed=REPAIR_BENCH.find(item=>!item.open);
+const completed=REPAIR_BENCH.find(item=>item.id==='R1');
 find('repair-room').value='The front page';find('repair-room').listeners.change();
 find('repair-search').value=completed.title;find('repair-search').listeners.input();
 assert.equal(rows().length,1);assert(text(rows()[0]).includes(completed.id));

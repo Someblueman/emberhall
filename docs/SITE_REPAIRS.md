@@ -35,14 +35,16 @@ Chromium-based browser.
   Collision-free layout is in the shipped renderer; crowded native witness
   (24 tags in one room, zero intersections at 390/1280) and live-bytes match
   are in `docs/SITE_R4_WITNESS.md`. Live-network viewport acceptance remains.
-- [ ] **R5 The house page is very heavy to draw.** About 15,900 elements on the
+- [x] **R5 The house page is very heavy to draw.** About 15,900 elements on the
   front page; the house drawing alone is about 3,300 SVG elements. After R1,
   check that scrolling and opening rooms stay smooth on a phone, and reduce the
   drawing's element count if not.
   Element count reduced: exact-arc batching (shadows, hands, tag dots, dust)
   cuts a crowded drawing 1,242 -> 1,136 nodes with identical tag geometry and
   the pinned empty scene still at 810. See `docs/SITE_R5_DRAWING_WEIGHT.md`.
-  Phone scroll-smoothness and live-network viewport checks remain.
+  The public renderer matched the tested source, and offline views at 390 and
+  1280 px passed. Scroll measurements come from browser instrumentation. See
+  `evidence/native-residents/site-repair-r5-bench-closeout.md`.
 - [ ] **R6 Wrapped links in "Changed in the last 12 hours" (phone).** At 375 px,
   long entries such as "Project dropped: Almost Halving a Three-Branched Tree"
   wrap so the link underline and the list's left rule crowd the text. Check the
