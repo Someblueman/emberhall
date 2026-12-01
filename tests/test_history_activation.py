@@ -247,6 +247,22 @@ ctx.fail=value=>failure=value;
  let done;pending.set(3,{promise:new Promise(r=>done=r)});const held=jumpToSequence(3);
  await Promise.resolve();const generation=boundedNavigation.generation;installBoundedNavigation(newest);
  assert.equal(boundedNavigation.generation,generation);done();await held;
+ // A newer publication must also let an in-flight visit finish.
+ await boundedVisit(()=>boundedNavigation.latest());
+ let finishVisit;pending.set(7,{promise:new Promise(r=>finishVisit=r)});
+ const visit=jumpToSequence(7);
+ const nextPublication=projection(13);
+ nextPublication.history.total_frames=13;nextPublication.history.last_sequence=13;
+ nextPublication.journal_head='next-publication';
+ fetch=async()=>new Response(JSON.stringify(nextPublication));
+ const refreshed=await refresh(false);
+ finishVisit();
+ assert.equal(await visit,true,'the publication refresh cancelled the event visit');
+ assert.equal(refreshed,false);assert.equal(frame.seq,7);
+ assert.match($('event-number-result').textContent,/Opened event 7/);
+ assert.equal(await refresh(false),true);
+ assert.equal(frame.seq,7);assert.equal(data.journal_head,'newest');
+ assert.equal(boundedNavigation.present.identity.last_sequence,13);
  // Snapshot recovery retries a missing companion once, without an archive fetch.
  const manifest={version:1,gzip:'current/0123456789abcdef.json.gz',journal_head:newest.journal_head,source_head:newest.source_head,history:newest.history};
  let reads=[];fetch=async path=>{reads.push(path);return path.startsWith('current.json')?new Response(JSON.stringify(manifest)):
