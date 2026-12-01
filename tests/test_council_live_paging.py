@@ -70,6 +70,35 @@ assert.equal(document.activeElement,link('council-active-proposals'));
 assert.match(text(nodes['room-content']),/11–12 of 12 active proposals/);
 """)
 
+    def test_pager_focus_falls_back_when_proposal_pages_disappear(self):
+        self.run_renderer(SETUP + r"""
+const lookup=document.getElementById;
+document.getElementById=id=>id.startsWith('council-')?link(id)||null:lookup(id);
+current=true;
+frame.voting.proposals=Array.from({length:12},(_,i)=>proposal('p'+i,'Proposal '+i));
+draw();link('council-next').dispatch('click');
+roomPanel=draw;render=draw;
+lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
+link('council-next').focus();
+frame={...frame,seq:3};refreshView(true);
+assert.equal(document.activeElement,link('council-next'),'enabled pager keeps focus');
+frame.voting.proposals=frame.voting.proposals.slice(0,6);
+frame={...frame,seq:4};refreshView(true);
+assert(link('council-next').disabled,'page two is now the last page');
+assert.equal(document.activeElement,link('council-active-proposals'),'disabled pager falls back to the list');
+link('council-previous').focus();
+frame.voting.proposals=frame.voting.proposals.slice(0,5);
+frame={...frame,seq:5};refreshView(true);
+assert.equal(document.activeElement,link('council-active-proposals'),'hidden pager falls back to the list');
+
+frame.voting.proposals.push(proposal('new','New proposal'));
+draw();link('council-next').focus();
+frame.voting.proposals=[];
+frame={...frame,seq:6};refreshView(false);
+assert.equal(document.activeElement,link('council-room-summary'),'empty list falls back to the summary');
+assert.match(document.activeElement.textContent,/0 active proposals/);
+""")
+
     def test_history_resets_and_live_records_do_not_leak_into_history(self):
         self.run_renderer(SETUP + r"""
 current=true;
