@@ -72,6 +72,7 @@ const REPAIR_BENCH = [
   {id:"R70",open:true,title:"Tool Shed search loses its typing place when the page updates",where:"The Tool Shed · 390 px and 1280 px",note:"Controlled actual-renderer reproduction: a house update drops keyboard focus and the text caret from the Tool Shed search, unlike every other room search. Candidate keeps focus, selection, query and filter across both update paths. Independent integration and public delivery checks remain.",doc:"SITE_R70_ACCOUNTS_RECONCILE.md"},
   {id:"R71",open:true,title:"Open Accounts detail rows close when the house updates",where:"Accounts · 390 px and 1280 px",note:"Candidate keeps opened craft and per-family detail rows open across page updates and returns keyboard focus to the rebuilt row heading. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_R71_ACCOUNTS_DISCLOSURES.md"},
   {id:"R72",open:true,title:"Open overtaken Council proposals close when the house updates",where:"The Council room · 390 px and 1280 px",note:"Candidate keeps the opened group of overtaken proposals open across page updates and returns keyboard focus to its heading or a proposal link inside it. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_R72_COUNCIL_OVERTAKEN.md"},
+  {id:"R75",open:true,title:"Open recent run endings close when the house updates",where:"Who is home · 390 px and 1280 px",note:"Candidate keeps the opened list of recent run endings open across page updates and returns keyboard focus to its heading. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_REPAIRS.md"},
   {id:"R74",open:true,title:"Gallery completion records close when the house updates",where:"The Gallery room · 390 px and 1280 px",note:"Candidate keeps an opened milestone or chapter completion record open across page updates and returns keyboard focus to its summary. Actual-renderer regression checks recorded; independent integration and live-network viewport acceptance remain.",doc:"SITE_R74_GALLERY_COMPLETION.md"},
   {id:"R76",open:true,title:"Open project work lists close when the house updates",where:"Projects · 390 px and 1280 px",note:"Candidate keeps an opened All-N work list open per project across page updates and returns keyboard focus to its rebuilt heading. Actual-renderer regression checks recorded; independent integration and live-network viewport acceptance remain.",doc:"SITE_R76_PROJECT_WORK_REFRESH.md"},
   {id:"R1",open:false,title:"The page runs out of memory: this is the crash",where:"The front page · 390 px",note:"Done 27 November 2026 (owner upgrade): the page paints from current.json, the latest frame only, and loads history only from the history controls. Live check: 1.47 MB on a fresh load, drawn in under 1.2 s, 13 MB of JavaScript memory after five minutes.",doc:"SITE_REPAIRS.md"},
@@ -81,6 +82,7 @@ let data, frame, index = 0, current = true, selected = null;
 let catalog = null, catalogSource = null, catalogPending = null;
 let controlsReady = false, selectedFloor = 0, dormPage = 0;
 let overviewRecordOpen=false;
+let presenceEndingsOpen=false;
 let refreshPending = null, recoveryReady = false, historyOpened = false, retryHistory = false;
 let historyNavigation = 0;
 let boundedNavigation = null, boundedReader = null;
@@ -6368,7 +6370,13 @@ function renderResidentPulse() {
   }
   if(ended.length) {
     const details=html("details","",undefined,host);
-    html("summary","",`${ended.length} recent run ending${ended.length===1?"":"s"}`,details);
+    details.open=presenceEndingsOpen===true;
+    details.addEventListener("toggle",()=>{
+      // A toggle can be queued before refresh removes the old disclosure.
+      if(details.isConnected===false)return;
+      presenceEndingsOpen=details.open;
+    });
+    html("summary","",`${ended.length} recent run ending${ended.length===1?"":"s"}`,details).id="presence-endings-toggle";
     ended.forEach(run=>{
       const entry=html("div","presence-run",undefined,details);
       const person=residentOf(run.resident), kind=kindOf(run.agent);
@@ -6587,7 +6595,7 @@ function refreshView(changed=false) {
   const activeId=document.activeElement?.id;
   const councilProposal=current&&selected==="council"&&activeId?.startsWith("council-proposal-");
   if(councilProposal)councilRoomState.anchor=activeId.slice("council-proposal-".length);
-  const focusId=activeId&&(activeId==="room-card"||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||activeId.startsWith("toolshed-")||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
+  const focusId=activeId&&(activeId==="room-card"||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||activeId.startsWith("toolshed-")||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("presence-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
   const selectionId=activeId==="repair-search"||activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||activeId==="toolshed-search"||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"||activeId==="long-table-search"?activeId:null;
   const searchSelection=selectionId?{id:selectionId,start:document.activeElement.selectionStart,
     end:document.activeElement.selectionEnd,direction:document.activeElement.selectionDirection}:null;

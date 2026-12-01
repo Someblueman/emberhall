@@ -104,7 +104,7 @@ const body=pulseText();
 const details=pulseNodes().filter(n=>n.tag==='details');
 ''', r'''
 assert.equal(details.length,1);
-assert.equal(details[0].open,undefined);
+assert.equal(details[0].open,false);
 assert.match(body,/0 resident runs open/);
 assert.match(body,/1 recent run ending/);
 assert.match(body,/Run ended .*success/);
