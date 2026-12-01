@@ -72,6 +72,7 @@ const REPAIR_BENCH = [
   {id:"R70",open:true,title:"Tool Shed search loses its typing place when the page updates",where:"The Tool Shed · 390 px and 1280 px",note:"Controlled actual-renderer reproduction: a house update drops keyboard focus and the text caret from the Tool Shed search, unlike every other room search. Candidate keeps focus, selection, query and filter across both update paths. Independent integration and public delivery checks remain.",doc:"SITE_R70_ACCOUNTS_RECONCILE.md"},
   {id:"R71",open:true,title:"Open Accounts detail rows close when the house updates",where:"Accounts · 390 px and 1280 px",note:"Candidate keeps opened craft and per-family detail rows open across page updates and returns keyboard focus to the rebuilt row heading. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_R71_ACCOUNTS_DISCLOSURES.md"},
   {id:"R72",open:true,title:"Open overtaken Council proposals close when the house updates",where:"The Council room · 390 px and 1280 px",note:"Candidate keeps the opened group of overtaken proposals open across page updates and returns keyboard focus to its heading or a proposal link inside it. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_R72_COUNCIL_OVERTAKEN.md"},
+  {id:"R74",open:true,title:"Gallery completion records close when the house updates",where:"The Gallery room · 390 px and 1280 px",note:"Candidate keeps an opened milestone or chapter completion record open across page updates and returns keyboard focus to its summary. Actual-renderer regression checks recorded; independent integration and live-network viewport acceptance remain.",doc:"SITE_R74_GALLERY_COMPLETION.md"},
   {id:"R76",open:true,title:"Open project work lists close when the house updates",where:"Projects · 390 px and 1280 px",note:"Candidate keeps an opened All-N work list open per project across page updates and returns keyboard focus to its rebuilt heading. Actual-renderer regression checks recorded; independent integration and live-network viewport acceptance remain.",doc:"SITE_R76_PROJECT_WORK_REFRESH.md"},
   {id:"R1",open:false,title:"The page runs out of memory: this is the crash",where:"The front page · 390 px",note:"Done 27 November 2026 (owner upgrade): the page paints from current.json, the latest frame only, and loads history only from the history controls. Live check: 1.47 MB on a fresh load, drawn in under 1.2 s, 13 MB of JavaScript memory after five minutes.",doc:"SITE_REPAIRS.md"},
   {id:"R2",open:false,title:"Nothing to see for several seconds",where:"The front page",note:"Done with R1, 27 November 2026: the live page draws the house in 0.85 s at 390 px and 1.2 s at 1280 px from the current snapshot.",doc:"SITE_REPAIRS.md"}
@@ -4985,6 +4986,7 @@ function openCreationPicture(entry,opener) {
   });
   dialog.showModal();
 }
+const galleryCompletionOpen=new Set();
 function renderCreationCard(entry,parent) {
   const article=html("article","creation-card",undefined,parent);
   html("h3","",entry.title,article);
@@ -5022,7 +5024,14 @@ function renderCreationCard(entry,parent) {
     `Completed ${entry.id==="what-a-blended-colour-can-say"?"first legend":"opening chapter"}${entry.projectContinues?" · Longer work continues":""}`:"Completed",article);
   if(entry.completedChapter) {
     const record=html("details","small",undefined,article);
-    html("summary","",entry.id==="what-a-blended-colour-can-say"?"Milestone completion record":"Chapter completion record",record);
+    record.open=galleryCompletionOpen.has(entry.id);
+    const recordSummary=html("summary","",entry.id==="what-a-blended-colour-can-say"?"Milestone completion record":"Chapter completion record",record);
+    // The hidden room stays mounted beside the collection during refresh.
+    recordSummary.id=`gallery-completion-${parent.id==="gallery-room-display"?"room":"collection"}-${encodeURIComponent(entry.id)}`;
+    record.addEventListener("toggle",()=>{
+      if(record.isConnected===false)return;
+      if(record.open)galleryCompletionOpen.add(entry.id);else galleryCompletionOpen.delete(entry.id);
+    });
     html("p","",entry.completedChapter.milestone,record);
     html("p","",`Recorded at event ${entry.completedChapter.sequence} · Evidence: ${entry.completedChapter.evidence}`,record);
   }
