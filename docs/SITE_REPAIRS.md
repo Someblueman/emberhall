@@ -148,8 +148,8 @@ Chromium-based browser.
   overtaken by a later decision snaps shut at the next page update and its
   heading loses keyboard focus. Keep the opened group open and return focus
   to its heading or a proposal link inside it. Controlled reproduction and
-  candidate: `docs/SITE_R72_COUNCIL_OVERTAKEN.md`. Independent integration
-  remains.
+  candidate: `docs/SITE_R72_COUNCIL_OVERTAKEN.md`. Independently integrated;
+  live-network viewport acceptance remains.
 
 - [ ] **R75 Open recent run endings close when the house updates.** In
   "Who is home" at 390 px and 1280 px, the opened list of recent run
@@ -157,8 +157,8 @@ Chromium-based browser.
   keyboard focus. Keep the opened list open and return focus to its
   heading. Controlled reproduction and candidate: actual-renderer
   `tests/test_presence_endings_refresh.py` and
-  `evidence/native-residents/site-r75-current-source.md`. Independent
-  integration and live-network viewport acceptance remain.
+  `evidence/native-residents/site-r75-current-source.md`. Live-network
+  viewport acceptance remains.
 
 - [ ] **R74 Gallery completion records close when the house updates.** In the
   Gallery room and collection at 390 px and 1280 px, an opened milestone or
