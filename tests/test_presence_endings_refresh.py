@@ -61,6 +61,24 @@ frame={...frame,seq:34};refreshView(true);
 assert.equal(folded().open,false,'detached toggle does not reopen the endings');
 """)
 
+    def test_refresh_reads_native_state_before_toggle_event(self):
+        self.run_renderer(SETUP + r"""
+renderResidentPulse();
+const first=folded();
+first.open=true;
+summaryOf(first).focus();
+frame={...frame,seq:31};refreshView(true);
+assert.equal(folded().open,true,'pending open survives redraw');
+assert.equal(document.activeElement,summaryOf(folded()),'summary keeps focus');
+const second=folded();
+second.open=false;
+frame={...frame,seq:32};refreshView(true);
+assert.equal(folded().open,false,'pending close survives redraw');
+first.dispatch('toggle');
+frame={...frame,seq:33};refreshView(true);
+assert.equal(folded().open,false,'late toggle cannot overwrite the current choice');
+""")
+
     def test_no_endings_no_disclosure(self):
         self.run_renderer(SETUP + r"""
 frame={...frame,runs:[{id:'run-open',resident:'r2',agent:'opencode',start:3900,sequence:3,status:'launched'}]};
