@@ -3888,6 +3888,7 @@ function renderRepairBench(content) {
       shownDone.forEach(item=>rowFor(item,list));
     } else if(shownDone.length) {
       const earlier=html("details","repair-done",undefined,list);
+      earlier.id="repair-done-list";
       earlier.open=repairBenchState.doneOpen;
       html("summary","",`Done (${shownDone.length})`,earlier).id="repair-done-toggle";
       earlier.addEventListener("toggle",()=>{
@@ -6987,6 +6988,11 @@ function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
 }
 function refreshView(changed=false) {
   const room=selected,floor=selectedFloor;
+  if(room==="bench") {
+    // The browser changes the disclosure before its queued toggle event runs.
+    const done=$("repair-done-list");
+    if(done)repairBenchState.doneOpen=done.open;
+  }
   if(room==="chronicle") {
     // Refresh may replace a reason before its queued toggle event fires.
     for(const reason of $("chronicle-entries")?.querySelectorAll?.("details")||[])
