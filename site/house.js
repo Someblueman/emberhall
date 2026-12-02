@@ -3658,6 +3658,18 @@ function shelfDisclosure(parent,cls,key) {
 }
 function renderStewardDesk(content) {
   const panel=html("div","steward-desk",undefined,content);
+  const sections=html("nav","shelf-project-actions",undefined,panel);
+  sections.setAttribute("aria-label","Steward’s Desk sections");
+  const sectionHeading=(key,label)=>{
+    const heading=html("h3","",label,panel);
+    heading.id=`steward-section-${key}`;
+    heading.tabIndex=-1;
+    const shortcut=workshopButton(sections,label,()=>{
+      heading.focus({preventScroll:true});
+      heading.scrollIntoView({block:"nearest"});
+    });
+    shortcut.id=`steward-jump-${key}`;
+  };
   html("h3","","Standing orders",panel);
   html("p","small","The Steward sets the standing orders residents build under. This desk summarizes them; the documents hold the full text.",panel);
   const orders=[
@@ -3693,7 +3705,7 @@ function renderStewardDesk(content) {
   html("p","small","Task reports stay with the work they document. The documentation index lists lasting guides and designs by area.",panel);
   const shelfOn=Boolean(frame.shelf?.enabled);
   const doorAvailable=shelfOn&&openRoomIds.has("door");
-  html("h3","","Wishes",panel);
+  sectionHeading("wishes","Wishes");
   html("p","small","Six wishes, in no order and with equal weight."+(doorAvailable?" The Door groups attempts by wish.":""),panel);
   const wishes=[
     ["Make art","Something original the house made because it is beautiful or strange or moving."],
@@ -3727,7 +3739,7 @@ function renderStewardDesk(content) {
       link.id=`steward-wish-door-${wishIndex}`;link.href=`#room/door/door-wish-${wishIndex}`;
     }
   });
-  html("h3","","Asked of the Steward",panel);
+  sectionHeading("requests","Asked of the Steward");
   const open=needs.filter(need=>need.status==="open");
   const answered=needs.filter(need=>need.status!=="open");
   if(!needs.length) html("p","empty-note","No asks are recorded at this moment. Residents ask only for a resource the house cannot provide: funds, an account, a server, hardware or access.",panel);

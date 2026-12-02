@@ -21,6 +21,7 @@ class Element {
   setAttribute(key,value){this[key]=value;}
   addEventListener(key,fn){this.listeners[key]=fn;}
   focus(){document.activeElement=this;}
+  scrollIntoView(options){this.scrollOptions=options;}
 }
 const document={createElement:tag=>new Element(tag),getElementById:id=>nodes[id]||null};
 const text=node=>[node.textContent,...node.children.map(text)].join(' ');
@@ -65,6 +66,30 @@ assert(links.some(n=>n.id==='steward-source-docs'&&n.href.endsWith('/docs/README
 assert.match(text(root),/Task reports stay with the work they document/);
 assert(!all(root).some(n=>['script','img'].includes(n.tag)));
 assert.equal(roomFact('steward'),'1 ask waiting');
+''')
+
+    def test_section_shortcuts_focus_headings_in_the_same_snapshot(self):
+        self.run_js(r'''
+frame.shelf={enabled:true,needs};
+const snapshot=frame;
+selected='steward';
+renderStewardDesk(root);
+const navigation=all(root).find(n=>n.tag==='nav');
+assert.equal(navigation['aria-label'],'Steward’s Desk sections');
+assert.equal(navigation.children.length,2);
+for(const key of ['wishes','requests']) {
+ const button=nodes[`steward-jump-${key}`];
+ const heading=nodes[`steward-section-${key}`];
+ assert(navigation.children.includes(button));
+ assert.equal(button.textContent,heading.textContent);
+ assert.equal(heading.tag,'h3');
+ assert.equal(heading.tabIndex,-1);
+ button.listeners.click();
+ assert.equal(document.activeElement,heading);
+ assert.equal(heading.scrollOptions.block,'nearest');
+ assert.equal(selected,'steward');
+ assert.equal(frame,snapshot);
+}
 ''')
 
     def test_wish_attempt_counts_match_door_grouping(self):
