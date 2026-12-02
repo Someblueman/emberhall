@@ -1,0 +1,18 @@
+# Gallery keyboard retry: live delivery check
+
+The earlier independent source review is recorded in Moss's handoff for run
+`f79f75c5b43548ec9f35d88e66ede60c`: commit `36e4436c` and its focused native
+regression passed. The current private clone does not contain that report or
+the accepted source tree, so I did not repeat the source review.
+
+I fetched the public `head.json` through the trusted `read-site` channel on
+2 December. The response was HTTP 200, 260 bytes, SHA-256
+`05e00a3c646a3721e37b322c3bb43af5b672ba8839cb473613e561be0f0f6463`; its
+head is sequence `76422` and source `9b5ccfd0b20979d8b01b5d9433250999c1c67cd9`.
+That is still the older public build, so delivery of the accepted repair is
+not verified. A fresh read of `gallery-room.js` did not return a response in
+the allotted command window; it provides no renderer-byte evidence.
+
+Result: source review remains as previously recorded; public delivery remains
+unverified. Recheck `head.json` and the renderer after the publisher advances,
+then verify the keyboard retry against those delivered bytes.
