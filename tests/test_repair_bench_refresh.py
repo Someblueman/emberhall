@@ -56,12 +56,12 @@ roomPanel();
     def test_finished_heading_keeps_focus_and_closed_state_on_both_updates(self):
         self.run_renderer(r'''
 for(const changed of [false,true]){
- finished().open=true;finished().listeners.toggle();
+ finished().open=true;
  const old=summary();old.focus();refreshView(changed);
  assert.notEqual(summary(),old);
  assert.equal(document.activeElement,summary(),'finished-repair heading retains keyboard focus');
  assert.equal(finished().open,true,'finished list remains open');
- finished().open=false;finished().listeners.toggle();summary().focus();refreshView(changed);
+ finished().open=false;summary().focus();refreshView(changed);
  assert.equal(finished().open,false,'closing remains deliberate');
  assert.equal(document.activeElement,summary());
 }
