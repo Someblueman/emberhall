@@ -1,0 +1,874 @@
+diff --git a/evidence/native-residents/rooms-separate-archive.md b/evidence/native-residents/rooms-separate-archive.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..4c2b5fb440b4c2ee95711e1b959e3756d593e885
+--- /dev/null
++++ b/evidence/native-residents/rooms-separate-archive.md
+@@ -0,0 +1,36 @@
++# Separate Archive room behind the shared room host
++
++Heron, 2 December 2026. Task `rooms-separate-archive` (project `house-choice-20261201-hawthorn`, Rooms That Can Be Repaired Separately).
++
++## Summary of changes
++
++- Extracted the Archive lessons explorer, search, status filter, side-by-side comparison, and lesson-history trail into a separate room asset, `site/archive-room.js`, exporting `globalThis.EmberhallArchiveRoom = {version: 1, render}`.
++- Mounted Archive in `site/house.js` (`renderLessons`) behind the existing host boundary (`mountedRoom`, `paintMountedRoom`, `updateMountedRoom`) with detached staging, version checking (`roomAssetVersion === 1`), and local failure recovery (`roomPassages(stage, "archive")`).
++- Updated `loadBoundedArchive` and `updateMountedRoom("archive")` so bounded lesson-history arrival repaints only the mounted `.room-asset` slot in place, preserves keyboard focus on `#archive-trail` (or keeps focus local on `mountedRoom.slot` when an update throws), and ignores stale, disconnected, or hidden-view updates.
++- Added `<script src="archive-room.js?v=1" defer></script>` to `site/index.html` and generalized `house/publish.py` to publish every committed `site/<name>-room.js` asset declared with `src="<name>-room.js?..."` in committed `site/index.html` (covering Gallery, Archive, and future third rooms without another publisher edit).
++- Added TDD test suite `tests/test_archive_room.py` and updated `tests/test_archive_lessons.py`, `tests/test_workshop_history.py`, and `tests/test_gallery_catalog_arrival.py` to load/expect `archive-room.js`.
++
++## Verification
++
++- Syntax and whitespace checks: `node --check site/archive-room.js`, `node --check site/house.js`, and `git diff --check` all exited 0.
++- Combined 20-module regression suite (`tests.test_archive_room`, `test_archive_lessons`, `test_archive_lesson_trail`, `test_archive_return_recovery`, `test_history_archive_browser`, `test_history_archive_index`, `test_hidden_pagers`, `test_gallery_room`, `test_gallery_catalog_arrival`, `test_gallery_catalog_recovery`, `test_gallery_and_room_link_targets`, `test_workshop_history`, `test_composed_rooms`, `test_room_turn`, `test_house_navigation`, `test_site_refresh_scheduling`, `test_overview_record_disclosure`, `test_creations_gallery`, `test_publish`, `test_publish_history_companions`): **103 tests passed** (1 skipped, 0 failures, 0 errors, 73.446 s).
++- Native house browser verification (`view`) at 390 px (phone) and 1280 px (desktop) using disposable fixtures under `build/` (excluded by `.gitignore`) built from `tests.test_gallery_catalog_arrival.write_fixture` with bounded activation disabled for the controlled two-frame legacy fixture:
++  - Normal separated Archive + live history load (`af0465acd9cd4620aca50bf560da87c7-view-archive-normal-v2`): clicked `#archive-follow-10` then `#archive-history-load`; rendered both event 2 and event 1 (`Claim then: Keep each receipt.`), moved focus to `section#archive-trail`, 0 script errors, no horizontal overflow. Inspected desktop screenshot.
++  - Forced update failure (`af0465acd9cd4620aca50bf560da87c7-view-archive-failure-v2`): deferred external breaker threw inside `EmberhallArchiveRoom.render` after partial rendering on history arrival; partial output discarded, local `"This room’s display is unavailable. Reload the page to try again."` and `"To the Workshop"` passage displayed, 0 script errors, no overflow.
++  - Navigation out of failed Archive to Workshop (`af0465acd9cd4620aca50bf560da87c7-view-archive-to-workshop-v2`): clicked `#room-link-workshop` after forced failure; Workshop opened cleanly with focus on `section#room-card`, `"The benches are clear"` visible, failure notice cleared, 0 script errors, no overflow. Inspected 390 px screenshot.
++  - Earlier first-pass views (`v1`) failed to open because the controlled fixture set `total_frames: 2` against `seq: 243`; fixed `seq: 2` in `v2` without touching production code.
++
++## Scope & handoff
++
++This is a private-room source contribution ready for independent review and integration. Because `house/publish.py` is generalized to publish all committed `site/*-room.js` assets referenced in `index.html`, an ordinary council renovation will be needed after integration (and after `renovation-gallery-publication-packing-20261201` installs) before the live publisher emits `archive-room.js` and future third-room assets. Wait for `renovation-gallery-publication-packing-20261201` to finish installing before landing `house/publish.py` changes into a new renovation proposal.
++
++## Artifact SHA-256 digests
++
++- `site/archive-room.js`: `65c803865fa9cbb70298497121388a0747a4501b9c117c49a347c4c8f826a050`
++- `site/house.js`: `4b79e2906e9977a4c0ddc3286fd27686cf4e74ec00b348d9e4f7922671add70b`
++- `site/index.html`: `1485d4cff2ba6eb0df9b4d9fd17fa461c83b700f02121d0a45e7201fbb20690e`
++- `house/publish.py`: `372f4f6ff0919e6e8a3837eae745a386000ea51dea23eb5b796f8d1d5064ac6c`
++- `tests/test_archive_room.py`: `691622b0f80ad14f91010ac59101842ba190e950bf604650078692e7dcbe9f9e`
++- `tests/test_archive_lessons.py`: `4da0d9725bf1efce1ba81e5a1a6739e4de4c6db8e0578108e058ff8764306149`
++- `tests/test_workshop_history.py`: `f9684760980ab1b9ee5bcb8c9e14741d9a6340ade83d2bce36b7225c69bd8c95`
++- `tests/test_gallery_catalog_arrival.py`: `2541f4baca6f1a4ca32a2bbac3b59384f28d121f92cec501d6ea63e9c94785f7`
+diff --git a/house/publish.py b/house/publish.py
+index bda93ac1d48aa0572a99534c02e1bb8b9dde4015..0e7c163f31c176591d48617b8adc137ba0783865 100644
+--- a/house/publish.py
++++ b/house/publish.py
+@@ -856,10 +856,11 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
+             raise ValueError("No source HEAD")
+         contents = {name: committed_blob(record, head, "site/" + name)
+                     for name in ("index.html", "house.css", "house.js")}
+-        if b'gallery-room.js?' in contents["index.html"]:
+-            gallery = committed_blob(record, head, "site/gallery-room.js", optional=True)
+-            if gallery is not None:
+-                contents["gallery-room.js"] = gallery
++        for room_asset in sorted(set(re.findall(rb'(?<=src=")([a-z0-9-]+-room\.js)(?=\?)', contents["index.html"]))):
++            asset_name = room_asset.decode("ascii")
++            asset_bytes = committed_blob(record, head, "site/" + asset_name, optional=True)
++            if asset_bytes is not None:
++                contents[asset_name] = asset_bytes
+         missing_page = committed_blob(record, head, "site/404.html", optional=True)
+         if missing_page is not None:
+             contents["404.html"] = missing_page
+diff --git a/site/archive-room.js b/site/archive-room.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..4d908e3d1a2475276b3b08100da85d795d349fe0
+--- /dev/null
++++ b/site/archive-room.js
+@@ -0,0 +1,189 @@
++// The Archive room searches, compares, and follows public lessons behind the house room host.
++(() => {
++  function render(content, services, {current, frame, frames, state, pageSize}) {
++    const {
++      html, $, workshopButton, workshopSearchText, workshopFocus, clip,
++      lessonEntry, lessonReviewWords, renderArchiveReturn, needsHistoryLoad,
++      loadEarlierChanges, archiveLessonChanges, visitLessonMoment,
++    } = services;
++    renderArchiveReturn(content);
++    // A legacy position is safe only while the exact public snapshot stays unchanged.
++    const legacyMoment=frame.archive?.some(lesson=>lesson.id===undefined)?JSON.stringify([frame.seq,frame.archive]):null;
++    if(state.legacyMoment!==legacyMoment)
++      state.compare=state.compare.filter(id=>!id.startsWith("legacy-"));
++    state.legacyMoment=legacyMoment;
++    const lessons=Array.isArray(frame.archive)?frame.archive.map((lesson,index)=>({...lesson,
++      selectionId:lesson.id===undefined?`legacy-${frame.seq}-${index}`:`lesson-${lesson.id}`})).reverse():null;
++    state.compare=state.compare.filter(id=>lessons?.some(lesson=>lesson.selectionId===id));
++    if(!lessons){html("p","empty-note","This earlier snapshot recorded only how many lessons were kept, not their text.",content);return;}
++    if(!lessons.length){html("p","empty-note","No lesson has been written down yet.",content);return;}
++    const panel=html("div","workshop-explorer",undefined,content);
++    html("p","small",current?"Lessons at the latest published moment.":`Lessons at event ${frame.seq} · later lessons and reviews hidden.`,panel);
++    const controls=html("div","workshop-search",undefined,panel);
++    const label=html("label","small","Find a lesson",controls);
++    const search=html("input","",undefined,label);search.id="archive-search";search.type="search";
++    label.setAttribute("for",search.id);
++    search.placeholder="Title, claim or author";search.value=state.query;
++    search.setAttribute("aria-describedby","archive-results");
++    search.addEventListener("input",()=>{state.query=search.value;state.page=0;renderPage();});
++    const clear=workshopButton(controls,"Clear search",()=>{
++      state.query="";search.value="";state.page=0;renderPage();search.focus({preventScroll:true});
++    });clear.id="archive-clear";
++    const filters=html("div","workshop-filters",undefined,panel);
++    const filterLabel=html("label","small","Lesson state",filters);
++    const filter=html("select","",undefined,filterLabel);filter.id="archive-status";
++    filterLabel.setAttribute("for",filter.id);
++    for(const [value,title] of [["all","All lessons"],["reviewed","Reviewed"],["unchecked","Not yet reviewed"],["contested","Contested"],["superseded","Superseded"]]) {
++      const option=html("option","",title,filter);option.value=value;
++    }
++    filter.value=state.status;
++    filter.addEventListener("change",()=>{state.status=filter.value;state.page=0;renderPage();});
++    const trail=html("section","study-comparison",undefined,panel);
++    trail.id="archive-trail";trail.tabIndex=-1;trail.setAttribute("aria-label","Lesson history");
++    trail.setAttribute("style","scroll-margin:120px 0");
++    function drawTrail() {
++      trail.replaceChildren();
++      const lesson=lessons.find(item=>item.id===state.trailId);
++      trail.hidden=!lesson;
++      if(!lesson)return;
++      const addClose=()=>{
++        const close=workshopButton(trail,"Close lesson history",()=>{
++          state.trailId=null;drawTrail();workshopFocus($(`archive-follow-${lesson.id}`)?`archive-follow-${lesson.id}`:"archive-search",true);
++        });close.id="archive-trail-close";
++      };
++      html("h3","",`How ${String(lesson.key||"").replaceAll("-"," ")} changed`,trail);
++      html("p","small",`${lesson.author} · ${clip(lesson.claim,160)}`,trail);
++      if(needsHistoryLoad(lesson.id)) {
++        html("p","small","Earlier lesson changes are not loaded yet.",trail);
++        const status=html("p","small","",trail);status.setAttribute("role","status");
++        const load=workshopButton(trail,"Load earlier lesson changes",async()=>{
++          const active=document.activeElement;
++          return loadEarlierChanges(lesson.id,load,status,active);
++        });
++        load.id="archive-history-load";
++        addClose();
++        return;
++      }
++      html("p","small","Only changes visible in public snapshots, through this moment. Missing snapshots can hide earlier changes. Review counts do not identify reviewers or show their evidence; they do not prove the claim.",trail);
++      const changes=archiveLessonChanges(lesson.id,frames,frame);
++      const newest=changes.map((change,i)=>({...change,first:i===0})).reverse();
++      const size=4;
++      state.trailPage=Math.max(0,Math.min(state.trailPage,Math.ceil(newest.length/size)-1));
++      const start=state.trailPage*size;
++      for(const change of newest.slice(start,start+size)) {
++        const row=html("div","room-history-entry",undefined,trail);
++        html("strong","",`${change.first?"First available view":"Changed public summary"} · event ${change.sequence}`,row);
++        html("p","small",`${change.lesson.author} · ${lessonReviewWords(change.lesson)}`,row);
++        if(change.lesson.claim!==lesson.claim)html("p","",`Claim then: ${change.lesson.claim}`,row);
++        const visit=workshopButton(row,"Visit this moment",()=>visitLessonMoment(lesson,change,visit));
++        visit.id=`archive-visit-${lesson.id}-${change.sequence}`;
++        visit.setAttribute("style","scroll-margin:120px 0");
++        visit.setAttribute("aria-label",`Visit ${String(lesson.key||"").replaceAll("-"," ")} at event ${change.sequence}`);
++        visit.disabled=change.sequence===frame.seq;
++      }
++      const pages=html("div","workshop-pages",undefined,trail);
++      const turn=delta=>{state.trailPage+=delta;drawTrail();workshopFocus(trail.id,true);};
++      const newer=workshopButton(pages,"Newer views",()=>turn(-1));newer.id="archive-trail-newer";newer.disabled=start===0;
++      html("span","small",`${start+1}–${Math.min(start+size,newest.length)} of ${newest.length} changed views · newest first`,pages).setAttribute("role","status");
++      const older=workshopButton(pages,"Older views",()=>turn(1));older.id="archive-trail-older";older.disabled=start+size>=newest.length;
++      pages.hidden=newest.length<=size;pages.setAttribute("style",pages.hidden?"display:none":"");
++      addClose();
++    }
++    const comparison=html("section","study-comparison",undefined,panel);
++    comparison.id="archive-comparison";comparison.tabIndex=-1;
++    comparison.setAttribute("aria-label","Lesson comparison");
++    const results=html("p","small",undefined,panel);results.id="archive-results";results.setAttribute("role","status");
++    const box=html("div","lessons",undefined,panel);box.id="archive-lessons";box.tabIndex=-1;
++    box.setAttribute("role","region");box.setAttribute("aria-label","Matching lessons");
++    const pages=html("div","workshop-pages",undefined,panel);
++    pages.setAttribute("role","group");pages.setAttribute("aria-label","Lesson pages");
++    function turnPage(delta) {
++      state.page+=delta;renderPage();box.focus({preventScroll:true});box.scrollIntoView?.({block:"nearest"});
++    }
++    const previous=workshopButton(pages,"Previous",()=>turnPage(-1));previous.id="archive-previous";
++    const range=html("span","small",undefined,pages);
++    const next=workshopButton(pages,"Next",()=>turnPage(1));next.id="archive-next";
++    for(const button of [previous,next])button.setAttribute("aria-controls",box.id);
++    function lessonTitle(lesson) {
++      return `${String(lesson.key||"").replaceAll("-"," ")} · ${lesson.author}`;
++    }
++    function drawComparison() {
++      comparison.replaceChildren();
++      html("h3","","Compare two lessons",comparison);
++      const chosen=state.compare.map(id=>lessons.find(lesson=>lesson.selectionId===id));
++      const status=html("p","small",`${chosen.length} of 2 chosen. Choose Compare beside a lesson; choices stay while you search or turn pages.`,comparison);
++      status.setAttribute("role","status");
++      if(lessons.some(lesson=>lesson.id===undefined))
++        html("p","small","In this older snapshot, comparison choices apply only to this moment.",comparison);
++      if(!chosen.length)return;
++      html("p","small","These public summaries omit the supporting evidence. Side by side does not establish agreement or a replacement relationship; a review count is not proof that a claim is true.",comparison);
++      const clear=workshopButton(comparison,"Clear comparison",()=>{
++        state.compare=[];renderPage();comparison.focus({preventScroll:true});
++      });clear.id="archive-compare-clear";
++      const table=html("table","study-compare-table",undefined,comparison);
++      html("caption","small",`Lessons at event ${frame.seq}; later claims and reviews are hidden.`,table);
++      const head=html("tr","",undefined,html("thead","",undefined,table));
++      html("td","",undefined,head);
++      chosen.forEach(lesson=>{
++        const cell=html("th","",undefined,head);cell.setAttribute("scope","col");
++        const title=lessonTitle(lesson);
++        html("span","",title,cell);
++        const remove=workshopButton(cell,"Remove",()=>{
++          state.compare=state.compare.filter(id=>id!==lesson.selectionId);
++          renderPage();comparison.focus({preventScroll:true});
++        });remove.id=`archive-compare-remove-${encodeURIComponent(lesson.selectionId)}`;
++        remove.setAttribute("aria-label",`Remove ${title}: ${lesson.claim} from comparison`);
++      });
++      const body=html("tbody","",undefined,table);
++      for(const [label,value] of [["The claim",lesson=>lesson.claim],["Written by",lesson=>lesson.author],["Review state",lessonReviewWords]]) {
++        const row=html("tr","",undefined,body),heading=html("th","",label,row);heading.setAttribute("scope","row");
++        chosen.forEach(lesson=>{
++          const cell=html("td","",value(lesson),row);
++          cell.setAttribute("data-idea",lessonTitle(lesson));
++        });
++      }
++    }
++    function renderPage() {
++      drawTrail();
++      drawComparison();
++      const query=workshopSearchText(state.query);
++      const matches=lessons.filter(lesson=>{
++        const status=lesson.status==="observed"?(lesson.reviews>0?"reviewed":"unchecked"):lesson.status;
++        return (state.status==="all"||state.status===status)&&(!query||
++          [lesson.key,String(lesson.key||"").replaceAll("-"," "),lesson.claim,lesson.author].some(value=>workshopSearchText(value).includes(query)));
++      });
++      state.page=Math.max(0,Math.min(state.page,Math.ceil(matches.length/pageSize)-1));
++      const start=state.page*pageSize;
++      const showing=matches.length?`${start+1}–${Math.min(start+pageSize,matches.length)}`:"0";
++      results.textContent=`${matches.length} of ${lessons.length} lessons match search and state at this moment · showing ${showing}`;
++      clear.disabled=!state.query;
++      box.replaceChildren();
++      matches.slice(start,start+pageSize).forEach(lesson=>{
++        const entry=lessonEntry(lesson,box),chosen=state.compare.includes(lesson.selectionId);
++        const compare=workshopButton(entry,chosen?"Remove from comparison":"Compare",()=>{
++          state.compare=chosen?state.compare.filter(id=>id!==lesson.selectionId):[...state.compare,lesson.selectionId];
++          renderPage();
++          if(state.compare.length===2){comparison.focus({preventScroll:true});comparison.scrollIntoView?.({block:"nearest"});}
++          else $(compare.id)?.focus({preventScroll:true});
++        });
++        compare.id=`archive-compare-${encodeURIComponent(lesson.selectionId)}`;compare.disabled=!chosen&&state.compare.length===2;
++        compare.setAttribute("aria-label",`${chosen?"Remove":"Compare"} ${lessonTitle(lesson)}: ${lesson.claim}${chosen?" from comparison":""}`);
++        compare.setAttribute("aria-pressed",String(chosen));compare.setAttribute("aria-controls",comparison.id);
++        if(Number.isInteger(lesson.id)&&lesson.id>0) {
++          const follow=workshopButton(entry,"Follow changes",()=>{
++            state.trailId=lesson.id;state.trailPage=0;drawTrail();workshopFocus(trail.id,true);
++          });follow.id=`archive-follow-${lesson.id}`;
++          follow.setAttribute("aria-controls",trail.id);
++          follow.setAttribute("aria-label",`Follow changes to ${lessonTitle(lesson)}: ${lesson.claim}`);
++        } else html("p","small","This older summary has no stable lesson identity to follow across moments.",entry);
++      });
++      if(!matches.length)html("p","empty-note","No lessons match. Clear search or choose All lessons to look again.",box);
++      previous.disabled=state.page===0;next.disabled=start+pageSize>=matches.length;
++      range.textContent=matches.length?`${start+1}–${Math.min(start+pageSize,matches.length)} of ${matches.length}`:"0 lessons";
++      pages.hidden=matches.length<=pageSize;
++    }
++    renderPage();
++  }
++
++  globalThis.EmberhallArchiveRoom = {version: 1, render};
++})();
+diff --git a/site/house.js b/site/house.js
+index ac5d4dc89f2f18d9aec20732a7eeca4059369b4a..2d2dffda69a2064d8e782fd9e38286f058052680 100644
+--- a/site/house.js
++++ b/site/house.js
+@@ -99,6 +99,7 @@ async function loadBoundedArchive(id,button,status,hadFocus=document.activeEleme
+     boundedArchiveLoader=new EmberhallHistoryArchive.ArchiveLoader();
+   }
+   const identity=publicationIdentity(data),sequence=frame.seq,room=selected;
++  const roomMount=mountedRoom?.room==="archive"?mountedRoom:null;
+   const ownsFocus=()=>hadFocus&&(document.activeElement===button||document.activeElement===document.body);
+   let restoreFocus=false;
+   button.disabled=true;status.textContent="Loading earlier lesson changes…";
+@@ -108,8 +109,21 @@ async function loadBoundedArchive(id,button,status,hadFocus=document.activeEleme
+     await boundedArchiveLoader.load(identity,id,{otherTransferBytes:other});
+     if(frame.seq!==sequence||selected!==room||archiveState.trailId!==id||
+        !["house_id","journal_head","source_head"].every(key=>data[key]===identity[key]))return false;
+-    const focus=ownsFocus();refreshView();
+-    if(focus)workshopFocus("archive-trail",true);
++    const focus=ownsFocus();
++    if(roomMount&&roomMount===mountedRoom) {
++      roomMount.retryFocus=focus?button.id:null;
++      const repainted=updateMountedRoom("archive");
++      roomMount.retryFocus=null;
++      if(!repainted) {
++        refreshView();
++        if(focus)workshopFocus("archive-trail",true);
++      } else if(focus&&document.activeElement?.id==="archive-trail") {
++        document.activeElement.scrollIntoView?.({block:"nearest"});
++      }
++    } else {
++      refreshView();
++      if(focus)workshopFocus("archive-trail",true);
++    }
+     return true;
+   }catch(error){restoreFocus=ownsFocus();status.textContent=`Earlier changes could not be loaded: ${error.message}. Try again.`;return false;}
+   finally{button.disabled=false;if(restoreFocus&&ownsFocus())button.focus({preventScroll:true});}
+@@ -2587,204 +2601,48 @@ function renderArchiveReturn(content) {
+   html("p","small",`Return to your search, comparison and page at event ${trail.sequence}.`,content);
+ }
+ function renderLessons(content) {
+-  renderArchiveReturn(content);
+-  // A legacy position is safe only while the exact public snapshot stays unchanged.
+-  const legacyMoment=frame.archive?.some(lesson=>lesson.id===undefined)?JSON.stringify([frame.seq,frame.archive]):null;
+-  if(archiveState.legacyMoment!==legacyMoment)
+-    archiveState.compare=archiveState.compare.filter(id=>!id.startsWith("legacy-"));
+-  archiveState.legacyMoment=legacyMoment;
+-  const lessons=Array.isArray(frame.archive)?frame.archive.map((lesson,index)=>({...lesson,
+-    selectionId:lesson.id===undefined?`legacy-${frame.seq}-${index}`:`lesson-${lesson.id}`})).reverse():null;
+-  archiveState.compare=archiveState.compare.filter(id=>lessons?.some(lesson=>lesson.selectionId===id));
+-  if(!lessons){html("p","empty-note","This earlier snapshot recorded only how many lessons were kept, not their text.",content);return;}
+-  if(!lessons.length){html("p","empty-note","No lesson has been written down yet.",content);return;}
+-  const panel=html("div","workshop-explorer",undefined,content);
+-  html("p","small",current?"Lessons at the latest published moment.":`Lessons at event ${frame.seq} · later lessons and reviews hidden.`,panel);
+-  const controls=html("div","workshop-search",undefined,panel);
+-  const label=html("label","small","Find a lesson",controls);
+-  const search=html("input","",undefined,label);search.id="archive-search";search.type="search";
+-  label.setAttribute("for",search.id);
+-  search.placeholder="Title, claim or author";search.value=archiveState.query;
+-  search.setAttribute("aria-describedby","archive-results");
+-  search.addEventListener("input",()=>{archiveState.query=search.value;archiveState.page=0;renderPage();});
+-  const clear=workshopButton(controls,"Clear search",()=>{
+-    archiveState.query="";search.value="";archiveState.page=0;renderPage();search.focus({preventScroll:true});
+-  });clear.id="archive-clear";
+-  const filters=html("div","workshop-filters",undefined,panel);
+-  const filterLabel=html("label","small","Lesson state",filters);
+-  const filter=html("select","",undefined,filterLabel);filter.id="archive-status";
+-  filterLabel.setAttribute("for",filter.id);
+-  for(const [value,title] of [["all","All lessons"],["reviewed","Reviewed"],["unchecked","Not yet reviewed"],["contested","Contested"],["superseded","Superseded"]]) {
+-    const option=html("option","",title,filter);option.value=value;
+-  }
+-  filter.value=archiveState.status;
+-  filter.addEventListener("change",()=>{archiveState.status=filter.value;archiveState.page=0;renderPage();});
+-  const trail=html("section","study-comparison",undefined,panel);
+-  trail.id="archive-trail";trail.tabIndex=-1;trail.setAttribute("aria-label","Lesson history");
+-  trail.setAttribute("style","scroll-margin:120px 0");
+-  function drawTrail() {
+-    trail.replaceChildren();
+-    const lesson=lessons.find(item=>item.id===archiveState.trailId);
+-    trail.hidden=!lesson;
+-    if(!lesson)return;
+-    const addClose=()=>{
+-      const close=workshopButton(trail,"Close lesson history",()=>{
+-        archiveState.trailId=null;drawTrail();workshopFocus($(`archive-follow-${lesson.id}`)?`archive-follow-${lesson.id}`:"archive-search",true);
+-      });close.id="archive-trail-close";
+-    };
+-    html("h3","",`How ${String(lesson.key||"").replaceAll("-"," ")} changed`,trail);
+-    html("p","small",`${lesson.author} · ${clip(lesson.claim,160)}`,trail);
+-    if(data.history?.current_only&&historyLength()>1&&(!boundedNavigation||!archiveForMoment(lesson.id))) {
+-      html("p","small","Earlier lesson changes are not loaded yet.",trail);
+-      const status=html("p","small","",trail);status.setAttribute("role","status");
+-      const load=workshopButton(trail,"Load earlier lesson changes",async()=>{
+-        const active=document.activeElement,id=lesson.id;
+-        if(boundedNavigation)return loadBoundedArchive(id,load,status,active===load);
+-        load.disabled=true;status.textContent="Loading earlier lesson changes…";
+-        const ready=await ensureHistory();
+-        load.disabled=false;
+-        if(!ready)status.textContent="Earlier changes could not be loaded. Try again.";
+-        if(ready&&selected==="archive"&&archiveState.trailId===id&&
+-           (document.activeElement===active||document.activeElement===document.body))
+-          workshopFocus("archive-trail",true);
+-      });
+-      load.id="archive-history-load";
+-      addClose();
+-      return;
+-    }
+-    html("p","small","Only changes visible in public snapshots, through this moment. Missing snapshots can hide earlier changes. Review counts do not identify reviewers or show their evidence; they do not prove the claim.",trail);
+-    const changes=archiveLessonChanges(lesson.id,data?.frames,frame);
+-    const newest=changes.map((change,i)=>({...change,first:i===0})).reverse();
+-    const size=4;
+-    archiveState.trailPage=Math.max(0,Math.min(archiveState.trailPage,Math.ceil(newest.length/size)-1));
+-    const start=archiveState.trailPage*size;
+-    for(const change of newest.slice(start,start+size)) {
+-      const row=html("div","room-history-entry",undefined,trail);
+-      html("strong","",`${change.first?"First available view":"Changed public summary"} · event ${change.sequence}`,row);
+-      html("p","small",`${change.lesson.author} · ${lessonReviewWords(change.lesson)}`,row);
+-      if(change.lesson.claim!==lesson.claim)html("p","",`Claim then: ${change.lesson.claim}`,row);
+-      const visit=workshopButton(row,"Visit this moment",()=>{
+-        if(boundedNavigation) {
+-          const origin={sequence:frame.seq,identity:publicationIdentity(data),current,
+-            state:{...archiveState,compare:[...archiveState.compare]},target:visit.id};
+-          return jumpToSequence(change.sequence,()=>{
+-            archiveReturn??=origin;
+-            archiveState={...archiveState,query:"",status:"all",page:0,compare:[],trailPage:0};
+-            render();workshopFocus("archive-trail",true);
+-          });
+-        }
+-        // Keep nested trips anchored until their original published moment is lost.
+-        if(!archiveReturn||(!boundedNavigation&&!data.frames.some(moment=>moment.seq===archiveReturn.sequence)))archiveReturn={sequence:frame.seq,identity:boundedNavigation?publicationIdentity(data):null,current,
+-          state:{...archiveState,compare:[...archiveState.compare]},target:visit.id};
+-        archiveState={...archiveState,query:"",status:"all",page:0,compare:[],trailPage:0};
+-        jumpToSequence(change.sequence);workshopFocus("archive-trail",true);
+-      });visit.id=`archive-visit-${lesson.id}-${change.sequence}`;
+-      visit.setAttribute("style","scroll-margin:120px 0");
+-      visit.setAttribute("aria-label",`Visit ${String(lesson.key||"").replaceAll("-"," ")} at event ${change.sequence}`);
+-      visit.disabled=change.sequence===frame.seq;
+-    }
+-    const pages=html("div","workshop-pages",undefined,trail);
+-    const turn=delta=>{archiveState.trailPage+=delta;drawTrail();workshopFocus(trail.id,true);};
+-    const newer=workshopButton(pages,"Newer views",()=>turn(-1));newer.id="archive-trail-newer";newer.disabled=start===0;
+-    html("span","small",`${start+1}–${Math.min(start+size,newest.length)} of ${newest.length} changed views · newest first`,pages).setAttribute("role","status");
+-    const older=workshopButton(pages,"Older views",()=>turn(1));older.id="archive-trail-older";older.disabled=start+size>=newest.length;
+-    pages.hidden=newest.length<=size;pages.setAttribute("style",pages.hidden?"display:none":"");
+-    addClose();
+-  }
+-  const comparison=html("section","study-comparison",undefined,panel);
+-  comparison.id="archive-comparison";comparison.tabIndex=-1;
+-  comparison.setAttribute("aria-label","Lesson comparison");
+-  const results=html("p","small",undefined,panel);results.id="archive-results";results.setAttribute("role","status");
+-  const box=html("div","lessons",undefined,panel);box.id="archive-lessons";box.tabIndex=-1;
+-  box.setAttribute("role","region");box.setAttribute("aria-label","Matching lessons");
+-  const pages=html("div","workshop-pages",undefined,panel);
+-  pages.setAttribute("role","group");pages.setAttribute("aria-label","Lesson pages");
+-  function turnPage(delta) {
+-    archiveState.page+=delta;renderPage();box.focus({preventScroll:true});box.scrollIntoView?.({block:"nearest"});
+-  }
+-  const previous=workshopButton(pages,"Previous",()=>turnPage(-1));previous.id="archive-previous";
+-  const range=html("span","small",undefined,pages);
+-  const next=workshopButton(pages,"Next",()=>turnPage(1));next.id="archive-next";
+-  for(const button of [previous,next])button.setAttribute("aria-controls",box.id);
+-  function lessonTitle(lesson) {
+-    return `${String(lesson.key||"").replaceAll("-"," ")} · ${lesson.author}`;
+-  }
+-  function drawComparison() {
+-    comparison.replaceChildren();
+-    html("h3","","Compare two lessons",comparison);
+-    const chosen=archiveState.compare.map(id=>lessons.find(lesson=>lesson.selectionId===id));
+-    const status=html("p","small",`${chosen.length} of 2 chosen. Choose Compare beside a lesson; choices stay while you search or turn pages.`,comparison);
+-    status.setAttribute("role","status");
+-    if(lessons.some(lesson=>lesson.id===undefined))
+-      html("p","small","In this older snapshot, comparison choices apply only to this moment.",comparison);
+-    if(!chosen.length)return;
+-    html("p","small","These public summaries omit the supporting evidence. Side by side does not establish agreement or a replacement relationship; a review count is not proof that a claim is true.",comparison);
+-    const clear=workshopButton(comparison,"Clear comparison",()=>{
+-      archiveState.compare=[];renderPage();comparison.focus({preventScroll:true});
+-    });clear.id="archive-compare-clear";
+-    const table=html("table","study-compare-table",undefined,comparison);
+-    html("caption","small",`Lessons at event ${frame.seq}; later claims and reviews are hidden.`,table);
+-    const head=html("tr","",undefined,html("thead","",undefined,table));
+-    html("td","",undefined,head);
+-    chosen.forEach(lesson=>{
+-      const cell=html("th","",undefined,head);cell.setAttribute("scope","col");
+-      const title=lessonTitle(lesson);
+-      html("span","",title,cell);
+-      const remove=workshopButton(cell,"Remove",()=>{
+-        archiveState.compare=archiveState.compare.filter(id=>id!==lesson.selectionId);
+-        renderPage();comparison.focus({preventScroll:true});
+-      });remove.id=`archive-compare-remove-${encodeURIComponent(lesson.selectionId)}`;
+-      remove.setAttribute("aria-label",`Remove ${title}: ${lesson.claim} from comparison`);
+-    });
+-    const body=html("tbody","",undefined,table);
+-    for(const [label,value] of [["The claim",lesson=>lesson.claim],["Written by",lesson=>lesson.author],["Review state",lessonReviewWords]]) {
+-      const row=html("tr","",undefined,body),heading=html("th","",label,row);heading.setAttribute("scope","row");
+-      chosen.forEach(lesson=>{
+-        const cell=html("td","",value(lesson),row);
+-        cell.setAttribute("data-idea",lessonTitle(lesson));
+-      });
+-    }
+-  }
+-  function renderPage() {
+-    drawTrail();
+-    drawComparison();
+-    const query=workshopSearchText(archiveState.query);
+-    const matches=lessons.filter(lesson=>{
+-      const status=lesson.status==="observed"?(lesson.reviews>0?"reviewed":"unchecked"):lesson.status;
+-      return (archiveState.status==="all"||archiveState.status===status)&&(!query||
+-        [lesson.key,String(lesson.key||"").replaceAll("-"," "),lesson.claim,lesson.author].some(value=>workshopSearchText(value).includes(query)));
+-    });
+-    archiveState.page=Math.max(0,Math.min(archiveState.page,Math.ceil(matches.length/ARCHIVE_PAGE_SIZE)-1));
+-    const start=archiveState.page*ARCHIVE_PAGE_SIZE;
+-    const showing=matches.length?`${start+1}–${Math.min(start+ARCHIVE_PAGE_SIZE,matches.length)}`:"0";
+-    results.textContent=`${matches.length} of ${lessons.length} lessons match search and state at this moment · showing ${showing}`;
+-    clear.disabled=!archiveState.query;
+-    box.replaceChildren();
+-    matches.slice(start,start+ARCHIVE_PAGE_SIZE).forEach(lesson=>{
+-      const entry=lessonEntry(lesson,box),chosen=archiveState.compare.includes(lesson.selectionId);
+-      const compare=workshopButton(entry,chosen?"Remove from comparison":"Compare",()=>{
+-        archiveState.compare=chosen?archiveState.compare.filter(id=>id!==lesson.selectionId):[...archiveState.compare,lesson.selectionId];
+-        renderPage();
+-        if(archiveState.compare.length===2){comparison.focus({preventScroll:true});comparison.scrollIntoView?.({block:"nearest"});}
+-        else $(compare.id)?.focus({preventScroll:true});
+-      });
+-      compare.id=`archive-compare-${encodeURIComponent(lesson.selectionId)}`;compare.disabled=!chosen&&archiveState.compare.length===2;
+-      compare.setAttribute("aria-label",`${chosen?"Remove":"Compare"} ${lessonTitle(lesson)}: ${lesson.claim}${chosen?" from comparison":""}`);
+-      compare.setAttribute("aria-pressed",String(chosen));compare.setAttribute("aria-controls",comparison.id);
+-      if(Number.isInteger(lesson.id)&&lesson.id>0) {
+-        const follow=workshopButton(entry,"Follow changes",()=>{
+-          archiveState.trailId=lesson.id;archiveState.trailPage=0;drawTrail();workshopFocus(trail.id,true);
+-        });follow.id=`archive-follow-${lesson.id}`;
+-        follow.setAttribute("aria-controls",trail.id);
+-        follow.setAttribute("aria-label",`Follow changes to ${lessonTitle(lesson)}: ${lesson.claim}`);
+-      } else html("p","small","This older summary has no stable lesson identity to follow across moments.",entry);
+-    });
+-    if(!matches.length)html("p","empty-note","No lessons match. Clear search or choose All lessons to look again.",box);
+-    previous.disabled=archiveState.page===0;next.disabled=start+ARCHIVE_PAGE_SIZE>=matches.length;
+-    range.textContent=matches.length?`${start+1}–${Math.min(start+ARCHIVE_PAGE_SIZE,matches.length)} of ${matches.length}`:"0 lessons";
+-    pages.hidden=matches.length<=ARCHIVE_PAGE_SIZE;
+-  }
+-  renderPage();
++  const slot=html("div","room-asset",undefined,content);
++  slot.tabIndex=-1;
++  mountedRoom={slot,room:"archive",frame,record:data,topic:"archive",asset:globalThis.EmberhallArchiveRoom,
++    focusAfterUpdate(id) {return id==="archive-history-load"?"archive-trail":id;},
++    addFailureLink(stage) {roomPassages(stage,"archive");},
++    paint(stage,asset) {
++      asset.render(stage,{
++        html,$,workshopButton,workshopSearchText,workshopFocus,clip,lessonEntry,lessonReviewWords,
++        renderArchiveReturn,
++        hasArchiveTrail:id=>Boolean(archiveForMoment(id)),
++        needsHistoryLoad:id=>Boolean(data?.history?.current_only&&historyLength()>1&&(!boundedNavigation||!archiveForMoment(id))),
++        loadEarlierChanges:async(id,load,status,active)=>{
++          if(boundedNavigation)return loadBoundedArchive(id,load,status,active===load);
++          load.disabled=true;status.textContent="Loading earlier lesson changes…";
++          const ready=await ensureHistory();
++          load.disabled=false;
++          if(!ready)status.textContent="Earlier changes could not be loaded. Try again.";
++          if(ready&&selected==="archive"&&archiveState.trailId===id&&
++             (document.activeElement===active||document.activeElement===document.body))
++            workshopFocus("archive-trail",true);
++        },
++        archiveLessonChanges,
++        visitLessonMoment(lesson,change,visit) {
++          if(boundedNavigation) {
++            const origin={sequence:frame.seq,identity:publicationIdentity(data),current,
++              state:{...archiveState,compare:[...archiveState.compare]},target:visit.id};
++            return jumpToSequence(change.sequence,()=>{
++              archiveReturn??=origin;
++              archiveState={...archiveState,query:"",status:"all",page:0,compare:[],trailPage:0};
++              render();workshopFocus("archive-trail",true);
++            });
++          }
++          // Keep nested trips anchored until their original published moment is lost.
++          if(!archiveReturn||(!boundedNavigation&&!data.frames.some(moment=>moment.seq===archiveReturn.sequence)))
++            archiveReturn={sequence:frame.seq,identity:boundedNavigation?publicationIdentity(data):null,current,
++              state:{...archiveState,compare:[...archiveState.compare]},target:visit.id};
++          archiveState={...archiveState,query:"",status:"all",page:0,compare:[],trailPage:0};
++          jumpToSequence(change.sequence);workshopFocus("archive-trail",true);
++        },
++      },{current,frame,frames:data?.frames,state:archiveState,pageSize:ARCHIVE_PAGE_SIZE});
++    }};
++  paintMountedRoom(mountedRoom);
+ }
+ let countingState={agent:"all",lane:"all",handoffs:"all",outcome:"all",query:"",page:0};
+ function countingOutcome(run) {
+@@ -5564,13 +5422,15 @@ function paintMountedRoom(mount,focusId=null) {
+ }
+ function updateMountedRoom(topic) {
+   const mount=mountedRoom;
++  const hasViewQuery=typeof document.querySelector==="function";
+   if(mount?.topic!==topic||mount.room!==selected||mount.frame!==frame||mount.record!==data||
+      mount.slot.isConnected===false||
+-     document.querySelector?.(".page-view:not([hidden])")?.id!=="house-view")return;
++     (hasViewQuery&&document.querySelector(".page-view:not([hidden])")?.id!=="house-view"))return false;
+   const active=document.activeElement;
+   const id=active?.id&&mount.slot.contains(active)?active.id:
+     active===document.body||active?.isConnected===false?mount.retryFocus:null;
+   paintMountedRoom(mount,id?mount.focusAfterUpdate(id):null);
++  return true;
+ }
+ function renderGalleryRoom(content) {
+   reconcileCreationPicture();
+diff --git a/site/index.html b/site/index.html
+index f71f6a042d351eefdbfd3d666d3c22e4f6374155..cd13a835a959df0f253d9d2c19f523c78bc7bcf9 100644
+--- a/site/index.html
++++ b/site/index.html
+@@ -811,7 +811,8 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Embe
+ })(globalThis);
+   </script>
+   <script src="gallery-room.js?v=1" defer></script>
+-  <script src="house.js?v=choice-progress-1&amp;gallery-room=1&amp;workshop=search-1&amp;load-recovery=1&amp;rooms=fit-1&amp;living=26&amp;council=room-2&amp;balance=legend-1&amp;assay=2&amp;skein=2&amp;bookmarks=1&amp;room-visits=1&amp;hearth-speaker=1&amp;study-keeps=1&amp;study-filters=1&amp;beds-runs=1&amp;council-links=1&amp;door=1&amp;interiors=2&amp;current=1&amp;bounded-history=1&amp;longtable=1&amp;history-feedback=1" id="house-renderer" defer></script>
++  <script src="archive-room.js?v=1" defer></script>
++  <script src="house.js?v=choice-progress-1&amp;gallery-room=1&amp;archive-room=1&amp;workshop=search-1&amp;load-recovery=1&amp;rooms=fit-1&amp;living=26&amp;council=room-2&amp;balance=legend-1&amp;assay=2&amp;skein=2&amp;bookmarks=1&amp;room-visits=1&amp;hearth-speaker=1&amp;study-keeps=1&amp;study-filters=1&amp;beds-runs=1&amp;council-links=1&amp;door=1&amp;interiors=2&amp;current=1&amp;bounded-history=1&amp;longtable=1&amp;history-feedback=1" id="house-renderer" defer></script>
+ </head>
+ <body>
+   <a class="skip-link" id="skip-content" href="#house-view">Skip to content</a>
+diff --git a/tests/test_archive_lessons.py b/tests/test_archive_lessons.py
+index 42351cb922f86cbfc90efe06e12acfc047e06378..34ce961b64d88fe8bd62987e2579b1e501bc1bf7 100644
+--- a/tests/test_archive_lessons.py
++++ b/tests/test_archive_lessons.py
+@@ -8,7 +8,8 @@ ROOT = Path(__file__).resolve().parents[1]
+ HARNESS = r'''
+ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+ class Element {
+-  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attrs={};this.textContent='';}
++  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attrs={};this.textContent='';this.isConnected=true;}
++  contains(node){return all(this).includes(node);}
+   appendChild(node){this.children.push(node);return node;}
+   replaceChildren(...nodes){this.children=[...nodes];}
+   setAttribute(k,v){this.attrs[k]=v;}
+@@ -23,6 +24,7 @@ const root=new Element('div');
+ const document={activeElement:null,createElement:tag=>new Element(tag),
+   getElementById:id=>all(root).find(n=>n.id===id)||null};
+ const ctx=vm.createContext({assert,document,console,Intl,Date,Math,root,all,text});
++vm.runInContext(fs.readFileSync(require('node:path').join(require('node:path').dirname(process.argv[1]),'archive-room.js'),'utf8'),ctx);
+ const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
+ assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),ctx);
+ vm.runInContext(`
+diff --git a/tests/test_archive_room.py b/tests/test_archive_room.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..76bd87590c9a58587cf6e5f26403bcb46cac4455
+--- /dev/null
++++ b/tests/test_archive_room.py
+@@ -0,0 +1,239 @@
++"""Exercise the separated Archive room asset, host isolation, and publisher delivery."""
++from pathlib import Path
++import shutil
++import subprocess
++import unittest
++
++from house.home_work import git
++from house.publish import BRANCH, publish
++from tests.support import HouseCase
++
++ROOT = Path(__file__).resolve().parents[1]
++HARNESS = r'''
++const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
++class Element {
++  constructor(tag){this.tag=tag;this.dataset={};this.style={};this.children=[];this.listeners={};this.attrs={};this.textContent='';this.isConnected=true;}
++  contains(node){return all(this).includes(node);}
++  appendChild(node){this.children.push(node);return node;}
++  replaceChildren(...nodes){this.children=[...nodes];}
++  setAttribute(k,v){this.attrs[k]=v;}
++  addEventListener(k,fn){this.listeners[k]=fn;}
++  focus(){document.activeElement=this;}
++  scrollIntoView(){this.scrolled=true;}
++}
++const all=n=>[n,...n.children.flatMap(all)];
++const text=n=>[n.textContent,...n.children.map(text)].filter(Boolean).join(' ');
++const root=new Element('div'),nodes={};
++let activeView='house-view';
++const document={
++  body:new Element('body'),
++  activeElement:null,
++  createElement:tag=>new Element(tag),
++  querySelector:sel=>sel==='.page-view:not([hidden])'?(activeView?{id:activeView}:null):root,
++  getElementById:id=>all(root).find(n=>n.id===id)||nodes[id]||null,
++};
++const ctx=vm.createContext({assert,document,URL,AbortSignal,console,Intl,Date,Math,process,root,all,text,nodes,Element,
++  setActiveView:id=>{activeView=id;}});
++const archiveAssetPath=require('node:path').join(require('node:path').dirname(process.argv[1]),'archive-room.js');
++if(fs.existsSync(archiveAssetPath))vm.runInContext(fs.readFileSync(archiveAssetPath,'utf8'),ctx);
++const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
++assert(source.endsWith(tail));
++vm.runInContext(source.slice(0,-tail.length),ctx);
++vm.runInContext(`
++const get=id=>document.getElementById(id);
++const lesson=(id,key,status='observed',reviews=0,author='Fern',claim='Keep the record.')=>({id,key,status,reviews,author,claim});
++const rooms=[
++  {id:'archive',name:'The Archive',status:'open',floor:0},
++  {id:'workshop',name:'The Workshop',status:'open',floor:0},
++  {id:'gallery',name:'The Gallery',status:'open',floor:1},
++  {id:'hearth',name:'The Hearth',status:'open',floor:0},
++];
++frame={seq:90,rooms,residents:[],tasks:[],scars:[],archive:[
++  lesson(10,'keep-records','observed',1,'Alder','Keep each receipt.'),
++  lesson(11,'check-bounds','contested',1,'Bay','Check bounds before saving.'),
++]};
++data={house_id:'h',journal_head:'j',source_head:'s',frames:[frame],scars:{}};
++current=true;selected='archive';
++const show=()=>{root.replaceChildren();renderLessons(root);};
++`,ctx);
++'''
++
++
++@unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
++class ArchiveRoomTests(unittest.TestCase):
++    def run_renderer(self, checks):
++        result = subprocess.run(
++            ["node", "-e", HARNESS + "\nctx.EmberhallHistoryArchive=require(process.argv[2]);\nvm.runInContext(" + repr(checks) + ",ctx);",
++             str(ROOT / "site/house.js"), str(ROOT / "site/history-archive.js")],
++            capture_output=True, text=True, timeout=15)
++        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
++
++    def test_separate_archive_asset_mounts_behind_host_and_keeps_search_compare_trail(self):
++        self.run_renderer(r'''
++assert.equal(globalThis.EmberhallArchiveRoom?.version,1);
++assert.equal(typeof globalThis.EmberhallArchiveRoom?.render,'function');
++const before=JSON.stringify(frame);
++show();
++assert.equal(mountedRoom?.room,'archive');
++assert.equal(mountedRoom?.topic,'archive');
++assert.equal(mountedRoom?.asset,globalThis.EmberhallArchiveRoom);
++assert.equal(mountedRoom?.slot?.className,'room-asset');
++assert.equal(mountedRoom?.slot?.tabIndex,-1);
++get('archive-search').value='receipt';
++get('archive-search').listeners.input();
++assert.match(text(get('archive-results')),/^1 of 2 lessons/);
++get('archive-follow-10').listeners.click();
++assert.equal(get('archive-trail').hidden,false);
++assert.match(text(get('archive-trail')),/First available view · event 90/);
++assert.equal(JSON.stringify(frame),before);
++''')
++
++    def test_bounded_arrival_repaints_slot_in_place_and_ignores_stale_or_hidden(self):
++        self.run_renderer(r'''
++(async()=>{
++data={house_id:'h',journal_head:'j',source_head:'s',frames:[frame],scars:{},
++  history:{current_only:true,total_frames:90,last_sequence:90}};
++boundedNavigation={};
++archiveState.trailId=10;archiveState.query='receipt';
++show();
++const initialSlot=mountedRoom.slot;
++let wholeRefreshes=0;
++refreshView=()=>{wholeRefreshes++;};
++let resolveLoad;
++boundedArchiveLoader={current:null,load:()=>new Promise(resolve=>{resolveLoad=resolve;})};
++const load=get('archive-history-load');
++Object.defineProperty(load,'disabled',{configurable:true,get(){return this.blocked||false;},
++  set(v){this.blocked=v;if(v&&document.activeElement===this)document.activeElement=document.body;}});
++load.focus();
++const pending=load.listeners.click();
++boundedArchiveLoader.current={identity:{house_id:'h',journal_head:'j',source_head:'s'},
++  trail:{lesson_id:10,last_sequence:90,rows:[[10,frame.archive[0]]]}};
++resolveLoad();
++await pending;
++assert.equal(wholeRefreshes,0,'Bounded archive arrival must repaint only the mounted room slot');
++assert.equal(mountedRoom.slot,initialSlot);
++assert.equal(get('archive-history-load'),null);
++assert.match(text(get('archive-trail')),/First available view · event 10/);
++assert.equal(document.activeElement,get('archive-trail'));
++assert.equal(archiveState.query,'receipt');
++
++// Obsolete or hidden updates must not repaint or steal focus.
++let paints=0;
++const orig=globalThis.EmberhallArchiveRoom;
++mountedRoom.asset={version:1,render(...args){paints++;return orig.render(...args);}};
++const search=get('archive-search');search.focus();
++setActiveView('gallery-view');
++assert.equal(updateMountedRoom('archive'),false);
++assert.equal(paints,0);assert.equal(document.activeElement,search);
++setActiveView('house-view');
++selected='workshop';
++assert.equal(updateMountedRoom('archive'),false);
++assert.equal(paints,0);
++selected='archive';
++mountedRoom.slot.isConnected=false;
++assert.equal(updateMountedRoom('archive'),false);
++assert.equal(paints,0);
++mountedRoom.slot.isConnected=true;
++frame={...frame,seq:91};
++assert.equal(updateMountedRoom('archive'),false);
++assert.equal(paints,0);
++})().catch(error=>{console.error(error);process.exitCode=1;});
++''')
++
++    def test_missing_incompatible_and_throwing_archive_asset_stays_local_and_leaves_workshop_usable(self):
++        self.run_renderer(r'''
++const content=new Element('div');
++for(const id of ['room-kicker','room-title','room-description','room-context'])nodes[id]=new Element('div');
++nodes['room-content']=content;
++const asset=globalThis.EmberhallArchiveRoom;
++const passages=()=>all(content).filter(node=>node.className==='room-passages')
++  .flatMap(nav=>all(nav).filter(node=>node.tag==='a').map(node=>node.href)).join(',');
++for(const broken of [
++  undefined,
++  {version:2,render(){assert.fail('Incompatible asset must never run');}},
++  {version:1,render(stage,services){services.html('p','','Partial archive output',stage);throw Error('Archive failed');}},
++]){
++  globalThis.EmberhallArchiveRoom=broken;
++  selected='archive';roomPanel();
++  assert.match(text(content),/This room’s display is unavailable/);
++  assert.equal(passages(),'#room/workshop,#room/gallery,#room/hearth');
++  assert.doesNotMatch(text(content),/Partial archive output|Find a lesson/);
++  selected='workshop';roomPanel();
++  assert.doesNotMatch(text(content),/This room’s display is unavailable/);
++  assert.equal(mountedRoom,null);
++}
++globalThis.EmberhallArchiveRoom=asset;
++selected='archive';roomPanel();
++assert.match(text(content),/Find a lesson/);
++assert.doesNotMatch(text(content),/This room’s display is unavailable/);
++''')
++
++    def test_failed_bounded_update_replaces_display_and_keeps_focus_local(self):
++        self.run_renderer(r'''
++(async()=>{
++data={house_id:'h',journal_head:'j',source_head:'s',frames:[frame],scars:{},
++  history:{current_only:true,total_frames:90,last_sequence:90}};
++boundedNavigation={};
++archiveState.trailId=10;
++const asset=globalThis.EmberhallArchiveRoom;
++globalThis.EmberhallArchiveRoom={...asset,render(stage,services,moment){
++  asset.render(stage,services,moment);
++  if(services.hasArchiveTrail(10))throw Error('Archive failed during update');
++}};
++show();
++assert(get('archive-history-load'));
++boundedArchiveLoader={current:null,load:async()=>{
++  boundedArchiveLoader.current={identity:{house_id:'h',journal_head:'j',source_head:'s'},
++    trail:{lesson_id:10,last_sequence:90,rows:[[10,frame.archive[0]]]}};
++}};
++const load=get('archive-history-load');load.focus();
++await load.listeners.click();
++assert.match(text(root),/This room’s display is unavailable/);
++assert(all(root).some(node=>node.tag==='a'&&node.href==='#room/workshop'));
++assert.doesNotMatch(text(root),/Find a lesson|First available view/);
++assert.equal(document.activeElement,mountedRoom.slot);
++})().catch(error=>{console.error(error);process.exitCode=1;});
++''')
++
++
++class ArchiveRoomPublicationTests(HouseCase):
++    def test_room_assets_publish_committed_bytes_for_gallery_archive_and_future_rooms(self):
++        site = self.repo / "site"
++        site.mkdir()
++        (site / "index.html").write_text(
++            '<script src="gallery-room.js?v=1" defer></script>\n'
++            '<script src="archive-room.js?v=1" defer></script>\n'
++            '<script src="workshop-room.js?v=1" defer></script>\n'
++        )
++        (site / "house.js").touch()
++        (site / "house.css").touch()
++        gallery_bytes = (ROOT / "site/gallery-room.js").read_bytes()
++        archive_bytes = (ROOT / "site/archive-room.js").read_bytes()
++        workshop_bytes = b"// Committed third room fixture\n"
++        (site / "gallery-room.js").write_bytes(gallery_bytes)
++        (site / "archive-room.js").write_bytes(archive_bytes)
++        (site / "workshop-room.js").write_bytes(workshop_bytes)
++        (site / "unreferenced-room.js").write_bytes(b"// Must not publish\n")
++        self.commit_fixture()
++        (site / "archive-room.js").write_text("Private uncommitted draft")
++        (site / "workshop-room.js").write_text("Private third room draft")
++
++        publish(self.record)
++
++        published = set(self.record.git("ls-tree", "--name-only", BRANCH).decode().splitlines())
++        self.assertIn("gallery-room.js", published)
++        self.assertIn("archive-room.js", published)
++        self.assertIn("workshop-room.js", published)
++        self.assertNotIn("unreferenced-room.js", published)
++        self.assertEqual(self.record.git("show", BRANCH + ":gallery-room.js"), gallery_bytes)
++        self.assertEqual(self.record.git("show", BRANCH + ":archive-room.js"), archive_bytes)
++        self.assertEqual(self.record.git("show", BRANCH + ":workshop-room.js"), workshop_bytes)
++
++    def commit_fixture(self):
++        git(self.repo, "add", "site")
++        git(self.repo, "-c", "commit.gpgsign=false", "-c", "user.name=Test",
++            "-c", "user.email=test@local", "commit", "-m", "Archive room publication fixture")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_gallery_catalog_arrival.py b/tests/test_gallery_catalog_arrival.py
+index b1aac5745acec1cd4ce3e19711ddb889655bb8b1..f94618cd79a698465d8386e70e3245708b3bfb03 100644
+--- a/tests/test_gallery_catalog_arrival.py
++++ b/tests/test_gallery_catalog_arrival.py
+@@ -33,7 +33,8 @@ if(path==='projects.json'){
+     # This practice publication supplies a single legacy snapshot.
+     page = page.replace('globalThis.EmberhallBoundedHistoryEnabled=true',
+                         'globalThis.EmberhallBoundedHistoryEnabled=false')
+-    path.write_text(page.replace('src="gallery-room.js', 'src="../site/gallery-room.js'))
++    path.write_text(page.replace('src="gallery-room.js', 'src="../site/gallery-room.js')
++                    .replace('src="archive-room.js', 'src="../site/archive-room.js'))
+     preview = Path('projects/tessera-loom/gallery-preview.svg')
+     target = path.parent / preview
+     target.parent.mkdir(parents=True, exist_ok=True)
+diff --git a/tests/test_workshop_history.py b/tests/test_workshop_history.py
+index 2893938732ce4f5f8d535686dc6ac9a7824bd99b..76c3bc50e110047cfe641d2abe28f9bab2e89f75 100644
+--- a/tests/test_workshop_history.py
++++ b/tests/test_workshop_history.py
+@@ -99,7 +99,7 @@ assert.doesNotMatch(text(panel()),/PRIVATE-RESULT|a.txt|Immutable fixture/);
+ 
+     def test_actual_publisher_delivers_every_local_page_asset(self):
+         (self.repo / "site").mkdir()
+-        for name in ("index.html", "house.js", "house.css", "gallery-room.js"):
++        for name in ("index.html", "house.js", "house.css", "gallery-room.js", "archive-room.js"):
+             shutil.copyfile(ROOT / "site" / name, self.repo / "site" / name)
+         git(self.repo, "add", "site")
+         git(self.repo, "-c", "commit.gpgsign=false", "-c", "user.name=Test",
+@@ -120,7 +120,7 @@ assert.doesNotMatch(text(panel()),/PRIVATE-RESULT|a.txt|Immutable fixture/);
+ 
+         parser = Assets()
+         parser.feed(page)
+-        self.assertEqual(set(parser.paths), {"house.js", "house.css", "gallery-room.js"})
++        self.assertEqual(set(parser.paths), {"house.js", "house.css", "gallery-room.js", "archive-room.js"})
+         for path in parser.paths:
+             self.assertEqual(git(self.repo, "show", BRANCH + ":" + path), (ROOT / "site" / path).read_text().rstrip())
+         self.assertNotIn("renderWorkshopExplorer", (ROOT / "site/house.js").read_text())
