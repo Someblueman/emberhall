@@ -1551,6 +1551,7 @@ function visibleScars() {
   return marks;
 }
 function choose(room) {
+  if(room==="bench")clearRepairLinkScope();
   if(typeof window!=="undefined") {
     const fragment=room?`#room/${encodeURIComponent(room)}`:"#house-view";
     if(window.location?.hash!==fragment)window.history?.pushState(null,"",fragment);
@@ -1642,8 +1643,9 @@ function showViewForHash(hash, focusTarget=false) {
   const wish=linkedDoorWish(hash);
   const repairArea=linkedRepairArea(hash);
   const repairEntry=linkedRepairEntry(hash);
-  if(repairArea)Object.assign(repairBenchState,{query:"",room:repairArea,status:"open"});
-  if(repairEntry)Object.assign(repairBenchState,{query:repairEntry,room:"all",status:"all"});
+  if(repairArea)Object.assign(repairBenchState,{query:"",room:repairArea,status:"open",linkScoped:true});
+  if(repairEntry)Object.assign(repairBenchState,{query:repairEntry,room:"all",status:"all",linkScoped:true});
+  if(targetId==="room/bench")clearRepairLinkScope();
   pendingRoomTarget=focusTarget&&!frame&&(wish||repairEntry)?{wish,repair:repairEntry}:null;
   const routes={"house-view":"house-view","projects-view":"projects-view","shelf-card":"projects-view",
     "gallery-view":"gallery-view","creations-card":"gallery-view","finished-card":"gallery-view",
@@ -3686,7 +3688,11 @@ function renderRoomRepairLink(content,room) {
   link.id=`repair-signpost-${room.id}`;
   link.href=`#room/bench/${room.id}`;
 }
-let repairBenchState={query:"",room:"all",status:"all",doneOpen:false};
+let repairBenchState={query:"",room:"all",status:"all",doneOpen:false,linkScoped:false};
+function clearRepairLinkScope() {
+  if(repairBenchState.linkScoped)
+    Object.assign(repairBenchState,{query:"",room:"all",status:"all",linkScoped:false});
+}
 function renderRepairBench(content) {
   const panel=html("div","repair-bench",undefined,content);
   const open=REPAIR_BENCH.filter(item=>item.open),done=REPAIR_BENCH.filter(item=>!item.open);
@@ -3717,7 +3723,7 @@ function renderRepairBench(content) {
   }
   status.value=repairBenchState.status;
   const clear=workshopButton(controls,"Clear search and filters",()=>{
-    repairBenchState.query="";repairBenchState.room="all";repairBenchState.status="all";
+    Object.assign(repairBenchState,{query:"",room:"all",status:"all",linkScoped:false});
     search.value="";room.value="all";status.value="all";
     draw();search.focus({preventScroll:true});
   });clear.id="repair-clear";
@@ -3783,9 +3789,14 @@ function renderRepairBench(content) {
     }
     if(!count)html("p","empty-note","No repairs match. Try fewer words or clear the search and filters to see every repair.",list);
   }
-  search.addEventListener("input",()=>{repairBenchState.query=search.value;draw();});
-  room.addEventListener("change",()=>{repairBenchState.room=room.value;draw();});
-  status.addEventListener("change",()=>{repairBenchState.status=status.value;draw();});
+  search.addEventListener("input",()=>updateFilter("query",search.value));
+  room.addEventListener("change",()=>updateFilter("room",room.value));
+  status.addEventListener("change",()=>updateFilter("status",status.value));
+  function updateFilter(key,value) {
+    repairBenchState[key]=value;
+    repairBenchState.linkScoped=false;
+    draw();
+  }
   draw();
   html("p","room-record-note","Open here means the canonical list still marks it open; several are already fixed in the source and wait on the live-page check the note names.",panel);
 }

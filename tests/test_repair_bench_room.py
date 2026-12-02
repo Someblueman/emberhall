@@ -187,6 +187,31 @@ assert.equal(linkedRepairArea('#room/bench/unknown'),null);
 """)
 
     @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
+    def test_plain_bench_route_releases_link_scope(self) -> None:
+        self.run_node_checks(r"""
+const find=id=>document.getElementById(id);
+const fullList=new RegExp(`^${REPAIR_BENCH.length} of ${REPAIR_BENCH.length} repairs match`);
+nodes.overview=new Element('button');
+document.querySelectorAll=()=>[];
+drawHouse=dormControls=()=>{};
+roomPanel=()=>{root.replaceChildren();renderRepairBench(root);};
+for(const [scope,reopen] of [
+  ['R6',()=>showViewForHash('#room/bench')],
+  ['gallery',()=>choose('bench')],
+]){
+  showViewForHash('#room/bench/'+scope);
+  roomPanel();
+  assert.doesNotMatch(find('repair-results').textContent,fullList);
+  reopen();
+  roomPanel();
+  assert.equal(find('repair-search').value,'');
+  assert.equal(find('repair-room').value,'all');
+  assert.equal(find('repair-status').value,'all');
+  assert.match(find('repair-results').textContent,fullList);
+}
+""")
+
+    @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
     def test_direct_links_open_only_the_named_repair(self) -> None:
         self.run_node_checks(r"""
 const find=id=>document.getElementById(id);
