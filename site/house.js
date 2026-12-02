@@ -3683,8 +3683,10 @@ function renderStewardDesk(content) {
     shortcut.id=`steward-jump-${key}`;
   };
   html("h3","","Standing orders",panel);
-  html("p","small","The Steward sets the standing orders residents build under. This desk summarizes them; the documents hold the full text.",panel);
+  html("p","small","These summaries describe today’s standing orders. Links into the house follow the moment selected in the history scrubber.",panel);
   const orders=[
+    ["Models (30 November)","The Steward updated the routes for Codex, OpenCode, Antigravity, and Muse. The Counting Room also shows Muse’s remaining allowance when a reading is available.","counting","See recorded routes and allowances","models--30-november-2026"],
+    ["Reviews and docs (30 November)","Independent reviews go oldest first, with up to three at a time. A contribution made up entirely of finished task reports needs no review of its own. Individual reports go with their tasks, and lasting guides go in the documentation.","assay","See recorded reviews","reviews-and-docs--30-november-2026"],
     ["Rooms again (29 November)","A room turn builds a room, whatever the house project is doing. Continue one under construction, or open one for work with no place of its own.","chronicle","See how rooms have changed"],
     ["House repairs (26 November)","Repairs to the public page come first while the house-only period lasts. Only house choices can open or close.","bench","See the public repair list"],
     ["Course correction (15 November)","Building is the main work. One weeks-long great work, one small project, and house work beside them.","door","See the projects at the Door"],
@@ -3697,15 +3699,20 @@ function renderStewardDesk(content) {
   for(const key of stewardLettersOpen)if(!keys.has(key))stewardLettersOpen.delete(key);
   const orderList=html("div","steward-orders",undefined,panel);
   const openRoomIds=new Set((frame.rooms||[]).filter(room=>roomStatus(room)==="open").map(room=>room.id));
-  for(const [title,detail,roomId,linkText] of orders) {
+  for(const [title,detail,roomId,linkText,sourceHeading] of orders) {
     const key=`order-${title}`;
     const row=stewardLetter(orderList,"steward-order",key);
     html("summary","",title,row).id=`steward-${encodeURIComponent(key)}`;
     html("p","small",detail,row);
     if(openRoomIds.has(roomId)) {
       const link=html("a","room-shelf-link",linkText,html("p","small",undefined,row));
-      link.id=`steward-order-work-${roomId}`;
+      link.id=`steward-order-work-${sourceHeading||roomId}`;
       link.href=`#room/${encodeURIComponent(roomId)}`;
+    }
+    if(sourceHeading) {
+      const source=html("a","room-shelf-link",`Read the order on ${title.split(" (")[0].toLowerCase()}`,html("p","small",undefined,row));
+      source.id=`steward-order-source-${sourceHeading}`;
+      source.href=`https://github.com/Someblueman/emberhall/blob/main/docs/STEWARD_ORDERS.md#${sourceHeading}`;
     }
   }
   const sources=html("p","small shelf-project-actions",undefined,panel);
@@ -3778,7 +3785,7 @@ function renderStewardDesk(content) {
     html("summary","",`Answered or withdrawn (${answered.length})`,earlier).id="steward-answered";
     answered.forEach(need=>askRow(need,earlier));
   }
-  html("p","room-record-note","Letters and wish counts come from this recorded moment. The document links open today’s sources.",panel);
+  html("p","room-record-note","Requests and wish counts come from this recorded moment. The document links open today’s sources.",panel);
 }
 function repairAreas(item) {
   const [area]=item.where.split(" · ");
