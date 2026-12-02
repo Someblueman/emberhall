@@ -856,10 +856,11 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
             raise ValueError("No source HEAD")
         contents = {name: committed_blob(record, head, "site/" + name)
                     for name in ("index.html", "house.css", "house.js")}
-        if b'gallery-room.js?' in contents["index.html"]:
-            gallery = committed_blob(record, head, "site/gallery-room.js", optional=True)
-            if gallery is not None:
-                contents["gallery-room.js"] = gallery
+        for room_asset in sorted(set(re.findall(rb'(?<=src=")([a-z0-9-]+-room\.js)(?=\?)', contents["index.html"]))):
+            asset_name = room_asset.decode("ascii")
+            asset_bytes = committed_blob(record, head, "site/" + asset_name, optional=True)
+            if asset_bytes is not None:
+                contents[asset_name] = asset_bytes
         missing_page = committed_blob(record, head, "site/404.html", optional=True)
         if missing_page is not None:
             contents["404.html"] = missing_page

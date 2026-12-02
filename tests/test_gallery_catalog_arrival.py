@@ -33,7 +33,8 @@ if(path==='projects.json'){
     # This practice publication supplies a single legacy snapshot.
     page = page.replace('globalThis.EmberhallBoundedHistoryEnabled=true',
                         'globalThis.EmberhallBoundedHistoryEnabled=false')
-    path.write_text(page.replace('src="gallery-room.js', 'src="../site/gallery-room.js'))
+    path.write_text(page.replace('src="gallery-room.js', 'src="../site/gallery-room.js')
+                    .replace('src="archive-room.js', 'src="../site/archive-room.js'))
     preview = Path('projects/tessera-loom/gallery-preview.svg')
     target = path.parent / preview
     target.parent.mkdir(parents=True, exist_ok=True)

@@ -99,7 +99,7 @@ assert.doesNotMatch(text(panel()),/PRIVATE-RESULT|a.txt|Immutable fixture/);
 
     def test_actual_publisher_delivers_every_local_page_asset(self):
         (self.repo / "site").mkdir()
-        for name in ("index.html", "house.js", "house.css", "gallery-room.js"):
+        for name in ("index.html", "house.js", "house.css", "gallery-room.js", "archive-room.js"):
             shutil.copyfile(ROOT / "site" / name, self.repo / "site" / name)
         git(self.repo, "add", "site")
         git(self.repo, "-c", "commit.gpgsign=false", "-c", "user.name=Test",
@@ -120,7 +120,7 @@ assert.doesNotMatch(text(panel()),/PRIVATE-RESULT|a.txt|Immutable fixture/);
 
         parser = Assets()
         parser.feed(page)
-        self.assertEqual(set(parser.paths), {"house.js", "house.css", "gallery-room.js"})
+        self.assertEqual(set(parser.paths), {"house.js", "house.css", "gallery-room.js", "archive-room.js"})
         for path in parser.paths:
             self.assertEqual(git(self.repo, "show", BRANCH + ":" + path), (ROOT / "site" / path).read_text().rstrip())
         self.assertNotIn("renderWorkshopExplorer", (ROOT / "site/house.js").read_text())
