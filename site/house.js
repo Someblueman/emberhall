@@ -1587,6 +1587,7 @@ function skipToContent(event) {
   target.focus({preventScroll:true});
   target.scrollIntoView({block:"start"});
 }
+let pendingCouncilRecord=null;
 // Hidden secondary views need no record DOM. Drop their old rows/listeners so a
 // later snapshot is not retained, then rebuild the visited view from current globals.
 function renderAuxiliaryViews() {
@@ -1618,12 +1619,35 @@ function renderAuxiliaryViews() {
   }
   if(view==="accounts-view")accounts();
   if(view==="projects-view"||view==="gallery-view")shelf();
-  if(view==="council-view")voting();
+  if(view==="council-view") {
+    voting();
+    if(pendingCouncilRecord) {
+      const record=$(pendingCouncilRecord);
+      pendingCouncilRecord=null;
+      if(record) {
+        record.open=true;votingOpened.add(record.id);
+        focusCouncilRecord(record);
+      }
+    }
+  }
   if(view==="gallery-view")renderCollection();
 }
 function showViewForHash(hash, focusTarget=false) {
   const targetId=String(hash||"").replace(/^#/,"");
   const roomRoute=targetId.startsWith("room/");
+  const councilRoute=targetId.startsWith("council-view/");
+  pendingCouncilRecord=null;
+  const councilMatch=/^council-view\/(proposal|choice)\/(.+)$/.exec(targetId);
+  if(councilMatch) {
+    try {
+      const id=decodeURIComponent(councilMatch[2]);
+      pendingCouncilRecord=councilRecordId(councilMatch[1],id);
+      votingState={query:"",status:"all",kind:"all"};
+    } catch {
+      // A malformed link still opens the Council list.
+    }
+  }
+  const councilTarget=pendingCouncilRecord;
   const wish=linkedDoorWish(hash);
   const repairArea=linkedRepairArea(hash);
   if(repairArea)Object.assign(repairBenchState,{query:"",room:repairArea,status:"open"});
@@ -1631,7 +1655,7 @@ function showViewForHash(hash, focusTarget=false) {
   const routes={"house-view":"house-view","projects-view":"projects-view","shelf-card":"projects-view",
     "gallery-view":"gallery-view","creations-card":"gallery-view","finished-card":"gallery-view",
     "council-view":"council-view","voting-card":"council-view","accounts-view":"accounts-view"};
-  const viewId=routes[targetId]||"house-view",view=$(viewId);
+  const viewId=(councilRoute?"council-view":routes[targetId])||"house-view",view=$(viewId);
   if(!view)return;
   document.querySelectorAll(".page-view").forEach(section=>{section.hidden=section.id!==viewId;});
   document.querySelectorAll(".view-nav a").forEach(link=>{
@@ -1646,11 +1670,12 @@ function showViewForHash(hash, focusTarget=false) {
     renderAuxiliaryViews();
   }
   if(focusTarget) {
+    if(councilTarget&&(!frame||$(councilTarget)===document.activeElement))return;
     if(roomRoute) {
       if(!wish||frame)focusRoomLink(wish);
       return;
     }
-    const target=$(targetId)||view;
+    const target=councilRoute?view:($(targetId)||view);
     target?.focus?.({preventScroll:true});
     target?.scrollIntoView?.({block:"start"});
   }
@@ -6242,13 +6267,29 @@ function renderProposalWording(proposal, container) {
   }
   html("p", "vote-reason", proposal.text, container);
 }
+function councilRecordId(kind,id) {
+  return `vote-${kind==="choice"?"choice":"rule"}-${id}`;
+}
+function focusCouncilRecord(record) {
+  record?.focus({preventScroll:true});record?.scrollIntoView?.({block:"start"});
+}
+function councilRecordHref(kind,id) {
+  return `#council-view/${kind}/${encodeURIComponent(id)}`;
+}
 function openCouncilRecord(kind,id) {
   const records=kind==="choice"?frame.voting?.choices:kind==="proposal"?frame.voting?.proposals:null;
   // A stale room link may outlive its frame. Never resolve it against later history.
   if(!records?.some(record=>record.id===id))return false;
+  if(current) {
+    const address=councilRecordHref(kind,id);
+    if(typeof window!=="undefined"&&window.location?.hash!==address)
+      window.history?.pushState(null,"",address);
+    showViewForHash(address,true);
+    return true;
+  }
   votingState={query:"",status:"all",kind:"all"};
   voting();
-  const targetId=`vote-${kind==="choice"?"choice":"rule"}-${id}`;
+  const targetId=councilRecordId(kind,id);
   const target=$(targetId);
   if(!target)return false;
   target.open=true;votingOpened.add(targetId);
@@ -6256,17 +6297,19 @@ function openCouncilRecord(kind,id) {
     window.history?.pushState(null,"","#council-view");
   showViewForHash("#council-view");
   // Routing rebuilds the Council list; focus its mounted record, not the old node.
-  const mountedTarget=$(targetId);
-  mountedTarget?.focus({preventScroll:true});mountedTarget?.scrollIntoView?.({block:"start"});
+  focusCouncilRecord($(targetId));
   return true;
 }
 function councilRecordLink(parent,kind,record) {
   const label=kind==="choice"?"Read the votes →":"Read the proposal and evidence →";
   const link=html("a","room-shelf-link",label,parent);
-  link.id=`council-${kind}-${record.id}`;link.href="#council-view";
+  link.id=`council-${kind}-${record.id}`;link.href=current?councilRecordHref(kind,record.id):"#council-view";
   const title=kind==="choice"?(record.candidates||[]).map(c=>titleFor(c,"candidate")).join(" or "):titleFor(record,"proposal");
   link.setAttribute("aria-label",`${label.replace(" →","")}: ${title}`);
-  link.addEventListener("click",event=>{event.preventDefault();openCouncilRecord(kind,record.id);});
+  link.addEventListener("click",event=>{
+    if(event.defaultPrevented||event.button>0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+    event.preventDefault();openCouncilRecord(kind,record.id);
+  });
 }
 function renderCouncilRoom(content) {
   const moment=current?"live":frame.seq;
