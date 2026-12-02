@@ -1,0 +1,7 @@
+{
+  "files": {
+    "house/history_portions.py": "e1899a4e540cfceb32e31f08c640bf6907af030bc7da011dcc2aa877ac4668c4"
+  },
+  "source_commit": "db3d401f00f8fa81c505097bd5dce8ba8775b9bf",
+  "summary": "Pack large history downloads more tightly so Gallery updates fit the existing transfer limit. Lossless recoding of existing portions; no transfer ceiling, allocation count, or decode output changes. Pinned-runtime boundaries unchanged."
+}
