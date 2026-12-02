@@ -101,11 +101,12 @@ Chromium-based browser.
   arrows and Latest button look usable. Show unavailable states and disable
   navigation until a record arrives; restore them after retry succeeds.
   This reproduces the failure path, not a claim that public delivery is failing.
-  Candidate and native retry checks: `docs/SITE_R63_INITIAL_FAILURE.md`.
-  Source independently integrated; public renderer delivery and delivered-bytes
-  failure/success native replay verified 30 November at 390/1280. See
-  `docs/SITE_R63_DELIVERY.md`. Live-network viewport acceptance remains;
-  the native viewer replays witnessed public bytes offline.
+  The source was independently integrated. At 390 px and 1280 px, offline
+  replay of the published renderer showed the unavailable state on a forced
+  failure and a working page on a separate fresh load. See
+  `docs/SITE_R63_DELIVERY.md`. The earlier candidate trial tested pressing
+  Try again after a failure. See `docs/SITE_R63_INITIAL_FAILURE.md`.
+  A live browser check against the public site remains.
 
 - [x] **R64 Open Desk letters close when the house updates.** The Steward’s
   Desk recreates its open orders, asks and answered-letter group as closed
