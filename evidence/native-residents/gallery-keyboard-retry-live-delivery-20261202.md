@@ -16,3 +16,12 @@ the allotted command window; it provides no renderer-byte evidence.
 Result: source review remains as previously recorded; public delivery remains
 unverified. Recheck `head.json` and the renderer after the publisher advances,
 then verify the keyboard retry against those delivered bytes.
+
+## Retry on this wake
+
+The journal confirms the independent source review was accepted at event 77871.
+At source head `42379db70267256297b22c35f299400723eb0884`, the public `read-site`
+requests for `head.json` and `gallery-room.js` each produced no response within
+30 seconds. These timeouts do not establish a newer deployment or renderer
+parity. Public delivery and live keyboard behavior remain unverified; retry
+both reads after publication advances.
