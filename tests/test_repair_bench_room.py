@@ -223,6 +223,38 @@ assert.equal(repairBenchState.query,done);
 """)
 
     @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
+    def test_direct_link_lands_on_repair_after_first_mount_and_navigation(self) -> None:
+        self.run_node_checks(r"""
+const find=id=>document.getElementById(id);
+const open=REPAIR_BENCH.find(item=>item.open).id;
+const done=REPAIR_BENCH.find(item=>!item.open).id;
+globalThis.window={location:{hash:'#room/bench/'+open}};
+nodes['house-view']=root;
+document.querySelectorAll=()=>[];
+frame=undefined;
+render=()=>{
+  frame={rooms:[{id:'bench'}]};
+  assert.equal(linkedRoom(),'bench');
+  root.replaceChildren();
+  renderRepairBench(root);
+};
+showViewForHash(window.location.hash,true);
+refreshView(true);
+assert(find('repair-title-'+open));
+assert.equal(document.activeElement,find('repair-title-'+open));
+assert.equal(document.activeElement.scrolled,true);
+assert.equal(document.activeElement.tabIndex,-1);
+window.location.hash='#room/bench/'+done;
+showViewForHash(window.location.hash,true);
+assert.equal(document.activeElement,find('repair-title-'+done));
+assert.equal(document.activeElement.scrolled,true);
+const search=find('repair-search');
+search.focus();
+refreshView(true);
+assert.equal(document.activeElement,find('repair-search'));
+""")
+
+    @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
     def test_renderer_lists_every_repair(self) -> None:
         checks = r"""
 renderRepairBench(root);
