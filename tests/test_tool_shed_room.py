@@ -92,6 +92,30 @@ class ToolShedRoomTests(unittest.TestCase):
         for guide in re.findall(r',"(docs/[^"]+)"(?:,true)?\],?$', source, re.M):
             self.assertTrue((ROOT / guide).is_file(), guide)
 
+    def test_search_result_navigation_preserves_the_query(self):
+        self.run_renderer(r'''
+renderToolShedRoom(root);
+const search=get('toolshed-search'), jump=get('toolshed-go-to-results');
+const region=get('toolshed-result-region'), back=get('toolshed-back-to-search');
+search.value='journal';search.listeners.input();
+jump.listeners.click();
+assert.equal(document.activeElement,region);
+assert.equal(region.tabIndex,-1);
+assert.equal(region.attrs['aria-describedby'],'toolshed-results');
+assert.ok(all(region).some(node=>node.tag==='a'));
+back.listeners.click();
+assert.equal(document.activeElement,search);
+assert.equal(search.value,'journal');
+search.value='no-tool-named-this';search.listeners.input();
+jump.listeners.click();
+assert.equal(document.activeElement,region);
+assert.equal(region.attrs['aria-describedby'],'toolshed-results toolshed-no-matches');
+assert.match(get('toolshed-no-matches').textContent,/No tools or guides match/);
+back.listeners.click();
+assert.equal(document.activeElement,search);
+assert.equal(search.value,'no-tool-named-this');
+''')
+
     def test_renderer_lists_every_entry_with_a_link(self):
         self.run_renderer(r'''
 root.replaceChildren();renderToolShedRoom(root);
