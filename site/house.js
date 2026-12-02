@@ -3533,6 +3533,9 @@ function renderToolShedRoom(content) {
   const search=html("input","",undefined,label);search.id="toolshed-search";search.type="search";
   label.htmlFor=search.id;search.placeholder="Try journal";
   search.value=toolShedState.query;search.setAttribute("aria-describedby","toolshed-results");
+  const jump=workshopButton(controls,"Go to results",()=>resultRegion.focus());
+  jump.id="toolshed-go-to-results";
+  jump.setAttribute("aria-controls","toolshed-result-region");
   const kindLabel=html("label","small","Show",controls);
   const kind=html("select","",undefined,kindLabel);kind.id="toolshed-kind";kindLabel.htmlFor=kind.id;
   kind.setAttribute("aria-describedby","toolshed-results");
@@ -3552,7 +3555,15 @@ function renderToolShedRoom(content) {
     search.value="";kind.value="all";use.value="all";draw();search.focus({preventScroll:true});
   });clear.id="toolshed-clear";
   const results=html("p","small",undefined,panel);results.id="toolshed-results";results.setAttribute("role","status");
-  const shelves=html("div","",undefined,panel);shelves.id="toolshed-entries";
+  const resultRegion=html("div","",undefined,panel);
+  resultRegion.id="toolshed-result-region";
+  resultRegion.tabIndex=-1;
+  resultRegion.setAttribute("role","region");
+  resultRegion.setAttribute("aria-label","Tool Shed search results");
+  resultRegion.setAttribute("aria-describedby",results.id);
+  const shelves=html("div","",undefined,resultRegion);shelves.id="toolshed-entries";
+  const back=workshopButton(resultRegion,"Back to search",()=>search.focus());
+  back.id="toolshed-back-to-search";
   const list=(items,heading)=>{
     if(!items.length)return;
     html("h3","",heading,shelves);
@@ -3585,7 +3596,8 @@ function renderToolShedRoom(content) {
     results.textContent=`${count} of ${total} tools and short how-tos shown`;
     clear.disabled=!toolShedState.query&&toolShedState.kind==="all"&&toolShedState.use==="all";
     shelves.replaceChildren();list(tools,"Tools");list(skills,"Short how-tos");
-    if(!count)html("p","empty-note","No tools or guides match. Try fewer words or clear the search and filters to see the whole shelf.",shelves);
+    if(!count)html("p","empty-note","No tools or guides match. Try fewer words or clear the search and filters to see the whole shelf.",shelves).id="toolshed-no-matches";
+    resultRegion.setAttribute("aria-describedby",count?results.id:`${results.id} toolshed-no-matches`);
   }
   search.addEventListener("input",()=>{toolShedState.query=search.value;draw();});
   kind.addEventListener("change",()=>{toolShedState.kind=kind.value;draw();});
