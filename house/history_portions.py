@@ -21,6 +21,7 @@ MAX_VISIT = 4_000_000
 MAX_FRAMES = 256
 MAX_SLOTS = 2_000_000
 MAX_NODES = 100_000
+REPACK_MIN_BYTES = 1_600_000
 PATH = re.compile(r"history-portions/[0-9a-f]{64}\.json\.gz\Z")
 
 
@@ -151,6 +152,36 @@ class Archive:
 
     def _file(self, ids, root, frames, bounds):
         ids = sorted(ids)
+        wire = self._wire(ids, root, frames)
+        slots = decoded_work(wire)
+        body = json_bytes(wire)
+        compressed = gzip.compress(body, mtime=0)
+        if frames is not None and len(frames) > 1 and len(compressed) >= REPACK_MIN_BYTES:
+            grouped = json_bytes(self._wire(self._group_by_shape(ids), root, frames))
+            if len(grouped) <= MAX_DECODED:
+                packed = gzip.compress(grouped, mtime=0)
+                if len(packed) < len(compressed):
+                    body, compressed = grouped, packed
+
+        if len(body) > MAX_DECODED or len(compressed) > MAX_COMPRESSED:
+            raise ValueError("Portion exceeds byte budget")
+        digest = hashlib.sha256(compressed).hexdigest()
+        entry = {**bounds, "path": f"history-portions/{digest}.json.gz",
+                 "sha256": digest, "bytes": len(compressed), "decoded_bytes": len(body), "slots": slots}
+        return entry, compressed
+
+    def _group_by_shape(self, ids):
+        # Nodes at the same depth cannot refer to one another. Putting similar
+        # objects together within each depth lets gzip reuse nearby field data.
+        depth = {}
+        for node_id in ids:
+            depth[node_id] = 1 + max((depth[ref] for ref in self.children[node_id]), default=-1)
+        return sorted(ids, key=lambda node_id: (
+            depth[node_id],
+            tuple(self.nodes[node_id]) if isinstance(self.nodes[node_id], dict) else (),
+        ))
+
+    def _wire(self, ids, root, frames):
         remap = {old: new for new, old in enumerate(ids)}
 
         def value(item):
@@ -170,16 +201,7 @@ class Archive:
             root["frames"] = {"ref": len(nodes)}
             nodes.append([value(item) for item in frames])
         nodes.append(root)
-        wire = {"version": 4, "parts": [], "nodes": nodes, "root": {"ref": len(nodes) - 1}}
-        slots = decoded_work(wire)
-        body = json_bytes(wire)
-        compressed = gzip.compress(body, mtime=0)
-        if len(body) > MAX_DECODED or len(compressed) > MAX_COMPRESSED:
-            raise ValueError("Portion exceeds byte budget")
-        digest = hashlib.sha256(compressed).hexdigest()
-        entry = {**bounds, "path": f"history-portions/{digest}.json.gz",
-                 "sha256": digest, "bytes": len(compressed), "decoded_bytes": len(body), "slots": slots}
-        return entry, compressed
+        return {"version": 4, "parts": [], "nodes": nodes, "root": {"ref": len(nodes) - 1}}
 
     def export(self, write):
         """Stream portions to write(path, bytes); fail rather than omit a field."""

@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 from pathlib import Path
+import random
 import unittest
 from unittest.mock import patch
 
@@ -47,6 +48,26 @@ class HistoryPortionTests(unittest.TestCase):
         for entry in listing["portions"]:
             rebuilt.extend(read_portion(listing, entry["first"], archive.identity, files.__getitem__)["frames"])
         self.assertEqual(rebuilt, original["frames"])
+
+    def test_repacked_portion_keeps_frames_and_allocation_count(self):
+        original = fixture(12)
+        rng = random.Random(0)
+        phrase, story = (rng.randbytes(7000).hex() for _ in range(2))
+        for frame in original["frames"]:
+            frame["note"] = {"phrase": phrase, "id": frame["seq"]}
+            frame["story"] = {"body": story, "id": frame["seq"]}
+            frame["other"] = {"padding": rng.randbytes(16000).hex()}
+
+        _, original_listing, _ = self.export(original)
+        with patch("house.history_portions.REPACK_MIN_BYTES", 0):
+            archive, listing, files = self.export(original)
+            self.assertEqual(self.export(original)[1:], (listing, files))
+
+        baseline, repacked = original_listing["portions"][0], listing["portions"][0]
+        self.assertLess(repacked["bytes"], baseline["bytes"])
+        self.assertEqual(repacked["slots"], baseline["slots"])
+        self.assertEqual(listing["metadata"], original_listing["metadata"])
+        self.assertEqual(read_portion(listing, 12, archive.identity, files.__getitem__), original)
 
     def test_missing_corrupt_oversized_and_mixed_publications_fail(self):
         archive, listing, files = self.export()
