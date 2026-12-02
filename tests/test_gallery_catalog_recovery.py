@@ -37,13 +37,15 @@ class Element {
  contains(n){return all(this).includes(n);}
  appendChild(n){this.children.push(n);return n;} replaceChildren(...children){this.children=children;}
  setAttribute(k,v){this.attrs[k]=v;} removeAttribute(k){delete this.attrs[k];}
+ set disabled(value){this._disabled=value;if(value&&document.activeElement===this)document.activeElement=document.body;}
+ get disabled(){return this._disabled;}
  addEventListener(k,fn){this.listeners[k]=fn;} focus(){document.activeElement=this;}
 }
 const all=n=>[n,...n.children.flatMap(all)],text=n=>[n.textContent,...n.children.map(text)].join(' ');
 const nodes={},get=id=>nodes[id]??(nodes[id]=new Element('div'));
 for(const id of ['house-view','gallery-view','creations','creations-card'])get(id).id=id;
 let active='gallery-view';
-const document={activeElement:null,createElement:t=>new Element(t),
+const document={activeElement:null,body:new Element('body'),createElement:t=>new Element(t),
  getElementById:id=>Object.values(nodes).flatMap(all).find(n=>n.id===id)||null,
  querySelector:s=>s==='.page-view:not([hidden])'?get(active):s==='#creations-card'?get('creations-card'):null};
 const requests=[];
@@ -61,10 +63,15 @@ const fail=()=>({ok:false,status:503});
  ctx.renderCollection();let retry=document.getElementById('gallery-catalog-retry');
  assert(retry,'Unavailable Gallery must offer recovery without a whole-page reload');
  document.activeElement=retry;let clicked=retry.listeners.click();
- assert(retry.disabled);assert.match(text(get('creations')),/Loading/);
+ assert.match(text(get('creations')),/Loading/);
+ assert.equal(document.activeElement,retry,'Waiting must preserve native retry focus');
+ assert.equal(retry.attrs['aria-disabled'],'true','Announce that retry is temporarily unavailable');
+ await retry.listeners.click();
+ assert.equal(requests.length,1,'Repeated activation must not start another request');
  const duplicate=ctx.loadCatalog('one');assert.equal(requests.length,1,'Coalesce the same collection request');
  requests.shift()(fail());await Promise.all([clicked,duplicate]);
- assert.equal(retry.disabled,false);assert.match(text(get('creations')),/Try again/);
+ assert.equal(retry.attrs['aria-disabled'],undefined);assert.match(text(get('creations')),/Try again/);
+ assert.equal(document.activeElement,retry,'A failed retry must be reachable with Enter again');
  clicked=retry.listeners.click();requests.shift()(response());await clicked;
  assert(all(get('creations')).some(n=>n.tagName==='A'&&n.href==='projects/garden/'));
  assert.equal(document.activeElement.id,'gallery-search','Move focus from the removed retry into the recovered Gallery');
@@ -93,7 +100,9 @@ const fail=()=>({ok:false,status:503});
  roomPanel=()=>{const parent=document.getElementById('room-content');parent.replaceChildren();renderGalleryRoom(parent);};
  roomPanel();`);
  retry=document.getElementById('gallery-room-catalog-retry');assert(retry);
- document.activeElement=retry;clicked=retry.listeners.click();requests.shift()(response());await clicked;
+ document.activeElement=retry;clicked=retry.listeners.click();requests.shift()(fail());await clicked;
+ assert.equal(document.activeElement,retry,'A failed room retry must keep its keyboard focus');
+ clicked=retry.listeners.click();requests.shift()(response());await clicked;
  assert(all(get('room-content')).some(n=>n.tagName==='A'&&n.href==='projects/garden/'));
  assert.equal(document.activeElement.id,'gallery-room-display');
  console.log('failure, retry, coalescing, focus, hidden-view and publication-race controls pass');
