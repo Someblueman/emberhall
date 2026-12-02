@@ -105,6 +105,23 @@ const fail=()=>({ok:false,status:503});
  clicked=retry.listeners.click();requests.shift()(response());await clicked;
  assert(all(get('room-content')).some(n=>n.tagName==='A'&&n.href==='projects/garden/'));
  assert.equal(document.activeElement.id,'gallery-room-display');
+ // Crossing from the room to the collection while a retry is pending needs
+ // to update the now-visible collection without pulling focus off its links.
+ for(const focusCollectionRetry of [false,true]) {
+  active='house-view';run('catalog=null;catalogSource=null;roomPanel();');
+  retry=document.getElementById('gallery-room-catalog-retry');retry.focus();
+  clicked=retry.listeners.click();
+  active='gallery-view';ctx.renderCollection();
+  document.activeElement=focusCollectionRetry
+   ? document.getElementById('gallery-catalog-retry') : get('gallery-view');
+  requests.shift()(response());await clicked;
+  assert(all(get('creations')).some(n=>n.tagName==='A'&&n.href==='projects/garden/'),
+    'Show recovered links in the collection even when the retry began in the room');
+  assert.equal(document.activeElement,focusCollectionRetry
+   ? document.getElementById('gallery-search') : get('gallery-view'));
+  assert.equal(document.getElementById('gallery-room-catalog-retry'),retry,
+    'Leave the hidden room alone');
+ }
  console.log('failure, retry, coalescing, focus, hidden-view and publication-race controls pass');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 '''

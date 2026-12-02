@@ -5085,16 +5085,17 @@ function renderCatalogRecovery(parent,prefix) {
     waiting=false;retry.removeAttribute("aria-disabled");
     if(data!==snapshot)return;
     if(!loaded){status.textContent="Collection links could not be loaded. Try again when your connection is available.";return;}
-    // A shared refresh can remove the button while the request is pending.
-    const focused=document.activeElement;
-    const keepFocus=ownedFocus&&(focused===retry||focused?.id===retry.id||
-      focused===document.body||focused?.isConnected===false);
-    // A late response may fill the cache, but must leave a hidden view empty.
+    // The visitor can open the collection while a room retry is pending.
+    // Repaint the visible recovery panel once, including for a shared request.
     const view=document.querySelector?.(".page-view:not([hidden])")?.id;
-    if(prefix==="gallery"&&(!view||view==="gallery-view")) {
-      renderCollection();
-      if(keepFocus)($("gallery-search")||$("gallery-view"))?.focus?.({preventScroll:true});
-    }
+    const collectionVisible=view?view==="gallery-view":prefix==="gallery";
+    if(!collectionVisible||!$("gallery-catalog-retry"))return;
+    // A shared refresh can replace the button while the request is pending.
+    const focused=document.activeElement;
+    const keepFocus=focused?.id==="gallery-catalog-retry"||
+      (prefix==="gallery"&&ownedFocus&&(focused===document.body||focused?.isConnected===false));
+    renderCollection();
+    if(keepFocus)($("gallery-search")||$("gallery-view"))?.focus?.({preventScroll:true});
   });
 }
 function collectionAction(entry) {
