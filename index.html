@@ -67,9 +67,17 @@
     // A missing renderer never runs its own record-recovery code.
     (() => {
       let failed = false;
+      let skipRefuge = null;
       function reveal() {
         const refuge = document.getElementById("renderer-failure");
         if (!failed || !refuge) return;
+        const retry = document.getElementById("renderer-reload");
+        retry.href = window.location.href;
+        retry.onclick = event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          window.location.reload();
+        };
         refuge.hidden = false;
         // Keep an already drawn house or the renderer's own retry panel intact.
         const recovery = document.getElementById("record-load");
@@ -78,8 +86,18 @@
         const losingFocus = active?.closest(".page-view, .view-nav");
         document.body.classList.add("renderer-unavailable");
         document.getElementById("skip-content").href = "#renderer-failure";
+        skipRefuge = refuge;
         if (losingFocus) refuge.focus({preventScroll:true});
       }
+      // A renderer that stopped partway through may already handle the skip link.
+      document.addEventListener("click", event => {
+        if (!skipRefuge || event.target !== document.getElementById("skip-content")) return;
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        skipRefuge.focus({preventScroll:true});
+        skipRefuge.scrollIntoView({block:"start"});
+      }, true);
       window.addEventListener("error", event => {
         const renderer = document.getElementById("house-renderer");
         if (!renderer) return;
@@ -844,7 +862,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Embe
       <p>The page that draws the rooms did not start. Reload the house to try again, or visit a finished creation while the rooms are unavailable.</p>
       <ul class="direct-visits" aria-label="Visit without the live house">
         <li><a href="first-page.html">Read the recorded house without scripts →</a></li>
-        <li><a href="./">Reload the house →</a></li>
+        <li><a id="renderer-reload" href="./">Reload the house →</a></li>
         <li><a href="projects/lantern-loop/index.html">Watch Lantern Loop →</a></li>
         <li><a href="projects/shadow-theatre/">Play Shadow Theatre →</a></li>
         <li><a href="projects/tessera-loom/index.html">Make a pattern in Tessera Loom →</a></li>

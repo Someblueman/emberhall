@@ -57,7 +57,7 @@ const descriptions = {
 // The repair catalogue mirrors the canonical repair list docs/SITE_REPAIRS.md;
 // the room test ties ids and open/done marks to that list so they cannot drift.
 const REPAIR_BENCH = [
-  {id:"R3",open:true,title:"The house drawing is unreadable on a phone",where:"The house drawing · 375 px",note:"Source independently integrated and live. Crowded native witness (72 residents, phone 390 px): room labels 30 px, name tags 19.1 px, zero script errors. Live-network viewport acceptance remains.",doc:"SITE_R3_TANSY_WITNESS.md"},
+  {id:"R3",open:false,title:"The house drawing is unreadable on a phone",where:"The house drawing · 375 px",note:"Accepted 1 December 2026. A crowded replay of the public renderer showed readable room names and name tags without collisions at phone and desktop widths.",doc:"SITE_R3_TANSY_WITNESS.md"},
   {id:"R4",open:false,title:"Name tags pile on top of each other and on room names",where:"The house drawing · 1280 px",note:"Live accepted: publisher source matches this room, public house.js is byte-identical, and a crowded 24-tag replay in the house viewer showed zero tag or room-name intersections with zero script errors at phone 390 px and desktop 1280 px.",doc:"SITE_R4_WITNESS.md"},
   {id:"R5",open:false,title:"The house page is very heavy to draw",where:"The front page drawing",note:"Element count reduced: exact-arc batching cuts a crowded drawing 1,242 to 1,136 nodes with identical tag geometry, the pinned empty scene still at 810. The live renderer matched the tested source. Offline views passed at phone and desktop widths, with scroll timing measured in a browser fixture.",doc:"SITE_R5_DRAWING_WEIGHT.md"},
   {id:"R6",open:true,title:"Wrapped links in “Changed in the last 12 hours” (phone)",where:"Changed in the last 12 hours · 375 px",note:"Delivered styles match the reviewed repair; native historical replay is recorded. A live-browser witness remains separate.",doc:"SITE_R6_DELIVERY.md"},
@@ -65,9 +65,9 @@ const REPAIR_BENCH = [
   {id:"R58",open:true,title:"Gallery room stays empty after its collection arrives",where:"The Gallery room · 390 px and 1280 px",note:"Source independently integrated; public renderer delivery and direct-room native replay verified 27 November at 390/1280. Live-network viewport acceptance remains; the native viewer replays witnessed public bytes offline.",doc:"SITE_R57_R58_DELIVERY.md"},
   {id:"R60",open:true,title:"Accounts links collapse into single-word columns",where:"Accounts · 1280 px",note:"Source independently integrated. Candidate and native phone/desktop checks are recorded. Public stylesheet delivery verified 30 November by the read-only channel; live-network viewport acceptance remains.",doc:"SITE_R60_ACCOUNT_DETAILS.md"},
   {id:"R61",open:true,title:"Following a lesson cannot reach its earlier changes",where:"The Archive · 390 px and 1280 px",note:"Source independently integrated and public delivery verified: the live house.js hash equals the local source, and the earlier-changes loading path is in the delivered bytes. Live-network viewport acceptance remains.",doc:"SITE_R61_ARCHIVE_HISTORY.md"},
-  {id:"R63",open:true,title:"Failed opening leaves the page saying it is still loading",where:"The front page · 390 px and 1280 px",note:"This reproduces the failure path, not a claim that public delivery is failing. Source independently integrated; public renderer delivery and delivered-bytes failure/success native replay verified 30 November at 390/1280. Live-network viewport acceptance remains.",doc:"SITE_R63_DELIVERY.md"},
-  {id:"R64",open:true,title:"Open Desk letters close when the house updates",where:"The Steward's Desk",note:"Independently integrated and public delivery verified: the live house.js hash equals the local source, and the desk-letter-open memory is in the delivered bytes. Live-network viewport acceptance remains.",doc:"SITE_R64_DESK_LETTERS.md"},
-  {id:"R67",open:true,title:"Open shelf entries close when the house updates",where:"Projects and Gallery · 390 px and 1280 px",note:"Reconciled candidate keeps opened ideas, asks, projects and graveyard entries open across page updates and returns keyboard focus to the rebuilt entry. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_R67_SHELF_REFRESH.md"},
+  {id:"R63",open:true,title:"Failed opening leaves the page saying it is still loading",where:"The front page · 390 px and 1280 px",note:"Offline replay of the published page at phone and desktop widths showed the unavailable message on a forced failure and a working page on a separate fresh load. An earlier trial of the repair also tested recovery by pressing Try again. A live browser check against the public site remains.",doc:"SITE_R63_DELIVERY.md"},
+  {id:"R64",open:false,title:"Open Desk letters close when the house updates",where:"The Steward's Desk",note:"Accepted 1 December 2026. The delivered script matched the tested source. A controlled phone and desktop refresh kept four letters open and retained focus on the selected summary.",doc:"SITE_R64_DESK_LETTERS.md"},
+  {id:"R67",open:false,title:"Open shelf entries close when the house updates",where:"Projects and Gallery · 390 px and 1280 px",note:"Accepted 1 December 2026. The public renderer matched the tested source. A controlled refresh at phone and desktop widths kept the idea and requests open and returned focus to the answered requests.",doc:"SITE_R67_SHELF_REFRESH.md"},
   {id:"R68",open:true,title:"Council proposal pages jump back during live updates",where:"The Council room · 390 px and 1280 px",note:"Reconciled candidate keeps a live reader anchored to the same proposal and restores its keyboard place across record updates. Native 390/1280 checks recorded; live-network viewport acceptance remains.",doc:"SITE_R68_COUNCIL_PAGING.md"},
   {id:"R70",open:true,title:"Tool Shed search loses its typing place when the page updates",where:"The Tool Shed · 390 px and 1280 px",note:"Controlled actual-renderer reproduction: a house update drops keyboard focus and the text caret from the Tool Shed search, unlike every other room search. Candidate keeps focus, selection, query and filter across both update paths. Independent integration and public delivery checks remain.",doc:"SITE_R70_ACCOUNTS_RECONCILE.md"},
   {id:"R71",open:true,title:"Open Accounts detail rows close when the house updates",where:"Accounts · 390 px and 1280 px",note:"Candidate keeps opened craft and per-family detail rows open across page updates and returns keyboard focus to the rebuilt row heading. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_R71_ACCOUNTS_DISCLOSURES.md"},
@@ -1567,7 +1567,7 @@ function linkedRoom() {
   const fragment=typeof window!=="undefined"?window.location?.hash:"";
   if(!fragment?.startsWith("#room/"))return null;
   if(linkedDoorWish(fragment))return "door";
-  if(linkedRepairArea(fragment))return "bench";
+  if(linkedRepairArea(fragment)||linkedRepairEntry(fragment))return "bench";
   try{return decodeURIComponent(fragment.slice(6));}catch{return "";}
 }
 function backToRooms() {
@@ -1626,7 +1626,9 @@ function showViewForHash(hash, focusTarget=false) {
   const roomRoute=targetId.startsWith("room/");
   const wish=linkedDoorWish(hash);
   const repairArea=linkedRepairArea(hash);
+  const repairEntry=linkedRepairEntry(hash);
   if(repairArea)Object.assign(repairBenchState,{query:"",room:repairArea,status:"open"});
+  if(repairEntry)Object.assign(repairBenchState,{query:repairEntry,room:"all",status:"all"});
   pendingDoorWish=focusTarget&&!frame?wish:null;
   const routes={"house-view":"house-view","projects-view":"projects-view","shelf-card":"projects-view",
     "gallery-view":"gallery-view","creations-card":"gallery-view","finished-card":"gallery-view",
@@ -2883,11 +2885,34 @@ function providerAllowanceWords(agent,now) {
   if(!parts.length)return null;
   return `${parts.join(" · ")} · as its provider reported ${ago(seen.observed_at)}`;
 }
+function formatRunDuration(seconds) {
+  if(!Number.isFinite(seconds)||seconds<0)return null;
+  const total=Math.round(seconds);
+  if(total<60)return `${total}s`;
+  if(total<3600) {
+    const minutes=Math.floor(total/60),rest=total%60;
+    return rest?`${minutes}m ${rest}s`:`${minutes}m`;
+  }
+  const hours=Math.floor(total/3600),minutes=Math.floor((total%3600)/60);
+  return minutes?`${hours}h ${minutes}m`:`${hours}h`;
+}
+function countingDurationSummary(runs) {
+  const durations=runs.map(r=>r.elapsed_seconds).filter(s=>Number.isFinite(s)&&s>=0).sort((a,b)=>a-b);
+  if(!durations.length)return "Session duration unreported";
+  const total=durations.reduce((sum,s)=>sum+s,0);
+  if(durations.length===1)return `${formatRunDuration(total)} across 1 timed run`;
+  const mid=Math.floor(durations.length/2);
+  const median=durations.length%2?durations[mid]:(durations[mid-1]+durations[mid])/2;
+  const longest=durations[durations.length-1];
+  return `${formatRunDuration(total)} across ${durations.length} timed runs · median ${formatRunDuration(median)} · longest ${formatRunDuration(longest)}`;
+}
 function countingBackoffLabel(backoff,now) {
   const resting=quotaRestWords(backoff?.agent,now);
   if(resting)return resting;
   const until=backoff?.until||0;
   if(until>now)return /credential|key expired|401/i.test(backoff?.reason||"")?"Credential unavailable":`Resting until ${clock(until)}`;
+  const allowance=providerAllowanceWords(backoff?.agent,now);
+  if(allowance)return allowance;
   if(Number.isFinite(backoff?.until)&&backoff.until>0)return "Availability unknown · prior backoff ended";
   return "Availability unknown · no backoff recorded";
 }
@@ -2919,8 +2944,10 @@ function renderCountingRoom(content) {
     card.setAttribute("data-family",agent);
     html("strong","",`${kind.mark} ${kind.name}`,card);
     html("span","small",`${familyRuns.length} ${familyRuns.length===1?"run":"runs"} · ${finishes} task ${finishes===1?"finish":"finishes"} · ${models.length?models.join(", "):"model unrecorded"}`,card);
+    html("span","small",countingDurationSummary(familyRuns),card);
     html("span","small",countingBackoffLabel(backoff,now),card);
   }
+  html("p","small","Session durations are whole recorded runs, including waiting; not active work time.",panel);
   const controls=html("div","counting-controls",undefined,panel);
   const outcomes=[...new Set(allRuns.map(countingOutcome))].sort();
   // Keep an absent selection visible when visiting an earlier moment.
@@ -2986,7 +3013,7 @@ function renderCountingRoom(content) {
     const start=countingState.page*COUNTING_PAGE_SIZE;
     const showing=filtered.length?`${start+1}–${Math.min(start+COUNTING_PAGE_SIZE,filtered.length)}`:"0";
     results.textContent=`${filtered.length} of ${allRuns.length} recorded runs match filters at this moment · showing ${showing}, newest first`;
-    list.replaceChildren();
+    clearCountingContents(list);
     if(!filtered.length)html("p","empty-note","No recorded runs match these filters at this moment.",list);
     filtered.slice().reverse().slice(start,start+COUNTING_PAGE_SIZE).forEach(run=>{
       const row=html("div","counting-run",undefined,list);
@@ -2994,14 +3021,18 @@ function renderCountingRoom(content) {
       const finishes=finishesOf(run);
       const hasFrame=Number.isInteger(run.sequence)&&run.sequence>0&&run.sequence<=frame.seq&&hasPublishedSequence(run.sequence);
       const info=html("div","counting-run-info",undefined,row);
+      const duration=formatRunDuration(run.elapsed_seconds);
       html("strong","",`${residentName(run.resident)} · ${kind.name}${run.model?` · ${run.model}`:""}`,info);
-      html("span","small",`Lane: ${lane} · ${run.outcome||run.status||"recorded"}${!hasFrame&&Number.isInteger(run.sequence)&&run.sequence>0&&run.sequence<=frame.seq?` · event ${run.sequence}`:""}`,info);
+      html("span","small",`Lane: ${lane} · ${run.outcome||run.status||"recorded"}${duration?` · ${duration}`:""}${!hasFrame&&Number.isInteger(run.sequence)&&run.sequence>0&&run.sequence<=frame.seq?` · event ${run.sequence}`:""}`,info);
       if(finishes.length) {
         const handoffs=html("details","",undefined,info);
         handoffs.id=`counting-handoffs-${encodeURIComponent(run.id)}`;
-        handoffs.open=countingHandoffsOpen.has(run.id);
+        const open=countingHandoffsOpen.has(run.id);
+        handoffs.open=open;
+        countingHandoffState.set(handoffs,{id:run.id,open});
         handoffs.addEventListener("toggle",()=>{
-          if(handoffs.open)countingHandoffsOpen.add(run.id);else countingHandoffsOpen.delete(run.id);
+          if(handoffs.isConnected===false)return;
+          rememberCountingHandoff(handoffs);
         });
         const first=taskNames.get(finishes[0].task)||"Task name not retained";
         const summary=html("summary","",`Handed on: ${first}${finishes.length>1?` · ${finishes.length-1} more`:""}`,handoffs);
@@ -3504,6 +3535,9 @@ function renderToolShedRoom(content) {
   const search=html("input","",undefined,label);search.id="toolshed-search";search.type="search";
   label.htmlFor=search.id;search.placeholder="Try journal";
   search.value=toolShedState.query;search.setAttribute("aria-describedby","toolshed-results");
+  const jump=workshopButton(controls,"Go to results",()=>resultRegion.focus());
+  jump.id="toolshed-go-to-results";
+  jump.setAttribute("aria-controls","toolshed-result-region");
   const kindLabel=html("label","small","Show",controls);
   const kind=html("select","",undefined,kindLabel);kind.id="toolshed-kind";kindLabel.htmlFor=kind.id;
   kind.setAttribute("aria-describedby","toolshed-results");
@@ -3523,7 +3557,15 @@ function renderToolShedRoom(content) {
     search.value="";kind.value="all";use.value="all";draw();search.focus({preventScroll:true});
   });clear.id="toolshed-clear";
   const results=html("p","small",undefined,panel);results.id="toolshed-results";results.setAttribute("role","status");
-  const shelves=html("div","",undefined,panel);shelves.id="toolshed-entries";
+  const resultRegion=html("div","",undefined,panel);
+  resultRegion.id="toolshed-result-region";
+  resultRegion.tabIndex=-1;
+  resultRegion.setAttribute("role","region");
+  resultRegion.setAttribute("aria-label","Tool Shed search results");
+  resultRegion.setAttribute("aria-describedby",results.id);
+  const shelves=html("div","",undefined,resultRegion);shelves.id="toolshed-entries";
+  const back=workshopButton(resultRegion,"Back to search",()=>search.focus());
+  back.id="toolshed-back-to-search";
   const list=(items,heading)=>{
     if(!items.length)return;
     html("h3","",heading,shelves);
@@ -3556,7 +3598,8 @@ function renderToolShedRoom(content) {
     results.textContent=`${count} of ${total} tools and short how-tos shown`;
     clear.disabled=!toolShedState.query&&toolShedState.kind==="all"&&toolShedState.use==="all";
     shelves.replaceChildren();list(tools,"Tools");list(skills,"Short how-tos");
-    if(!count)html("p","empty-note","No tools or guides match. Try fewer words or clear the search and filters to see the whole shelf.",shelves);
+    if(!count)html("p","empty-note","No tools or guides match. Try fewer words or clear the search and filters to see the whole shelf.",shelves).id="toolshed-no-matches";
+    resultRegion.setAttribute("aria-describedby",count?results.id:`${results.id} toolshed-no-matches`);
   }
   search.addEventListener("input",()=>{toolShedState.query=search.value;draw();});
   kind.addEventListener("change",()=>{toolShedState.kind=kind.value;draw();});
@@ -3627,6 +3670,18 @@ function shelfDisclosure(parent,cls,key) {
 }
 function renderStewardDesk(content) {
   const panel=html("div","steward-desk",undefined,content);
+  const sections=html("nav","shelf-project-actions",undefined,panel);
+  sections.setAttribute("aria-label","Steward’s Desk sections");
+  const sectionHeading=(key,label)=>{
+    const heading=html("h3","",label,panel);
+    heading.id=`steward-section-${key}`;
+    heading.tabIndex=-1;
+    const shortcut=workshopButton(sections,label,()=>{
+      heading.focus({preventScroll:true});
+      heading.scrollIntoView({block:"nearest"});
+    });
+    shortcut.id=`steward-jump-${key}`;
+  };
   html("h3","","Standing orders",panel);
   html("p","small","The Steward sets the standing orders residents build under. This desk summarizes them; the documents hold the full text.",panel);
   const orders=[
@@ -3662,7 +3717,7 @@ function renderStewardDesk(content) {
   html("p","small","Task reports stay with the work they document. The documentation index lists lasting guides and designs by area.",panel);
   const shelfOn=Boolean(frame.shelf?.enabled);
   const doorAvailable=shelfOn&&openRoomIds.has("door");
-  html("h3","","Wishes",panel);
+  sectionHeading("wishes","Wishes");
   html("p","small","Six wishes, in no order and with equal weight."+(doorAvailable?" The Door groups attempts by wish.":""),panel);
   const wishes=[
     ["Make art","Something original the house made because it is beautiful or strange or moving."],
@@ -3696,7 +3751,7 @@ function renderStewardDesk(content) {
       link.id=`steward-wish-door-${wishIndex}`;link.href=`#room/door/door-wish-${wishIndex}`;
     }
   });
-  html("h3","","Asked of the Steward",panel);
+  sectionHeading("requests","Asked of the Steward");
   const open=needs.filter(need=>need.status==="open");
   const answered=needs.filter(need=>need.status!=="open");
   if(!needs.length) html("p","empty-note","No asks are recorded at this moment. Residents ask only for a resource the house cannot provide: funds, an account, a server, hardware or access.",panel);
@@ -3744,6 +3799,10 @@ function linkedRepairArea(hash) {
   if(!roomId)return null;
   for(const [area,id] of repairRoomByArea)if(id===roomId)return area;
   return null;
+}
+function linkedRepairEntry(hash) {
+  const id=/^#room\/bench\/(R\d+)$/.exec(hash||"")?.[1];
+  return REPAIR_BENCH.some(item=>item.id===id)?id:null;
 }
 function renderRoomRepairLink(content,room) {
   if(!room||roomStatus(room)!=="open"||
@@ -3801,6 +3860,14 @@ function renderRepairBench(content) {
     html("strong","",`${item.id} ${item.title}`,row);
     html("p","small",`${item.where} · ${item.open?"Open":"Done"}`,row);
     html("p","small",item.note,row);
+    const direct=html("a","room-shelf-link",`Open ${item.id} in the Repair Bench`,html("p","small",undefined,row));
+    direct.id=`repair-permalink-${item.id}`;
+    direct.href=`#room/bench/${item.id}`;
+    direct.addEventListener("click",event=>{
+      if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||window.location.hash!==direct.hash)return;
+      event.preventDefault();
+      showViewForHash(direct.hash,true);
+    });
     const link=html("a","room-shelf-link",`Read about ${item.id} · ${item.title}`,row);
     link.id=`repair-doc-${encodeURIComponent(item.id)}`;
     link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${item.doc}`;
@@ -3833,6 +3900,7 @@ function renderRepairBench(content) {
       shownDone.forEach(item=>rowFor(item,list));
     } else if(shownDone.length) {
       const earlier=html("details","repair-done",undefined,list);
+      earlier.id="repair-done-list";
       earlier.open=repairBenchState.doneOpen;
       html("summary","",`Done (${shownDone.length})`,earlier).id="repair-done-toggle";
       earlier.addEventListener("toggle",()=>{
@@ -4066,6 +4134,12 @@ function renderSalvageRoom(content) {
 }
 
 let chronicleState={room:"all",kind:"all",order:"newest",query:"",page:0,opened:new Set()};
+function rememberChronicleReason(reason) {
+  const key=reason.dataset.chronicleReason;
+  if(!key||reason.isConnected===false)return;
+  if(reason.open)chronicleState.opened.add(key);
+  else chronicleState.opened.delete(key);
+}
 let chronicleWorkTrail=null;
 const CHRONICLE_PAGE_SIZE=5;
 function renderChronicleReturn(detail) {
@@ -4207,9 +4281,10 @@ function renderChronicleRoom(content) {
       if(event.reason) {
         const reason=html("details","record-details",undefined,entry);
         const key=`${encodeURIComponent(event.roomId)}-${event.sequence}`;
+        reason.dataset.chronicleReason=key;
         reason.open=chronicleState.opened.has(key);
         html("summary","","Read the recorded reason",reason).id=`chronicle-reason-${key}`;
-        reason.addEventListener("toggle",()=>{if(reason.open)chronicleState.opened.add(key);else chronicleState.opened.delete(key);});
+        reason.addEventListener("toggle",()=>rememberChronicleReason(reason));
         html("p","small",event.reason,reason);
       }
       if(hasPublishedSequence(event.sequence)) {
@@ -4273,7 +4348,7 @@ function renderDoorAttempt(parent,{record,project},wishIndex) {
   link.addEventListener("click",()=>{
     if(finished) {
       galleryState.query=entry.title;galleryState.activity="all";galleryState.toolsOpen=true;
-      galleryState.filteredToolsOpen=null;renderCollection();
+      galleryState.filteredToolsOpen=null;galleryToolsMounted=null;renderCollection();
     } else {projectsFindState.query=title;shelf();}
   });
 }
@@ -4771,10 +4846,11 @@ function craftMatches(report,snapshot) {
       fields.every(key=>count(row[key]))&&row.first_pass<=row.reviewed_runs&&row.eligible_finishes<=row.eligible_claims&&
       row.taken_dispatches<=row.dispatches&&row.eligible_taken_dispatches<=row.eligible_dispatches);
 }
-async function loadCraftOutcomes(snapshot) {
+async function loadCraftOutcomes(snapshot,retry=false) {
   if(!document.querySelector?.(".craft-outcomes")||!snapshot?.journal_head||
-     snapshot.craft||craftPending===snapshot)return;
+     snapshot.craft!==(retry?null:undefined)||craftPending===snapshot)return;
   craftPending=snapshot;
+  if(retry)document.querySelectorAll?.(".craft-outcomes")?.forEach(fillCraftOutcomes);
   try {
     const response=await fetch("craft.json",{cache:"no-cache",signal:AbortSignal.timeout(5000)});
     if(!response.ok)throw new Error("Work counts unavailable");
@@ -4799,6 +4875,7 @@ function renderCraftOutcomes(parent) {
 // counting- ids (countingSummaryId) so refreshView returns keyboard focus.
 const countingOpen=new Set();
 const countingDisclosureState=new WeakMap();
+const countingHandoffState=new WeakMap();
 function countingSummaryId(key) {return `counting-${encodeURIComponent(key)}`;}
 function rememberCountingDisclosure(row,onlyChanged=false) {
   const state=countingDisclosureState.get(row);
@@ -4808,10 +4885,20 @@ function rememberCountingDisclosure(row,onlyChanged=false) {
   state.open=open;
   if(open)countingOpen.add(state.key);else countingOpen.delete(state.key);
 }
+function rememberCountingHandoff(row,onlyChanged=false) {
+  const state=countingHandoffState.get(row);
+  if(!state)return;
+  const open=Boolean(row.open);
+  if(onlyChanged&&open===state.open)return;
+  state.open=open;
+  if(open)countingHandoffsOpen.add(state.id);else countingHandoffsOpen.delete(state.id);
+}
 function clearCountingContents(parent) {
   // Native open state changes before the browser dispatches toggle.
-  for(const row of parent?.querySelectorAll?.("details")||[])
+  for(const row of parent?.querySelectorAll?.("details")||[]) {
     rememberCountingDisclosure(row,true);
+    rememberCountingHandoff(row,true);
+  }
   parent?.replaceChildren();
 }
 function countingDisclosure(parent,cls,key) {
@@ -4859,12 +4946,27 @@ function renderCraftReceiving(panel,receiving,names) {
   html("p","small",`${receiving.excluded_reserved} bound starts used reserved routes; ${receiving.unconfirmed} could not be confirmed from this interval. Neither is counted as an ordinary offer.`,panel);
 }
 function fillCraftOutcomes(panel) {
+  const active=document.activeElement;
+  const retryFocused=active?.dataset?.craftRetry==="true"&&panel.contains(active);
   clearCountingContents(panel);
-  html("h3","","Work and its first review",panel);
+  const heading=html("h3","","Work and its first review",panel);
   const report=data.craft;
   if(!report||report.through!==frame.seq) {
-    html("p","small",report===undefined?"Loading recent work outcomes…":"Work counts are unavailable for this publication.",panel);
+    const pending=craftPending===data;
+    html("p","small",report===undefined||pending?"Loading recent work outcomes…":"Work counts are unavailable for this publication.",panel);
+    if(report===null) {
+      const button=html("button","quiet-button","Retry work results",panel);
+      button.type="button";
+      button.dataset.craftRetry="true";
+      button.setAttribute("aria-disabled",String(pending));
+      button.addEventListener("click",()=>loadCraftOutcomes(data,true));
+      if(retryFocused)button.focus({preventScroll:true});
+    }
     return;
+  }
+  if(retryFocused) {
+    heading.tabIndex=-1;
+    heading.focus({preventScroll:true});
   }
   html("p","small",`Events ${report.first}–${report.through} · ${clock(frame.at,{year:"numeric"})}. Claims count attempts; offered-task results follow the receiving run. First reviews cover whole contributions.`,panel);
   if(!report.rows.length)html("p","empty-note","This interval has no recorded run starts or task claims.",panel);
@@ -5358,9 +5460,18 @@ function completedCatalog() {
     .map(entry=>chapters.has(entry.id)?{...entry,...chapters.get(entry.id)}:entry);
 }
 let galleryState={query:"",activity:"all",toolsOpen:false,filteredToolsOpen:null};
+let galleryToolsMounted=null;
 function renderCollection() {
   reconcileCreationPicture();
   const box=$("creations");if(!box)return;
+  // Native details state can change before the browser delivers toggle.
+  // Read it while the old disclosure is still attached to the Gallery.
+  if(galleryToolsMounted?.details.isConnected) {
+    const {details,filtered}=galleryToolsMounted;
+    if(filtered)galleryState.filteredToolsOpen=details.open;
+    else galleryState.toolsOpen=details.open;
+  }
+  galleryToolsMounted=null;
   const known=catalog?completedCatalog():[];
   const exhibit=$("gallery-signal-trial");
   if(exhibit?.tagName==="IFRAME") {
@@ -5416,6 +5527,7 @@ function renderCollection() {
     const matches=known.filter(entry=>(galleryState.activity==="all"||collectionAction(entry)===galleryState.activity)&&
       (!query||[entry.title,entry.summary].some(value=>workshopSearchText(value).includes(query))));
     status.textContent=`${matches.length} of ${known.length} published works match`;
+    galleryToolsMounted=null;
     results.replaceChildren();
     if(!matches.length)html("p","empty-note","Nothing matches. Try another word or choose Show everything.",results);
     const creations=matches.filter(entry=>entry.category==="creation"&&entry.action!=="Read guide");
@@ -5449,6 +5561,7 @@ function renderCollection() {
         if(filtered)galleryState.filteredToolsOpen=lastOpen;
         else galleryState.toolsOpen=lastOpen;
       });
+      galleryToolsMounted={details,filtered};
       const toolGrid=html("div","creation-grid house-tools-grid",undefined,details);
       tools.forEach(entry=>renderCreationCard(entry,toolGrid));
     }
@@ -5469,6 +5582,7 @@ function paintMountedRoom(mount,focusId=null) {
     stage.replaceChildren();
     html("p","empty-note","This room’s display is unavailable. Reload the page to try again.",stage)
       .setAttribute("role","status");
+    mount.addFailureLink?.(stage);
   }
   mount.slot.replaceChildren(stage);
   if(focusId)($(focusId)||mount.slot).focus?.({preventScroll:true});
@@ -5489,6 +5603,10 @@ function renderGalleryRoom(content) {
   slot.tabIndex=-1;
   mountedRoom={slot,room:"gallery",frame,record:data,topic:"catalog",asset:globalThis.EmberhallGalleryRoom,
     focusAfterUpdate(id) {return id==="gallery-room-catalog-retry"?"gallery-room-display":id;},
+    addFailureLink(stage) {
+      html("a","","Browse the Gallery collection",stage).href="#gallery-view";
+      roomPassages(stage,"gallery");
+    },
     paint(stage,asset) {
       asset.render(stage,{html,composedRoom,renderCatalogRecovery,roomCreationUrl,workshopButton,
         openRoomCreation,$,renderCreationCard,roomPassages},
@@ -6882,6 +7000,16 @@ function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
 }
 function refreshView(changed=false) {
   const room=selected,floor=selectedFloor;
+  if(room==="bench") {
+    // The browser changes the disclosure before its queued toggle event runs.
+    const done=$("repair-done-list");
+    if(done)repairBenchState.doneOpen=done.open;
+  }
+  if(room==="chronicle") {
+    // Refresh may replace a reason before its queued toggle event fires.
+    for(const reason of $("chronicle-entries")?.querySelectorAll?.("details")||[])
+      rememberChronicleReason(reason);
+  }
   if(current&&room==="bedroom") {
     // A named disclosure group changes immediately, before toggle is delivered.
     const cards=Array.from($("beds-list")?.children||[])
