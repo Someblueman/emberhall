@@ -19,7 +19,8 @@ const source=process.argv[1];
 function setup({mounted=true,drawn=false,recovery=false,focused=false}={}) {
  const events={},classes=new Set(),reloadButton={};let focus=0,reloaded;
  const renderer={src:'https://example.invalid/house.js?v=1'};
- const refuge={hidden:true,focus(){focus++;}};
+ let scrolled=0;
+ const refuge={hidden:true,focus(){focus++;},scrollIntoView(){scrolled++;}};
  const skip={href:'#house-view'};
  const document={
   getElementById(id){return ({'house-renderer':renderer,
@@ -28,7 +29,7 @@ function setup({mounted=true,drawn=false,recovery=false,focused=false}={}) {
   querySelector(){return drawn?{}:null;},
   activeElement:{closest(){return focused?{}:null;}},
   body:{classList:{add(c){classes.add(c);}}},
-  addEventListener(k,fn){events[k]=fn;}
+  addEventListener(k,fn,capture){events[k]=fn;if(k==='click')assert.equal(capture,true);}
  };
  const location={
   href:'https://example.invalid/emberhall/?edition=latest#room/gallery',
@@ -37,13 +38,22 @@ function setup({mounted=true,drawn=false,recovery=false,focused=false}={}) {
  const window={location,addEventListener(k,fn,capture){assert.equal(capture,true);events[k]=fn;}};
  vm.runInNewContext(source,{document,window});
  return {events,renderer,refuge,classes,skip,reloadButton,
-  focus:()=>focus,reloaded:()=>reloaded,mount(){mounted=true;}};
+  focus:()=>focus,reloaded:()=>reloaded,mount(){mounted=true;},
+  skipClick(target=skip){
+   let prevented=false, stopped=false;
+   events.click?.({target,preventDefault(){prevented=true;},stopImmediatePropagation(){stopped=true;}});
+   return {prevented,stopped,scrolled};
+  }};
 }
 // A resource error can precede the body; settlement waits for parsed markup.
 let x=setup({mounted:false});x.events.error({target:x.renderer});
 assert.equal(x.refuge.hidden,true);x.mount();x.events.DOMContentLoaded();
 assert.equal(x.refuge.hidden,false);assert(x.classes.has('renderer-unavailable'));
 assert.equal(x.skip.href,'#renderer-failure');assert.equal(x.focus(),0);
+// The renderer may already have installed its own handler that targets a now-hidden view.
+assert.deepEqual(x.skipClick({}),{prevented:false,stopped:false,scrolled:0});
+assert.deepEqual(x.skipClick(),{prevented:true,stopped:true,scrolled:1});
+assert.equal(x.focus(),1);
 assert.equal(x.reloadButton.href,'https://example.invalid/emberhall/?edition=latest#room/gallery');
 x.reloadButton.onclick({ctrlKey:true,preventDefault(){assert.fail('modified activation was intercepted');}});
 assert.equal(x.reloaded(),undefined);
@@ -63,6 +73,7 @@ for(const options of [{drawn:true},{recovery:true}]) {
  x=setup(options);x.events.error({filename:x.renderer.src});
  assert.equal(x.refuge.hidden,false);assert.equal(x.classes.size,0);
  assert.equal(x.skip.href,'#house-view');
+ assert.deepEqual(x.skipClick(),{prevented:false,stopped:false,scrolled:0});
 }
 '''
         subprocess.run([shutil.which("node"), "-e", script, guard], check=True,
