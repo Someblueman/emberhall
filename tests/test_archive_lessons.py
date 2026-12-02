@@ -8,7 +8,8 @@ ROOT = Path(__file__).resolve().parents[1]
 HARNESS = r'''
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element {
-  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attrs={};this.textContent='';}
+  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attrs={};this.textContent='';this.isConnected=true;}
+  contains(node){return all(this).includes(node);}
   appendChild(node){this.children.push(node);return node;}
   replaceChildren(...nodes){this.children=[...nodes];}
   setAttribute(k,v){this.attrs[k]=v;}
@@ -23,6 +24,7 @@ const root=new Element('div');
 const document={activeElement:null,createElement:tag=>new Element(tag),
   getElementById:id=>all(root).find(n=>n.id===id)||null};
 const ctx=vm.createContext({assert,document,console,Intl,Date,Math,root,all,text});
+vm.runInContext(fs.readFileSync(require('node:path').join(require('node:path').dirname(process.argv[1]),'archive-room.js'),'utf8'),ctx);
 const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
 assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),ctx);
 vm.runInContext(`

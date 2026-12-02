@@ -99,6 +99,7 @@ async function loadBoundedArchive(id,button,status,hadFocus=document.activeEleme
     boundedArchiveLoader=new EmberhallHistoryArchive.ArchiveLoader();
   }
   const identity=publicationIdentity(data),sequence=frame.seq,room=selected;
+  const roomMount=mountedRoom?.room==="archive"?mountedRoom:null;
   const ownsFocus=()=>hadFocus&&(document.activeElement===button||document.activeElement===document.body);
   let restoreFocus=false;
   button.disabled=true;status.textContent="Loading earlier lesson changes…";
@@ -108,8 +109,21 @@ async function loadBoundedArchive(id,button,status,hadFocus=document.activeEleme
     await boundedArchiveLoader.load(identity,id,{otherTransferBytes:other});
     if(frame.seq!==sequence||selected!==room||archiveState.trailId!==id||
        !["house_id","journal_head","source_head"].every(key=>data[key]===identity[key]))return false;
-    const focus=ownsFocus();refreshView();
-    if(focus)workshopFocus("archive-trail",true);
+    const focus=ownsFocus();
+    if(roomMount&&roomMount===mountedRoom) {
+      roomMount.retryFocus=focus?button.id:null;
+      const repainted=updateMountedRoom("archive");
+      roomMount.retryFocus=null;
+      if(!repainted) {
+        refreshView();
+        if(focus)workshopFocus("archive-trail",true);
+      } else if(focus&&document.activeElement?.id==="archive-trail") {
+        document.activeElement.scrollIntoView?.({block:"nearest"});
+      }
+    } else {
+      refreshView();
+      if(focus)workshopFocus("archive-trail",true);
+    }
     return true;
   }catch(error){restoreFocus=ownsFocus();status.textContent=`Earlier changes could not be loaded: ${error.message}. Try again.`;return false;}
   finally{button.disabled=false;if(restoreFocus&&ownsFocus())button.focus({preventScroll:true});}
@@ -2587,204 +2601,48 @@ function renderArchiveReturn(content) {
   html("p","small",`Return to your search, comparison and page at event ${trail.sequence}.`,content);
 }
 function renderLessons(content) {
-  renderArchiveReturn(content);
-  // A legacy position is safe only while the exact public snapshot stays unchanged.
-  const legacyMoment=frame.archive?.some(lesson=>lesson.id===undefined)?JSON.stringify([frame.seq,frame.archive]):null;
-  if(archiveState.legacyMoment!==legacyMoment)
-    archiveState.compare=archiveState.compare.filter(id=>!id.startsWith("legacy-"));
-  archiveState.legacyMoment=legacyMoment;
-  const lessons=Array.isArray(frame.archive)?frame.archive.map((lesson,index)=>({...lesson,
-    selectionId:lesson.id===undefined?`legacy-${frame.seq}-${index}`:`lesson-${lesson.id}`})).reverse():null;
-  archiveState.compare=archiveState.compare.filter(id=>lessons?.some(lesson=>lesson.selectionId===id));
-  if(!lessons){html("p","empty-note","This earlier snapshot recorded only how many lessons were kept, not their text.",content);return;}
-  if(!lessons.length){html("p","empty-note","No lesson has been written down yet.",content);return;}
-  const panel=html("div","workshop-explorer",undefined,content);
-  html("p","small",current?"Lessons at the latest published moment.":`Lessons at event ${frame.seq} · later lessons and reviews hidden.`,panel);
-  const controls=html("div","workshop-search",undefined,panel);
-  const label=html("label","small","Find a lesson",controls);
-  const search=html("input","",undefined,label);search.id="archive-search";search.type="search";
-  label.setAttribute("for",search.id);
-  search.placeholder="Title, claim or author";search.value=archiveState.query;
-  search.setAttribute("aria-describedby","archive-results");
-  search.addEventListener("input",()=>{archiveState.query=search.value;archiveState.page=0;renderPage();});
-  const clear=workshopButton(controls,"Clear search",()=>{
-    archiveState.query="";search.value="";archiveState.page=0;renderPage();search.focus({preventScroll:true});
-  });clear.id="archive-clear";
-  const filters=html("div","workshop-filters",undefined,panel);
-  const filterLabel=html("label","small","Lesson state",filters);
-  const filter=html("select","",undefined,filterLabel);filter.id="archive-status";
-  filterLabel.setAttribute("for",filter.id);
-  for(const [value,title] of [["all","All lessons"],["reviewed","Reviewed"],["unchecked","Not yet reviewed"],["contested","Contested"],["superseded","Superseded"]]) {
-    const option=html("option","",title,filter);option.value=value;
-  }
-  filter.value=archiveState.status;
-  filter.addEventListener("change",()=>{archiveState.status=filter.value;archiveState.page=0;renderPage();});
-  const trail=html("section","study-comparison",undefined,panel);
-  trail.id="archive-trail";trail.tabIndex=-1;trail.setAttribute("aria-label","Lesson history");
-  trail.setAttribute("style","scroll-margin:120px 0");
-  function drawTrail() {
-    trail.replaceChildren();
-    const lesson=lessons.find(item=>item.id===archiveState.trailId);
-    trail.hidden=!lesson;
-    if(!lesson)return;
-    const addClose=()=>{
-      const close=workshopButton(trail,"Close lesson history",()=>{
-        archiveState.trailId=null;drawTrail();workshopFocus($(`archive-follow-${lesson.id}`)?`archive-follow-${lesson.id}`:"archive-search",true);
-      });close.id="archive-trail-close";
-    };
-    html("h3","",`How ${String(lesson.key||"").replaceAll("-"," ")} changed`,trail);
-    html("p","small",`${lesson.author} · ${clip(lesson.claim,160)}`,trail);
-    if(data.history?.current_only&&historyLength()>1&&(!boundedNavigation||!archiveForMoment(lesson.id))) {
-      html("p","small","Earlier lesson changes are not loaded yet.",trail);
-      const status=html("p","small","",trail);status.setAttribute("role","status");
-      const load=workshopButton(trail,"Load earlier lesson changes",async()=>{
-        const active=document.activeElement,id=lesson.id;
-        if(boundedNavigation)return loadBoundedArchive(id,load,status,active===load);
-        load.disabled=true;status.textContent="Loading earlier lesson changes…";
-        const ready=await ensureHistory();
-        load.disabled=false;
-        if(!ready)status.textContent="Earlier changes could not be loaded. Try again.";
-        if(ready&&selected==="archive"&&archiveState.trailId===id&&
-           (document.activeElement===active||document.activeElement===document.body))
-          workshopFocus("archive-trail",true);
-      });
-      load.id="archive-history-load";
-      addClose();
-      return;
-    }
-    html("p","small","Only changes visible in public snapshots, through this moment. Missing snapshots can hide earlier changes. Review counts do not identify reviewers or show their evidence; they do not prove the claim.",trail);
-    const changes=archiveLessonChanges(lesson.id,data?.frames,frame);
-    const newest=changes.map((change,i)=>({...change,first:i===0})).reverse();
-    const size=4;
-    archiveState.trailPage=Math.max(0,Math.min(archiveState.trailPage,Math.ceil(newest.length/size)-1));
-    const start=archiveState.trailPage*size;
-    for(const change of newest.slice(start,start+size)) {
-      const row=html("div","room-history-entry",undefined,trail);
-      html("strong","",`${change.first?"First available view":"Changed public summary"} · event ${change.sequence}`,row);
-      html("p","small",`${change.lesson.author} · ${lessonReviewWords(change.lesson)}`,row);
-      if(change.lesson.claim!==lesson.claim)html("p","",`Claim then: ${change.lesson.claim}`,row);
-      const visit=workshopButton(row,"Visit this moment",()=>{
-        if(boundedNavigation) {
-          const origin={sequence:frame.seq,identity:publicationIdentity(data),current,
-            state:{...archiveState,compare:[...archiveState.compare]},target:visit.id};
-          return jumpToSequence(change.sequence,()=>{
-            archiveReturn??=origin;
-            archiveState={...archiveState,query:"",status:"all",page:0,compare:[],trailPage:0};
-            render();workshopFocus("archive-trail",true);
-          });
-        }
-        // Keep nested trips anchored until their original published moment is lost.
-        if(!archiveReturn||(!boundedNavigation&&!data.frames.some(moment=>moment.seq===archiveReturn.sequence)))archiveReturn={sequence:frame.seq,identity:boundedNavigation?publicationIdentity(data):null,current,
-          state:{...archiveState,compare:[...archiveState.compare]},target:visit.id};
-        archiveState={...archiveState,query:"",status:"all",page:0,compare:[],trailPage:0};
-        jumpToSequence(change.sequence);workshopFocus("archive-trail",true);
-      });visit.id=`archive-visit-${lesson.id}-${change.sequence}`;
-      visit.setAttribute("style","scroll-margin:120px 0");
-      visit.setAttribute("aria-label",`Visit ${String(lesson.key||"").replaceAll("-"," ")} at event ${change.sequence}`);
-      visit.disabled=change.sequence===frame.seq;
-    }
-    const pages=html("div","workshop-pages",undefined,trail);
-    const turn=delta=>{archiveState.trailPage+=delta;drawTrail();workshopFocus(trail.id,true);};
-    const newer=workshopButton(pages,"Newer views",()=>turn(-1));newer.id="archive-trail-newer";newer.disabled=start===0;
-    html("span","small",`${start+1}–${Math.min(start+size,newest.length)} of ${newest.length} changed views · newest first`,pages).setAttribute("role","status");
-    const older=workshopButton(pages,"Older views",()=>turn(1));older.id="archive-trail-older";older.disabled=start+size>=newest.length;
-    pages.hidden=newest.length<=size;pages.setAttribute("style",pages.hidden?"display:none":"");
-    addClose();
-  }
-  const comparison=html("section","study-comparison",undefined,panel);
-  comparison.id="archive-comparison";comparison.tabIndex=-1;
-  comparison.setAttribute("aria-label","Lesson comparison");
-  const results=html("p","small",undefined,panel);results.id="archive-results";results.setAttribute("role","status");
-  const box=html("div","lessons",undefined,panel);box.id="archive-lessons";box.tabIndex=-1;
-  box.setAttribute("role","region");box.setAttribute("aria-label","Matching lessons");
-  const pages=html("div","workshop-pages",undefined,panel);
-  pages.setAttribute("role","group");pages.setAttribute("aria-label","Lesson pages");
-  function turnPage(delta) {
-    archiveState.page+=delta;renderPage();box.focus({preventScroll:true});box.scrollIntoView?.({block:"nearest"});
-  }
-  const previous=workshopButton(pages,"Previous",()=>turnPage(-1));previous.id="archive-previous";
-  const range=html("span","small",undefined,pages);
-  const next=workshopButton(pages,"Next",()=>turnPage(1));next.id="archive-next";
-  for(const button of [previous,next])button.setAttribute("aria-controls",box.id);
-  function lessonTitle(lesson) {
-    return `${String(lesson.key||"").replaceAll("-"," ")} · ${lesson.author}`;
-  }
-  function drawComparison() {
-    comparison.replaceChildren();
-    html("h3","","Compare two lessons",comparison);
-    const chosen=archiveState.compare.map(id=>lessons.find(lesson=>lesson.selectionId===id));
-    const status=html("p","small",`${chosen.length} of 2 chosen. Choose Compare beside a lesson; choices stay while you search or turn pages.`,comparison);
-    status.setAttribute("role","status");
-    if(lessons.some(lesson=>lesson.id===undefined))
-      html("p","small","In this older snapshot, comparison choices apply only to this moment.",comparison);
-    if(!chosen.length)return;
-    html("p","small","These public summaries omit the supporting evidence. Side by side does not establish agreement or a replacement relationship; a review count is not proof that a claim is true.",comparison);
-    const clear=workshopButton(comparison,"Clear comparison",()=>{
-      archiveState.compare=[];renderPage();comparison.focus({preventScroll:true});
-    });clear.id="archive-compare-clear";
-    const table=html("table","study-compare-table",undefined,comparison);
-    html("caption","small",`Lessons at event ${frame.seq}; later claims and reviews are hidden.`,table);
-    const head=html("tr","",undefined,html("thead","",undefined,table));
-    html("td","",undefined,head);
-    chosen.forEach(lesson=>{
-      const cell=html("th","",undefined,head);cell.setAttribute("scope","col");
-      const title=lessonTitle(lesson);
-      html("span","",title,cell);
-      const remove=workshopButton(cell,"Remove",()=>{
-        archiveState.compare=archiveState.compare.filter(id=>id!==lesson.selectionId);
-        renderPage();comparison.focus({preventScroll:true});
-      });remove.id=`archive-compare-remove-${encodeURIComponent(lesson.selectionId)}`;
-      remove.setAttribute("aria-label",`Remove ${title}: ${lesson.claim} from comparison`);
-    });
-    const body=html("tbody","",undefined,table);
-    for(const [label,value] of [["The claim",lesson=>lesson.claim],["Written by",lesson=>lesson.author],["Review state",lessonReviewWords]]) {
-      const row=html("tr","",undefined,body),heading=html("th","",label,row);heading.setAttribute("scope","row");
-      chosen.forEach(lesson=>{
-        const cell=html("td","",value(lesson),row);
-        cell.setAttribute("data-idea",lessonTitle(lesson));
-      });
-    }
-  }
-  function renderPage() {
-    drawTrail();
-    drawComparison();
-    const query=workshopSearchText(archiveState.query);
-    const matches=lessons.filter(lesson=>{
-      const status=lesson.status==="observed"?(lesson.reviews>0?"reviewed":"unchecked"):lesson.status;
-      return (archiveState.status==="all"||archiveState.status===status)&&(!query||
-        [lesson.key,String(lesson.key||"").replaceAll("-"," "),lesson.claim,lesson.author].some(value=>workshopSearchText(value).includes(query)));
-    });
-    archiveState.page=Math.max(0,Math.min(archiveState.page,Math.ceil(matches.length/ARCHIVE_PAGE_SIZE)-1));
-    const start=archiveState.page*ARCHIVE_PAGE_SIZE;
-    const showing=matches.length?`${start+1}–${Math.min(start+ARCHIVE_PAGE_SIZE,matches.length)}`:"0";
-    results.textContent=`${matches.length} of ${lessons.length} lessons match search and state at this moment · showing ${showing}`;
-    clear.disabled=!archiveState.query;
-    box.replaceChildren();
-    matches.slice(start,start+ARCHIVE_PAGE_SIZE).forEach(lesson=>{
-      const entry=lessonEntry(lesson,box),chosen=archiveState.compare.includes(lesson.selectionId);
-      const compare=workshopButton(entry,chosen?"Remove from comparison":"Compare",()=>{
-        archiveState.compare=chosen?archiveState.compare.filter(id=>id!==lesson.selectionId):[...archiveState.compare,lesson.selectionId];
-        renderPage();
-        if(archiveState.compare.length===2){comparison.focus({preventScroll:true});comparison.scrollIntoView?.({block:"nearest"});}
-        else $(compare.id)?.focus({preventScroll:true});
-      });
-      compare.id=`archive-compare-${encodeURIComponent(lesson.selectionId)}`;compare.disabled=!chosen&&archiveState.compare.length===2;
-      compare.setAttribute("aria-label",`${chosen?"Remove":"Compare"} ${lessonTitle(lesson)}: ${lesson.claim}${chosen?" from comparison":""}`);
-      compare.setAttribute("aria-pressed",String(chosen));compare.setAttribute("aria-controls",comparison.id);
-      if(Number.isInteger(lesson.id)&&lesson.id>0) {
-        const follow=workshopButton(entry,"Follow changes",()=>{
-          archiveState.trailId=lesson.id;archiveState.trailPage=0;drawTrail();workshopFocus(trail.id,true);
-        });follow.id=`archive-follow-${lesson.id}`;
-        follow.setAttribute("aria-controls",trail.id);
-        follow.setAttribute("aria-label",`Follow changes to ${lessonTitle(lesson)}: ${lesson.claim}`);
-      } else html("p","small","This older summary has no stable lesson identity to follow across moments.",entry);
-    });
-    if(!matches.length)html("p","empty-note","No lessons match. Clear search or choose All lessons to look again.",box);
-    previous.disabled=archiveState.page===0;next.disabled=start+ARCHIVE_PAGE_SIZE>=matches.length;
-    range.textContent=matches.length?`${start+1}–${Math.min(start+ARCHIVE_PAGE_SIZE,matches.length)} of ${matches.length}`:"0 lessons";
-    pages.hidden=matches.length<=ARCHIVE_PAGE_SIZE;
-  }
-  renderPage();
+  const slot=html("div","room-asset",undefined,content);
+  slot.tabIndex=-1;
+  mountedRoom={slot,room:"archive",frame,record:data,topic:"archive",asset:globalThis.EmberhallArchiveRoom,
+    focusAfterUpdate(id) {return id==="archive-history-load"?"archive-trail":id;},
+    addFailureLink(stage) {roomPassages(stage,"archive");},
+    paint(stage,asset) {
+      asset.render(stage,{
+        html,$,workshopButton,workshopSearchText,workshopFocus,clip,lessonEntry,lessonReviewWords,
+        renderArchiveReturn,
+        hasArchiveTrail:id=>Boolean(archiveForMoment(id)),
+        needsHistoryLoad:id=>Boolean(data?.history?.current_only&&historyLength()>1&&(!boundedNavigation||!archiveForMoment(id))),
+        loadEarlierChanges:async(id,load,status,active)=>{
+          if(boundedNavigation)return loadBoundedArchive(id,load,status,active===load);
+          load.disabled=true;status.textContent="Loading earlier lesson changes…";
+          const ready=await ensureHistory();
+          load.disabled=false;
+          if(!ready)status.textContent="Earlier changes could not be loaded. Try again.";
+          if(ready&&selected==="archive"&&archiveState.trailId===id&&
+             (document.activeElement===active||document.activeElement===document.body))
+            workshopFocus("archive-trail",true);
+        },
+        archiveLessonChanges,
+        visitLessonMoment(lesson,change,visit) {
+          if(boundedNavigation) {
+            const origin={sequence:frame.seq,identity:publicationIdentity(data),current,
+              state:{...archiveState,compare:[...archiveState.compare]},target:visit.id};
+            return jumpToSequence(change.sequence,()=>{
+              archiveReturn??=origin;
+              archiveState={...archiveState,query:"",status:"all",page:0,compare:[],trailPage:0};
+              render();workshopFocus("archive-trail",true);
+            });
+          }
+          // Keep nested trips anchored until their original published moment is lost.
+          if(!archiveReturn||(!boundedNavigation&&!data.frames.some(moment=>moment.seq===archiveReturn.sequence)))
+            archiveReturn={sequence:frame.seq,identity:boundedNavigation?publicationIdentity(data):null,current,
+              state:{...archiveState,compare:[...archiveState.compare]},target:visit.id};
+          archiveState={...archiveState,query:"",status:"all",page:0,compare:[],trailPage:0};
+          jumpToSequence(change.sequence);workshopFocus("archive-trail",true);
+        },
+      },{current,frame,frames:data?.frames,state:archiveState,pageSize:ARCHIVE_PAGE_SIZE});
+    }};
+  paintMountedRoom(mountedRoom);
 }
 let countingState={agent:"all",lane:"all",handoffs:"all",outcome:"all",query:"",page:0};
 function countingOutcome(run) {
@@ -5564,13 +5422,15 @@ function paintMountedRoom(mount,focusId=null) {
 }
 function updateMountedRoom(topic) {
   const mount=mountedRoom;
+  const hasViewQuery=typeof document.querySelector==="function";
   if(mount?.topic!==topic||mount.room!==selected||mount.frame!==frame||mount.record!==data||
      mount.slot.isConnected===false||
-     document.querySelector?.(".page-view:not([hidden])")?.id!=="house-view")return;
+     (hasViewQuery&&document.querySelector(".page-view:not([hidden])")?.id!=="house-view"))return false;
   const active=document.activeElement;
   const id=active?.id&&mount.slot.contains(active)?active.id:
     active===document.body||active?.isConnected===false?mount.retryFocus:null;
   paintMountedRoom(mount,id?mount.focusAfterUpdate(id):null);
+  return true;
 }
 function renderGalleryRoom(content) {
   reconcileCreationPicture();
