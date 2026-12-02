@@ -8,7 +8,7 @@
     panel.setAttribute("aria-label","Try a creation");
     html("h3","","Take something off the shelf",panel);
     html("p","small",current?"Finished works and completed chapters. Open one and try it.":"Finished by this recorded moment. Pictures are hidden; links open current published versions.",panel);
-    const entries=entriesAtMoment.filter(entry=>entry.category==="creation"&&entry.href.startsWith("projects/")&&entry.action!=="Read guide");
+    const entries=entriesAtMoment.filter(entry=>entry?.category==="creation"&&typeof entry.href==="string"&&entry.href.startsWith("projects/")&&entry.action!=="Read guide");
     if(!collectionAvailable)renderCatalogRecovery(panel,"gallery-room");
     else if(!entries.length)html("p","empty-note","No browser creations were completed by this moment.",panel);
     else {
@@ -22,6 +22,7 @@
             openRoomCreation(entry,$(`gallery-room-try-${entry.id}`)||invite);
           });
           invite.id=`gallery-room-invite-${entry.id}`;
+          invite.setAttribute("aria-haspopup","dialog");
         }
       }
       const display=html("div","gallery-room-display",undefined,panel);
