@@ -3179,7 +3179,7 @@ function renderAssayRoom(content) {
   const searchRow=html("div","workshop-search",undefined,panel);
   const searchWrap=html("label","small","Search reviews, tasks or commits",searchRow);
   const search=html("input","",undefined,searchWrap);
-  search.id="assay-search";searchWrap.setAttribute("for",search.id);search.type="search";search.placeholder="Resident, task name, or commit";
+  search.id="assay-search";searchWrap.setAttribute("for",search.id);search.type="search";search.placeholder="Resident, task, commit, or event number";
   search.value=assayState.query;search.setAttribute("aria-describedby","assay-results");
   search.addEventListener("input",()=>{
     assayState.query=search.value;assayState.reviews=0;assayState.commits=0;draw();
@@ -3212,10 +3212,14 @@ function renderAssayRoom(content) {
   function draw() {
     results.replaceChildren();clear.disabled=!assayState.query;
     const q=workshopSearchText(assayState.query);
+    const eventQuery=/^(event )?(\d+)$/.exec(q);
+    const eventNumber=eventQuery?Number(eventQuery[2]):null;
+    const matchEvent=eventQuery&&(eventQuery[1]||reviewRuns.some(run=>run.sequence===eventNumber));
     const filteredReviews=reviewRuns.filter(run=>{
       if(assayState.family!=="all"&&run.agent!==assayState.family)return false;
       if(assayState.outcome==="success"&&run.outcome!=="success")return false;
       if(assayState.outcome==="other"&&run.outcome==="success")return false;
+      if(matchEvent)return run.sequence===eventNumber;
       const target=targetOf(run);
       return !q||workshopSearchText([run.id,residentName(run.resident),run.model,run.assignment?.help_request,
         target?residentName(target.resident):"",...tasksOf(run).flatMap(task=>[task.id,task.title,task.plain])].filter(Boolean).join(" ")).includes(q);

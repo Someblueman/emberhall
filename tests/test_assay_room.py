@@ -388,6 +388,19 @@ process.stdout.write(JSON.stringify({
         data = {"timezone": "UTC", "scars": {}, "frames": [earlier, frame, future],
                 "commits": [{"id": f"commit-{i}", "at": 1000+i, "title": f"Change {i}"} for i in range(14)] +
                            [{"id": "hidden", "at": 9999, "title": "FUTURE COMMIT"}]}
+        events = self.run_harness({"data": data, "index": 1, "current": False, "selected": "assay", "steps": [
+            {"id": "assay-search", "action": "input", "value": "  EVENT   3  "},
+            {"id": "assay-search", "action": "input", "value": "3"},
+            {"id": "assay-family", "action": "change", "value": "codex"},
+            {"id": "assay-family", "action": "change", "value": "all"},
+            {"frame": 0},
+        ]})["interactions"]
+        for step in events[:2]:
+            self.assertIn("1 of 19 review runs match", step["text"])
+            self.assertIn("reviewer-0", step["reviews"])
+        self.assertIn("Change 3", events[1]["commits"])
+        self.assertIn("0 of 19 review runs match", events[2]["text"])
+        self.assertIn("0 of 0 review runs match", events[4]["text"])
         out = self.run_harness({"data": data, "index": 1, "current": False, "selected": "assay", "steps": [
             {"id": "assay-reviews-next", "action": "click"},
             {"id": "assay-commits-next", "action": "click"},
