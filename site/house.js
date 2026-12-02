@@ -1567,7 +1567,7 @@ function linkedRoom() {
   const fragment=typeof window!=="undefined"?window.location?.hash:"";
   if(!fragment?.startsWith("#room/"))return null;
   if(linkedDoorWish(fragment))return "door";
-  if(linkedRepairArea(fragment))return "bench";
+  if(linkedRepairArea(fragment)||linkedRepairEntry(fragment))return "bench";
   try{return decodeURIComponent(fragment.slice(6));}catch{return "";}
 }
 function backToRooms() {
@@ -1626,7 +1626,9 @@ function showViewForHash(hash, focusTarget=false) {
   const roomRoute=targetId.startsWith("room/");
   const wish=linkedDoorWish(hash);
   const repairArea=linkedRepairArea(hash);
+  const repairEntry=linkedRepairEntry(hash);
   if(repairArea)Object.assign(repairBenchState,{query:"",room:repairArea,status:"open"});
+  if(repairEntry)Object.assign(repairBenchState,{query:repairEntry,room:"all",status:"all"});
   pendingDoorWish=focusTarget&&!frame?wish:null;
   const routes={"house-view":"house-view","projects-view":"projects-view","shelf-card":"projects-view",
     "gallery-view":"gallery-view","creations-card":"gallery-view","finished-card":"gallery-view",
@@ -3774,6 +3776,10 @@ function linkedRepairArea(hash) {
   for(const [area,id] of repairRoomByArea)if(id===roomId)return area;
   return null;
 }
+function linkedRepairEntry(hash) {
+  const id=/^#room\/bench\/(R\d+)$/.exec(hash||"")?.[1];
+  return REPAIR_BENCH.some(item=>item.id===id)?id:null;
+}
 function renderRoomRepairLink(content,room) {
   if(!room||roomStatus(room)!=="open"||
      !frame.rooms?.some(entry=>entry.id==="bench"&&roomStatus(entry)==="open"))return;
@@ -3830,6 +3836,14 @@ function renderRepairBench(content) {
     html("strong","",`${item.id} ${item.title}`,row);
     html("p","small",`${item.where} · ${item.open?"Open":"Done"}`,row);
     html("p","small",item.note,row);
+    const direct=html("a","room-shelf-link",`Open ${item.id} in the Repair Bench`,html("p","small",undefined,row));
+    direct.id=`repair-permalink-${item.id}`;
+    direct.href=`#room/bench/${item.id}`;
+    direct.addEventListener("click",event=>{
+      if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||window.location.hash!==direct.hash)return;
+      event.preventDefault();
+      showViewForHash(direct.hash,true);
+    });
     const link=html("a","room-shelf-link",`Read about ${item.id} · ${item.title}`,row);
     link.id=`repair-doc-${encodeURIComponent(item.id)}`;
     link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${item.doc}`;

@@ -187,6 +187,42 @@ assert.equal(linkedRepairArea('#room/bench/unknown'),null);
 """)
 
     @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
+    def test_direct_links_open_only_the_named_repair(self) -> None:
+        self.run_node_checks(r"""
+const find=id=>document.getElementById(id);
+const open=REPAIR_BENCH.find(item=>item.open).id;
+const done=REPAIR_BENCH.find(item=>!item.open).id;
+renderRepairBench(root);
+assert.equal(find('repair-permalink-'+open).href,'#room/bench/'+open);
+assert.equal(find('repair-permalink-'+done).href,'#room/bench/'+done);
+for(const id of [open,done]){
+  Object.assign(repairBenchState,{query:'stale',room:'The Gallery room',status:'open'});
+  showViewForHash('#room/bench/'+id);
+  root.replaceChildren();
+  renderRepairBench(root);
+  assert.equal(find('repair-search').value,id);
+  assert.equal(find('repair-room').value,'all');
+  assert.equal(find('repair-status').value,'all');
+  assert.equal(all(root).filter(node=>node.id?.startsWith('repair-doc-')).map(node=>node.id).join(','),
+               'repair-doc-'+id);
+}
+assert.equal(linkedRepairEntry('#room/bench/R999999'),null);
+assert.equal(linkedRepairEntry('#room/bench/gallery'),null);
+const currentLink=find('repair-permalink-'+done);
+currentLink.hash=currentLink.href;
+globalThis.window={location:{hash:currentLink.hash}};
+assert.equal(linkedRoom(),'bench');
+repairBenchState.query='';
+let prevented=false;
+const click={preventDefault:()=>{prevented=true;}};
+currentLink.listeners.click({...click,metaKey:true});
+assert.equal(prevented,false);
+currentLink.listeners.click(click);
+assert.equal(prevented,true);
+assert.equal(repairBenchState.query,done);
+""")
+
+    @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
     def test_renderer_lists_every_repair(self) -> None:
         checks = r"""
 renderRepairBench(root);
