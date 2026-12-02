@@ -3801,6 +3801,13 @@ const repairRoomByArea=new Map([
   ["The Steward's Desk","steward"],
   ["The Tool Shed","toolshed"],
 ]);
+const repairPageByArea=new Map([
+  ["Accounts",["accounts-view","Accounts"]],
+  ["Projects",["projects-view","Projects"]],
+  ["The front page",["house-view","The house overview"]],
+  ["The house drawing",["house-view","The house overview"]],
+  ["Who is home",["house-view","The house overview"]],
+]);
 function linkedRepairArea(hash) {
   const roomId=/^#room\/bench\/([a-z]+)$/.exec(hash||"")?.[1];
   if(!roomId)return null;
@@ -3879,11 +3886,13 @@ function renderRepairBench(content) {
     link.id=`repair-doc-${encodeURIComponent(item.id)}`;
     link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${item.doc}`;
     for(const area of repairAreas(item)) {
-      const destination=openRooms.get(repairRoomByArea.get(area));
-      if(!destination)continue;
-      const visit=html("a","room-shelf-link",`Visit ${destination.name}`,html("p","small",undefined,row));
-      visit.id=`repair-visit-${item.id}-${destination.id}`;
-      visit.href=`#room/${encodeURIComponent(destination.id)}`;
+      const roomDestination=openRooms.get(repairRoomByArea.get(area));
+      const pageDestination=repairPageByArea.get(area);
+      if(!roomDestination&&!pageDestination)continue;
+      const [id,name]=roomDestination?[roomDestination.id,roomDestination.name]:pageDestination;
+      const visit=html("a","room-shelf-link",`Visit ${name}`,html("p","small",undefined,row));
+      visit.id=`repair-visit-${item.id}-${id}`;
+      visit.href=roomDestination?`#room/${encodeURIComponent(id)}`:`#${id}`;
     }
   };
   function draw() {

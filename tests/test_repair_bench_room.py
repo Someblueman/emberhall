@@ -261,6 +261,12 @@ const find=id=>document.getElementById(id);
 showBench();
 assert.equal(find('repair-visit-R58-gallery').href,'#room/gallery');
 assert.equal(find('repair-visit-R67-gallery').textContent,'Visit The Gallery');
+assert.equal(find('repair-visit-R67-projects-view').href,'#projects-view');
+assert.equal(find('repair-visit-R76-projects-view').href,'#projects-view');
+assert.equal(find('repair-visit-R57-accounts-view').href,'#accounts-view');
+for(const id of ['R3','R6','R63','R75']) {
+  assert.equal(find('repair-visit-'+id+'-house-view').href,'#house-view');
+}
 assert.equal(find('repair-visit-R64-steward').href,'#room/steward');
 assert(!find('repair-visit-R61-archive'));
 assert(!find('repair-visit-R70-toolshed'));
@@ -275,19 +281,21 @@ assert(!find('repair-visit-R58-gallery'));
 """)
 
     @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
-    def test_full_repair_list_link_keeps_focus_on_both_updates(self) -> None:
+    def test_repair_links_keep_focus_on_both_updates(self) -> None:
         self.run_node_checks(r"""
 roomPanel=()=>{root.replaceChildren();renderRepairBench(root);};
 render=roomPanel;
 lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
 roomPanel();
-for(const changed of [false,true]){
-  const old=document.getElementById('repair-source-list');
-  old.focus();
-  refreshView(changed);
-  const replacement=document.getElementById('repair-source-list');
-  assert.notEqual(replacement,old);
-  assert.equal(document.activeElement,replacement);
+for(const id of ['repair-source-list','repair-visit-R57-accounts-view']){
+  for(const changed of [false,true]){
+    const old=document.getElementById(id);
+    old.focus();
+    refreshView(changed);
+    const replacement=document.getElementById(id);
+    assert.notEqual(replacement,old);
+    assert.equal(document.activeElement,replacement);
+  }
 }
 """)
 
