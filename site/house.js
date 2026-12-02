@@ -1563,19 +1563,20 @@ function choose(room) {
   card?.scrollIntoView?.({block:"start"});
   document.querySelectorAll("#room-nav button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.room===room)));
 }
-let pendingDoorWish=null;
+let pendingRoomTarget=null;
 function linkedDoorWish(fragment) {
   return /^#room\/door\/(door-wish-[0-5])$/.exec(fragment||"")?.[1]||null;
 }
-function focusRoomLink(wish) {
+function focusRoomLink(wish,repair) {
   const summary=wish?$(wish):null;
   if(summary?.parentElement?.tagName==="DETAILS") {
     summary.parentElement.open=true;
     doorWishesOpen.add(wish);
   }
-  const target=summary||document.querySelector(".room-card");
+  const repairTitle=repair?$(`repair-title-${repair}`):null;
+  const target=summary||repairTitle||document.querySelector(".room-card");
   target?.focus?.({preventScroll:true});
-  target?.scrollIntoView?.({block:"start"});
+  target?.scrollIntoView?.({block:repairTitle?"center":"start"});
 }
 function linkedRoom() {
   const fragment=typeof window!=="undefined"?window.location?.hash:"";
@@ -1643,7 +1644,7 @@ function showViewForHash(hash, focusTarget=false) {
   const repairEntry=linkedRepairEntry(hash);
   if(repairArea)Object.assign(repairBenchState,{query:"",room:repairArea,status:"open"});
   if(repairEntry)Object.assign(repairBenchState,{query:repairEntry,room:"all",status:"all"});
-  pendingDoorWish=focusTarget&&!frame?wish:null;
+  pendingRoomTarget=focusTarget&&!frame&&(wish||repairEntry)?{wish,repair:repairEntry}:null;
   const routes={"house-view":"house-view","projects-view":"projects-view","shelf-card":"projects-view",
     "gallery-view":"gallery-view","creations-card":"gallery-view","finished-card":"gallery-view",
     "council-view":"council-view","voting-card":"council-view","accounts-view":"accounts-view"};
@@ -1663,7 +1664,7 @@ function showViewForHash(hash, focusTarget=false) {
   }
   if(focusTarget) {
     if(roomRoute) {
-      if(!wish||frame)focusRoomLink(wish);
+      if(!pendingRoomTarget)focusRoomLink(wish,repairEntry);
       return;
     }
     const target=$(targetId)||view;
@@ -3726,7 +3727,9 @@ function renderRepairBench(content) {
     .map(room=>[room.id,room]));
   const rowFor=(item,parent)=>{
     const row=html("div","repair-item",undefined,parent);
-    html("strong","",`${item.id} ${item.title}`,row);
+    const title=html("strong","",`${item.id} ${item.title}`,row);
+    title.id=`repair-title-${item.id}`;
+    title.tabIndex=-1;
     html("p","small",`${item.where} · ${item.open?"Open":"Done"}`,row);
     html("p","small",item.note,row);
     const direct=html("a","room-shelf-link",`Open ${item.id} in the Repair Bench`,html("p","small",undefined,row));
@@ -6921,10 +6924,10 @@ function refreshView(changed=false) {
       }
     }
   },focusedHearthVisit);
-  if(pendingDoorWish&&frame) {
-    const wish=pendingDoorWish;
-    pendingDoorWish=null;
-    focusRoomLink(wish);
+  if(pendingRoomTarget&&frame) {
+    const {wish,repair}=pendingRoomTarget;
+    pendingRoomTarget=null;
+    focusRoomLink(wish,repair);
   }
 }
 function refresh(useHistory=historyOpened) {
