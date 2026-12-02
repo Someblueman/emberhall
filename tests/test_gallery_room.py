@@ -1,5 +1,6 @@
 """Exercise the Gallery room's actual cards, browsing, and dated availability."""
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import unittest
@@ -190,6 +191,107 @@ assert(all(root).some(node=>node.tag==='a'&&node.href==='#gallery-view'));
 assert.doesNotMatch(text(root),/Creation links are unavailable|Take something off the shelf/);
 assert.equal(document.activeElement,mountedRoom.slot);
 ''')
+
+    def test_room_invitations_declare_dialog_and_skip_missing_href(self):
+        self.run_renderer(r'''
+const broken=[
+  {id:'missing-href',title:'Broken entry',category:'creation',action:'Try it'},
+  {id:'non-string-href',title:'Numeric href',category:'creation',href:42,action:'Try it'},
+  ...manifest.projects,
+];
+catalog=broken;selected='gallery';show();
+const invites=all(root).filter(node=>node.id&&node.id.startsWith('gallery-room-invite-'));
+assert(invites.length>0,'expected at least one room invitation button');
+for(const invite of invites) {
+  assert.equal(invite.attrs['aria-haspopup'],'dialog');
+}
+assert.doesNotMatch(text(root),/Broken entry|Numeric href/);
+const direct=new Element('div');
+globalThis.EmberhallGalleryRoom.render(direct,{
+  html,composedRoom,renderCatalogRecovery,roomCreationUrl,workshopButton,
+  openRoomCreation,$,renderCreationCard,roomPassages
+},{current:true,collectionAvailable:true,entriesAtMoment:[null,...broken],choice:null,rememberChoice:()=>{}});
+assert(all(direct).some(node=>node.id&&node.id.startsWith('gallery-room-invite-')));
+assert.doesNotMatch(text(direct),/Broken entry|Numeric href/);
+''')
+
+    def test_separated_room_recovery_and_composed_gallery_light_mode_contrast(self):
+        css = (ROOT / "site/house.css").read_text(encoding="utf-8")
+
+        def parse_block(selector):
+            pattern = re.compile(r"(?:^|[}\n])\s*" + re.escape(selector) + r"\s*\{([^}]*)\}", re.S)
+            decls = {}
+            for body in pattern.findall(css):
+                for raw in body.split(";"):
+                    if ":" in raw:
+                        prop, val = raw.split(":", 1)
+                        decls[prop.strip()] = " ".join(val.split())
+            return decls
+
+        def resolve(val, vars_map):
+            m = re.fullmatch(r"var\((--[^)]+)\)", val or "")
+            return vars_map[m.group(1)] if m else val
+
+        def luminance(hex_color):
+            h = hex_color.lstrip("#")
+            assert len(h) == 6, f"Expected 6-digit hex color, got {hex_color!r}"
+            rgb = [int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4)]
+            lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
+            return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+        def contrast(fg, bg):
+            l1, l2 = sorted((luminance(fg), luminance(bg)), reverse=True)
+            return (l1 + 0.05) / (l2 + 0.05)
+
+        def px(val):
+            m = re.match(r"^([0-9]+(?:\.[0-9]+)?)px$", (val or "").strip())
+            return float(m.group(1)) if m else 0.0
+
+        dark_vars = parse_block(":root")
+        light_vars = {
+            **dark_vars,
+            **parse_block('body.day:not([data-page-colours="dark"]), body[data-page-colours="light"]'),
+        }
+
+        passages_a = parse_block(".room-passages a")
+        self.assertEqual(passages_a.get("color"), "var(--gold)")
+        self.assertEqual(passages_a.get("text-decoration"), "underline")
+        self.assertGreaterEqual(px(passages_a.get("min-height")), 44.0)
+        for theme_name, theme_vars in (("dark", dark_vars), ("light", light_vars)):
+            fg = resolve(passages_a.get("color"), theme_vars)
+            bg = theme_vars["--room"]
+            self.assertGreaterEqual(contrast(fg, bg), 4.5, f".room-passages a in {theme_name}")
+
+        recovery_a = parse_block(".room-asset > div > a")
+        self.assertEqual(recovery_a.get("color"), "var(--gold)")
+        self.assertEqual(recovery_a.get("text-decoration"), "underline")
+        self.assertGreaterEqual(px(recovery_a.get("min-height")), 44.0)
+        for theme_name, theme_vars in (("dark", dark_vars), ("light", light_vars)):
+            fg = resolve(recovery_a.get("color"), theme_vars)
+            bg = theme_vars["--room"]
+            self.assertGreaterEqual(contrast(fg, bg), 4.5, f".room-asset > div > a in {theme_name}")
+
+        self.assertIn("outline", parse_block(".room-asset:focus"))
+
+        composed_passages = parse_block(".composed-room .room-passages a")
+        self.assertGreaterEqual(contrast(composed_passages.get("color", ""), "#3e392d"), 4.5)
+
+        for selector, bg in (
+            (".composed-gallery .empty-note", "#3e392d"),
+            (".composed-gallery .quiet-button", "#3e392d"),
+            (".composed-gallery .creation-card details.small", "#3e392d"),
+            (".composed-gallery .creation-card details.small summary", "#3e392d"),
+            (".composed-gallery .creation-card details.small p", "#3e392d"),
+            (".composed-gallery .creation-picture-open", "#182d27"),
+        ):
+            decls = parse_block(selector)
+            self.assertIn("color", decls, f"Missing explicit color on {selector}")
+            self.assertGreaterEqual(contrast(decls["color"], bg), 4.5, f"Low contrast on {selector}")
+
+        quiet_btn = parse_block(".composed-gallery .quiet-button")
+        self.assertGreaterEqual(px(quiet_btn.get("min-height")), 44.0)
+        self.assertIn("border-color", quiet_btn)
+
 
 
 class GalleryRoomPublicationTests(HouseCase):
