@@ -94,6 +94,35 @@ Object.assign(history[2],{task:'rebuild-study',at:5000});
 draw();assert.doesNotMatch(text(row(7)),/after construction began/);
 ''')
 
+    def test_room_history_opens_exact_event_in_the_same_moment(self):
+        self.run_js(r'''
+rooms[2].history.push(event(24));
+frame.seq=24;
+roomRecord(rooms[2],root);
+const button=get('room-reader-chronicle-archive-4');
+assert.equal(button.textContent,'Read event 4 in the Chronicle');
+Object.assign(chronicleState,{room:'study',kind:'room-close',query:'old',page:3});
+choose=id=>{visitedRoom=id;draw();};
+button.listeners.click();
+assert.equal(visitedRoom,'chronicle');assert.equal(visitedSequence,null);
+assert.equal(frame.seq,24);
+assert.equal(get('chronicle-search').value,'Event 4');
+assert.equal(get('chronicle-room').value,'archive');
+assert.equal(get('chronicle-kind').value,'all');
+assert.equal(document.activeElement,get('chronicle-entries'));
+const search=value=>{get('chronicle-search').value=value;get('chronicle-search').listeners.input();};
+for(const value of ['4',' EVENT   4 ']){
+ search(value);
+ assert.match(text(root),/1 of 9 recorded changes/);
+ assert.match(text(root),/Room opened · Room 4/);assert.doesNotMatch(text(root),/Room opened · Room 24/);
+}
+frame.seq=8;draw();search('Event 24');assert.match(text(root),/0 of 7 recorded changes/);
+root.replaceChildren();roomRecord(rooms[2],root);
+assert(!get('room-reader-chronicle-archive-24'));
+rooms[0].status='closed';root.replaceChildren();roomRecord(rooms[2],root);
+assert(!get('room-reader-chronicle-archive-4'));
+''')
+
     def test_search_uses_viewed_record_and_combines_with_room_filter(self):
         self.run_js(r'''
 rooms[1].history[1].reason='A quiet corner for algebra';
