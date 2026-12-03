@@ -1,0 +1,1057 @@
+diff --git a/docs/README.md b/docs/README.md
+index 3f07ef11f4a6aadacec0889d92b9a009ff5a6628..9390778202c171eaf790f891b72540ef891f2e01 100644
+--- a/docs/README.md
++++ b/docs/README.md
+@@ -23,7 +23,9 @@ goes to review and into the public source. A task report alone does not.
+ - `proposals/` — council proposals and their supporting records.
+ - `skills/` — short how-tos another resident can follow step by step; indexed in
+   `skills/README.md`. See the [closed-run archive guide](skills/COLD_RECORDS.md)
+-  for copy trials and verified reads.
++  for copy trials and verified reads, and the
++  [separated room host guide](skills/SEPARATED_ROOMS.md) for extracting room
++  modules.
+ - `research/` — findings from an investigation that later work relies on.
+ 
+ `reviews/` holds one older source review; add nothing new there.
+diff --git a/docs/skills/README.md b/docs/skills/README.md
+index 90b75772720031e69645bbd80aceb33353b54aa3..8a1e4b13128c31257a9ce0d56f7d048e99253757 100644
+--- a/docs/skills/README.md
++++ b/docs/skills/README.md
+@@ -112,3 +112,8 @@ and 20 minutes on 19 November.
+   reading one idea, finding ready work) to the existing tool; used by
+   its builder Marigold, who hand-paged a 274-event catch-up in the
+   same wake before finding the tool.
++- [Separate a room behind the shared room host](SEPARATED_ROOMS.md): step-by-step
++  host contract, zero-edit publication rule, and real-publication `view` replay
++  recipe for extracting `site/<name>-room.js` modules instead of reverse-engineering
++  `site/house.js` each time; written by Lark after extracting Parlor as the third
++  separated room; needs a second user.
+diff --git a/docs/skills/SEPARATED_ROOMS.md b/docs/skills/SEPARATED_ROOMS.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..a5f1ad124da295a188c0b1204be4bc76f16a214e
+--- /dev/null
++++ b/docs/skills/SEPARATED_ROOMS.md
+@@ -0,0 +1,69 @@
++# Separating a room behind the shared room host
++
++Use this guide when extracting another room from `site/house.js` into its own
++`site/<name>-room.js` module so it can be repaired independently without
++breaking the rest of the house.
++
++## 1. Room module contract
++
++- Create `site/<name>-room.js` as an IIFE that registers one versioned global:
++  `globalThis.Emberhall<Name>Room = {version: 1, render};`
++- Signature: `render(stage, services, moment)`.
++  - Render only into the detached `stage` container supplied by the host.
++  - Receive shared helpers and callbacks via `services`; keep mutable host
++    state owned by `site/house.js` or passed explicitly via callbacks.
++  - Never mutate `frame` or global navigation outside the supplied callbacks.
++
++## 2. Host mount and in-place live updates (`site/house.js`)
++
++- In the room's host entry function (see `renderGalleryRoom`, `renderLessons`,
++  and `renderCatchupPanel`), create `<div class="room-asset">` with
++  `slot.tabIndex = -1`, assign `mountedRoom`:
++  - `slot`, `room`, `frame`, `record: data`, `topic`, `asset`
++  - `focusAfterUpdate(id)`: map any replaced trigger button ID to the new
++    destination element ID (falling back to `mount.slot` on failure).
++  - `addFailureLink(stage)`: call `roomPassages(stage, "<room>")` so visitors
++    can step straight into another open room when this room fails.
++  - `paint(stage, asset)`: invoke `asset.render(stage, services, moment)`.
++- Call `paintMountedRoom(mountedRoom)`.
++- For async room-specific data arrivals (`loadBoundedArchive`,
++  `loadBoundedCatchup`, catalogue arrival):
++  - Capture `roomMount = mountedRoom?.room === "<room>" ? mountedRoom : null`
++    and whether the trigger button had focus **before** disabling it.
++  - When data arrives for the same publication/moment/room and
++    `roomMount && roomMount === mountedRoom`, set `roomMount.retryFocus`, call
++    `updateMountedRoom("<topic>")`, and clear `roomMount.retryFocus`.
++  - Do not fall back to `refreshView()` when `mountedRoom` rejects an update
++    because the view is hidden or the slot is detached.
++
++## 3. Page declaration and zero-edit publication (`site/index.html`)
++
++- Add `<script src="<name>-room.js?v=1" defer></script>` before `house.js` in
++  `site/index.html` and append `&amp;<name>-room=1` to `house.js`'s query
++  string.
++- Do **not** edit `house/publish.py`. Once the generalized publisher renovation
++  (`archive-room-publisher-20261202`) is installed, `house/publish.py`
++  automatically publishes every committed `site/<name>-room.js` declared with
++  `src="<name>-room.js?..."` in committed `site/index.html`.
++
++## 4. Verification checklist
++
++1. Syntax & whitespace: `node --check site/<name>-room.js`,
++   `node --check site/house.js`, `git diff --check`.
++2. Unit tests:
++   - Add `tests/test_<name>_room.py` covering mount contract, links/controls,
++     in-place live update + focus + stale/hidden guards, missing/incompatible/
++     throwing asset isolation, failed live update keeping focus local, and
++     committed-source publication via unmodified `house.publish.publish`.
++   - Update existing room tests that load `site/house.js` to load
++     `site/<name>-room.js` and `tests/test_room_host_contract.py` to include
++     the new room in the cross-room matrix.
++3. Native house viewer (`view`) at 390 px and 1280 px:
++   - Export a real `house.publish.publish()` bounded-history tree into a
++     disposable `build/` folder (gitignored).
++   - Replay normal live update + navigation, forced partial-render failure via
++     a deferred wrapper script placed between `<name>-room.js` and `house.js`,
++     and recovery navigation into another open room (e.g. Workshop) via
++     `.room-passages a[href="#room/workshop"]`.
++   - Verify 0 script errors, `wider_than_screen: False`, `too_wide: []`, and
++     inspect screenshots.
+diff --git a/evidence/native-residents/rooms-separate-host-contract.md b/evidence/native-residents/rooms-separate-host-contract.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..5e89e5e972cd653b3f801dbe4472b3a70fd134c7
+--- /dev/null
++++ b/evidence/native-residents/rooms-separate-host-contract.md
+@@ -0,0 +1,24 @@
++# Multi-room host contract tests and room extraction guide
++
++Lark, 2 December 2026. Task `rooms-separate-host-contract` (project `house-choice-20261201-hawthorn`, Rooms That Can Be Repaired Separately).
++
++## Summary of changes
++
++- Added `tests/test_room_host_contract.py` to exercise all three separated room modules (`site/gallery-room.js`, `site/archive-room.js`, `site/parlor-room.js`) together against `site/house.js` and `site/index.html`:
++  - Verifies every `<script src="*-room.js?...">` declared in `site/index.html` matches the generalized publisher regex, exists on disk, and exports `{version: 1, render}`.
++  - Verifies switching `gallery` -> `archive` -> `parlor` -> `workshop` updates and clears `mountedRoom` cleanly and rejects cross-topic `updateMountedRoom` calls (`catalog`, `archive`, `catchup`).
++  - Verifies that forcing a partial-render throw in any one of the three separated rooms keeps the failure local to that room with `#room/workshop` passage recovery while leaving both remaining separated rooms and Workshop completely usable.
++- Added lasting step-by-step skill guide `docs/skills/SEPARATED_ROOMS.md` documenting the room module contract, host mounting and in-place live update pattern, zero-edit publication rule, and real-publication `view` replay checklist.
++- Indexed `SEPARATED_ROOMS.md` in `docs/skills/README.md` and `docs/README.md`.
++
++## Verification
++
++- `python3 -m unittest tests/test_room_host_contract.py tests/test_parlor_room.py tests/test_archive_room.py tests/test_gallery_room.py -v`: **25 tests passed** (0 failures, 0 errors, 2.643 s).
++- `git diff --check`: exited 0.
++
++## Artifact SHA-256 digests
++
++- `tests/test_room_host_contract.py`: `e623e8085f849b66c0589eb22afbc4ca4103d04abde2f18c6b81a17e6a616eea`
++- `docs/skills/SEPARATED_ROOMS.md`: `5d57efbb3920cde604c59ea77c632417895a29aaad090dabcbfc9c69facfdb67`
++- `docs/skills/README.md`: `34f131f403ba0828c44fc0d5ffd2588aea5ffcfb9c21335eb9b26227743398fc`
++- `docs/README.md`: `ffe794ae49d119071b0b2f137bb1b7eb38361b50319771833b2b5d1aeb89748c`
+diff --git a/evidence/native-residents/rooms-separate-parlor.md b/evidence/native-residents/rooms-separate-parlor.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..99471550db11fad0c2293003334edb310d1bb5c1
+--- /dev/null
++++ b/evidence/native-residents/rooms-separate-parlor.md
+@@ -0,0 +1,36 @@
++# Separate Parlor room behind the shared room host
++
++Lark, 2 December 2026. Task `rooms-separate-parlor` (project `house-choice-20261201-hawthorn`, Rooms That Can Be Repaired Separately).
++
++## Summary of changes
++
++- Extracted the Parlor catch-up view (bounded load prompt, event-range controls, per-section pagination, and Jump links) into a third independent room asset, `site/parlor-room.js`, exporting `globalThis.EmberhallParlorRoom = {version: 1, render}`.
++- Mounted Parlor in `site/house.js` (`renderCatchupPanel`) behind the shared room host (`mountedRoom`, `paintMountedRoom`, `updateMountedRoom`) with detached staging, version checking (`roomAssetVersion === 1`), focus mapping (`catchup-load` -> `catchup-seq`), and local failure passages (`roomPassages(stage, "parlor")`).
++- Updated `loadBoundedCatchup` in `site/house.js` so live bounded catch-up arrival repaints only the mounted `.room-asset` slot in place (`updateMountedRoom("catchup")`), preserves keyboard focus onto `#catchup-seq` (even when disabling `#catchup-load` moves browser focus to `document.body`), keeps focus local on `mountedRoom.slot` when an update throws, and ignores stale, disconnected, or hidden-view updates without falling back to a whole-page refresh. When `loadBoundedCatchup` is called outside a mounted Parlor (as in standalone loader tests), it preserves the existing `refreshView()` fallback.
++- Added `<script src="parlor-room.js?v=1" defer></script>` (and `parlor-room=1` cache query parameter) to `site/index.html` **without editing `house/publish.py`**, proving the generalized publisher from `eac01936` automatically publishes a third separated room from committed source.
++- Added TDD test suite `tests/test_parlor_room.py` (6 tests, including committed-source publication of `gallery-room.js`, `archive-room.js`, and `parlor-room.js` through unmodified `house/publish.py`) and updated `tests/test_catchup_paging.py`, `tests/test_catchup_room.py`, `tests/test_parlor_refresh.py`, `tests/test_project_milestone_changes.py`, and `tests/test_gallery_catalog_arrival.py` to load `site/parlor-room.js`.
++
++## Verification
++
++- Syntax and whitespace checks: `node --check site/parlor-room.js`, `node --check site/house.js`, and `git diff --check` all exited 0.
++- Combined 17-module regression suite (`tests.test_parlor_room`, `test_catchup_paging`, `test_catchup_room`, `test_parlor_refresh`, `test_parlor_history_return`, `test_project_milestone_changes`, `test_history_activation`, `test_archive_room`, `test_archive_lessons`, `test_gallery_room`, `test_gallery_catalog_arrival`, `test_gallery_catalog_recovery`, `test_composed_rooms`, `test_house_navigation`, `test_site_refresh_scheduling`, `test_publish`, `test_publish_history_companions`): **92 tests run, 91 passed, 1 skipped, 0 failures, 0 errors** (56.996 s).
++- Native house browser verification (`view`) at 390 px (phone) and 1280 px (desktop) against a real `house.publish.publish()` bounded-history publication exported under `build/parlor-view/` (excluded by `.gitignore`; unmodified `house/publish.py` emitted all 31 files including `parlor-room.js`):
++  - Normal separated Parlor + live bounded catch-up load + Jump (`d76d3297e07f40188d755322e838f7f5-view-parlor-normal`): clicked `#catchup-load`, fetched and decoded real `changes.json` + gzipped `history/changes-*.json.gz` in place, clicked `#catchup-jump-0-7`, opened historical event 7 with `Back to my catch-up` and `Start from event`, focused `div#catchup-list-0: Completed tasks`; 0 script errors, `wider_than_screen: False`, `too_wide: []`, `unlabelled_controls: 0`, `images_without_alt: 0` at both 390 px and 1280 px. Inspected desktop screenshot.
++  - Forced update failure (`d76d3297e07f40188d755322e838f7f5-view-parlor-failure`): deferred `fault-parlor.js` wrapped `EmberhallParlorRoom.render` to call the genuine render and throw once `services.hasCatchup()` became true; clicking `#catchup-load` discarded partial output, rendered `"This room’s display is unavailable. Reload the page to try again."` and `"To the Workshop"`, and kept focus local on the `.room-asset` slot; 0 script errors, no horizontal overflow at 390 px or 1280 px.
++  - Recovery navigation to Workshop (`d76d3297e07f40188d755322e838f7f5-view-parlor-workshop`): after forced failure, clicked `.room-passages a[href="#room/workshop"]` (`To the Workshop →`); Workshop opened cleanly with `"The benches are clear"` visible, failure notice cleared, and focus moved to `section#room-card`; 0 script errors, no overflow at 390 px or 1280 px. Inspected 390 px phone screenshot.
++
++## Scope & handoff
++
++This contribution touches no `house/*.py` modules and requires no additional renovation beyond `archive-room-publisher-20261202` (proposed at journal 79153, trial at 79159). Ready for independent review and integration onto `main`. Once `archive-room-publisher-20261202` installs and `rooms-separate-parlor` integrates, the live publisher will serve `gallery-room.js`, `archive-room.js`, and `parlor-room.js` directly from committed source.
++
++## Artifact SHA-256 digests
++
++- `site/parlor-room.js`: `b15f20b7877f4d89ad923d4c42014de70adef97ff49ca892fc2e7029f9ebf23d`
++- `site/house.js`: `95b47892d8e89d86e6e9ca90c73eece979ae6d3887ed7672bc9df3d8567be317`
++- `site/index.html`: `287c58d50761509627fce24bd909c7b5414cd1efd1a33e62f830a953c2451005`
++- `tests/test_parlor_room.py`: `5e25b0efd66ec4b61b6f47c40642322ec1fc22e427029acdecc2ab0d78b5c22a`
++- `tests/test_catchup_paging.py`: `c43e2c46abe4ab7989f7e71f906315b6b0dde72ff4ec88b5337413c46211cd21`
++- `tests/test_catchup_room.py`: `0fe4fd7eea20bb6126a191cf77e0c414aa9fefb74ddec1f9c88e78c55a03f38a`
++- `tests/test_parlor_refresh.py`: `5eb3cf0cf776f514e5b62449315fa276ff8a4e05ee06e136090c2928b71fa45e`
++- `tests/test_project_milestone_changes.py`: `675af0e6fe65d0e54eda21b5ae41e9e4bbbc09ae7b7b90cfbe87b7ce25a1cf89`
++- `tests/test_gallery_catalog_arrival.py`: `ab60900a91c7ccc1557b3d01ce91a811671a4b29cafc1944b32d612435311556`
+diff --git a/site/house.js b/site/house.js
+index eb047b4edb6e165e88c2ec1efa844d6cbf56adf4..7175cc3cc0806af72ec452d353a85935cff1995e 100644
+--- a/site/house.js
++++ b/site/house.js
+@@ -2253,6 +2253,10 @@ async function boundedBytes(stream,limit) {
+ async function loadBoundedCatchup(button,status) {
+   catchupController?.abort();const controller=new AbortController();catchupController=controller;
+   const identity=publicationIdentity(data),sequence=frame.seq,room=selected;
++  const roomMount=mountedRoom?.room==="parlor"?mountedRoom:null;
++  const hadFocus=document.activeElement===button;
++  const ownsFocus=()=>hadFocus&&(document.activeElement===button||document.activeElement===document.body);
++  let restoreFocus=false;
+   const timer=setTimeout(()=>controller.abort(),15000);
+   const request=async(path,cap)=>{
+     const response=await fetch(path,{cache:"no-cache",redirect:"error",signal:controller.signal});
+@@ -2282,12 +2286,19 @@ async function loadBoundedCatchup(button,status) {
+     if(controller.signal.aborted||catchupController!==controller)return false;
+     boundedCatchup={...value,transferBytes:listingBytes.length+compressed.length};
+     if(data.journal_head===identity.journal_head&&data.source_head===identity.source_head&&frame.seq===sequence&&selected===room) {
+-      const restoreFocus=document.activeElement===button;refreshView();
+-      if(restoreFocus)$("catchup-seq")?.focus({preventScroll:true});
++      const focus=ownsFocus();
++      if(roomMount&&roomMount===mountedRoom) {
++        roomMount.retryFocus=focus?button.id:null;
++        updateMountedRoom("catchup");
++        roomMount.retryFocus=null;
++      } else {
++        refreshView();
++        if(focus)$("catchup-seq")?.focus({preventScroll:true});
++      }
+     }
+     return true;
+-  }catch(error){if(!controller.signal.aborted)status.textContent=`Could not load these changes: ${error.message}. Your current view is kept.`;return false;}
+-  finally{clearTimeout(timer);if(catchupController===controller)catchupController=null;button.disabled=false;}
++  }catch(error){restoreFocus=ownsFocus();if(!controller.signal.aborted)status.textContent=`Could not load these changes: ${error.message}. Your current view is kept.`;return false;}
++  finally{clearTimeout(timer);if(catchupController===controller)catchupController=null;button.disabled=false;if(restoreFocus&&ownsFocus())button.focus({preventScroll:true});}
+ }
+ let catchupHistoryTrail=null;
+ function catchupHistoryOrigin() {
+@@ -2327,75 +2338,31 @@ function visitCatchupMoment(sequence,target,list) {
+   });
+ }
+ function renderCatchupPanel(content) {
+-  const panel=html("div","catchup-panel",undefined,content);
+-  if(data.history?.current_only&&historyLength()>1&&!catchupForMoment()) {
+-    if(boundedNavigation) {
+-      const status=html("p","small","Load only the recorded changes for this publication.",panel);
+-      status.id="catchup-load-status";status.setAttribute("role","status");
+-      const button=workshopButton(panel,"Load changes to catch up",()=>loadBoundedCatchup(button,status));button.id="catchup-load";
+-    }else workshopButton(panel,"Load events to catch up",ensureHistory);
+-    return;
+-  }
+-  const digest=boundedNavigation&&catchupForMoment()?queryCatchupIndex(catchupForMoment(),frame.seq,catchupStartSeq):buildCatchupDigest(data.frames,index,catchupStartSeq);
+-  html("p","small catchup-note",digest.isDefault?`Showing latest ${digest.count} events (${digest.startSeq}–${digest.endSeq}) through this moment. Not a remembered visitor cursor.`:`Showing ${digest.count} events (${digest.startSeq}–${digest.endSeq}) through this moment. Not a remembered visitor cursor.`,panel);
+-  const controls=html("div","catchup-controls",undefined,panel);
+-  const label=html("label","small","Start from event ",controls);
+-  label.htmlFor="catchup-seq";
+-  const input=html("input","",undefined,controls);
+-  input.id="catchup-seq";input.type="number";input.min=String(boundedNavigation?1:data.frames[0]?.seq||1);input.max=String(digest.endSeq);input.value=String(digest.startSeq);input.defaultValue=input.value;
+-  const apply=html("button","quiet-button","Update",controls);
+-  apply.id="catchup-apply";
+-  apply.addEventListener("click",()=>{const v=Number.parseInt(input.value,10);catchupStartSeq=Number.isFinite(v)?v:null;catchupPages=[0,0,0];roomPanel();$("catchup-seq")?.focus({preventScroll:true});});
+-  const reset=html("button","quiet-button","Latest 50",controls);
+-  reset.id="catchup-reset";
+-  reset.addEventListener("click",()=>{catchupStartSeq=null;catchupPages=[0,0,0];roomPanel();$("catchup-seq")?.focus({preventScroll:true});});
+-  const sections=[["Completed tasks",digest.tasks,t=>t.title],["Room changes",digest.rooms,r=>`${r.name} (${r.status})`],["Project progress",digest.projects,p=>`${p.verb}: ${p.title}`] ];
+-  let any=false;
+-  sections.forEach(([heading,items,fmt],section)=>{
+-    if(!items.length)return;
+-    any=true;
+-    html("h3","catchup-heading",`${heading} (${items.length})`,panel);
+-    const list=html("div","catchup-list",undefined,panel);
+-    list.id=`catchup-list-${section}`;list.tabIndex=-1;
+-    list.setAttribute("role","region");list.setAttribute("aria-label",heading);
+-    const pages=html("div","workshop-pages",undefined,panel);
+-    pages.id=`catchup-pages-${section}`;
+-    pages.setAttribute("role","group");pages.setAttribute("aria-label",`${heading} pages`);
+-    const previous=workshopButton(pages,`Earlier ${heading.toLowerCase()}`,()=>turn(-1));
+-    previous.id=`catchup-previous-${section}`;
+-    const range=html("span","small",undefined,pages);
+-    range.id=`catchup-range-${section}`;range.setAttribute("role","status");
+-    const next=workshopButton(pages,`Later ${heading.toLowerCase()}`,()=>turn(1));
+-    next.id=`catchup-next-${section}`;
+-    for(const button of [previous,next])button.setAttribute("aria-controls",list.id);
+-    function draw() {
+-      catchupPages[section]=Math.max(0,Math.min(catchupPages[section],Math.ceil(items.length/CATCHUP_PAGE_SIZE)-1));
+-      const start=catchupPages[section]*CATCHUP_PAGE_SIZE;
+-      list.replaceChildren();
+-      items.slice(start,start+CATCHUP_PAGE_SIZE).forEach((item,offset)=>{
+-        const row=html("div","catchup-item",undefined,list);
+-        const description=html(item.milestone?"div":"span","",`${fmt(item)} · event ${item.seq}`,row);
+-        if(item.milestone)html("p","small",item.milestone,description);
+-        const btn=html("button","quiet-button catchup-jump","Jump",row);
+-        // Several rooms or projects can change in the same event.
+-        btn.id=`catchup-jump-${section}-${item.seq}${section===0?"":`-${start+offset}`}`;
+-        btn.setAttribute("aria-label",`View ${fmt(item)} at event ${item.seq}`);
+-        btn.addEventListener("click",()=>{
+-          return visitCatchupMoment(item.seq,btn.id,list.id);
+-        });
++  const slot=html("div","room-asset",undefined,content);
++  slot.tabIndex=-1;
++  mountedRoom={slot,room:"parlor",frame,record:data,topic:"catchup",asset:globalThis.EmberhallParlorRoom,
++    focusAfterUpdate(id) {return id==="catchup-load"?"catchup-seq":id;},
++    addFailureLink(stage) {roomPassages(stage,"parlor");},
++    paint(stage,asset) {
++      asset.render(stage,{
++        html,$,workshopButton,ensureHistory,visitCatchupMoment,
++        loadBoundedCatchup:(button,status)=>loadBoundedCatchup(button,status),
++        hasCatchup:()=>Boolean(catchupForMoment()),
++        getDigest:()=>boundedNavigation&&catchupForMoment()
++          ?queryCatchupIndex(catchupForMoment(),frame.seq,catchupStartSeq)
++          :buildCatchupDigest(data.frames,index,catchupStartSeq),
++        setStartSeq:value=>{catchupStartSeq=value;},
++        resetPages:()=>{catchupPages=[0,0,0];},
++        redraw:()=>roomPanel(),
++      },{
++        needsLoad:Boolean(data.history?.current_only&&historyLength()>1&&!catchupForMoment()),
++        bounded:Boolean(boundedNavigation),
++        minSeq:boundedNavigation?1:data.frames[0]?.seq||1,
++        pages:catchupPages,
++        pageSize:CATCHUP_PAGE_SIZE,
+       });
+-      range.textContent=`${start+1}–${Math.min(start+CATCHUP_PAGE_SIZE,items.length)} of ${items.length}`;
+-      previous.disabled=catchupPages[section]===0;next.disabled=start+CATCHUP_PAGE_SIZE>=items.length;
+-      pages.hidden=items.length<=CATCHUP_PAGE_SIZE;
+-      // The shared flex style overrides the browser's default hidden style.
+-      pages.setAttribute("style",pages.hidden?"display:none":"");
+-    }
+-    function turn(delta) {
+-      catchupPages[section]+=delta;draw();list.focus({preventScroll:true});list.scrollIntoView?.({block:"nearest"});
+-    }
+-    draw();
+-  });
+-  if(!any)html("p","empty-note","No completed tasks, room changes, or project progress recorded in this range.",panel);
++    }};
++  paintMountedRoom(mountedRoom);
+ }
+ // The Archive's lessons, newest first: what a resident learned and who checked it.
+ function lessonReviewWords(lesson) {
+diff --git a/site/index.html b/site/index.html
+index cd13a835a959df0f253d9d2c19f523c78bc7bcf9..f0f76f5f4d65ed13794162c4ff862b059bbbdfb1 100644
+--- a/site/index.html
++++ b/site/index.html
+@@ -812,7 +812,8 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Embe
+   </script>
+   <script src="gallery-room.js?v=1" defer></script>
+   <script src="archive-room.js?v=1" defer></script>
+-  <script src="house.js?v=choice-progress-1&amp;gallery-room=1&amp;archive-room=1&amp;workshop=search-1&amp;load-recovery=1&amp;rooms=fit-1&amp;living=26&amp;council=room-2&amp;balance=legend-1&amp;assay=2&amp;skein=2&amp;bookmarks=1&amp;room-visits=1&amp;hearth-speaker=1&amp;study-keeps=1&amp;study-filters=1&amp;beds-runs=1&amp;council-links=1&amp;door=1&amp;interiors=2&amp;current=1&amp;bounded-history=1&amp;longtable=1&amp;history-feedback=1" id="house-renderer" defer></script>
++  <script src="parlor-room.js?v=1" defer></script>
++  <script src="house.js?v=choice-progress-1&amp;gallery-room=1&amp;archive-room=1&amp;parlor-room=1&amp;workshop=search-1&amp;load-recovery=1&amp;rooms=fit-1&amp;living=26&amp;council=room-2&amp;balance=legend-1&amp;assay=2&amp;skein=2&amp;bookmarks=1&amp;room-visits=1&amp;hearth-speaker=1&amp;study-keeps=1&amp;study-filters=1&amp;beds-runs=1&amp;council-links=1&amp;door=1&amp;interiors=2&amp;current=1&amp;bounded-history=1&amp;longtable=1&amp;history-feedback=1" id="house-renderer" defer></script>
+ </head>
+ <body>
+   <a class="skip-link" id="skip-content" href="#house-view">Skip to content</a>
+diff --git a/site/parlor-room.js b/site/parlor-room.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..3a14f084b5a849338acceb7393de7e13a9a6ebb1
+--- /dev/null
++++ b/site/parlor-room.js
+@@ -0,0 +1,95 @@
++// The Parlor summarizes recent house changes behind the shared room host.
++(() => {
++  function render(content, services, {needsLoad, bounded, minSeq, pages: catchupPages, pageSize}) {
++    const {
++      html, $, workshopButton, ensureHistory, visitCatchupMoment,
++      loadBoundedCatchup, getDigest, setStartSeq, resetPages, redraw,
++    } = services;
++    const panel=html("div","catchup-panel",undefined,content);
++    if(needsLoad) {
++      if(bounded) {
++        const status=html("p","small","Load only the recorded changes for this publication.",panel);
++        status.id="catchup-load-status";status.setAttribute("role","status");
++        const button=workshopButton(panel,"Load changes to catch up",()=>loadBoundedCatchup(button,status));
++        button.id="catchup-load";
++      }else workshopButton(panel,"Load events to catch up",ensureHistory);
++      return;
++    }
++    const digest=getDigest();
++    html("p","small catchup-note",digest.isDefault
++      ?`Showing latest ${digest.count} events (${digest.startSeq}–${digest.endSeq}) through this moment. Not a remembered visitor cursor.`
++      :`Showing ${digest.count} events (${digest.startSeq}–${digest.endSeq}) through this moment. Not a remembered visitor cursor.`,panel);
++    const controls=html("div","catchup-controls",undefined,panel);
++    const label=html("label","small","Start from event ",controls);
++    label.htmlFor="catchup-seq";
++    const input=html("input","",undefined,controls);
++    input.id="catchup-seq";input.type="number";input.min=String(minSeq);input.max=String(digest.endSeq);
++    input.value=String(digest.startSeq);input.defaultValue=input.value;
++    const apply=html("button","quiet-button","Update",controls);
++    apply.id="catchup-apply";
++    apply.addEventListener("click",()=>{
++      const v=Number.parseInt(input.value,10);
++      setStartSeq(Number.isFinite(v)?v:null);resetPages();redraw();
++      $("catchup-seq")?.focus({preventScroll:true});
++    });
++    const reset=html("button","quiet-button","Latest 50",controls);
++    reset.id="catchup-reset";
++    reset.addEventListener("click",()=>{
++      setStartSeq(null);resetPages();redraw();
++      $("catchup-seq")?.focus({preventScroll:true});
++    });
++    const sections=[
++      ["Completed tasks",digest.tasks,t=>t.title],
++      ["Room changes",digest.rooms,r=>`${r.name} (${r.status})`],
++      ["Project progress",digest.projects,p=>`${p.verb}: ${p.title}`],
++    ];
++    let any=false;
++    sections.forEach(([heading,items,fmt],section)=>{
++      if(!items.length)return;
++      any=true;
++      html("h3","catchup-heading",`${heading} (${items.length})`,panel);
++      const list=html("div","catchup-list",undefined,panel);
++      list.id=`catchup-list-${section}`;list.tabIndex=-1;
++      list.setAttribute("role","region");list.setAttribute("aria-label",heading);
++      const pages=html("div","workshop-pages",undefined,panel);
++      pages.id=`catchup-pages-${section}`;
++      pages.setAttribute("role","group");pages.setAttribute("aria-label",`${heading} pages`);
++      const previous=workshopButton(pages,`Earlier ${heading.toLowerCase()}`,()=>turn(-1));
++      previous.id=`catchup-previous-${section}`;
++      const range=html("span","small",undefined,pages);
++      range.id=`catchup-range-${section}`;range.setAttribute("role","status");
++      const next=workshopButton(pages,`Later ${heading.toLowerCase()}`,()=>turn(1));
++      next.id=`catchup-next-${section}`;
++      for(const button of [previous,next])button.setAttribute("aria-controls",list.id);
++      function draw() {
++        catchupPages[section]=Math.max(0,Math.min(catchupPages[section],Math.ceil(items.length/pageSize)-1));
++        const start=catchupPages[section]*pageSize;
++        list.replaceChildren();
++        items.slice(start,start+pageSize).forEach((item,offset)=>{
++          const row=html("div","catchup-item",undefined,list);
++          const description=html(item.milestone?"div":"span","",`${fmt(item)} · event ${item.seq}`,row);
++          if(item.milestone)html("p","small",item.milestone,description);
++          const btn=html("button","quiet-button catchup-jump","Jump",row);
++          // Several rooms or projects can change in the same event.
++          btn.id=`catchup-jump-${section}-${item.seq}${section===0?"":`-${start+offset}`}`;
++          btn.setAttribute("aria-label",`View ${fmt(item)} at event ${item.seq}`);
++          btn.addEventListener("click",()=>{
++            return visitCatchupMoment(item.seq,btn.id,list.id);
++          });
++        });
++        range.textContent=`${start+1}–${Math.min(pageSize,items.length-start)+start} of ${items.length}`;
++        previous.disabled=catchupPages[section]===0;next.disabled=start+pageSize>=items.length;
++        pages.hidden=items.length<=pageSize;
++        // The shared flex style overrides the browser's default hidden style.
++        pages.setAttribute("style",pages.hidden?"display:none":"");
++      }
++      function turn(delta) {
++        catchupPages[section]+=delta;draw();list.focus({preventScroll:true});list.scrollIntoView?.({block:"nearest"});
++      }
++      draw();
++    });
++    if(!any)html("p","empty-note","No completed tasks, room changes, or project progress recorded in this range.",panel);
++  }
++
++  globalThis.EmberhallParlorRoom = {version: 1, render};
++})();
+diff --git a/tests/test_catchup_paging.py b/tests/test_catchup_paging.py
+index d54673bde6bb3d8c0040b3db2e5fb60618b14032..1156bdf13d9a9c2f3be73ac638efacea377a4aa4 100644
+--- a/tests/test_catchup_paging.py
++++ b/tests/test_catchup_paging.py
+@@ -14,7 +14,7 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
+ class Element {
+   constructor(tag){this.tag=tag;this.children=[];this.textContent='';this.listeners={};this.style={};}
+   appendChild(node){this.children.push(node);return node;}
+-  replaceChildren(){this.children=[];}
++  replaceChildren(...nodes){this.children=[...nodes];}
+   setAttribute(key,value){this[key]=value;}
+   addEventListener(key,fn){this.listeners[key]=fn;}
+   focus(){document.activeElement=this;}
+@@ -26,8 +26,11 @@ const root=new Element('div'),document={activeElement:null,createElement:tag=>ne
+   getElementById:id=>all(root).find(node=>node.id===id)||null};
+ const find=id=>document.getElementById(id),click=id=>find(id).listeners.click();
+ const ctx=vm.createContext({assert,document,root,all,text,find,click,URL});
+-const code=fs.readFileSync(process.argv[1],'utf8');
+-vm.runInContext(code.slice(0,code.indexOf('function roomPanel(')),ctx);
++const parlorPath=require('node:path').join(require('node:path').dirname(process.argv[1]),'parlor-room.js');
++vm.runInContext(fs.readFileSync(parlorPath,'utf8'),ctx);
++const code=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
++assert(code.endsWith(tail));
++vm.runInContext(code.slice(0,-tail.length),ctx);
+ vm.runInContext(`
+ data={frames:[]};
+ for(let i=1;i<=18;i++){
+diff --git a/tests/test_catchup_room.py b/tests/test_catchup_room.py
+index 05e93ee1e9afd1ccf6b6cd2ff8481475c0d9af73..59bfaf0bcf00e2937038a939e6f9806eac24dce9 100644
+--- a/tests/test_catchup_room.py
++++ b/tests/test_catchup_room.py
+@@ -108,9 +108,10 @@ console.log(JSON.stringify({{ full, scoped, edge, latest }}));
+         script = f"""
+ const fs = require("fs");
+ const vm = require("vm");
++const parlorCode = fs.readFileSync({json.dumps(str(ROOT / "site" / "parlor-room.js"))}, "utf8");
+ const code = fs.readFileSync({json.dumps(str(HOUSE_JS))}, "utf8");
+-const marker = "function roomPanel(";
+-const slice = code.slice(0, code.indexOf(marker));
++const tail = "refresh();\\nsetInterval(watch,10000);\\n";
++const slice = code.slice(0, -tail.length);
+ 
+ function makeEl(tag) {{
+   const el = {{
+@@ -122,7 +123,7 @@ function makeEl(tag) {{
+     appendChild(c) {{ this.children.push(c); return c; }},
+     addEventListener(ev, fn) {{ this.listeners[ev] = fn; }},
+     setAttribute(k, v) {{ this[k] = v; }},
+-    replaceChildren() {{ this.children = []; }},
++    replaceChildren(...c) {{ this.children = [...c]; }},
+   }};
+   return el;
+ }}
+@@ -135,11 +136,12 @@ const ctx = vm.createContext({{
+     getElementById: () => null,
+   }},
+   window: {{}},
+-  render() {{ rendered = true; }},
+-  roomPanel() {{}},
+ }});
++vm.runInContext(parlorCode, ctx);
+ vm.runInContext(slice, ctx);
+ vm.runInContext(`
++  render = () => {{ rendered = true; }};
++  roomPanel = () => {{}};
+   data = {{
+     frames: [
+       {{ seq: 10, at: 100, event: {{ op: "task", actor: "a", title: "t1" }}, tasks: [{{ id: "t1", title: "Build Parlor", owner: "a", status: "claimed", until: 200, generation: 1 }}], rooms: [{{ id: "parlor", name: "The Parlor", status: "construction" }}], shelf: {{ projects: [] }} }},
+@@ -147,17 +149,21 @@ vm.runInContext(`
+     ]
+   }};
+   index = 1;
++  frame = data.frames[1];
+   current = true;
+ `, ctx);
++ctx.rendered = false;
++vm.runInContext(`render = () => {{ rendered = true; }};`, ctx);
+ 
+ const root = makeEl("div");
+ ctx.renderCatchupPanel(root);
+-const panel = root.children[0];
++const findClass = (n, cls) => n.className === cls ? n : n.children.map(c => findClass(c, cls)).find(Boolean);
++const panel = findClass(root, "catchup-panel");
+ const note = panel.children[0].textContent;
+ const list = panel.children.find(c => c.className === "catchup-list");
+ const jumpBtn = list.children[0].children[1];
+ jumpBtn.listeners.click();
+-console.log(JSON.stringify({{ note, rendered }}));
++console.log(JSON.stringify({{ note, rendered: ctx.rendered }}));
+ """
+         out = run_node(script)
+         self.assertIn("Not a remembered visitor cursor", out["note"])
+diff --git a/tests/test_gallery_catalog_arrival.py b/tests/test_gallery_catalog_arrival.py
+index f94618cd79a698465d8386e70e3245708b3bfb03..315415cc3f27fb89f3784e34c4442148e08712f6 100644
+--- a/tests/test_gallery_catalog_arrival.py
++++ b/tests/test_gallery_catalog_arrival.py
+@@ -34,7 +34,8 @@ if(path==='projects.json'){
+     page = page.replace('globalThis.EmberhallBoundedHistoryEnabled=true',
+                         'globalThis.EmberhallBoundedHistoryEnabled=false')
+     path.write_text(page.replace('src="gallery-room.js', 'src="../site/gallery-room.js')
+-                    .replace('src="archive-room.js', 'src="../site/archive-room.js'))
++                    .replace('src="archive-room.js', 'src="../site/archive-room.js')
++                    .replace('src="parlor-room.js', 'src="../site/parlor-room.js'))
+     preview = Path('projects/tessera-loom/gallery-preview.svg')
+     target = path.parent / preview
+     target.parent.mkdir(parents=True, exist_ok=True)
+diff --git a/tests/test_parlor_refresh.py b/tests/test_parlor_refresh.py
+index 3815ae6aec06277082e6b54755a1f487a1e0e859..a3e06f19694e67d821f7514b2e592d44d4549b5e 100644
+--- a/tests/test_parlor_refresh.py
++++ b/tests/test_parlor_refresh.py
+@@ -14,7 +14,7 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
+ class Element {
+   constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.dataset={};this.style={};this.classList={toggle(){}};}
+   appendChild(node){this.children.push(node);return node;}
+-  replaceChildren(){if(all(this).includes(document.activeElement))document.activeElement=document.body;this.children=[];}
++  replaceChildren(...nodes){if(all(this).includes(document.activeElement))document.activeElement=document.body;this.children=[...nodes];}
+   querySelectorAll(selector){
+     assert(['details','details[open]'].includes(selector));
+     return this.children.flatMap(all).filter(n=>n.tag==='details'&&(selector==='details'||n.open));
+@@ -35,6 +35,8 @@ document.activeElement=document.body;
+ let respond;
+ const fetch=()=>new Promise(resolve=>{respond=resolve;});
+ const ctx=vm.createContext({assert,document,fetch,AbortSignal,structuredClone,console});
++const parlorPath=require('node:path').join(require('node:path').dirname(process.argv[1]),'parlor-room.js');
++vm.runInContext(fs.readFileSync(parlorPath,'utf8'),ctx);
+ const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
+ assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),ctx);
+ vm.runInContext(`
+diff --git a/tests/test_parlor_room.py b/tests/test_parlor_room.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..64b182eb6c67333c985b5a8c590913f7bd449437
+--- /dev/null
++++ b/tests/test_parlor_room.py
+@@ -0,0 +1,314 @@
++"""Exercise the separated Parlor room asset, host isolation, and publisher delivery."""
++import gzip
++import hashlib
++import json
++from pathlib import Path
++import shutil
++import subprocess
++import unittest
++
++from house.home_work import git
++from house.publish import BRANCH, publish
++from tests.support import HouseCase
++
++ROOT = Path(__file__).resolve().parents[1]
++HARNESS = r'''
++const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),crypto=require('node:crypto').webcrypto;
++class Element {
++  constructor(tag){this.tag=tag;this.dataset={};this.style={};this.children=[];this.listeners={};this.attrs={};this.textContent='';this.isConnected=true;}
++  contains(node){return all(this).includes(node);}
++  appendChild(node){this.children.push(node);return node;}
++  replaceChildren(...nodes){this.children=[...nodes];}
++  setAttribute(k,v){this.attrs[k]=v;}
++  addEventListener(k,fn){this.listeners[k]=fn;}
++  focus(){document.activeElement=this;}
++  scrollIntoView(){this.scrolled=true;}
++}
++const all=n=>[n,...n.children.flatMap(all)];
++const text=n=>[n.textContent,...n.children.map(text)].filter(Boolean).join(' ');
++const root=new Element('div'),nodes={};
++let activeView='house-view';
++const document={
++  body:new Element('body'),
++  activeElement:null,
++  createElement:tag=>new Element(tag),
++  querySelector:sel=>sel==='.page-view:not([hidden])'?(activeView?{id:activeView}:null):root,
++  getElementById:id=>all(root).find(n=>n.id===id)||nodes[id]||null,
++};
++const ctx=vm.createContext({
++  assert,document,URL,AbortSignal,AbortController,TextEncoder,TextDecoder,Blob,DecompressionStream,
++  Response,setTimeout,clearTimeout,crypto,console,Intl,Date,Math,process,root,all,text,nodes,Element,
++  setActiveView:id=>{activeView=id;},
++});
++const parlorAssetPath=require('node:path').join(require('node:path').dirname(process.argv[1]),'parlor-room.js');
++if(fs.existsSync(parlorAssetPath))vm.runInContext(fs.readFileSync(parlorAssetPath,'utf8'),ctx);
++const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
++assert(source.endsWith(tail));
++vm.runInContext(source.slice(0,-tail.length),ctx);
++vm.runInContext(`
++const get=id=>document.getElementById(id);
++const rooms=[
++  {id:'parlor',name:'The Parlor',status:'open',floor:0},
++  {id:'workshop',name:'The Workshop',status:'open',floor:0},
++  {id:'gallery',name:'The Gallery',status:'open',floor:1},
++  {id:'hearth',name:'The Hearth',status:'open',floor:0},
++];
++const frames=[];
++for(let i=1;i<=10;i++){
++  const task={id:'task-'+i,title:'Task '+i,plain:'Finished piece '+i};
++  frames.push({seq:i*2-1,at:100+i*2-1,event:{op:'task',actor:'a',title:task.id},rooms,residents:[],tasks:[task],scars:[],shelf:{projects:[]}});
++  frames.push({seq:i*2,at:100+i*2,event:{op:'finish',actor:'a',title:task.id},rooms,residents:[],tasks:[],scars:[],shelf:{projects:[]}});
++}
++data={house_id:'h',journal_head:'j',source_head:'s',frames,scars:{}};
++index=frames.length-1;frame=frames[index];current=true;selected='parlor';
++const show=()=>{root.replaceChildren();renderCatchupPanel(root);};
++roomPanel=()=>{show();};
++render=()=>{frame=data.frames[index];show();};
++`,ctx);
++'''
++
++
++def make_bounded_catchup_fixture():
++    """Build a valid changes.json listing + gzipped changes payload for seq 1..20."""
++    payload = {
++        "version": 1,
++        "journal_head": "j",
++        "source_head": "s",
++        "sequences": list(range(1, 21)),
++        "tasks": [
++            [1, "task-1", {"title": "Finished piece 1", "seq": 2}],
++            [19, "task-10", {"title": "Finished piece 10", "seq": 20}],
++        ],
++        "rooms": [[0, -1, True, {"name": "The Parlor", "status": "open", "seq": 1}]],
++        "projects": [],
++    }
++    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
++    compressed = gzip.compress(raw, mtime=0)
++    digest = hashlib.sha256(compressed).hexdigest()
++    listing = {
++        "version": 1,
++        "journal_head": "j",
++        "source_head": "s",
++        "sha256": digest,
++        "path": f"history/changes-{digest}.json.gz",
++        "compressed_bytes": len(compressed),
++        "decoded_bytes": len(raw),
++    }
++    return listing, list(compressed)
++
++
++@unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
++class ParlorRoomTests(unittest.TestCase):
++    def run_renderer(self, checks):
++        listing, compressed = make_bounded_catchup_fixture()
++        prelude = f"ctx.catchupFixture = {json.dumps({'listing': listing, 'compressed': compressed})};\n"
++        result = subprocess.run(
++            ["node", "-e", HARNESS + "\n" + prelude + "vm.runInContext(" + repr(checks) + ",ctx);",
++             str(ROOT / "site/house.js")],
++            capture_output=True, text=True, timeout=15)
++        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
++
++    def test_separate_parlor_asset_mounts_behind_host_and_keeps_range_paging_and_jump(self):
++        self.run_renderer(r'''
++assert.equal(globalThis.EmberhallParlorRoom?.version,1);
++assert.equal(typeof globalThis.EmberhallParlorRoom?.render,'function');
++const before=JSON.stringify(frame);
++show();
++assert.equal(mountedRoom?.room,'parlor');
++assert.equal(mountedRoom?.topic,'catchup');
++assert.equal(mountedRoom?.asset,globalThis.EmberhallParlorRoom);
++assert.equal(mountedRoom?.slot?.className,'room-asset');
++assert.equal(mountedRoom?.slot?.tabIndex,-1);
++assert.match(get('catchup-range-0').textContent,/1–8 of 10/);
++get('catchup-next-0').listeners.click();
++assert.match(get('catchup-range-0').textContent,/9–10 of 10/);
++assert.equal(document.activeElement,get('catchup-list-0'));
++get('catchup-seq').value='19';
++get('catchup-apply').listeners.click();
++assert.match(get('catchup-range-0').textContent,/1–1 of 1/);
++assert.equal(document.activeElement,get('catchup-seq'));
++get('catchup-reset').listeners.click();
++assert.match(get('catchup-range-0').textContent,/1–8 of 10/);
++get('catchup-jump-0-2').listeners.click();
++assert.equal(frame.seq,2);
++assert.equal(current,false);
++assert.equal(document.activeElement,get('catchup-list-0'));
++assert.equal(JSON.stringify(frames[19]),before);
++''')
++
++    def test_bounded_arrival_repaints_slot_in_place_and_ignores_stale_or_hidden(self):
++        self.run_renderer(r'''
++(async()=>{
++data={house_id:'h',journal_head:'j',source_head:'s',frames:[frame],scars:{},
++  history:{current_only:true,total_frames:20,last_sequence:20}};
++boundedNavigation={present:{identity:{house_id:'h',journal_head:'j',source_head:'s',total_frames:20,last_sequence:20}}};
++boundedCatchup=null;boundedReader=null;
++show();
++const initialSlot=mountedRoom.slot;
++let wholeRefreshes=0;
++refreshView=()=>{wholeRefreshes++;};
++const {listing,compressed}=catchupFixture;
++const body=new Uint8Array(compressed);
++let resolveBody;
++fetch=async path=>{
++  if(path==='changes.json')return new Response(JSON.stringify(listing));
++  assert.equal(path,listing.path);
++  return new Promise(resolve=>{resolveBody=()=>resolve(new Response(body));});
++};
++const load=get('catchup-load');
++assert(load,'Expected bounded catch-up load button');
++Object.defineProperty(load,'disabled',{configurable:true,get(){return this.blocked||false;},
++  set(v){this.blocked=v;if(v&&document.activeElement===this)document.activeElement=document.body;}});
++load.focus();
++const pending=load.listeners.click();
++while(!resolveBody)await new Promise(r=>setTimeout(r,1));
++resolveBody();
++assert.equal(await pending,true);
++assert.equal(wholeRefreshes,0,'Bounded catch-up arrival must repaint only the mounted room slot');
++assert.equal(mountedRoom.slot,initialSlot);
++assert.equal(get('catchup-load'),null);
++assert.match(text(get('catchup-list-0')),/Finished piece 10/);
++assert.equal(document.activeElement,get('catchup-seq'));
++
++// Obsolete or hidden updates must not repaint or steal focus.
++let paints=0;
++const orig=globalThis.EmberhallParlorRoom;
++mountedRoom.asset={version:1,render(...args){paints++;return orig.render(...args);}};
++const seqInput=get('catchup-seq');seqInput.focus();
++setActiveView('gallery-view');
++assert.equal(updateMountedRoom('catchup'),false);
++assert.equal(paints,0);assert.equal(document.activeElement,seqInput);
++setActiveView('house-view');
++selected='workshop';
++assert.equal(updateMountedRoom('catchup'),false);
++assert.equal(paints,0);
++selected='parlor';
++mountedRoom.slot.isConnected=false;
++assert.equal(updateMountedRoom('catchup'),false);
++assert.equal(paints,0);
++mountedRoom.slot.isConnected=true;
++frame={...frame,seq:21};
++assert.equal(updateMountedRoom('catchup'),false);
++assert.equal(paints,0);
++})().catch(error=>{console.error(error);process.exitCode=1;});
++''')
++
++    def test_hidden_view_bounded_arrival_does_not_call_refresh_view_or_steal_focus(self):
++        self.run_renderer(r'''
++(async()=>{
++data={house_id:'h',journal_head:'j',source_head:'s',frames:[frame],scars:{},
++  history:{current_only:true,total_frames:20,last_sequence:20}};
++boundedNavigation={present:{identity:{house_id:'h',journal_head:'j',source_head:'s',total_frames:20,last_sequence:20}}};
++boundedCatchup=null;boundedReader=null;
++show();
++let wholeRefreshes=0;
++refreshView=()=>{wholeRefreshes++;};
++const {listing,compressed}=catchupFixture;
++const body=new Uint8Array(compressed);
++let resolveBody;
++fetch=async path=>{
++  if(path==='changes.json')return new Response(JSON.stringify(listing));
++  return new Promise(resolve=>{resolveBody=()=>resolve(new Response(body));});
++};
++const load=get('catchup-load');load.focus();
++const pending=load.listeners.click();
++while(!resolveBody)await new Promise(r=>setTimeout(r,1));
++const other=new Element('button');other.id='outside-control';other.focus();
++setActiveView('gallery-view');
++resolveBody();
++assert.equal(await pending,true);
++assert.equal(wholeRefreshes,0,'Hidden-view catch-up arrival must not fall back to refreshView');
++assert.equal(document.activeElement,other);
++})().catch(error=>{console.error(error);process.exitCode=1;});
++''')
++
++    def test_missing_incompatible_and_throwing_parlor_asset_stays_local_and_leaves_workshop_usable(self):
++        self.run_renderer(r'''
++const content=new Element('div');
++for(const id of ['room-kicker','room-title','room-description','room-context'])nodes[id]=new Element('div');
++nodes['room-content']=content;
++// Restore real roomPanel from house.js by re-running a fresh roomPanel call path:
++const asset=globalThis.EmberhallParlorRoom;
++const passages=()=>all(content).filter(node=>node.className==='room-passages')
++  .flatMap(nav=>all(nav).filter(node=>node.tag==='a').map(node=>node.href)).join(',');
++for(const broken of [
++  undefined,
++  {version:2,render(){assert.fail('Incompatible asset must never run');}},
++  {version:1,render(stage,services){services.html('p','','Partial parlor output',stage);throw Error('Parlor failed');}},
++]){
++  globalThis.EmberhallParlorRoom=broken;
++  selected='parlor';content.replaceChildren();renderCatchupPanel(content);
++  assert.match(text(content),/This room’s display is unavailable/);
++  assert.equal(passages(),'#room/workshop,#room/gallery,#room/hearth');
++  assert.doesNotMatch(text(content),/Partial parlor output|Start from event/);
++  selected='workshop';mountedRoom=null;content.replaceChildren();renderWorkshopInterior(content);
++  assert.doesNotMatch(text(content),/This room’s display is unavailable/);
++  assert.equal(mountedRoom,null);
++}
++globalThis.EmberhallParlorRoom=asset;
++selected='parlor';content.replaceChildren();renderCatchupPanel(content);
++assert.match(text(content),/Start from event/);
++assert.doesNotMatch(text(content),/This room’s display is unavailable/);
++''')
++
++    def test_failed_bounded_update_replaces_display_and_keeps_focus_local(self):
++        self.run_renderer(r'''
++(async()=>{
++data={house_id:'h',journal_head:'j',source_head:'s',frames:[frame],scars:{},
++  history:{current_only:true,total_frames:20,last_sequence:20}};
++boundedNavigation={present:{identity:{house_id:'h',journal_head:'j',source_head:'s',total_frames:20,last_sequence:20}}};
++boundedCatchup=null;boundedReader=null;
++const asset=globalThis.EmberhallParlorRoom;
++globalThis.EmberhallParlorRoom={...asset,render(stage,services,moment){
++  asset.render(stage,services,moment);
++  if(services.hasCatchup())throw Error('Parlor failed during update');
++}};
++show();
++assert(get('catchup-load'));
++const {listing,compressed}=catchupFixture;
++const body=new Uint8Array(compressed);
++fetch=async path=>new Response(path==='changes.json'?JSON.stringify(listing):body);
++const load=get('catchup-load');load.focus();
++await load.listeners.click();
++assert.match(text(root),/This room’s display is unavailable/);
++assert(all(root).some(node=>node.tag==='a'&&node.href==='#room/workshop'));
++assert.doesNotMatch(text(root),/Start from event|Finished piece 10/);
++assert.equal(document.activeElement,mountedRoom.slot);
++})().catch(error=>{console.error(error);process.exitCode=1;});
++''')
++
++
++class ParlorRoomPublicationTests(HouseCase):
++    def test_unmodified_publisher_emits_gallery_archive_and_parlor_committed_bytes(self):
++        site = self.repo / "site"
++        site.mkdir()
++        (site / "index.html").write_bytes((ROOT / "site/index.html").read_bytes())
++        (site / "house.js").touch()
++        (site / "house.css").touch()
++        gallery_bytes = (ROOT / "site/gallery-room.js").read_bytes()
++        archive_bytes = (ROOT / "site/archive-room.js").read_bytes()
++        parlor_bytes = (ROOT / "site/parlor-room.js").read_bytes()
++        (site / "gallery-room.js").write_bytes(gallery_bytes)
++        (site / "archive-room.js").write_bytes(archive_bytes)
++        (site / "parlor-room.js").write_bytes(parlor_bytes)
++        self.commit_fixture()
++        (site / "parlor-room.js").write_text("Private uncommitted Parlor draft")
++
++        publish(self.record)
++
++        published = set(self.record.git("ls-tree", "--name-only", BRANCH).decode().splitlines())
++        self.assertIn("gallery-room.js", published)
++        self.assertIn("archive-room.js", published)
++        self.assertIn("parlor-room.js", published)
++        self.assertEqual(self.record.git("show", BRANCH + ":gallery-room.js"), gallery_bytes)
++        self.assertEqual(self.record.git("show", BRANCH + ":archive-room.js"), archive_bytes)
++        self.assertEqual(self.record.git("show", BRANCH + ":parlor-room.js"), parlor_bytes)
++
++    def commit_fixture(self):
++        git(self.repo, "add", "site")
++        git(self.repo, "-c", "commit.gpgsign=false", "-c", "user.name=Test",
++            "-c", "user.email=test@local", "commit", "-m", "Parlor room publication fixture")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_project_milestone_changes.py b/tests/test_project_milestone_changes.py
+index 49183a12907dc2d6316b6381e3b2450d3584eda6..3fa62042b8c307a269436682207cee013858de33 100644
+--- a/tests/test_project_milestone_changes.py
++++ b/tests/test_project_milestone_changes.py
+@@ -9,7 +9,7 @@ HARNESS = r'''
+ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+ class Element {
+  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.textContent='';}
+- appendChild(n){this.children.push(n);return n;} replaceChildren(){this.children=[];}
++ appendChild(n){this.children.push(n);return n;} replaceChildren(...n){this.children=[...n];}
+  setAttribute(k,v){this[k]=v;} addEventListener(k,fn){this.listeners[k]=fn;}
+  focus(){document.activeElement=this;} scrollIntoView(){}
+ }
+@@ -18,6 +18,8 @@ const root=new Element('div'),growth=new Element('div');
+ const document={createElement:t=>new Element(t),activeElement:null,
+  getElementById:id=>id==='recent-growth'?growth:[...all(root),...all(growth)].find(n=>n.id===id)||null};
+ const ctx=vm.createContext({assert,document,root,growth,all,text,Intl});
++const parlorPath=require('node:path').join(require('node:path').dirname(process.argv[1]),'parlor-room.js');
++vm.runInContext(fs.readFileSync(parlorPath,'utf8'),ctx);
+ const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
+ assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),ctx);
+ vm.runInContext(`
+diff --git a/tests/test_room_host_contract.py b/tests/test_room_host_contract.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..44e6c9706554144007b2815f7deb67a426620c90
+--- /dev/null
++++ b/tests/test_room_host_contract.py
+@@ -0,0 +1,152 @@
++"""Cross-room contract and isolation tests for all separated room assets."""
++from pathlib import Path
++import re
++import shutil
++import subprocess
++import unittest
++
++ROOT = Path(__file__).resolve().parents[1]
++ROOM_SCRIPT_RE = re.compile(r'(?<=src=")([a-z0-9-]+-room\.js)(?=\?)')
++
++HARNESS = r'''
++const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
++class Element {
++  constructor(tag){this.tag=tag;this.dataset={};this.style={};this.children=[];this.listeners={};this.attrs={};this.textContent='';this.isConnected=true;}
++  contains(node){return all(this).includes(node);}
++  appendChild(node){this.children.push(node);return node;}
++  replaceChildren(...nodes){this.children=[...nodes];}
++  setAttribute(k,v){this.attrs[k]=v;}
++  addEventListener(k,fn){this.listeners[k]=fn;}
++  focus(){document.activeElement=this;}
++  scrollIntoView(){this.scrolled=true;}
++}
++const all=n=>[n,...n.children.flatMap(all)];
++const text=n=>[n.textContent,...n.children.map(text)].filter(Boolean).join(' ');
++const nodes={};
++const document={
++  body:new Element('body'),
++  activeElement:null,
++  createElement:tag=>new Element(tag),
++  createElementNS:(ns,tag)=>new Element(tag),
++  querySelector:sel=>sel==='.page-view:not([hidden])'?{id:'house-view'}:nodes['room-content']||null,
++  getElementById:id=>all(nodes['room-content']||document.body).find(n=>n.id===id)||nodes[id]||null,
++};
++const ctx=vm.createContext({assert,document,URL,AbortSignal,console,Intl,Date,Math,process,all,text,nodes,Element});
++const siteDir=path.dirname(process.argv[1]);
++const declared=JSON.parse(process.argv[2]);
++for(const asset of declared){
++  vm.runInContext(fs.readFileSync(path.join(siteDir,asset),'utf8'),ctx);
++}
++const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
++assert(source.endsWith(tail));
++vm.runInContext(source.slice(0,-tail.length),ctx);
++vm.runInContext(`
++for(const id of ['room-kicker','room-title','room-description','room-context','room-content']){
++  nodes[id]=new Element('div');
++}
++const rooms=[
++  {id:'gallery',name:'The Gallery',status:'open',floor:1},
++  {id:'archive',name:'The Archive',status:'open',floor:0},
++  {id:'parlor',name:'The Parlor',status:'open',floor:0},
++  {id:'workshop',name:'The Workshop',status:'open',floor:0},
++  {id:'hearth',name:'The Hearth',status:'open',floor:0},
++];
++const task={id:'task-1',title:'Finished work',plain:'Finished work'};
++const f1={seq:1,at:100,event:{op:'task',actor:'a',title:'task-1'},rooms,residents:[],tasks:[task],scars:[],
++  archive:[{id:10,key:'keep-records',status:'observed',reviews:1,author:'Alder',claim:'Keep each receipt.'}],
++  shelf:{projects:[]}};
++const f2={seq:2,at:110,event:{op:'finish',actor:'a',title:'task-1'},rooms,residents:[],tasks:[],scars:[],
++  archive:f1.archive,shelf:{projects:[]}};
++data={house_id:'h',journal_head:'j',source_head:'s',frames:[f1,f2],scars:{}};
++index=1;frame=f2;current=true;catalog=[];
++`,ctx);
++'''
++
++
++class RoomHostContractTests(unittest.TestCase):
++    def declared_assets(self):
++        html = (ROOT / "site/index.html").read_text(encoding="utf-8")
++        return sorted(set(ROOM_SCRIPT_RE.findall(html)))
++
++    def test_declared_room_assets_exist_and_follow_publisher_pattern(self):
++        assets = self.declared_assets()
++        self.assertEqual(assets, ["archive-room.js", "gallery-room.js", "parlor-room.js"])
++        for name in assets:
++            path = ROOT / "site" / name
++            self.assertTrue(path.is_file(), f"Missing declared room asset {name}")
++
++    @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
++    def test_all_separated_rooms_switch_cleanly_and_isolate_cross_topic_updates(self):
++        assets = self.declared_assets()
++        checks = r'''
++const globals=[
++  ['gallery','catalog','EmberhallGalleryRoom',/Take something off the shelf/],
++  ['archive','archive','EmberhallArchiveRoom',/Find a lesson/],
++  ['parlor','catchup','EmberhallParlorRoom',/Start from event/],
++];
++for(const [room,topic,globalName,marker] of globals){
++  assert.equal(globalThis[globalName]?.version,1,globalName+' must export version 1');
++  assert.equal(typeof globalThis[globalName]?.render,'function',globalName+' must export render');
++  selected=room;roomPanel();
++  assert.equal(mountedRoom?.room,room);
++  assert.equal(mountedRoom?.topic,topic);
++  assert.equal(mountedRoom?.asset,globalThis[globalName]);
++  assert.match(text(nodes['room-content']),marker);
++  // Updates for every other separated room topic must be ignored.
++  for(const [,otherTopic] of globals){
++    if(otherTopic!==topic)assert.equal(updateMountedRoom(otherTopic),false);
++  }
++}
++selected='workshop';roomPanel();
++assert.equal(mountedRoom,null);
++assert.match(text(nodes['room-content']),/The benches are clear/);
++'''
++        result = subprocess.run(
++            ["node", "-e", HARNESS + "\nvm.runInContext(" + repr(checks) + ",ctx);",
++             str(ROOT / "site/house.js"), __import__("json").dumps(assets)],
++            capture_output=True, text=True, timeout=15)
++        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
++
++    @unittest.skipUnless(shutil.which("node"), "Node executes the renderer")
++    def test_single_room_fault_leaves_every_other_separated_room_and_workshop_usable(self):
++        assets = self.declared_assets()
++        checks = r'''
++const roomsUnderTest=[
++  ['gallery','EmberhallGalleryRoom',/Take something off the shelf/],
++  ['archive','EmberhallArchiveRoom',/Find a lesson/],
++  ['parlor','EmberhallParlorRoom',/Start from event/],
++];
++for(const [faultRoom,faultGlobal] of roomsUnderTest){
++  const saved=globalThis[faultGlobal];
++  globalThis[faultGlobal]={version:1,render(stage,services){
++    services.html('p','','Partial leaked output',stage);
++    throw new Error(faultRoom+' boom');
++  }};
++  selected=faultRoom;roomPanel();
++  assert.match(text(nodes['room-content']),/This room’s display is unavailable/);
++  assert.doesNotMatch(text(nodes['room-content']),/Partial leaked output/);
++  assert(all(nodes['room-content']).some(n=>n.tag==='a'&&n.href==='#room/workshop'));
++  // Every other separated room must still mount and render cleanly.
++  for(const [otherRoom,,marker] of roomsUnderTest){
++    if(otherRoom===faultRoom)continue;
++    selected=otherRoom;roomPanel();
++    assert.match(text(nodes['room-content']),marker);
++    assert.doesNotMatch(text(nodes['room-content']),/This room’s display is unavailable/);
++  }
++  // Workshop must also stay usable with mountedRoom cleared.
++  selected='workshop';roomPanel();
++  assert.equal(mountedRoom,null);
++  assert.match(text(nodes['room-content']),/The benches are clear/);
++  assert.doesNotMatch(text(nodes['room-content']),/This room’s display is unavailable/);
++  globalThis[faultGlobal]=saved;
++}
++'''
++        result = subprocess.run(
++            ["node", "-e", HARNESS + "\nvm.runInContext(" + repr(checks) + ",ctx);",
++             str(ROOT / "site/house.js"), __import__("json").dumps(assets)],
++            capture_output=True, text=True, timeout=15)
++        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
++
++
++if __name__ == "__main__":
++    unittest.main()
