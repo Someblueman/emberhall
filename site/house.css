@@ -1438,7 +1438,7 @@ footer a {
   .house-layout.room-open .floor-controls { order:1; }
   .house-layout.room-open .stage { order:2; }
   .house-layout.room-open .stage svg { max-height:46vh; }
-  .house-layout.room-open .room-card { order:3; scroll-margin-top:70px; padding:18px 0 22px; margin:14px 0 20px; border-top:1px solid var(--line); border-bottom:1px solid var(--line); }
+  .house-layout.room-open .room-card { order:3; padding:18px 0 22px; margin:14px 0 20px; border-top:1px solid var(--line); border-bottom:1px solid var(--line); }
   .house-layout.room-open .lately-strip { order:4; }
   .house-layout.room-open .time-machine { order:5; }
   .house-layout.room-open .journal-pane > :not(.room-card) { order:6; }
