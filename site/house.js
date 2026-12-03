@@ -2302,7 +2302,11 @@ async function boundedBytes(stream,limit) {
 async function loadBoundedCatchup(button,status) {
   catchupController?.abort();const controller=new AbortController();catchupController=controller;
   const identity=publicationIdentity(data),sequence=frame.seq,room=selected;
-  const timer=setTimeout(()=>controller.abort(),15000);
+  const timer=setTimeout(()=>{
+    if(controller.signal.aborted||catchupController!==controller)return;
+    status.textContent="Loading the recorded changes took too long. Try again.";
+    controller.abort();
+  },15000);
   const request=async(path,cap)=>{
     const response=await fetch(path,{cache:"no-cache",redirect:"error",signal:controller.signal});
     if(!response.ok||!response.body)throw new Error(`Catch-up request returned ${response.status}`);

@@ -7,6 +7,62 @@ import unittest
 
 @unittest.skipUnless(shutil.which("node"), "Node executes the actual renderer")
 class ParlorRefreshTests(unittest.TestCase):
+    def test_catchup_timeout_explains_retry_without_reporting_cancelled_load(self):
+        source = Path(__file__).parents[1] / "site/house.js"
+        script = r'''
+const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
+let deadline, respond;
+const ctx = vm.createContext({
+  AbortController, TextDecoder,
+  setTimeout(callback, delay) {
+    assert.equal(delay, 15000);
+    deadline = callback;
+  },
+  clearTimeout() {},
+  fetch(url, {signal}) {
+    assert.equal(url, 'changes.json');
+    return new Promise((resolve, reject) => {
+      respond = resolve;
+      signal.addEventListener('abort', () => reject(signal.reason));
+    });
+  },
+});
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const startup = 'refresh();\nsetInterval(watch,10000);\n';
+assert(source.endsWith(startup));
+vm.runInContext(source.slice(0, -startup.length), ctx);
+vm.runInContext(`
+data = {journal_head:'a', source_head:'source', history:{last_sequence:2}};
+frame = {seq:2}; selected = 'parlor';
+`, ctx);
+const button = {}, status = {};
+(async () => {
+  const pending = ctx.loadBoundedCatchup(button, status);
+  assert.equal(button.disabled, true);
+  assert.match(status.textContent, /^Loading the recorded changes…$/);
+  deadline();
+  assert.equal(await pending, false);
+  assert.match(status.textContent, /took too long.*Try again/);
+  assert.equal(button.disabled, false);
+
+  const cancelled = ctx.loadBoundedCatchup(button, status);
+  const oldDeadline = deadline;
+  vm.runInContext('catchupController.abort()', ctx);
+  assert.equal(await cancelled, false);
+  const retry = ctx.loadBoundedCatchup(button, status);
+  oldDeadline();
+  assert.match(status.textContent, /^Loading the recorded changes…$/);
+  assert.equal(button.disabled, true);
+  respond({ok:false, status:503});
+  assert.equal(await retry, false);
+  assert.match(status.textContent, /Could not load these changes.*503/);
+  assert.equal(button.disabled, false);
+})().catch(error => {console.error(error); process.exitCode = 1;});
+'''
+        result = subprocess.run([shutil.which("node"), "-e", script, str(source)],
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_refresh_keeps_drafts_and_focus_without_changing_navigation(self):
         source = Path(__file__).parents[1] / "site/house.js"
         script = r'''
