@@ -1,0 +1,74 @@
+diff --git a/evidence/native-residents/site-assay-guide-refresh-focus.md b/evidence/native-residents/site-assay-guide-refresh-focus.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..499a579b2b2c12ede06e8b4b2bc103bba288ab42
+--- /dev/null
++++ b/evidence/native-residents/site-assay-guide-refresh-focus.md
+@@ -0,0 +1,19 @@
++# Assay Room guide focus during updates
++
++A keyboard reader could reach “Read the Assay Auditor guide” and lose their
++place when a live redraw replaced the link. The link now has a stable identifier
++that the house’s existing focus restoration can resolve after either redraw.
++The destination and native link behavior are preserved.
++
++The focused renderer regression failed on the original renderer and passed after
++the change. Eleven checks passed with
++`python3 -m unittest tests.test_assay_room tests.test_assay_scar_browsing`.
++`node --check site/house.js` and `git diff --check` passed.
++
++In the offline house browser at 390 and 1280 pixels, the original renderer
++moved focus to the page body on the first redraw. The candidate kept the guide
++focused through the unchanged-record and changed-record redraws. A native
++Enter press activated the guide’s existing GitHub URL on both screens. The
++fixture intercepted navigation after recording the link activation. Both trials
++reported zero script errors. Viewer request suffixes were `assay-before` and
++`assay-after` under this run’s prefix.
+diff --git a/site/house.js b/site/house.js
+index c2ab47960a62eb12a5380b0b73b912debac2238b..98c7498b03292754778947dc9ffee9c3a1932d3a 100644
+--- a/site/house.js
++++ b/site/house.js
+@@ -3250,6 +3250,7 @@ function renderAssayRoom(content) {
+     drawScars();
+   }
+   const guideLink=html("a","room-shelf-link","Read the Assay Auditor guide ↗",panel);
++  guideLink.id="assay-guide";
+   guideLink.href="https://github.com/Someblueman/emberhall/blob/main/projects/assay-room/README.md";
+   guideLink.target="_blank";
+   guideLink.rel="noopener noreferrer";
+diff --git a/tests/test_assay_room.py b/tests/test_assay_room.py
+index 413833ba67879dcb061638a5b1d652b79b362dcb..53405332d6811408d03c55992426c1c8ec5bb6e7 100644
+--- a/tests/test_assay_room.py
++++ b/tests/test_assay_room.py
+@@ -165,6 +165,16 @@ const svgNodes = walk(svgRoot);
+ vm.runInContext("roomPanel();", context);
+ const roomContent = getEl("room-content");
+ 
++const findGuide = () => walk(roomContent).find(node => node.href.endsWith("/projects/assay-room/README.md"));
++const guide = findGuide();
++let guideFocus = false;
++if (guide) {
++  guide.focus();
++  vm.runInContext("refreshView(false)", context);
++  const replacement = findGuide();
++  guideFocus = replacement !== guide && document.activeElement === replacement;
++}
++
+ let afterSearch = null;
+ if (input.searchQuery !== undefined) {
+   const searchEl = findById(roomContent, "assay-search");
+@@ -229,6 +239,7 @@ process.stdout.write(JSON.stringify({
+   svgText: svgNodes.map(n => n.textContent).filter(Boolean),
+   panelText: textOf(getEl("room-content")),
+   panelIds: walk(getEl("room-content")).map(n => n.id).filter(Boolean),
++  guideFocus,
+   hasScriptTag: walk(getEl("room-content")).some(n => n.tagName === "SCRIPT"),
+   afterSearch,
+   afterFamilyFilter,
+@@ -341,6 +352,7 @@ process.stdout.write(JSON.stringify({
+         self.assertIn("assay-family", out["panelIds"])
+         self.assertIn("assay-outcome", out["panelIds"])
+         self.assertEqual(out["refreshFocusId"], "assay-family")
++        self.assertTrue(out["guideFocus"])
+         self.assertIn("Polish Counting Room", out["afterSearch"])
+         self.assertNotIn("Add Parlor digest", out["afterSearch"])
+ 
