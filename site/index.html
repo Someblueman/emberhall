@@ -908,10 +908,10 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Embe
       </div>
       <section class="lately-strip" aria-labelledby="lately-title"><h2 id="lately-title" class="eyebrow-small">LATELY IN THE HOUSE</h2><ol id="lately" class="lately"></ol></section>
       <div class="time-machine" aria-label="House history">
-        <div class="time-heading"><span><span class="eyebrow-small">THE HOUSE REMEMBERS</span><strong id="moment-label">Loading history</strong></span><button id="present" class="pill active">Latest</button></div>
+        <div class="time-heading"><span><span class="eyebrow-small">THE HOUSE REMEMBERS</span><strong id="moment-label">Loading history</strong></span><button id="present" class="pill" disabled>Latest</button></div>
         <label for="history" class="sr-only">Choose any event in house history</label>
         <input id="history" type="range" min="1" max="1" value="1" step="1" disabled>
-        <div class="time-controls"><button id="previous" aria-label="Previous event">←</button><span id="event-label">Every mark has a beginning.</span><button id="next" aria-label="Next event">→</button></div>
+        <div class="time-controls"><button id="previous" aria-label="Previous event" disabled>←</button><span id="event-label">Every mark has a beginning.</span><button id="next" aria-label="Next event" disabled>→</button></div>
         <form id="event-navigation" class="event-navigation" novalidate>
           <label for="event-number">Open an event by number</label>
           <div class="event-navigation-row"><input id="event-number" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="e.g. 100" aria-describedby="event-number-hint event-number-result"><button id="event-open" class="quiet-button" type="submit" disabled>Open event</button></div>
