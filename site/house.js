@@ -4323,7 +4323,6 @@ function composedRoom(content, room, title) {
   html("p","room-landmark",room==="workshop"?"Plans under the west window":room==="gallery"?"The long picture rail":"Words beside the fire",panel);
   return panel;
 }
-let openBenchAccounts=new Set();
 let openRoomReaders=new Set();
 let openRoomMarks=new Set(),openRoomRemembered=new Set();
 let renderedRoomMarks=null;
@@ -4350,11 +4349,7 @@ function renderWorkshopInterior(content) {
     html("p","bench-holder",`Project held by ${name(project.owner)}`,bench);
     html("h3","",titleFor(project,"project"),bench);
     html("p","bench-plan",clip(project.plain||project.milestone||"No current milestone is recorded.",190),bench);
-    const account=html("details","bench-account",undefined,bench);
-    account.open=openBenchAccounts.has(project.id);
-    account.addEventListener("toggle",()=>{
-      if(account.open)openBenchAccounts.add(project.id);else openBenchAccounts.delete(project.id);
-    });
+    const account=countingDisclosure(bench,"bench-account",`workshop-account-${project.id}`);
     const summary=html("summary","","Open project account",account);
     summary.id=`bench-account-${encodeURIComponent(project.id)}`;
     renderShelfProject(project,"In progress",account,name);
