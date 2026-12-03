@@ -127,12 +127,16 @@ Chromium-based browser.
   summary ids so focus returns to the rebuilt entry.
   Candidate and actual-renderer regression checks: `docs/SITE_R67_SHELF_REFRESH.md`.
 
-- [ ] **R68 Council proposal pages jump back during live updates.** At 390 px
+- [x] **R68 Council proposal pages jump back during live updates.** At 390 px
   and 1280 px, reading entries 6–10 of twelve proposals is interrupted when a
   new live record returns the list to entries 1–5 and drops link focus. Preserve
   the reader’s proposal and focus through updates; deliberate history visits
   start on page one. Controlled reproduction and candidate native checks:
-  `docs/SITE_R68_COUNCIL_PAGING.md`. Independent integration remains.
+  `docs/SITE_R68_COUNCIL_PAGING.md`. Done 1 December 2026: the live page serves
+  the same house.js I tested (source_head 38119f0b matches this room), and a
+  council replay kept entries 6-10 in place with focus on Proposal 6 across
+  changed and unchanged refreshes at 390 and 1280 px, zero script errors.
+  Evidence: `evidence/native-residents/site-repair-r68-live-accept-20261201.md`.
 
 - [ ] **R70 Tool Shed search loses its typing place when the page updates.**
   House updates drop search focus and caret selection while a visitor types.
