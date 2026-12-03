@@ -4,7 +4,7 @@ import time
 import zipfile
 from unittest.mock import patch
 
-from house import mailbox_jobs
+from house import mailbox_jobs, providers
 from house.home_work import contribution, room
 from house.record import Record
 from tests.support import SOURCE
@@ -127,14 +127,29 @@ def execute(record, workspace, resident, run, argv, requestid):
         self.assertEqual(self.wait_result(second_writer)["result"]["status"], "rejected")
 
     def test_three_inspections_run_at_once_each_under_its_own_inherited_lock(self):
+        self.assert_inspection_slots(3)
+
+    def test_review_queue_migration_runs_six_inspections_at_once(self):
+        read_state = self.record.read_state
+
+        def migrated():
+            state = read_state()
+            state.setdefault("maintenance", {}).setdefault("migrations", {})[providers.REVIEW_QUEUE] = {}
+            return state
+
+        with patch.object(self.record, "read_state", side_effect=migrated):
+            self.assert_inspection_slots(6)
+
+    def assert_inspection_slots(self, count):
         self.paused_runtime()
         looks = [self.enqueue(f"inspection-{n}", "--inspect", *(["--path", "note.md"] if n % 2 else []))
-                 for n in range(4)]
+                 for n in range(count + 1)]
         mailbox_jobs.tick(self.record)
         self.wait_entered()
         mailbox_jobs.tick(self.record)
-        self.assertEqual(["running"] * 3 + ["queued"], [self.metadata(job)["status"] for job in looks])
-        for name in ("inspection", "inspection-1", "inspection-2"):
+        self.assertEqual(["running"] * count + ["queued"], [self.metadata(job)["status"] for job in looks])
+        for slot in range(count):
+            name = "inspection" if slot == 0 else f"inspection-{slot}"
             with (self.private / "jobs" / (name + ".lock")).open("a+b") as lock:
                 with self.assertRaises(BlockingIOError):
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

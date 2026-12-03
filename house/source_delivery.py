@@ -55,6 +55,59 @@ def integration_inflight(record, private: Path) -> bool:
 
 
 REVIEW_PATHS = 25    # paths named in a review request
+STALE_REVIEW_SECONDS = 72 * 3600
+STALE_REVIEW_BATCH = 10
+STALE_REVIEW_PENDING = "stale-review-pending.json"
+
+
+def under_review(requests: dict, run: str) -> bool:
+    return any(r.get("review_run") == run and r["status"] in {"pending", "assigned"}
+               for r in requests.values())
+
+
+class ReviewRequestOpened(ValueError):
+    """A request arrived while the coordinator was closing a stale contribution."""
+
+
+def expire_stale_reviews(record, private: Path, candidates: list[dict]) -> None:
+    from .home import write_private
+    from .integrate import save_result
+
+    with (private / "integration.lock").open("a+b") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        head = None
+        for candidate in candidates[:STALE_REVIEW_BATCH]:
+            run = candidate["run"]
+            path = private / run / "integration.json"
+            if path.exists():
+                continue  # Preserve any work from an integrator that held the lock before us.
+
+            def check(state: dict) -> None:
+                if under_review(state["life"]["requests"], run):
+                    raise ReviewRequestOpened
+
+            # Keep the exact notice payload across retries. A final receipt is
+            # made visible only after its matching journal notice is durable.
+            pending = path.with_name(STALE_REVIEW_PENDING)
+            try:
+                if pending.exists():
+                    receipt = json.loads(pending.read_text())
+                else:
+                    if head is None:
+                        head = git(record.root, "rev-parse", "HEAD")
+                    receipt = {"run": run, "actor": CONTROLLER, "base": head,
+                               "contribution": candidate["commit"], "status": "rejected",
+                               "reason": "Went unreviewed for 72 hours. Resubmit on current main if it still matters."}
+                save_result(record, CONTROLLER, pending, receipt, "source-review-stale-" + run, check=check)
+                pending.replace(path)
+            except ReviewRequestOpened:
+                pending.unlink(missing_ok=True)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                write_private(private / "source-review-error.json", {"at": time.time(), "run": run,
+                    "error": type(error).__name__, "reason": str(error)[:500]})
 
 
 def queue_review(record, private: Path) -> None:
@@ -62,10 +115,12 @@ def queue_review(record, private: Path) -> None:
     state = record.read()[0]
     if not enabled(state):
         return
-    from .providers import routes_changed
+    from .providers import review_queue_changed
     from .home import write_private
-    from .staffing import REVIEW_SLOTS
-    keeping_up = routes_changed(state)
+    from .staffing import review_slots
+    changed = review_queue_changed(state)
+    slots = review_slots(state)
+    keeping_up = slots > 0
     if not keeping_up and integration_inflight(record, private):
         return
     def opened(requests: dict) -> int:
@@ -74,29 +129,48 @@ def queue_review(record, private: Path) -> None:
         return sum("review_run" in r and r["status"] in {"pending", "assigned"}
                    and (not keeping_up or r.get("resident") == CONTROLLER) for r in requests.values())
 
-    def under_review(requests: dict, run: str) -> bool:
-        return keeping_up and any(r.get("review_run") == run and r["status"] in {"pending", "assigned"}
-                                  for r in requests.values())
-
     requests = state["life"]["requests"]
-    open_reviews = opened(requests)
-    if open_reviews >= (REVIEW_SLOTS if keeping_up else 1):
+    limit = max(1, slots)
+    if not changed and opened(requests) >= limit:
         return  # Before the Steward's migration of 30 November, one review assignment at a time.
     runs = state["life"]["runs"]
+    stale = {}
     if keeping_up:
-        # Oldest finished contribution first: a run id is random, so ordering by it could leave one waiting forever.
+        # Run IDs are random. Use the recorded completion order.
         candidates = sorted(pending_contributions(private), key=lambda c:
-                            (runs.get(c["run"], {}).get("ended_sequence", 0), c["run"]))
+                            (runs.get(c["run"], {}).get("ended_sequence", 0), c["run"]), reverse=changed)
     else:
         candidates = sorted(pending_contributions(private), key=lambda c:
                             (not any(p.startswith("projects/") for p in c["paths"]), c["run"]))
+    if changed:
+        cutoff = time.time() - STALE_REVIEW_SECONDS
+        for candidate in reversed(candidates):
+            run = candidate["run"]
+            item = runs.get(run, {})
+            if item.get("status") != "completed" or item.get("ended_at", cutoff) >= cutoff:
+                continue
+            folder = private / run
+            if (folder / "integration.json").exists():
+                continue
+            # A notice that already committed can finish its private receipt
+            # even if a review request appeared after the notice.
+            if under_review(requests, run) and not (folder / STALE_REVIEW_PENDING).exists():
+                continue
+            stale[run] = candidate
+        if stale:
+            expire_stale_reviews(record, private, list(stale.values()))
+            requests = record.read()[0]["life"]["requests"]
+    if opened(requests) >= limit:
+        return
     for candidate in candidates:
         run = candidate["run"]
+        if run in stale:
+            continue
         item = state["life"]["runs"].get(run)
         if not item or item["status"] != "completed" or review_result(private, run):
             continue
         key = "source-review-" + run
-        if key in requests or under_review(requests, run):
+        if key in requests or (keeping_up and under_review(requests, run)):
             continue
         # Steward, 3 December: one contribution touching 2,758 files made this request longer than the
         # journal allows, and the queue stopped there for two days. Name a few paths; inspect lists them all.
@@ -136,8 +210,7 @@ def queue_review(record, private: Path) -> None:
             return
         state = record.read()[0]
         requests = state["life"]["requests"]
-        open_reviews = opened(requests)    # counted afresh: others may have written meanwhile
-        if open_reviews >= REVIEW_SLOTS:
+        if opened(requests) >= limit:    # counted afresh: others may have written meanwhile
             return
 
 

@@ -968,10 +968,14 @@ def persist_result(path: Path, receipt: dict):
         os.close(directory)
 
 
-def save_result(record: Record, actor: str, path: Path, receipt: dict, request: str | None = None):
+def save_result(record: Record, actor: str, path: Path, receipt: dict, request: str | None = None, *, check=None):
     persist_result(path, receipt)
-    record.append("say", actor, {"text": "house-integration-v1 " + json.dumps({
-        k: v for k, v in receipt.items() if k not in JOURNAL_EXCLUDED_FIELDS}, sort_keys=True)}, request)
+    notice = {"text": "house-integration-v1 " + json.dumps({
+        k: v for k, v in receipt.items() if k not in JOURNAL_EXCLUDED_FIELDS}, sort_keys=True)}
+    if check is None:
+        record.append("say", actor, notice, request)
+    else:
+        record.append("say", actor, notice, request, check=check)
 
 
 def main():

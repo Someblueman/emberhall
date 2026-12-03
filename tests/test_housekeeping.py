@@ -9,7 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from house import home_work, housekeeping, providers
+from house import home_work, housekeeping, maintenance, providers, source_delivery
+from house.life import CONTROLLER
 
 NOW = 1_000_000.0
 
@@ -34,6 +35,8 @@ class HousekeepingTests(unittest.TestCase):
         (self.private / "jobs").mkdir(parents=True)
         self.runs = {}
         self.migrations = {}
+        self.requests = {}
+        self.notices = {}
         test = self
 
         class FakeRecord:
@@ -41,7 +44,20 @@ class HousekeepingTests(unittest.TestCase):
             common = test.root / ".git"
 
             def read(self):
-                return {"life": {"runs": test.runs}, "maintenance": {"migrations": test.migrations}}, [], "h"
+                return {"life": {"runs": test.runs, "requests": test.requests},
+                        "maintenance": {"migrations": test.migrations}}, [], "h"
+
+            def append(self, op, actor, data, request, *, check=None):
+                if op == "life":
+                    test.requests[request] = dict(data, resident=actor, status="pending")
+                elif op == "say":
+                    notice = (actor, data["text"])
+                    if request in test.notices:
+                        assert test.notices[request] == notice
+                    else:
+                        if check is not None:
+                            check(self.read()[0])
+                        test.notices[request] = notice
         self.record = FakeRecord()
         patcher = patch.object(housekeeping, "workspace_path",
                                side_effect=lambda record, run, state: self.root / ".house-residents" / run)
@@ -78,6 +94,88 @@ class HousekeepingTests(unittest.TestCase):
             report.pop("retained_source")
             path.write_text(json.dumps(report))
         return room, path, archive
+
+    def queue_reviews(self):
+        with patch.object(source_delivery.time, "time", return_value=NOW):
+            source_delivery.queue_review(self.record, self.private)
+
+    def test_stale_review_releases_a_legacy_room_after_migration(self):
+        self.migrations.update({maintenance.DELIVERY_SCOPE: {}, providers.ROUTES: {}})
+        rooms = {}
+        for sequence, (run, hours) in enumerate((("in-review", 73), ("old", 73), ("recent", 71)), 1):
+            rooms[run], _, _ = self.pending(run, retained=False)
+            self.runs[run].update(ended_at=NOW - hours * 3600, ended_sequence=sequence)
+
+        self.requests["resident-review"] = {"review_run": "in-review", "status": "assigned", "resident": "alice"}
+        full = {f"review-{n}": {"review_run": f"another-{n}", "status": "pending", "resident": CONTROLLER}
+                for n in range(8)}
+        self.requests.update(full)
+        self.queue_reviews()
+        self.assertEqual({}, self.notices)
+        self.assertEqual([], self.sweep(apply=True)["rooms"])
+
+        self.migrations[providers.REVIEW_QUEUE] = {}
+        self.queue_reviews()
+        self.queue_reviews()
+        receipt = source_delivery.review_result(self.private, "old")
+        self.assertEqual(("rejected", CONTROLLER, self.head),
+                         (receipt["status"], receipt["actor"], receipt["base"]))
+        self.assertIn("unreviewed for 72 hours", receipt["reason"])
+        self.assertIn("Resubmit on current main", receipt["reason"])
+        self.assertEqual({"source-review-stale-old": (CONTROLLER,
+                          "house-integration-v1 " + json.dumps(receipt, sort_keys=True))}, self.notices)
+        self.assertIsNone(source_delivery.review_result(self.private, "in-review"))
+        self.assertIsNone(source_delivery.review_result(self.private, "recent"))
+        self.assertEqual(["old"], [item["run"] for item in self.sweep(apply=True)["rooms"]])
+        self.assertFalse(rooms["old"].exists())
+        self.assertTrue(rooms["in-review"].exists())
+        self.assertTrue(rooms["recent"].exists())
+        self.assertTrue((self.private / "old/room-commits.bundle").is_file())
+        for key in full:
+            self.requests.pop(key)
+        self.queue_reviews()
+        self.assertIn("source-review-recent", self.requests)
+        self.assertNotIn("source-review-in-review", self.requests)
+
+    def test_stale_review_batches_retry_the_same_notice(self):
+        self.migrations.update({maintenance.DELIVERY_SCOPE: {}, providers.ROUTES: {}, providers.REVIEW_QUEUE: {}})
+        for sequence, run in enumerate(("first", "second"), 1):
+            self.pending(run, retained=False)
+            self.runs[run].update(ended_at=NOW - 73 * 3600, ended_sequence=sequence)
+        append = self.record.append
+
+        def lose_receipt(*args, **kwargs):
+            append(*args, **kwargs)
+            raise OSError("lost response")
+
+        with patch.object(source_delivery, "STALE_REVIEW_BATCH", 1):
+            with patch.object(self.record, "append", side_effect=lose_receipt):
+                self.queue_reviews()
+            self.assertIsNone(source_delivery.review_result(self.private, "first"))
+            self.assertEqual(["source-review-stale-first"], list(self.notices))
+            self.requests["late-review"] = {"review_run": "first", "status": "pending", "resident": "alice"}
+            self.queue_reviews()
+            self.assertEqual("rejected", source_delivery.review_result(self.private, "first")["status"])
+            self.assertIsNone(source_delivery.review_result(self.private, "second"))
+            self.queue_reviews()
+        self.assertEqual("rejected", source_delivery.review_result(self.private, "second")["status"])
+        self.assertEqual(["source-review-stale-first", "source-review-stale-second"], list(self.notices))
+
+    def test_stale_review_yields_to_a_request_that_arrives_before_the_notice(self):
+        self.migrations.update({maintenance.DELIVERY_SCOPE: {}, providers.ROUTES: {}, providers.REVIEW_QUEUE: {}})
+        self.pending("old", retained=False)
+        self.runs["old"].update(ended_at=NOW - 73 * 3600, ended_sequence=1)
+        append = self.record.append
+
+        def request_review(*args, **kwargs):
+            self.requests["just-opened"] = {"review_run": "old", "status": "pending", "resident": "alice"}
+            return append(*args, **kwargs)
+
+        with patch.object(self.record, "append", side_effect=request_review):
+            self.queue_reviews()
+        self.assertEqual({}, self.notices)
+        self.assertIsNone(source_delivery.review_result(self.private, "old"))
+        self.assertFalse((self.private / "old" / source_delivery.STALE_REVIEW_PENDING).exists())
 
     def test_pending_review_room_with_retained_source_is_removed_only_after_migration(self):
         room, path, archive = self.pending("waiting", retained=True)
