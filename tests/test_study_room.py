@@ -16,7 +16,7 @@ class Element {
   constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.textContent='';this.listeners={};this.style={};}
   set id(value){this._id=value;nodes[value]=this;} get id(){return this._id;}
   appendChild(node){this.children.push(node);return node;}
-  replaceChildren(){this.children=[];}
+  replaceChildren(...nodes){this.children=[...nodes];}
   setAttribute(key,value){this[key]=value;}
   addEventListener(key,fn){this.listeners[key]=fn;}
   focus(){document.activeElement=this;}
@@ -27,6 +27,9 @@ const text=node=>[node.textContent,...node.children.map(text)].join(' ');
 const all=node=>[node,...node.children.flatMap(all)];
 const root=new Element('div');
 const ctx=vm.createContext({assert,document,URL,root,nodes,text,all,Element});
+const studyAssetPath=require('node:path').join(require('node:path').dirname(process.argv[1]),'study-room.js');
+assert(fs.existsSync(studyAssetPath),'site/study-room.js must be delivered beside the host');
+vm.runInContext(fs.readFileSync(studyAssetPath,'utf8'),ctx);
 const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
 assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),ctx);
 vm.runInContext(`
