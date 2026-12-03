@@ -970,10 +970,7 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
                 return {"changed": False, "commit": previous, "pushed": push}
         if portion_requested:
             from .history_portion_publish import portion_files, retain_listings
-            portion_contents, _ = portion_files(
-                history_body, parts, private / "history-portion-cache", codec_identity=portion_identity(),
-                public_nodes=snapshot["nodes"],
-            )
+            from .history_companion_publish import MAX_BUNDLE_BYTES
             # All fragments are prepared and verified before creating a Git
             # tree. Borrow only the cache nodes already proven by public seals.
             identity = {"house_id": snapshot["final"]["house_id"],
@@ -989,6 +986,13 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
                     raise ValueError("Archive publication frame count differs")
                 archive_transfer = len(archive_files["archive.json"]) + max(
                     (entry[2] for entry in archive_listing["lessons"]), default=0)
+            # A first visit downloads the companion bundle and extra transfer
+            # beside the selected portion. Reserve the bundle ceiling so the
+            # portions split finer and a complete cold visit fits MAX_VISIT.
+            portion_contents, _ = portion_files(
+                history_body, parts, private / "history-portion-cache", codec_identity=portion_identity(),
+                public_nodes=snapshot["nodes"], overhead=MAX_BUNDLE_BYTES + archive_transfer,
+            )
             producer = companion_producer(private)
             companion_contents, _ = producer.prepare(
                 history_body, parts, portion_listing=json.loads(portion_contents["history-portions.json"]),

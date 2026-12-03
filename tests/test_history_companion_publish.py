@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 import os
+import random
 import time
 from pathlib import Path
 import tempfile
@@ -118,6 +119,43 @@ class CompanionPublisherTests(unittest.TestCase):
             prepare(rooms.packed(value), {}, portion_listing=wrong)
         with self.assertRaises(ValueError):
             prepare(rooms.packed(value), {}, portion_listing=listing, extra_transfer_bytes=4_000_000)
+
+    def test_reserved_portions_keep_a_large_cold_visit_under_the_ceiling(self):
+        # A history whose companion bundle is large beside heavy portions
+        # exceeds the cold-visit ceiling unless portions reserve the bundle.
+        # Portions split finer and the complete visit fits MAX_VISIT.
+        from house.history_portions import Archive, MAX_VISIT, json_bytes
+
+        rng = random.Random(20261203)
+        full = fixture(320)
+        for i, frame in enumerate(full['frames']):
+            frame['note'] = {'pad': rng.randbytes(8_000).hex(), 'id': i}
+            frame['tasks'] = [{'id': f't{j}', 'title': rng.randbytes(9).hex()} for j in range(195)]
+        value = json.loads(wire(full))
+        body = wire(full)
+        bundle, _ = prepare(body, {})
+        total = sum(len(item) for item in bundle.values())
+
+        loose = Archive(value)
+        loose_files = {}
+        loose_listing = loose.export(loose_files.__setitem__)
+        loose_sizes = [entry['bytes'] for entry in loose_listing['portions']]
+        cold = total + len(json_bytes(loose_listing)) + loose_listing['metadata']['bytes'] + max(loose_sizes)
+        self.assertGreater(cold, MAX_VISIT)
+        with self.assertRaises(ValueError):
+            prepare(body, {}, portion_listing=loose_listing)
+
+        reserved = Archive(value)
+        reserved_files = {}
+        reserved_listing = reserved.export(reserved_files.__setitem__, overhead=total)
+        _, stats = prepare(body, {}, portion_listing=reserved_listing)
+        self.assertLessEqual(stats['max_cold_visit_bytes'], MAX_VISIT)
+        self.assertLess(max(e['bytes'] for e in reserved_listing['portions']), max(loose_sizes))
+
+        with self.assertRaises(ValueError):
+            Archive(value).export(lambda path, data: None, overhead=-1)
+        with self.assertRaises(ValueError):
+            Archive(value).export(lambda path, data: None, overhead=MAX_VISIT)
 
     def test_sealed_parts_integrity_path_and_cumulative_bounds(self):
         full = fixture()

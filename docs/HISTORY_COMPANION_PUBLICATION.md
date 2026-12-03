@@ -16,7 +16,9 @@ source identities come from the captured publication snapshot. Changes are
 sealed and reopened before `prepare` receives their actual listing/body transfer
 cost, the portion listing, the public nodes and the expected identity. The four
 million byte cold-visit limit includes all three index listings/bodies, the
-portion listing, metadata and the largest selected portion.
+portion listing, metadata and the largest selected portion. Portions reserve
+the bundle ceiling plus the archive transfer when splitting, so a growing
+bundle does not silently push the complete visit over the ceiling.
 
 Only after all fragments verify does the existing separate Git index construct
 one public tree. The compare-and-swap ref update installs all listings and
