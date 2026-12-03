@@ -192,6 +192,23 @@ assert.doesNotMatch(text(root),/Creation links are unavailable|Take something of
 assert.equal(document.activeElement,mountedRoom.slot);
 ''')
 
+    def test_failure_collection_focus_survives_refresh_while_failure_persists(self):
+        self.run_renderer(r'''
+globalThis.EmberhallGalleryRoom={version:1,render(){throw Error('Gallery failed');}};
+selected='gallery';show();
+const first=document.getElementById('gallery-failure-collection');
+assert(first,'Failure fallback must expose a stable collection link id');
+assert.equal(first.href,'#gallery-view');
+first.focus();
+document.querySelector=()=>({id:'house-view'});
+assert.equal(updateMountedRoom('catalog'),true);
+assert.match(text(root),/This room’s display is unavailable/);
+const rebuilt=document.getElementById('gallery-failure-collection');
+assert(rebuilt&&rebuilt!==first,'Refresh must rebuild the fallback link');
+assert.equal(document.activeElement,rebuilt);
+assert.equal(document.activeElement.id,'gallery-failure-collection');
+''')
+
     def test_room_invitations_declare_dialog_and_skip_missing_href(self):
         self.run_renderer(r'''
 const broken=[
