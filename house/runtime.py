@@ -2,17 +2,21 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import fcntl
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import sys
 import time
 import uuid
+import zipfile
 
 from .record import Record, REF
-from .model import apply_event
+from .model import apply_event, require
+from .providers import install_after_review
 from .wake_policy import active_policy, protected_source, refresh_gate, source_snapshot
 from .watch_recovery import prepare_runtime
 
@@ -28,11 +32,74 @@ def selected(record: Record) -> dict:
     return receipt
 
 
+@contextmanager
+def activation_lock(record: Record, private: Path):
+    # Installers acquire the runtime lock before writing the journal.
+    with (private / "runtime.lock").open("a+b") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        with record.locked():
+            yield
+
+
+def recover_install(record: Record) -> bool:
+    """Finish an already journaled install from its verified archive."""
+    from .owner_upgrade import REQUEST, atomic_json, pending_install
+    private = record.common / "house-home"
+    with activation_lock(record, private):
+        state = record.read_state()
+        if not install_after_review(state):
+            return False
+        maintenance = state["maintenance"]
+        installs = [(entry, "owner_migration", scope) for scope, entry in maintenance["migrations"].items()]
+        installs.extend((entry, "renovation", proposal)
+                        for proposal, entry in maintenance.get("renovations", {}).items()
+                        if "owner_migration" not in entry)
+        entry, kind, name = max(installs, key=lambda install: install[0]["sequence"])
+        try:
+            active = selected(record)
+        except FileNotFoundError:
+            active = {}
+        # A later, separately tested council refresh can legitimately select a different archive.
+        activated = active.get("activation_sequence", active.get("attestation", {}).get("tested_sequence", 0))
+        if activated > entry["sequence"]:
+            return False
+        head, digest = entry["source_head"], entry["runtime_sha256"]
+        changed = active.get("runtime_sha256") != digest
+        if changed:
+            path = private / f"runtime-{head}.pyz"
+            require(not path.is_symlink(), "recorded runtime archive is a symlink")
+            body = path.read_bytes()
+            require(hashlib.sha256(body).hexdigest() == digest, "recorded runtime archive bytes changed")
+            try:
+                with zipfile.ZipFile(io.BytesIO(body)) as archive:
+                    manifest = json.loads(archive.read("runtime-source.json"))
+            except zipfile.BadZipFile as error:
+                raise ValueError("invalid recorded runtime archive") from error
+            require(manifest["source_head"] == head, "recorded runtime archive source differs")
+            attestation = {kind: name, "source_head": head, "policy_revision": active_policy(state)["revision"]}
+            if kind == "owner_migration":
+                attestation["approval_sha256"] = entry["approval_sha256"]
+            atomic_json(private / "active-runtime.json", {
+                "source_head": head, "runtime_sha256": digest, "files": manifest["sha256"], "entry": str(path),
+                "command": [sys.executable, str(path), "--repo", str(record.root), "run"],
+                "attestation": attestation})
+        if kind == "owner_migration":
+            try:
+                queued = pending_install(private)
+                if (queued and queued["scope"] == name and queued["source_commit"] == head
+                        and queued["actor"] == entry["actor"]):
+                    (private / REQUEST).unlink(missing_ok=True)
+            except (OSError, ValueError, KeyError):
+                if not changed:
+                    raise
+                # Restart on the archive already selected. The next startup can retry cleanup.
+        return changed
+
+
 def activate(record: Record, actor: str, task: str | None = None, run: str | None = None) -> dict:
     private = record.common / "house-home"
     private.mkdir(mode=0o700, exist_ok=True)
-    with (private / "runtime.lock").open("a+b") as lock, record.locked():
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    with activation_lock(record, private):
         state = record.read()[0]
         target = private / "active-runtime.json"
         if target.exists():
@@ -61,6 +128,8 @@ def activate(record: Record, actor: str, task: str | None = None, run: str | Non
             "attestation": attestation}, sort_keys=True)}}
         apply_event(state, event)
         record.git("update-ref", REF, record.commit(event, head), head)
+        if install_after_review(state):
+            receipt["activation_sequence"] = state["sequence"]
         temporary = private / ("active-runtime-" + uuid.uuid4().hex + ".tmp")
         with temporary.open("x") as output:
             temporary.chmod(0o600)

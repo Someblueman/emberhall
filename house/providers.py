@@ -108,10 +108,15 @@ ROUTES_RETIRED = {
 # Steward, 3 December: withdraw a task, wait for your own merge before sleeping, review queue that keeps
 # moving, workspaces that do not wait on review, run records kept 72 hours, and no new residents on low disk.
 HOUSEKEEPING = "upgrade-20261203-tasks-reviews-and-disk"
+INSTALL_AFTER_REVIEW = "upgrade-20261204-install-after-review"
 
 
 def housekeeping_changed(state: dict) -> bool:
     return HOUSEKEEPING in state.get("maintenance", {}).get("migrations", {})
+
+
+def install_after_review(state: dict) -> bool:
+    return INSTALL_AFTER_REVIEW in state.get("maintenance", {}).get("migrations", {})
 
 
 def routes_changed(state: dict) -> bool:
@@ -281,13 +286,14 @@ def reset_after(failure: str, now: float | None = None) -> float | None:
     return max(60.0, float(seconds))
 
 
-def result(kind: str, output: str, errors: str, exit_code: int | None) -> dict:
+def result(kind: str, output: str, errors: str, exit_code: int | None, *, reconnected: bool = False) -> dict:
     """Parse only native terminal usage/errors, never tool text quoting a quota.
 
-    stderr may report startup quota errors without a terminal JSON event. Such a
-    report only triggers a conservative cooldown after nonzero process exit.
+    Startup quota or credential errors can appear before a terminal JSON event.
+    Inspect those logs after nonzero exit or when the exit code is unavailable after reconnecting.
     """
     usage, terminal, error_text, plain_output = {}, False, [], []
+    final = False
     muse_root, muse_terminals = None, 0
     muse_seen, muse_completed_usage = set(), {}
     agy_root, agy_terminals = None, 0
@@ -368,6 +374,7 @@ def result(kind: str, output: str, errors: str, exit_code: int | None) -> dict:
             continue
         if tag in {"turn.completed", "run.terminal.completed", "result", "step_finish"}:
             terminal = tag != "step_finish" or item.get("part", {}).get("reason") == "stop"
+            final = terminal
             if tag in {"turn.completed", "result"}:
                 error_text.clear()  # Native retry recovered before successful completion.
             if item.get("is_error"):
@@ -385,7 +392,10 @@ def result(kind: str, output: str, errors: str, exit_code: int | None) -> dict:
                         usage[key] = usage.get(key, 0) + value
         if tag in {"error", "turn.failed", "run.terminal.failed"}:
             error_text.append(json.dumps(item.get("error", item.get("message", ""))))
-    if exit_code not in (None, 0):
+            if tag != "error":
+                final = True
+    success = (exit_code == 0 or reconnected) and terminal and not error_text
+    if exit_code not in (None, 0) or reconnected:
         error_text.append(errors)
         if not terminal:
             error_text.extend(plain_output)
@@ -399,6 +409,8 @@ def result(kind: str, output: str, errors: str, exit_code: int | None) -> dict:
         return {"outcome": "failed", "usage": usage, "retry_after_seconds": 86400}
     quota = bool(re.search(r"quota|usage.limit|rate.limit|too many requests|\b429\b|allowance.exhaust",
                            failure, re.I))
-    outcome = "quota" if quota else "success" if exit_code == 0 and terminal and not error_text else "failed"
+    if reconnected and not (quota or final or muse_terminals or agy_terminals):
+        return {"outcome": "interrupted", "usage": usage}
+    outcome = "quota" if quota else "success" if success else "failed"
     wait = reset_after(failure) if quota else None
     return {"outcome": outcome, "usage": usage, **({"retry_after_seconds": wait} if wait else {})}

@@ -22,6 +22,7 @@ WAIT_SECONDS = 86400
 # suite, so their veto window is an hour, not a day (owner upgrade of 15 Nov).
 RENOVATION_WAIT_SECONDS = 3600
 QUICK_RENOVATIONS = "upgrade-20261115-quick-renovations"
+REVIEW_INSTALL_MESSAGE = "renovation installs now follow independent review and integration"
 # An enactment closes only pending proposals about the same thing (owner
 # upgrade of 16 Nov). wake-brief-build-004 had its trial, endorsements and
 # notice and was closed twice by unrelated enactments; the Steward restored it.
@@ -93,11 +94,18 @@ def binding(data: dict) -> None:
                 "wrong Steward identity")
 
 
+def require_renovation_open(state: dict, mode: str | None) -> None:
+    if mode == "renovation":
+        from .providers import install_after_review
+        require(not install_after_review(state), REVIEW_INSTALL_MESSAGE)
+
+
 def pending(state: dict, data: dict) -> dict:
     proposal = state["proposals"].get(identifier(data, "proposal"))
     require(proposal is not None and proposal.get("mode") in MODES | {"renovation"},
             "not a council rule proposal")
     require(proposal["status"] == "pending", "proposal is not pending")
+    require_renovation_open(state, proposal.get("mode"))
     closed = lapsed(state, data["proposal"], proposal)
     require(closed is None, "stale rule revision" if closed == "" else
             f"proposal lapsed: {closed} changed the same thing after it was proposed")
@@ -281,6 +289,7 @@ def apply(state: dict, event: dict) -> None:
         accept_tests(state, event)
     elif op == "council-propose":
         fields(data, {"proposal", "mode", "title", "text", "reason", "base"})
+        require_renovation_open(state, data["mode"])
         proposal_id = identifier(data, "proposal")
         require(proposal_id not in RESERVED, "reserved rule ID; process changes need Steward approval")
         require(proposal_id not in state["proposals"], "proposal already exists")

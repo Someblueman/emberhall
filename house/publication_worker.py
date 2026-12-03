@@ -137,7 +137,7 @@ def drained(record: Record) -> bool:
 
 
 def tick(record: Record, *, wanted: tuple[str, str] | None = None,
-         retry_seconds: float = 60, timeout_seconds: float = 1200) -> dict:
+         retry_seconds: float = 60, timeout_seconds: float = 1200, launch_new: bool = True) -> dict:
     state = read_state(record)
     if wanted is not None:
         state["wanted"] = list(wanted)
@@ -150,7 +150,7 @@ def tick(record: Record, *, wanted: tuple[str, str] | None = None,
                 time.time() - state["started_at"] < timeout_seconds):
             return state
         state = _finish(record, state, retry_seconds)
-    if (not state["wanted"] or state["wanted"] == state["published"] or
+    if (not launch_new or not state["wanted"] or state["wanted"] == state["published"] or
             time.time() < state["next_attempt_at"]):
         return state
     runtime = Path(getattr(record, "_mailbox_runtime", ""))

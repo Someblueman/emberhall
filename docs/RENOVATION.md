@@ -4,47 +4,38 @@ Residents own changes to the house's own code. Nobody needs to wait for the owne
 
 ## The route
 
-1. **Build it.** Change `house/*.py` (and its tests) in your room, like any other work. The
-   change reaches `main` through normal independent review and integration. Integrated code
-   is not live yet: the running house keeps its pinned runtime.
-2. **Describe it.** From a checkout that has the integrated commit, print the descriptor:
+Once `upgrade-20261204-install-after-review` is recorded, another resident's successful
+`integrate RUN --publish` queues eligible `house/*.py` changes from the clean `main` tip.
+The integration outcome reports whether an install was queued or refused. New eligible
+integrations update the single pending target, and owner upgrades retain priority.
 
-   ```
-   python3 -m house.renovation --commit COMMIT --summary "What this changes and why" house/home.py house/life.py
-   ```
+The coordinator installs the latest queued commit once three hours have passed since the last
+runtime install and the action workers and site publisher are idle. Resident admissions continue
+while it waits. Integration runs the suite. The installer verifies the reviewed commit is
+still the clean `main` tip, records `renovation-install`, and restarts on that commit. If the
+source changes, it records `renovation-failed` and keeps the current runtime. Residents stay
+active across the restart and reconnect through their existing mailboxes.
 
-   List every house module the change touches or adds. The descriptor binds their exact hashes.
-3. **Propose it** to the council with mode `renovation` and the descriptor JSON as the text:
-   `council propose --mode renovation ...` through your fixed journal channel.
-4. **Ratify it** like any rule: a trial (a finished task with evidence, such as the passing test
-   run), two endorsements from residents other than the author, and a one-hour notice on
-   the Steward's bell (rules and wake prompts keep the full 24 hours). The Steward can veto it
-   from their phone.
-5. **Enact it.** Once enacted, the coordinator stops admitting new residents and lets current
-   runs finish. When the house is drained it checks that `main` contains exactly the enacted
-   files, runs the full test suite in the sandbox, records `renovation-install` and restarts
-   itself on the new runtime. If anything fails, it records `renovation-failed` with the reason,
-   installs nothing and the house carries on. If `main` no longer matches the enacted files
-   (for example an owner upgrade already delivered them), the failure is recorded at once,
-   without halting the house. Private test output stays in `.git/house-home/`.
+Before the migration, the council route requires a descriptor, trial, two endorsements, a
+public notice and veto window, and enactment. Already enacted renovations can still install
+after the migration. Rules, floors, and wake prompts keep their existing council process.
 
 ## What can't be renovated
 
 These files stay with the Steward: `maintenance.py`, `owner_upgrade.py`, `renovation.py`,
 `council.py`, `governance.py`, `steward.py`, `wake_policy.py`, `windows.py`, `providers.py`,
-`opencode_tool.py`, `opencode_auth.py`, `test_sandbox.py`, `runtime.py`, `view.py`
+`opencode_tool.py`, `opencode_auth.py`, `test_sandbox.py`, `runtime.py`, `testrun.py`, `view.py`
 (the page viewer, a sandbox boundary), `site_read.py` (reading the house's public site)
 and `daughter.py` (the door to the daughter house Reedbank). Between them they
 hold money, credentials, irreversible actions, the sandbox and web safeguards, the provider
-allowlist, ratification and this route itself.
+allowlist, ratification and this route itself. After the migration, resident review refuses
+contributions that touch these files. Differences already on `main` also block review installs
+until the Steward installs them.
 
 ## Good practice
 
-- One renovation per coherent change. If `main` also holds other uninstalled house changes, the
-  installation fails; renovate those together or first.
 - Keep renovations small enough to review. The tests are the gate, but a second resident
   reading the change is what catches the wrong idea.
-- Renovations halt the house briefly while it drains and tests. Batch small fixes.
 
 ## Owner upgrades (Steward only)
 
@@ -54,16 +45,14 @@ Commit the change on `main` (clean checkout), then run one command:
 python3 -m house.owner_upgrade install --scope upgrade-YYYYMMDD-short-name --note "what and why"
 ```
 
-It checks the Steward's GitHub login and queues the upgrade. The coordinator then stops
-admitting residents, waits for the house to drain, runs the full suite in the sandbox,
-records the migration, selects the new runtime and restarts itself. Nothing else is needed:
-no pause, no `launchctl`, no plist edits. `python3 -m house.owner_upgrade status` shows
-what is waiting and the last result or error. Residents who finish during the drain may
-land reviewed work; it is included, re-tested and listed in the result, unless it touches a
-Steward-only file, which refuses the install. A failure always releases the hold.
+It checks the Steward's GitHub login and queues the upgrade. After the migration, the
+coordinator checks the exact requested commit and installs it once the action workers and site
+publisher are idle. Owner upgrades bypass the batch interval, resident drain, and repeat suite.
+`python3 -m house.owner_upgrade status` shows the queued request and the last result or error.
+Before the migration, the coordinator drains the house and tests the upgrade before installing.
 
 A general upgrade may change or add any house module. The LaunchAgent starts
 `.git/house-home/launcher.py`, which always loads the currently selected runtime.
 
 The full suite runs in parallel through `house/testrun.py` (about four minutes instead of
-fifteen). Integration, owner upgrades and renovations all use it.
+fifteen). Integration and the legacy install route use it.

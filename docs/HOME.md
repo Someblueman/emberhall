@@ -456,6 +456,14 @@ by their existing implementations. Integration requires another resident's stopp
 contribution. Runtime testing uses the canonical committed source, copied into a
 test room; it never treats arbitrary workspace imports as trusted controller code.
 
+After `upgrade-20261204-install-after-review`, successful independent publication of
+eligible runtime code queues the clean `main` commit for installation. The coordinator
+keeps one pending target and installs it at least three hours after the last install.
+Owner upgrades take priority and can install immediately. The new coordinator reconnects
+to identified live resident groups after restarting. Residents keep their original client
+archive and mailbox, and queued trusted actions use the selected runtime when they launch.
+Keep the launch archives for active residents. See [RENOVATION.md](RENOVATION.md).
+
 Longer actions enter a private durable queue. One trusted action worker runs at a
 time, alongside at most one read-only source-inspection worker. Only a fully
 parsed fixed-channel `integrate RUN --inspect` (including `--path`,

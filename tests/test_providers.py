@@ -97,6 +97,17 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(result("codex", "quota exhausted", "", 1)["outcome"], "quota")
         self.assertEqual(result("codex", "", "quota exhausted\n" + "x" * 20000, 1)["outcome"], "quota")
 
+    def test_reconnected_provider_classifies_quota_and_credential_evidence_without_exit_code(self):
+        for stdout, stderr in (("quota exhausted", ""), ("", "usage limit reached"),
+                               ('{"type":"error","message":"rate limit reached"}', "")):
+            with self.subTest(stdout=stdout, stderr=stderr):
+                self.assertEqual(result("codex", stdout, stderr, None, reconnected=True)["outcome"], "quota")
+        denied = result("codex", "", "HTTP 401: authentication failed", None, reconnected=True)
+        self.assertEqual(denied, {"outcome": "failed", "usage": {}, "retry_after_seconds": 86400})
+        self.assertEqual(result("codex", "", "connection lost", None, reconnected=True)["outcome"], "interrupted")
+        finished = '{"type":"turn.completed"}'
+        self.assertEqual(result("codex", finished, "benign warning", None, reconnected=True)["outcome"], "success")
+
     def test_observed_muse_usage_is_latest_root_snapshot(self):
         records = [
             {"payload_type": "runtime.command.accepted", "payload": {"command_kind": "turn.submit", "command_id": "root"}},

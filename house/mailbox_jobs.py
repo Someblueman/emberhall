@@ -17,6 +17,7 @@ import time
 from .mailbox import directory, read_json, write_json, parse, MAX_RESPONSE, ERRORS, ID
 from .record import Record
 from . import record_work
+from .providers import install_after_review
 from .resident_actions import ACTIONS, execute, known_result
 from .files import workspace_path
 from .watch import group_members, group_stopped, kill_group
@@ -251,8 +252,7 @@ def complete(record: Record, item: dict, response: dict):
     write(path / "job.json", item)
 
 
-def interrupt(record: Record, item: dict):
-    path = record.common / "house-home" / "jobs" / item["id"]
+def _stop_process(record: Record, item: dict) -> None:
     if item.get("pgid"):
         members = group_members(item["pgid"])
         if members and not any(item["id"] in command for command in members):
@@ -265,6 +265,10 @@ def interrupt(record: Record, item: dict):
     child = processes.pop(item["id"], None)
     if child is not None:
         child.wait(timeout=5)
+
+
+def _finish_interrupted(record: Record, item: dict) -> None:
+    path = record.common / "house-home" / "jobs" / item["id"]
     if (path / "result.json").exists():
         response = read(path / "result.json")
     else:
@@ -274,10 +278,23 @@ def interrupt(record: Record, item: dict):
     complete(record, item, response)
 
 
-def recover(record: Record):
-    for item in jobs(record):
-        if item["status"] == "running":
+def interrupt(record: Record, item: dict):
+    _stop_process(record, item)
+    _finish_interrupted(record, item)
+
+
+def recover(record: Record, *, before_finalize=None):
+    running = [item for item in jobs(record) if item["status"] == "running"]
+    if before_finalize is None:
+        for item in running:
             interrupt(record, item)
+    else:
+        # Stopped workers release integration.lock before receipt recovery reads their results.
+        for item in running:
+            _stop_process(record, item)
+        before_finalize()
+        for item in running:
+            _finish_interrupted(record, item)
 
 
 def stop(record: Record, run: str, *, running: bool = True):
@@ -321,7 +338,7 @@ def unfinished_changes(record: Record, run: str) -> list[dict]:
 SLOTS = {"worker": 1, "inspection": 3}
 
 
-def tick(record: Record) -> None:
+def tick(record: Record, *, launch_new: bool = True) -> None:
     all_jobs = jobs(record)
     processes = getattr(record, "_mailbox_processes", {})
     running = [item for item in all_jobs if item["status"] == "running"]
@@ -337,6 +354,8 @@ def tick(record: Record) -> None:
             continue
         interrupt(record, item)
         occupied[lane(record, item)] -= 1
+    if not launch_new:
+        return
     pending = sorted((item for item in all_jobs if item["status"] == "queued"), key=lambda item: (item["created_at"], item["id"]))
     for item in pending:
         try:
@@ -355,6 +374,13 @@ def tick(record: Record) -> None:
         if runtime.is_symlink() or not runtime.is_file() or hashlib.sha256(runtime.read_bytes()).hexdigest() != item["runtime_sha256"]:
             complete(record, item, {"ok": False, "error": "trusted action runtime bytes changed before launch"})
             continue
+        current = getattr(record, "_mailbox_runtime", runtime)
+        if install_after_review(state) and runtime != current:
+            # Queued jobs have no live worker yet. Use the selected archive so
+            # they can replay the install event written while they were queued.
+            from .runtime import selected
+            active = selected(record)
+            item.update(runtime=active["entry"], runtime_sha256=active["runtime_sha256"])
         if start(record, item, name, processes):
             occupied[name] = occupied.get(name, 0) + 1
 

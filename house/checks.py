@@ -12,6 +12,7 @@ import shlex
 
 from . import council as council_model
 from .body import installed_by_upgrade
+from .providers import install_after_review
 
 MOMENTUM = "upgrade-20261117-momentum"
 THREE_DAYS = 72
@@ -65,6 +66,8 @@ def council(state: dict, resident: str) -> list[str]:
         if item["mode"] == "wake-prompt" or council_model.lapsed(state, name, item) is not None:
             continue
         if item["mode"] == "renovation":
+            if install_after_review(state):
+                continue
             files = item.get("renovation", {}).get("files", {})
             installed = state.get("maintenance", {}).get("protected_files", {})
             if files and all(installed.get(path) == digest for path, digest in files.items()):
