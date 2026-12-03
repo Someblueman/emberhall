@@ -131,6 +131,27 @@ class QueueReviewTests(unittest.TestCase):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.assertTrue(source_delivery.integration_inflight(self.record, self.private))
 
+    def test_a_huge_contribution_is_named_briefly_and_a_refusal_never_stops_the_queue(self):
+        # Steward, 3 December: 2,758 paths made one request too long, and nothing behind it was queued for two days.
+        self.house(after=True, ended={"a": 1, "b": 2, "c": 3, "d": 4})
+        report = json.loads((self.private / "a" / "contribution.json").read_text())
+        report["paths"] = [f"evidence/{n}.md" for n in range(2758)]
+        (self.private / "a" / "contribution.json").write_text(json.dumps(report))
+        reasons = {}
+        append = self.record.append
+
+        def recording(op, actor, data, request):
+            reasons[data["review_run"]] = data["reason"]
+            if data["review_run"] == "b":
+                raise ValueError("invalid reason")
+            return append(op, actor, data, request)
+        self.record.append = recording
+        source_delivery.queue_review(self.record, self.private)
+        self.assertEqual(["source-review-a", "source-review-c", "source-review-d"], self.opened())
+        self.assertLess(len(reasons["a"]), 20000)
+        self.assertIn("and 2733 more (inspect lists them all)", reasons["a"])
+        self.assertEqual("b", json.loads((self.private / "source-review-error.json").read_text())["run"])
+
     def test_before_the_migration_one_review_at_a_time(self):
         self.house(after=False, ended={"a": 5, "b": 3, "c": 9})
         source_delivery.queue_review(self.record, self.private)
@@ -673,3 +694,40 @@ class KeepDocsPromptTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LowDiskTests(HouseCase):
+    """Steward, 3 December: below 15 GB free no new resident starts, and the journal says so once."""
+
+    def coordinator(self):
+        runtime = self.root / "inert-runtime.pyz"
+        runtime.touch()
+        self.record.append("arrive", CONTROLLER, {"name": "Clock"})
+        return home.Coordinator(self.record, runtime)
+
+    def said(self):
+        return [e["data"]["text"] for e in self.record.read()[1] if e["op"] == "say"]
+
+    def test_pauses_and_resumes_once_each_way_only_after_the_migration(self):
+        coordinator = self.coordinator()
+        usage = lambda free: types.SimpleNamespace(total=200 * 2**30, used=0, free=free)
+        with patch("house.home.shutil.disk_usage", return_value=usage(3 * 2**30)):
+            self.assertFalse(coordinator.disk_low())
+            with patch.object(providers, "housekeeping_changed", return_value=True):
+                self.assertTrue(coordinator.disk_low())
+                self.assertTrue(coordinator.disk_low())
+        self.assertEqual(1, len(self.said()))
+        self.assertIn("only 3.0 GB of disk is free", self.said()[0])
+        with patch("house.home.shutil.disk_usage", return_value=usage(40 * 2**30)), \
+                patch.object(providers, "housekeeping_changed", return_value=True):
+            self.assertFalse(coordinator.disk_low())
+            self.assertFalse(coordinator.disk_low())
+        self.assertEqual(2, len(self.said()))
+        self.assertIn("may start again", self.said()[1])
+
+    def test_a_paused_tick_starts_no_one(self):
+        coordinator = self.coordinator()
+        with patch.object(coordinator, "disk_low", return_value=True), \
+                patch.object(coordinator, "start", side_effect=AssertionError("started")) as start:
+            coordinator.tick(poll=False)
+        start.assert_not_called()
