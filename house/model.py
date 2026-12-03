@@ -194,6 +194,35 @@ def apply_event(previous: dict | None, event: dict) -> dict:
                 state["tasks"][task_id]["review_run"] = data["review_run"]
             if "ballot_choice" in data:
                 state["tasks"][task_id]["ballot_choice"] = data["ballot_choice"]
+        elif op == "withdraw":
+            from .providers import housekeeping_changed
+            require(housekeeping_changed(state), "task withdrawal is not enabled")
+            require(set(data) == {"task", "expect", "reason"}, "invalid withdrawal fields")
+            require(resident["awake"], "sleeping residents cannot withdraw tasks")
+            task_id = string(data, "task", 100)
+            task = state["tasks"].get(task_id)
+            require(task is not None and task["status"] == "open" and task["until"] <= at,
+                    "only an open, unclaimed task can be withdrawn")
+            require(type(data["expect"]) is int and data["expect"] == task["generation"],
+                    "task generation changed")
+            life = state.get("life", {})
+            requests = life.get("requests", {})
+            require(not any(run["status"] == "active" and
+                            (run.get("task") == task_id or
+                             requests.get(run.get("help_request"), {}).get("task") == task_id)
+                            for run in life.get("runs", {}).values()),
+                    "a resident was started for this task; withdraw it after that run ends")
+            require(not any(request.get("task") == task_id and "review_run" in request
+                            and request["status"] in {"pending", "assigned"} for request in requests.values()),
+                    "this task carries an open source review; the review must finish first")
+            require(not any(room.get("task") == task_id and room["status"] == "construction"
+                            for room in life.get("rooms", {}).values()),
+                    "a room is being built under this task; close the room first")
+            reason = data["reason"]
+            require(isinstance(reason, str) and len(reason) <= 2000 and bool(reason.strip()),
+                    "a withdrawal needs a reason")
+            task.update(status="withdrawn", ready=False, generation=task["generation"] + 1,
+                        withdrawal_reason=reason, withdrawn_by=actor)
         elif op == "ready":
             from .life import backlog_enabled
             require(backlog_enabled(state), "ready backlog runtime not enabled")
@@ -204,6 +233,7 @@ def apply_event(previous: dict | None, event: dict) -> dict:
                     "invalid readiness fields")
             require(resident["awake"], "sleeping residents cannot change readiness")
             task = state["tasks"][string(data, "task", 100)]
+            require(task["status"] != "withdrawn", "task is withdrawn")
             require(task["status"] != "done", "task is done")
             require(task["until"] <= at, "task has a live lease; release before changing readiness")
             require(type(data["expect"]) is int and data["expect"] == task["generation"],
@@ -235,6 +265,7 @@ def apply_event(previous: dict | None, event: dict) -> dict:
             task.update(ready=data["ready"], generation=task["generation"] + 1)
         elif op == "claim":
             task = state["tasks"][string(data, "task", 100)]
+            require(task["status"] != "withdrawn", "task is withdrawn")
             require(task["status"] != "done", "task is done")
             require(task["until"] <= at, "task has a live lease")
             require(data.get("expect") == task["generation"], "claim generation changed")

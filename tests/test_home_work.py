@@ -70,6 +70,20 @@ class PrivateWorkTests(HouseCase):
         self.assertEqual(json.loads(destination.read_text()), report)
         self.assertEqual(git(workspace, 'show', report['commit'] + ':source.txt'), 'keep this')
 
+    def test_retains_commits_with_no_net_tree_change(self):
+        workspace = room(self.record, self.private, "one", self.base)
+        destination = self.private / "one/contribution.json"
+        unchanged = contribution(workspace, self.base, destination, journal_artifacts={})
+        self.assertNotIn("retained_source", unchanged)
+        git(workspace, "-c", "commit.gpgsign=false", "-c", "user.name=Test", "-c", "user.email=test@local",
+            "commit", "--allow-empty", "-m", "Empty resident commit")
+        report = contribution(workspace, self.base, destination, journal_artifacts={})
+        self.assertEqual(report["status"], "no-changes")
+        self.assertEqual(report["paths"], [])
+        self.assertEqual(report["retained_source"], "git-objects-v1")
+        archive = destination.parent / ("source-" + report["commit"] + ".git")
+        self.assertEqual(git(archive, "rev-parse", "HEAD"), report["commit"])
+
     def test_fixed_client_rejects_other_actor_and_global_repo_override(self):
         workspace = room(self.record, self.private, "one", self.base)
         self.record.append("arrive", "watch-keeper", {"name": "Clock"})

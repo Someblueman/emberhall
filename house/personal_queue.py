@@ -139,10 +139,13 @@ def _help_items(state: dict, resident: str) -> tuple[list[dict], dict]:
     from .life import note
 
     runs = life.get("runs") if isinstance(life.get("runs"), dict) else {}
+    tasks = state.get("tasks", {})
     items: list[dict] = []
     unresolved = 0
     for name, request in life["requests"].items():
         if request.get("status") not in _UNRESOLVED or note(state, request):
+            continue
+        if "review_run" not in request and tasks.get(request.get("task"), {}).get("status") == "withdrawn":
             continue
         unresolved += 1
         # An assigned request with a live run is that run's work, not mine --

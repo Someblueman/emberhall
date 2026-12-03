@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -28,6 +29,9 @@ from .watch_recovery import source_head
 
 RESULT_PREFIX = "house-home-result-v1 "
 KINDS = ("codex", "opencode", "muse", "agy")
+
+
+LOW_DISK_BYTES = 15 * 2**30    # Steward, 3 December: keep this much disk free
 
 
 def write_private(path: Path, value: dict) -> None:
@@ -64,7 +68,8 @@ def inspect(record: Record) -> dict:
     return {"head": head, "recorded_active": active, "capacity": limits["total_limit"], "staffing": limits,
             "admissions": state.get("maintenance", {}).get("admissions"),
             "budgets": life.get("budgets", {}), "pending_help": [key for key, value in
-            life.get("requests", {}).items() if value["status"] == "pending"],
+            life.get("requests", {}).items() if value["status"] == "pending"
+            and ("review_run" in value or state["tasks"].get(value.get("task"), {}).get("status") != "withdrawn")],
             "workload": workload(state, max(time.time(), state["at"])),
             "note": "Recorded lifecycle, not a claim that every process is currently alive."}
 
@@ -119,14 +124,14 @@ class TaskParity:
 
     def applies_at_admission(self, record: Record, state: dict, sequence: int) -> bool:
         task = state["tasks"].get(self.task, {})
-        if task.get("generation") != self.generation or task.get("status") == "done":
+        if task.get("generation") != self.generation or task.get("status") in {"done", "withdrawn"}:
             return False
         # Ordinary help need not bind a generation on run-start. Look only at
         # changes before that receipt, even if another claim followed it.
         if sequence == state["sequence"] + 1:
             return True
         _, events, _ = record.read()
-        return not any(event["op"] in {"ready", "claim", "finish", "release"}
+        return not any(event["op"] in {"ready", "withdraw", "claim", "finish", "release"}
                        and event["data"].get("task") == self.task
                        for event in events[state["sequence"]:sequence - 1])
 
@@ -292,7 +297,7 @@ def closing_projects(state: dict) -> dict[str, dict]:
         return {}
     finished: dict[str, list[bool]] = {}
     for task in state.get("tasks", {}).values():
-        if task.get("project"):
+        if task.get("project") and task["status"] != "withdrawn":
             finished.setdefault(task["project"], []).append(task["status"] == "done")
     return {key: project for key, project in state.get("shelf", {}).get("projects", {}).items()
             if project.get("status") == "active" and finished.get(key) and all(finished[key])}
@@ -353,7 +358,7 @@ def parked_projects(state: dict) -> dict[str, list[str]]:
     moving: set[str] = set()
     for task_id, task in state.get("tasks", {}).items():
         project = task.get("project")
-        if not project or task.get("status") == "done":
+        if not project or task.get("status") in {"done", "withdrawn"}:
             continue
         lapsed = task.get("status") == "open" or task.get("until", 0) <= state.get("at", 0)   # no live claim
         if task.get("ready") is not True and lapsed:
@@ -1045,17 +1050,18 @@ def house_work_line(state: dict, at: float | None = None) -> str | None:
         claimable = [key for key in keys if any(task.get("project") == key and project_work.available(state, task_id, at)
                                                 for task_id, task in state["tasks"].items())]
         if not claimable:
-            # A house project that has just started has no task yet: its first piece is anyone's to open.
-            new = [key for key in keys if not any(task.get("project") == key for task in state["tasks"].values())]
+            # A house project without tasks after withdrawals needs someone to open its first piece.
+            new = [key for key in keys if not any(task.get("project") == key and task.get("status") != "withdrawn"
+                                                  for task in state["tasks"].values())]
             if not new:
                 return None
             project = shelf["projects"][new[0]]
             title = shelf["ideas"][project["idea"]]["title"]
-            return (f"start the house project {new[0]}, {title}, which has just begun and has no task yet. Its "
+            return (f"start the house project {new[0]}, {title}, which has no current task. Its "
                     f"milestone: {project['milestone']} Read its idea and brief on the shelf, then create its first "
                     f"bounded piece as one task with --project {new[0]} and --ready, naming the exact files it owns "
                     "after checking other residents' claims. Claim it, build and test it, and finish with a handoff "
-                    "the next builder can continue from. Create one task, not a plan of many. If a task for it "
+                    "the next builder can continue from. Create one task, not a plan of many. If an unfinished task for it "
                     "already exists when you check, claim that instead if it is available, otherwise work on a "
                     "site repair. " + SITE_REPAIR_TASK)
         key = claimable[0]
@@ -1074,7 +1080,7 @@ def house_work_line(state: dict, at: float | None = None) -> str | None:
             f"task with --project {key} and --ready, exactly as project builders do, claim it, build and test it, "
             "leave it in your room and finish the task with a handoff the next builder can continue from. Keep to "
             "the files your task owns, since others are building the same work. The project owner records "
-            "project-done when the milestone is met. If every task is done and the milestone already looks met, "
+            "project-done when the milestone is met. If no task is left unfinished and the milestone already looks met, "
             "do not invent more: say so at the Hearth, and if you are the owner record project-done so the next "
             "house work can start.\n")
 
@@ -1174,13 +1180,16 @@ def focus_prompt(state: dict, focus: str, catalog: dict | None = None, *, at: fl
              if task["status"] == "open" and task.get("ready") is not True]
     projects = state.get("shelf", {}).get("projects", {})
     live = {task.get("project") for task in state["tasks"].values()
-            if task["status"] != "done" and task.get("ready") is True}
+            if task["status"] not in {"done", "withdrawn"} and task.get("ready") is True}
     stalled = [key for key, project in projects.items() if project.get("status") == "active" and key not in live]
+    obsolete = ("withdraw it with a reason if it is already delivered or obsolete. "
+                if providers.housekeeping_changed(state) else
+                "claim and finish it with a short note if it is already delivered or obsolete. ")
     return head + (
         "tend the backlog so others have work to pick up. Open tasks nobody is pointed at because they are not "
         "marked ready: " + ("; ".join(stale[:12]) or "none") + ". For each, mark it ready if it is still worth "
-        "doing (ready TASK --expect GENERATION), or claim and finish it with a short note if it is already "
-        "delivered or obsolete. The Steward's 15 November course correction (model rotation, the great-work slot, "
+        "doing (ready TASK --expect GENERATION), or " + obsolete +
+        "The Steward's 15 November course correction (model rotation, the great-work slot, "
         "the renovation route and its one-hour notice) is already installed, so tasks that only repeat it can be "
         "closed. Active projects with no ready task: " + (", ".join(stalled) or "none") + ". For each, create its "
         "next ready task with --project so a builder can be pointed at it, or record why it is stuck. Keep this "
@@ -1345,6 +1354,15 @@ class Coordinator:
                 withdrawals.setdefault(data["task"], []).append(sequence)
         at = max(time.time(), state["at"])
         for key, request in state.get("life", {}).get("requests", {}).items():
+            task_id = request.get("task")
+            task = state["tasks"].get(task_id, {})
+            run = state["life"]["runs"].get(request.get("run"), {})
+            if (request["status"] in {"pending", "assigned"} and task.get("status") == "withdrawn"
+                    and "review_run" not in request and run.get("status") != "active"):
+                self.record.append("life", CONTROLLER, {"kind": "help-resolved", "request": key,
+                    "reason": f"Bound task {task_id} was withdrawn."},
+                    f"home-help-{key}-task-withdrawn")
+                continue
             if (request["status"] in {"pending", "assigned"} and "review_run" in request
                     and review_result(self.private, request["review_run"])):
                 self.record.append("life", CONTROLLER, {"kind": "help-resolved", "request": key,
@@ -1359,15 +1377,12 @@ class Coordinator:
                     "the native process outcome remains separately recorded."},
                     f"home-help-{key}-task-completed")
                 continue
-            task_id = request.get("task")
-            task = state["tasks"].get(task_id, {})
             task_withdrawals = withdrawals.get(task_id, ())
             if (request["status"] not in {"pending", "assigned"} or task_id is None
                     or "review_run" in request or "review_run" in task or task.get("helper") == "review"
-                    or task.get("status") == "done" or not task_withdrawals
+                    or task.get("status") in {"done", "withdrawn"} or not task_withdrawals
                     or task_withdrawals[-1] <= requests_created.get(key, 0) or task["until"] > at):
                 continue
-            run = state["life"]["runs"].get(request.get("run"), {})
             if run.get("status") == "active":
                 continue
             self.record.append("life", CONTROLLER, {"kind": "help-resolved", "request": key,
@@ -1418,7 +1433,7 @@ class Coordinator:
             event["actor"] == item["resident"] and event["op"] == "sleep"
             for event in events[item["started_sequence"]:]))
         if result["outcome"] == "success" and handed_off and item.get("help_request"):
-            request = state["life"]["requests"][item["help_request"]]
+            request = self.record.read_state()["life"]["requests"][item["help_request"]]
             from .source_delivery import review_result
             reviewed = "review_run" not in request or review_result(self.private, request["review_run"])
             if request["status"] == "assigned" and reviewed and "task" not in request:
@@ -1501,7 +1516,10 @@ class Coordinator:
             "For bounded, independent and unblocked work, create task with --ready so spare residents "
             "can wake from the backlog. Give each task explicit file ownership and an acceptance result. "
             "Ordinary tasks and ambitions do not request more residents. Use ready TASK --expect GENERATION "
-            "to queue an existing unclaimed task, or add --blocked to withdraw it; release a live claim first. "
+            "to queue an existing unclaimed task, or add --blocked to take it out of the queue. Release a live claim first. "
+            + ('If a task should not be done (a duplicate, replaced by a wider task, or already done elsewhere), '
+               'close it with withdraw TASK --expect GENERATION --reason "REASON" instead of leaving it blocked; '
+               'name the replacement or the finished work in the reason. ' if providers.housekeeping_changed(state) else "") +
             "Claim current generations before working; a wake is not a task reservation. "
             f"When no useful work is available, stay present with {waiting}, "
             "then read new events and continue. Do not invent chores or exit merely to fill a quiet interval.\n")
@@ -2174,6 +2192,33 @@ class Coordinator:
                 errors[run] = f"{type(error).__name__}: {error}"[:200]
         return {"recorded": recorded, "errors": errors}
 
+    def disk_low(self) -> bool:
+        """Steward, 3 December: twice the disk filled and the Steward had to clear space in a hurry.
+        Below LOW_DISK_BYTES free, start no one, and say so once in the journal each time it changes."""
+        try:
+            state = self.record.read_state()
+            if not providers.housekeeping_changed(state):
+                return False
+            free = shutil.disk_usage(self.record.common).free
+        except (OSError, ValueError):
+            return False
+        low = free < LOW_DISK_BYTES
+        marker = self.private / "low-disk.json"
+        if low != marker.exists():
+            gigabytes = round(free / 2**30, 1)
+            text = (f"New residents are paused: only {gigabytes} GB of disk is free, below the "
+                    f"{LOW_DISK_BYTES // 2**30} GB the house keeps clear. Residents already at work carry on."
+                    if low else f"New residents may start again: {gigabytes} GB of disk is free.")
+            try:
+                self.record.append("say", CONTROLLER, {"text": text})
+            except (OSError, ValueError):
+                return low
+            if low:
+                write_private(marker, {"at": time.time(), "free_bytes": free})
+            else:
+                marker.unlink(missing_ok=True)
+        return low
+
     def observe_allowance(self) -> None:
         """Record Muse's own allowance report every providers.ALLOWANCE_SECONDS (Steward, 30 November).
 
@@ -2238,6 +2283,8 @@ class Coordinator:
                 write_private(self.private / "source-review-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
         self.service_mailboxes()
+        if start and not self.stopping and self.disk_low():
+            start = False    # residents already working carry on; none start until space returns
         with service_trace.phase(self, "admission"):
             if start and not self.stopping:
                 for _ in range(staffing.capacity(self.record.read()[0])["total_limit"]):
@@ -2395,10 +2442,11 @@ class Coordinator:
             from . import housekeeping
             try:
                 report = service_trace.call(self, "housekeeping", housekeeping.sweep, self.record, self.private, apply=True, limit=40)
-                if report["rooms"] or report["checkouts"]:
+                records = report.get("records", {}).get("runs", 0)
+                if report["rooms"] or report["checkouts"] or records:
                     write_private(self.private / "housekeeping.json", {"at": time.time(),
                         "rooms": len(report["rooms"]), "checkouts": len(report["checkouts"]),
-                        "bytes": report["bytes"], "kept": report["kept"]})
+                        "records": records, "bytes": report["bytes"], "kept": report["kept"]})
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 write_private(self.private / "housekeeping-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})

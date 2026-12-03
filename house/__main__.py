@@ -72,8 +72,8 @@ def parser() -> argparse.ArgumentParser:
     extract = sub.add_parser("extract", help="recover a finished task into a new directory")
     extract.add_argument("task")
     extract.add_argument("directory")
-    for name in ("arrive", "rename", "wake", "sleep", "say", "task", "ready", "claim", "renew", "release", "finish",
-                 "propose", "ratify", "learn", "review", "supersede"):
+    for name in ("arrive", "rename", "wake", "sleep", "say", "task", "ready", "withdraw", "claim", "renew",
+                 "release", "finish", "propose", "ratify", "learn", "review", "supersede"):
         cmd = sub.add_parser(name)
         cmd.add_argument("--as", dest="actor", required=True)
         cmd.add_argument("--request", help="stable id for retrying a lost response")
@@ -112,6 +112,10 @@ def parser() -> argparse.ArgumentParser:
             project.add_argument("--project", default=argparse.SUPPRESS, help="attach an active shelf project ID")
             project.add_argument("--clear-project", action="store_true", default=argparse.SUPPRESS,
                                  help="deliberately detach the project association")
+        elif name == "withdraw":
+            cmd.add_argument("task")
+            cmd.add_argument("--expect", type=int, required=True)
+            cmd.add_argument("--reason", required=True)
         elif name in ("claim", "renew", "release", "finish"):
             cmd.add_argument("task")
             cmd.add_argument("--token", required=True, help="fresh random claim token; reuse on renewal/completion")
@@ -209,7 +213,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         return record.bundle(args.path)
     if command in {"life", "shelf"}:
         return record.append(command, args.actor, json.loads(args.data), args.request)
-    if command in {"arrive", "rename", "wake", "sleep", "say", "task", "ready", "claim",
+    if command in {"arrive", "rename", "wake", "sleep", "say", "task", "ready", "withdraw", "claim",
                    "renew", "release", "finish", "learn", "review", "supersede"}:
         # These commands need no projection before append's locked read.
         return append_command(record, args)

@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from house import review_completion
-from house.home_work import git
+from house.home_work import contribution, git
 from house import staffing
 from tests.support import HouseCase
 
@@ -344,6 +344,26 @@ class ReviewCompletionTests(HouseCase):
         path.unlink()
         with self.assertRaisesRegex(ValueError, "absent"):
             review_completion.complete(self.record, task, reviewer, token, "missing-cleaned")
+
+    def test_completion_checks_retained_source_after_room_cleanup(self):
+        commit = self._setup_contribution()
+        reviewer = "review-task-reviewer"
+        token = self._setup_task()
+        self._write_receipt("source-run", commit, status="rejected", actor=reviewer)
+        workspace = self.private / "residents" / "source-run"
+        folder = self.private / "source-run"
+        contribution(workspace, self.base, folder / "contribution.json", journal_artifacts={})
+        shutil.rmtree(workspace)
+        alternates = folder / ("source-" + commit + ".git") / "objects/info/alternates"
+        original = alternates.read_bytes()
+        alternates.write_text(str(workspace / ".git/objects") + "\n")
+        with self.assertRaisesRegex(ValueError, "object dependency changed"):
+            review_completion.complete(self.record, "review-task", reviewer, token, "close-retained")
+        self.assertEqual(self.record.read()[0]["tasks"]["review-task"]["status"], "claimed")
+        alternates.write_bytes(original)
+        result = review_completion.complete(self.record, "review-task", reviewer, token, "close-retained")
+        self.assertIn("sequence", result)
+        self.assertEqual(self.record.read()[0]["tasks"]["review-task"]["status"], "done")
 
     def test_terminal_receipt_still_checks_existing_source_room(self):
         commit = self._setup_contribution()

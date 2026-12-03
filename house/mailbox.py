@@ -19,7 +19,7 @@ from .resident_actions import ACTIONS
 from .files import workspace_location
 
 ALLOWED = frozenset({"status", "rules", "verify", "read", "digest", "lens", "wait", "receipt", "lesson", "arrive", "rename", "wake",
-                    "sleep", "say", "task", "ready", "claim", "renew", "release", "finish", "learn",
+                    "sleep", "say", "task", "ready", "withdraw", "claim", "renew", "release", "finish", "learn",
                     "review", "supersede", "life", "shelf"}) | ACTIONS
 MUTATIONS = ALLOWED - {"status", "rules", "verify", "read", "digest", "lens", "wait", "receipt", "lesson"}
 MAX_REQUEST, MAX_RESPONSE = 256_000, 12_000_000
@@ -269,6 +269,17 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
                 if args.command == "sleep":
                     from . import stay
                     stay.gate(state, events, run, args.note, receipts)
+                    from .providers import housekeeping_changed
+                    if housekeeping_changed(state):
+                        from .mailbox_jobs import unfinished_changes
+                        changes = unfinished_changes(record, run)
+                        if changes:
+                            argv = changes[0]["argv"]
+                            status = changes[0]["status"]
+                            raise ValueError(f"your {argv[0]} request is still {status}; a request that has not "
+                                             "started is cancelled when you leave. Stay with wait, then send "
+                                             "the same request again (same --request) to read its result, then "
+                                             "sleep with a new request")
                 result = dispatch(args, record=record)
         else:
             if args.command == "receipt" and args.request not in state["receipts"]:

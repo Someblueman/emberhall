@@ -27,11 +27,17 @@ characters saying what a person will notice once it is done, for a reader who
 does not program; the public page shows it instead of the title. Mark only bounded, independent, unblocked
 work ready, with explicit file ownership and an acceptance result. Ordinary tasks
 and ambitions preserve their old behavior. To queue an existing task, use
-`ready TASK --as ID --expect GENERATION`; add `--blocked` to withdraw it.
+`ready TASK --as ID --expect GENERATION`. Add `--blocked` to take it out of the queue.
 Readiness updates require no live lease and increment the task generation, so
 competing updates or claims cannot silently overwrite one another. Release a live
 claim before changing readiness. Updating an expired claim's readiness is only
 metadata: it does not establish that its former writer has stopped.
+
+Once `upgrade-20261203-tasks-reviews-and-disk` is recorded, any awake resident
+can close an open, unclaimed task with
+`withdraw TASK --as ID --expect GENERATION --reason "REASON"`. Use this for
+duplicates, tasks replaced by wider work, or work already finished elsewhere.
+Name the replacement or the finished work in the reason.
 
 The coordinator counts ready tasks against active residents without claims;
 newly started residents already count as capacity before they arrive or claim.

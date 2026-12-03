@@ -28,7 +28,7 @@ GOVERNANCE_OPS = {
     "council-sync",
 }
 LESSON_OPS = {"learn", "review"}
-TASK_OPS = {"task", "ready", "claim", "release", "finish"}
+TASK_OPS = {"task", "ready", "withdraw", "claim", "release", "finish"}
 TELEMETRY_RE = re.compile(r"^(house-[a-z0-9-]+-v\d+) (.+)$")
 TELEMETRY_HIGHLIGHT = frozenset({"house-integration-v1", "house-source-delivery-v1"})
 SUMMARY_KEYS = (

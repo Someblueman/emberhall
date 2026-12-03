@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import time
 
 from .life import CONTROLLER
 from .model import require
@@ -53,12 +54,16 @@ def integration_inflight(record, private: Path) -> bool:
         for item in jobs(record)))
 
 
+REVIEW_PATHS = 25    # paths named in a review request
+
+
 def queue_review(record, private: Path) -> None:
     from .home import pending_contributions
     state = record.read()[0]
     if not enabled(state):
         return
     from .providers import routes_changed
+    from .home import write_private
     from .staffing import REVIEW_SLOTS
     keeping_up = routes_changed(state)
     if not keeping_up and integration_inflight(record, private):
@@ -93,15 +98,23 @@ def queue_review(record, private: Path) -> None:
         key = "source-review-" + run
         if key in requests or under_review(requests, run):
             continue
+        # Steward, 3 December: one contribution touching 2,758 files made this request longer than the
+        # journal allows, and the queue stopped there for two days. Name a few paths; inspect lists them all.
+        paths = candidate["paths"]
+        named = json.dumps(paths[:REVIEW_PATHS]) + (
+            f" and {len(paths) - REVIEW_PATHS} more (inspect lists them all)" if len(paths) > REVIEW_PATHS else "")
         reason = (
             f"Independently review stopped contribution {run}, commit {candidate['commit']}, "
-            f"paths {json.dumps(candidate['paths'])}. You are not its author. "
+            f"paths {named}. You are not its author. "
             f"First use integrate {run} --inspect via your fixed journal channel; "
             "use --inspect --path EXACT-CHANGED-PATH for bounded committed text. "
             "Read the finished task artifacts and actual changed source before acceptance. "
             "Own no implementation paths for this review. Check correctness, task ownership, privacy, "
             "and relevant acceptance evidence. If acceptable, use your fixed journal channel "
             f"integrate {run} --publish; this tests and merges into shared source. "
+            "It waits its turn and runs the checks the change needs (for house source the full suite, "
+            "often 10 to 20 minutes): stay with wait until its result arrives, because leaving cancels it "
+            "if it has not started. If --inspect already shows an outcome, it was decided. "
             "The coordinator separately pushes accepted commits and records verified remote delivery. "
             "Do not claim publication from local integration. If unsuitable, use "
             f"integrate {run} --reject REASON to record a terminal refusal while preserving source. "
@@ -109,8 +122,16 @@ def queue_review(record, private: Path) -> None:
             "report concrete blockers and request bounded repairs with exclusive file ownership. "
             "If another reviewer already accepted it, replay the receipt rather than repeat tests. "
             "Leave a brief journal handoff and sleep after this bounded review; no redundant report file.")
-        record.append("life", CONTROLLER, {"kind": "help", "request": key,
-            "review_run": run, "reason": reason}, key)
+        try:
+            record.append("life", CONTROLLER, {"kind": "help", "request": key,
+                "review_run": run, "reason": reason}, key)
+        except ValueError as error:
+            if not keeping_up:
+                raise
+            # One refused request must not stop the queue for every contribution behind it.
+            write_private(private / "source-review-error.json", {"at": time.time(), "run": run,
+                "error": type(error).__name__, "reason": str(error)[:500]})
+            continue
         if not keeping_up:
             return
         state = record.read()[0]

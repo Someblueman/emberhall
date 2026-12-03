@@ -38,7 +38,7 @@ def available(state: dict, task_id: str, at: float, *, help_id: str | None = Non
     task = state["tasks"].get(task_id, {})
     runs = state.get("life", {}).get("runs", {})
     active = {key: run for key, run in runs.items() if run["status"] == "active"}
-    if (task.get("ready") is not True or task.get("status") == "done" or task.get("until", 0) > at
+    if (task.get("ready") is not True or task.get("status") in {"done", "withdrawn"} or task.get("until", 0) > at
             or any(run["resident"] == task.get("owner") for run in active.values())
             or any(run.get("task") == task_id and reserved(run, at, task) for run in active.values())):
         return False
@@ -53,6 +53,8 @@ def available(state: dict, task_id: str, at: float, *, help_id: str | None = Non
 def help_available(state: dict, request: dict, at: float, *, help_id: str) -> bool:
     """A project-bound help task cannot become an ordinary dispatch fallback."""
     task = state["tasks"].get(request.get("task"), {})
+    if task.get("status") == "withdrawn" and "review_run" not in request:
+        return False
     if not enabled(state) or "project" not in task:
         return True
     if "review_run" in request:
@@ -78,7 +80,8 @@ def help_projects(state: dict, request: dict, at: float, *, help_id: str) -> set
             linked.update(key for key, task in tasks.items()
                           if task.get("status") == "done" and task.get("owner") == run["resident"]
                           and run["started_sequence"] < task.get("finished_at", 0) < run["ended_sequence"])
-    return {tasks[key]["project"] for key in linked if "project" in tasks[key]
+    return {tasks[key]["project"] for key in linked
+            if "project" in tasks[key] and tasks[key].get("status") != "withdrawn"
             and active_project(state, tasks[key]["project"], at) is not None}
 
 
@@ -92,7 +95,8 @@ def first(state: dict, at: float, ready: list[str], pending: list[str]) -> dict 
         return None
     busy: dict[str, int] = {}
     for run in state.get("life", {}).get("runs", {}).values():
-        staffed = state["tasks"].get(run.get("task"), {}).get("project") if run["status"] == "active" else None
+        task = state["tasks"].get(run.get("task"), {})
+        staffed = task.get("project") if run["status"] == "active" and task.get("status") != "withdrawn" else None
         if staffed:
             busy[staffed] = busy.get(staffed, 0) + 1
     choices = []

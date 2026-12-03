@@ -94,7 +94,7 @@ def select(projection: dict, catalog: dict) -> dict:
                        "presence": _text(r.get("presence") or r.get("pose") or "presence unrecorded", limit=200)})
     tasks = []
     for t in _rows(frame.get("tasks")):
-        if t.get("status") == "done":
+        if t.get("status") in {"done", "withdrawn"}:
             continue
         status = _text(t.get("status"), limit=100)
         until = _number(t.get("until", 0))

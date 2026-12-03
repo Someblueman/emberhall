@@ -270,6 +270,33 @@ def _commit_safe(workspace: Path, parent: str, safe: list[str], destination: Pat
         (destination.parent / (temp_index.name + ".lock")).unlink(missing_ok=True)
 
 
+RETAINED_SOURCE = "git-objects-v1"
+
+
+def validate_contribution_identity(report: dict, base: str) -> None:
+    if (not isinstance(report, dict) or report.get("base") != base
+            or any(not isinstance(report.get(key), str) or not re.fullmatch(r"[0-9a-f]{40}", report[key])
+                   for key in ("base", "commit"))):
+        raise ValueError("contribution identity changed")
+
+
+def verify_retained_source(target: Path, common: Path, base: str, head: str) -> Path:
+    if target.is_symlink() or not target.is_dir():
+        raise ValueError("retained source is unavailable")
+    alternates = target / "objects/info/alternates"
+    if (not alternates.is_file() or alternates.resolve() != target.resolve() / "objects/info/alternates"
+            or alternates.read_text().splitlines() != [str((common / "objects").resolve())]
+            or git(target, "rev-parse", "--is-bare-repository") != "true"):
+        raise ValueError("retained source object dependency changed")
+    if git(target, "rev-parse", "HEAD", "HEAD^{commit}").splitlines() != [head, head]:
+        raise ValueError("retained contribution identity changed")
+    # Verify the contribution objects before trusting the archive in place of the room.
+    subprocess.run(["git", "-C", str(target), "rev-list", "--objects", "--missing=error",
+                    base + ".." + head], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                   check=True, timeout=30)
+    return target
+
+
 def retain_source(workspace: Path, base: str, head: str, destination: Path) -> None:
     """Retain new objects independently of the disposable room, before its report.
 
@@ -282,14 +309,8 @@ def retain_source(workspace: Path, base: str, head: str, destination: Path) -> N
     common = store.parent
     git(common, "cat-file", "-e", base + "^{commit}")
     target = destination.parent / ("source-" + head + ".git")
-    if target.is_symlink():
-        raise ValueError("retained source is a symlink")
-    if target.exists():
-        if (git(target, "rev-parse", "HEAD") != head
-                or git(target, "rev-parse", "--is-bare-repository") != "true"
-                or (target / "objects/info/alternates").read_text().splitlines()
-                != [str((common / "objects").resolve())]):
-            raise ValueError("retained contribution identity changed")
+    if target.exists() or target.is_symlink():
+        verify_retained_source(target, common, base, head)
         return
     temporary = Path(tempfile.mkdtemp(prefix=".retained-source-", dir=destination.parent))
     try:
@@ -297,11 +318,7 @@ def retain_source(workspace: Path, base: str, head: str, destination: Path) -> N
                         "--reference", str(common), str(workspace), str(temporary)],
                        check=True, capture_output=True, timeout=120)
         git(temporary, "remote", "remove", "origin")
-        if git(temporary, "rev-parse", "HEAD") != head:
-            raise ValueError("source changed during retention")
-        alternates = temporary / "objects/info/alternates"
-        if alternates.read_text().splitlines() != [str((common / "objects").resolve())]:
-            raise ValueError("retained source has an unexpected object dependency")
+        verify_retained_source(temporary, common, base, head)
         os.rename(temporary, target)
     finally:
         if temporary.exists():
@@ -351,7 +368,7 @@ def contribution(workspace: Path, base: str, destination: Path, *,
     recorded = recorded_report_changes(workspace, base, head, journal_artifacts, wide_reports)
     if recorded:
         report.update(status="journal-recorded", journal_artifacts=recorded)
-    if paths:
+    if head != base:
         try:
             retain_source(workspace, base, head, destination)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -359,7 +376,12 @@ def contribution(workspace: Path, base: str, destination: Path, *,
             # path or pretend a deleted room will later be recoverable.
             report["retained_source_error"] = type(error).__name__
         else:
-            report["retained_source"] = "git-objects-v1"
+            report["retained_source"] = RETAINED_SOURCE
+    write_contribution(destination, report)
+    return report
+
+
+def write_contribution(destination: Path, report: dict) -> None:
     temporary = destination.with_name(destination.name + ".tmp")
     try:
         with temporary.open("w") as output:
@@ -367,6 +389,10 @@ def contribution(workspace: Path, base: str, destination: Path, *,
             output.write(json.dumps(report, indent=2) + "\n")
             output.flush(); os.fsync(output.fileno())
         os.replace(temporary, destination)
+        directory = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     finally:
         temporary.unlink(missing_ok=True)
-    return report
