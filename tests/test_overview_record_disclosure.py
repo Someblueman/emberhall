@@ -94,12 +94,23 @@ selected=null;overviewRecordOpen=false;
 lighting=()=>{};drawHouse=()=>{};renderViewContext=()=>{};renderAuxiliaryViews=()=>{};
 renderRecentGrowth=()=>{};renderLately=()=>{};render=()=>roomPanel();
 roomPanel();
-for(const changed of [false,true,false]) {
-  const summary=all(nodes['room-content']).find(n=>n.tag==='summary');
-  summary.focus();refreshView(changed);
-  const mounted=all(nodes['room-content']).find(n=>n.tag==='summary');
-  assert.notEqual(mounted,summary);assert.equal(document.activeElement,mounted,'refresh keeps the overview control usable');
+for(const [room,recordClass] of [[null,'overview-record'],['hearth','room-reading']]) {
+  selected=room;roomPanel();
+  const mountedRecord=()=>nodes['room-content'].children.find(n=>n.className===recordClass);
+  for(const changed of [false,true]) {
+    for(const open of [true,false]) {
+      const previous=mountedRecord(),summary=previous.children[0];
+      // Change the native state without delivering its queued toggle.
+      previous.open=open;summary.focus();refreshView(changed);
+      const replacement=mountedRecord();
+      assert.equal(replacement.open,open,'refresh preserves native state before toggle delivery');
+      assert.equal(replacement.children.length>1,open,'only the open record builds its rows');
+      assert.notEqual(replacement.children[0],summary);
+      assert.equal(document.activeElement,replacement.children[0],'refresh keeps summary focus');
+    }
+  }
 }
+selected=null;roomPanel();
 const outside=$('outside-control');outside.focus();refreshView();
 assert.equal(document.activeElement,outside,'outside focus stays outside');
 all(nodes['room-content']).find(n=>n.tag==='summary').focus();selected='hearth';refreshView(true);
