@@ -144,7 +144,6 @@
       }
     }
     function renderPage() {
-      drawTrail();
       drawComparison();
       const query=workshopSearchText(state.query);
       const matches=lessons.filter(lesson=>{
@@ -182,6 +181,7 @@
       range.textContent=matches.length?`${start+1}–${Math.min(start+pageSize,matches.length)} of ${matches.length}`:"0 lessons";
       pages.hidden=matches.length<=pageSize;
     }
+    drawTrail();
     renderPage();
   }
 

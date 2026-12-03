@@ -88,6 +88,35 @@ assert.match(text(get('archive-trail')),/First available view · event 90/);
 assert.equal(JSON.stringify(frame),before);
 ''')
 
+    def test_search_preserves_the_pending_lesson_history_and_retry(self):
+        self.run_renderer(r'''
+(async()=>{
+data.history={current_only:true,total_frames:90,last_sequence:90};
+boundedNavigation={};
+let rejectLoad;
+boundedArchiveLoader={current:null,load:()=>new Promise((_resolve,reject)=>{rejectLoad=reject;})};
+show();
+get('archive-follow-10').listeners.click();
+const load=get('archive-history-load');
+const pending=load.listeners.click();
+const search=get('archive-search');
+search.value='bounds';
+search.listeners.input();
+assert.match(text(get('archive-results')),/^1 of 2 lessons/);
+assert.equal(get('archive-history-load')===load,true,'Search replaced the pending history button');
+assert.equal(load.disabled,true);
+assert.match(text(get('archive-trail')),/Loading earlier lesson changes/);
+rejectLoad(new Error('fixture unavailable'));
+await pending;
+assert.match(text(get('archive-trail')),/fixture unavailable/);
+assert.equal(load.disabled,false);
+get('archive-follow-11').listeners.click();
+assert.match(text(get('archive-trail')),/How check bounds changed/);
+get('archive-trail-close').listeners.click();
+assert.equal(get('archive-trail').hidden,true);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
+
     def test_bounded_arrival_repaints_slot_in_place_and_ignores_stale_or_hidden(self):
         self.run_renderer(r'''
 (async()=>{
