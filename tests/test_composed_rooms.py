@@ -53,6 +53,36 @@ assert.match(text(root),/No active project is recorded/);
 assert(!get('bench-account-project-one'));
 ''')
 
+    def test_workshop_account_keeps_native_state_before_toggle_dispatch(self):
+        self.check(r'''
+frame.shelf.projects=[{id:'project-one',title:'The real work',owner:'fern',status:'active'}];
+selected='workshop';
+root.querySelectorAll=selector=>selector==='details'?all(root).filter(node=>node.tag==='details'):[];
+nodes['room-content']=root;
+roomPanel=()=>{clearCountingContents(root);renderWorkshopInterior(root);};
+render=roomPanel;
+lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
+const account=()=>all(root).find(node=>node.className==='bench-account');
+const summary=()=>get('bench-account-project-one');
+roomPanel();
+for(const changed of [false,true]){
+  for(const open of [true,false]){
+    const old=account();
+    summary().focus();
+    old.open=open;
+    refreshView(changed);
+    assert.notEqual(account(),old);
+    assert.equal(account().open,open,'redraw reads native state before the toggle event');
+    assert.equal(document.activeElement,summary(),'focus follows the replacement heading');
+    old.isConnected=false;
+    old.open=!open;
+    old.listeners.toggle();
+    roomPanel();
+    assert.equal(account().open,open,'detached toggles cannot change the current account');
+  }
+}
+''')
+
     def test_hearth_uses_the_speakers_name_at_the_time_and_excludes_future_words(self):
         self.check(r'''
 const old={seq:4,at:4,name:'Earlier Fern',resident:'fern',text:'The first words'};
