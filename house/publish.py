@@ -9,10 +9,12 @@ import os
 import re
 import stat
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 import subprocess
 import tempfile
 import time
+from urllib.parse import urlsplit
 
 import hashlib
 import marshal
@@ -88,6 +90,25 @@ def committed_blob(record: Record, head: str, path: str, *, optional=False) -> b
     if len(metadata) != 3 or metadata[0] not in (b"100644", b"100755") or metadata[1] != b"blob":
         raise ValueError("Public file is not a regular blob: " + path)
     return record.git("cat-file", "blob", metadata[2].decode())
+
+
+class RoomScripts(HTMLParser):
+    """Collect the room renderer scripts declared by the public shell."""
+
+    def __init__(self):
+        super().__init__()
+        self.paths: set[str] = set()
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "script":
+            return
+        reference = dict(attrs).get("src")
+        if not reference:
+            return
+        url = urlsplit(reference)
+        path = url.path.removeprefix("./")
+        if not url.scheme and not url.netloc and re.fullmatch(r"(?:[a-z0-9-]+-room|dom-patch)\.js", path):
+            self.paths.add(path)
 
 
 def project_contents(record: Record, head: str) -> dict[str, bytes]:
@@ -856,11 +877,10 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
             raise ValueError("No source HEAD")
         contents = {name: committed_blob(record, head, "site/" + name)
                     for name in ("index.html", "house.css", "house.js")}
-        for room_asset in sorted(set(re.findall(rb'(?<=src=")((?:[a-z0-9-]+-room|dom-patch)\.js)(?=\?)', contents["index.html"]))):
-            asset_name = room_asset.decode("ascii")
-            asset_bytes = committed_blob(record, head, "site/" + asset_name, optional=True)
-            if asset_bytes is not None:
-                contents[asset_name] = asset_bytes
+        room_scripts = RoomScripts()
+        room_scripts.feed(contents["index.html"].decode())
+        for path in sorted(room_scripts.paths):
+            contents[path] = committed_blob(record, head, "site/" + path)
         missing_page = committed_blob(record, head, "site/404.html", optional=True)
         if missing_page is not None:
             contents["404.html"] = missing_page

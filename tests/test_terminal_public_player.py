@@ -34,8 +34,10 @@ class TerminalPublicPlayerTests(HouseCase):
         self.assertEqual(terminal['action'], 'Play')
 
         (self.repo / 'site').mkdir()
-        for name in ('index.html', 'house.js', 'house.css', 'projects.json'):
-            (self.repo / 'site' / name).write_bytes((SOURCE / 'site' / name).read_bytes())
+        source = SOURCE / 'site'
+        assets = ('index.html', 'house.js', 'house.css', 'projects.json', 'dom-patch.js')
+        for asset in [*(source / name for name in assets), *source.glob('*-room.js')]:
+            (self.repo / 'site' / asset.name).write_bytes(asset.read_bytes())
         for project in manifest['projects']:
             for name in project['files']:
                 target = self.repo / name
