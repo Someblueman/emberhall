@@ -3655,6 +3655,10 @@ function renderRoomRepairLink(content,room) {
   link.href=`#room/bench/${room.id}`;
 }
 let repairBenchState={query:"",room:"all",status:"all",doneOpen:false,linkScoped:false};
+function rememberRepairBenchDisclosure() {
+  const done=$("repair-done-list");
+  if(done)repairBenchState.doneOpen=done.open;
+}
 function clearRepairLinkScope() {
   if(repairBenchState.linkScoped)
     Object.assign(repairBenchState,{query:"",room:"all",status:"all",linkScoped:false});
@@ -3740,6 +3744,7 @@ function renderRepairBench(content) {
     const shownDone=repairBenchState.status==="open"?[]:done.filter(matches),count=shownOpen.length+shownDone.length;
     results.textContent=`${count} of ${REPAIR_BENCH.length} repairs match · ${shownOpen.length} open · ${shownDone.length} done`;
     clear.disabled=!repairBenchState.query&&repairBenchState.room==="all"&&repairBenchState.status==="all";
+    rememberRepairBenchDisclosure();
     list.replaceChildren();shownOpen.forEach(item=>rowFor(item,list));
     if(shownDone.length&&(words.length||repairBenchState.room!=="all"||repairBenchState.status==="done")) {
       html("h4","",`Done (${shownDone.length})`,list);
@@ -6960,8 +6965,7 @@ function refreshView(changed=false,liveRefresh=current) {
   }
   if(room==="bench") {
     // The browser changes the disclosure before its queued toggle event runs.
-    const done=$("repair-done-list");
-    if(done)repairBenchState.doneOpen=done.open;
+    rememberRepairBenchDisclosure();
   }
   if(room==="chronicle") {
     // Refresh may replace a reason before its queued toggle event fires.
