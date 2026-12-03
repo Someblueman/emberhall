@@ -27,6 +27,52 @@ draw();
 class CouncilRoomLinksTests(unittest.TestCase):
     run_renderer = council.CouncilRoomAndFiltersTests.run_renderer
 
+    def test_live_record_link_works_as_a_direct_address(self):
+        self.run_renderer("const routeToView=showViewForHash;\n" + SETUP + r"""
+current=true;
+const id='odd/record ?';
+frame.voting.proposals.push(proposal(id,'The exact proposal'));
+draw();
+const target=link('council-proposal-'+id);
+assert.equal(target.href,'#council-view/proposal/odd%2Frecord%20%3F');
+let prevented=false;
+for (const modifier of ['metaKey','ctrlKey','shiftKey','altKey']) {
+  target.listeners.click[0]({[modifier]:true,preventDefault(){prevented=true;}});
+}
+assert(!prevented);
+assert.equal(window.location.hash,'#room/council');
+const houseView=$('house-view'),councilView=$('council-view');
+document.querySelectorAll=selector=>selector==='.page-view'?[houseView,councilView]:[];
+document.querySelector=selector=>selector==='.page-view:not([hidden])'
+  ?[houseView,councilView].find(view=>!view.hidden):null;
+const findElement=document.getElementById.bind(document);
+document.getElementById=id=>id.startsWith('vote-')?byId(nodes.voting,id):findElement(id);
+showViewForHash=routeToView;
+const latest=frame;
+frame=null;
+showViewForHash(target.href,true);
+assert(!councilView.hidden);
+frame=latest;
+renderAuxiliaryViews();
+const decision=byId(nodes.voting,'vote-rule-'+id);
+assert(decision.open);
+assert.equal(document.activeElement,decision);
+decision.open=false;
+renderAuxiliaryViews();
+assert(!byId(nodes.voting,'vote-rule-'+id).open);
+showViewForHash('#council-view/proposal/missing',true);
+assert.equal(document.activeElement,councilView);
+showViewForHash('#council-view/proposal/%ZZ',true);
+assert(!councilView.hidden);
+showViewForHash('#council-view/choice/choice-one',true);
+assert(byId(nodes.voting,'vote-choice-choice-one').open);
+target.listeners.click[0]({preventDefault(){prevented=true;}});
+assert(prevented);
+assert.equal(window.location.hash,target.href);
+assert(byId(nodes.voting,'vote-rule-'+id).open);
+assert.equal(document.activeElement,byId(nodes.voting,'vote-rule-'+id));
+""")
+
     def test_real_view_routing_focuses_the_connected_decision(self):
         self.run_renderer("const routeToView=showViewForHash;\n" + SETUP + r"""
 showViewForHash=routeToView;
