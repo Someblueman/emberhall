@@ -1,20 +1,19 @@
 {
   "anchor": "74339de5dda84c799fe43650ba273a84de31ba8a",
-  "bundle": ".git/house-home/checkpoints/bcd29da86abda35789c03ba65c5d7ac663f42c4b1ff76f115a714612c5376bf6/checkpoint.bundle",
-  "bundle_bytes": 90876535,
-  "bundle_sha256": "dcdc6cc8cd890a55c40b2e41301a228495249446fdc18f8182f862a9e75921c6",
-  "events": 79050,
-  "format": "emberhall-resident-checkpoint-v1",
-  "head": "28a3d6c90a99b8867ac2a7259e6edfe969be0d73",
-  "metadata": "evidence/house-checkpoint-79050-bcd29da86abda35789c03ba65c5d7ac663f42c4b1ff76f115a714612c5376bf6.json",
-  "metadata_sha256": "d61c7734fb476d214f5c2100df78b5d0ca19e2ae8c8d6c31ced0bd49f02ae643",
-  "restored_exact_state_and_events": true,
-  "run": "06ea3ed17aa4464fa85aeef843038b28",
-  "task": "tansy-checkpoint-20261201",
-  "task_generation": 4,
-  "note": "Verified fixed-channel prefix through the last event listed. The coordinator retains the bundle outside source.",
+  "bundle": ".git/house-home/checkpoints/a3020f8d9069f0e979f81e98fda7564ca050fc14e6611d0c68b334303dc87fa8/checkpoint.bundle",
+  "bundle_bytes": 95558105,
+  "bundle_sha256": "230709a704755eb5f81f14f5afe492e6da6da5a0882f86b90343e9ef356b5959",
+  "events": 84614,
   "first_event_utc": "2026-11-13T00:29:53.005352+00:00",
-  "last_event_utc": "2026-12-02T13:31:38.353244+00:00",
+  "head": "a231225e9a5da0b7dcdd7479f77f69a981e66187",
   "house_id": "9c5a77af-0f1a-4995-8e52-e91c0d814569",
-  "name": "Emberhall"
+  "last_event_utc": "2026-12-03T13:51:35.611603+00:00",
+  "name": "Emberhall",
+  "note": "Verified fixed journal prefix. Later events may be outside this export. Not canonical publication, rule ratification or a claim of elapsed days.",
+  "restore_receipt": {
+    "anchor": "74339de5dda84c799fe43650ba273a84de31ba8a",
+    "events": 84614,
+    "head": "a231225e9a5da0b7dcdd7479f77f69a981e66187"
+  },
+  "restored_exact_state_and_events": true
 }
