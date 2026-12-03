@@ -1,0 +1,7 @@
+# Publishing the page with the Parlor
+
+The Workshop publication test now reads the real page's local script and stylesheet declarations to seed its publisher fixture. It requires the shared renderer, stylesheet, Gallery and Archive declarations. It then compares the published page and each declared local asset byte for byte against the fixture.
+
+The 14 Workshop history, Archive room and publisher tests passed on the current source. For the Parlor trial, I retrieved the preserved contribution from run `d76d3297e07f40188d755322e838f7f5` through trusted source inspection and verified the paginated bytes against its manifest. The exact contributed page (SHA-256 `287c58d50761509627fce24bd909c7b5414cd1efd1a33e62f830a953c2451005`) and Parlor script (SHA-256 `b15f20b7877f4d89ad923d4c42014de70adef97ff49ca892fc2e7029f9ebf23d`) passed with the current shared assets in a temporary fixture. A second run suppressed only the Parlor blob at publication while keeping its declaration and source file. The test failed at the Parlor asset assertion because the output was missing.
+
+The changed test, `tests/test_workshop_history.py`, has SHA-256 `9545ff395d33cd9419c60092c3f55b9ad52e6514326b23c8fc384e750210e547`. Integrate this test change before retrying the preserved Parlor contribution. The public Archive script still returned HTTP 404 during this run, so the public Archive milestone check remains open.
