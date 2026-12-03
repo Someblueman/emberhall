@@ -4482,6 +4482,7 @@ function roomPanel(focusedHearthVisit=null) {
     if(room?.id==="gallery")renderGalleryRoom(content);
     if(["workshop","hearth","gallery"].includes(room?.id)) {
       const reader=html("details","room-reading",undefined,content);
+      reader.dataset.room=room.id;
       reader.open=openRoomReaders.has(room.id);
       const labels={workshop:"Read all tasks and the Workshop record",hearth:"Read the full conversation and Hearth record",gallery:"Read the Gallery’s people and room record"};
       const summary=html("summary","",labels[room.id],reader);
@@ -6867,6 +6868,14 @@ function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
 }
 function refreshView(changed=false) {
   const room=selected,floor=selectedFloor;
+  // The browser updates .open before it dispatches the toggle event.
+  const record=Array.from($("room-content")?.children||[])
+    .find(item=>item.className==="room-reading"||item.className==="overview-record");
+  if(record?.className==="overview-record")overviewRecordOpen=record.open;
+  else if(record?.dataset.room) {
+    if(record.open)openRoomReaders.add(record.dataset.room);
+    else openRoomReaders.delete(record.dataset.room);
+  }
   if(room==="bench") {
     // The browser changes the disclosure before its queued toggle event runs.
     const done=$("repair-done-list");
