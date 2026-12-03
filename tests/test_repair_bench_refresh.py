@@ -84,3 +84,20 @@ assert.equal(document.activeElement,linkFor('R2'),'same link retains focus in fi
 assert.equal(get('repair-status').value,'done');
 assert.equal(new Set(all(root).filter(n=>n.id).map(n=>n.id)).size,all(root).filter(n=>n.id).length,'IDs remain unique');
 ''')
+
+    def test_filter_and_clear_remember_the_live_finished_list_state(self):
+        self.run_renderer(r'''
+const search=get('repair-search'),clear=get('repair-clear'),status=get('repair-status');
+for(const open of [true,false]){
+ finished().open=open;
+ search.value='R2';search.listeners.input();
+ assert.equal(finished(),undefined);
+ clear.listeners.click();
+ assert.equal(finished().open,open,'clearing search restores the last disclosure state');
+}
+finished().open=true;
+status.value='open';status.listeners.change();
+assert.equal(finished(),undefined);
+status.value='all';status.listeners.change();
+assert.equal(finished().open,true,'changing status restores the last disclosure state');
+''')
