@@ -4,6 +4,7 @@ import hashlib
 import json
 from html.parser import HTMLParser
 import shutil
+import subprocess
 import unittest
 from urllib.parse import urlsplit
 
@@ -98,32 +99,48 @@ assert.doesNotMatch(text(panel()),/PRIVATE-RESULT|a.txt|Immutable fixture/);
 ''', fixture)
 
     def test_actual_publisher_delivers_every_local_page_asset(self):
-        (self.repo / "site").mkdir()
-        for name in ("index.html", "house.js", "house.css", "gallery-room.js", "archive-room.js"):
-            shutil.copyfile(ROOT / "site" / name, self.repo / "site" / name)
+        class Assets(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.paths = set()
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if tag == "script":
+                    reference = attrs.get("src", "")
+                elif tag == "link" and attrs.get("rel") == "stylesheet":
+                    reference = attrs.get("href", "")
+                else:
+                    return
+                url = urlsplit(reference)
+                if url.path and not url.scheme and not url.netloc:
+                    self.paths.add(url.path.removeprefix("./"))
+
+        source = ROOT / "site"
+        page = (source / "index.html").read_text()
+        parser = Assets()
+        parser.feed(page)
+        self.assertLessEqual(
+            {"house.js", "house.css", "gallery-room.js", "archive-room.js"}, parser.paths
+        )
+        for path in sorted(parser.paths | {"index.html"}):
+            target = self.repo / "site" / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source / path, target)
         git(self.repo, "add", "site")
         git(self.repo, "-c", "commit.gpgsign=false", "-c", "user.name=Test",
             "-c", "user.email=test@local", "commit", "-m", "UI publication fixture")
         publish(self.record)
-        page = git(self.repo, "show", BRANCH + ":index.html")
-        self.assertEqual(page, (ROOT / "site/index.html").read_text().rstrip())
 
-        class Assets(HTMLParser):
-            paths = []
-
-            def handle_starttag(self, tag, attrs):
-                attrs = dict(attrs)
-                # Inline scripts travel in the page, not as separate assets.
-                if ((tag == "script" and "src" in attrs)
-                        or (tag == "link" and attrs.get("rel") == "stylesheet")):
-                    self.paths.append(urlsplit(attrs.get("src", attrs.get("href", ""))).path)
-
-        parser = Assets()
-        parser.feed(page)
-        self.assertEqual(set(parser.paths), {"house.js", "house.css", "gallery-room.js", "archive-room.js"})
-        for path in parser.paths:
-            self.assertEqual(git(self.repo, "show", BRANCH + ":" + path), (ROOT / "site" / path).read_text().rstrip())
-        self.assertNotIn("renderWorkshopExplorer", (ROOT / "site/house.js").read_text())
+        for path in sorted(parser.paths | {"index.html"}):
+            with self.subTest(asset=path):
+                published = subprocess.run(
+                    ["git", "-C", str(self.repo), "show", f"{BRANCH}:{path}"],
+                    capture_output=True,
+                )
+                self.assertEqual(published.returncode, 0, published.stderr.decode())
+                self.assertEqual(published.stdout, (source / path).read_bytes())
+        self.assertNotIn("renderWorkshopExplorer", (source / "house.js").read_text())
         self.assertNotIn("workshop.js", page)
 
 
