@@ -33,6 +33,13 @@ test verifies reuse and rejection of old metadata mixed with a new listing.
 The listing is capped at 500,000 bytes. A cold visit's listing, metadata and
 selected portion together must fit 4,000,000 compressed/transferred bytes and
 32,000,000 decompressed JSON bytes. Each companion has its own byte cap too.
+When companions are published beside portions, the complete visit also
+includes the companion bundle and extra transfer. `Archive.export` takes an
+overhead reserve for those bytes, so portions split finer as the bundle grows;
+the publisher reserves the bundle ceiling plus the archive transfer. Without
+the reserve, a growing bundle can push the complete visit over the ceiling
+while every individual check still passes. An indivisible frame that cannot
+fit its reserved budget fails explicitly.
 At most 100,000 DAG nodes are accepted per companion. Before decoding, the
 reader counts the allocation implied by every object and list, including all
 intermediate concatenations. Metadata plus the largest portion may describe

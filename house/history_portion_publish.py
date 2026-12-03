@@ -153,14 +153,18 @@ def with_public_nodes(wire, nodes):
     return {"version": 4, "parts": [], "nodes": [*nodes, *wire["nodes"][overlap:]], "root": wire["root"]}
 
 
-def portion_files(history_body, parts, cache, *, codec_identity, public_nodes=None):
-    """Prepare an entire public tree fragment; never publish a partial listing."""
+def portion_files(history_body, parts, cache, *, codec_identity, public_nodes=None, overhead=0):
+    """Prepare an entire public tree fragment; never publish a partial listing.
+
+    Overhead reserves cold-visit bytes for the companion bundle and extra
+    transfer, so portions split finer and the complete visit fits the ceiling.
+    """
     wire = json.loads(history_body)
     if public_nodes is not None:
         wire = with_public_nodes(wire, public_nodes)
     archive = CachedArchive(wire, parts, cache, codec_identity)
     files = {}
-    listing = archive.export(files.__setitem__)
+    listing = archive.export(files.__setitem__, overhead=overhead)
     files["history-portions.json"] = json_bytes(listing)
     archive.prune(listing)
     return files, archive.stats

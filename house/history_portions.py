@@ -203,16 +203,26 @@ class Archive:
         nodes.append(root)
         return {"version": 4, "parts": [], "nodes": nodes, "root": {"ref": len(nodes) - 1}}
 
-    def export(self, write):
-        """Stream portions to write(path, bytes); fail rather than omit a field."""
+    def export(self, write, *, overhead=0):
+        """Stream portions to write(path, bytes); fail rather than omit a field.
+
+        The optional overhead reserves cold-visit bytes that a first visit also
+        downloads alongside this listing: the companion bundle and any extra
+        transfer. Portions split finer so the complete visit fits MAX_VISIT.
+        """
+        if type(overhead) is not int or overhead < 0:
+            raise ValueError("Invalid transfer reserve")
+        if overhead + MAX_LISTING >= MAX_VISIT:
+            raise ValueError("Transfer reserve exceeds cold-visit budget")
+        budget = MAX_VISIT - MAX_LISTING - overhead
         entries = []
         metadata, metadata_body = self.metadata()
 
         def emit(first, stop):
             try:
                 entry, body = self.portion(first, stop)
-                # Reserve the entire listing allowance before choosing sizes.
-                if (entry["bytes"] + metadata["bytes"] > MAX_VISIT - MAX_LISTING or
+                # Reserve the listing allowance and caller overhead before choosing sizes.
+                if (entry["bytes"] + metadata["bytes"] > budget or
                         entry["decoded_bytes"] + metadata["decoded_bytes"] > MAX_DECODED or
                         entry["slots"] + metadata["slots"] > MAX_SLOTS):
                     raise ValueError("Portion exceeds byte budget")
