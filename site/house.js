@@ -4618,8 +4618,9 @@ function roomPanelRecord(content,room,focusedHearthVisit=null) {
     });
     buildRemembered();
   }
-  if(room?.id==="door"&&roomStatus(room)==="open") renderDoorGuide(content);
-  if(room?.id==="study") {
+  const openRoom=room&&roomStatus(room)==="open"?room:null;
+  if(openRoom?.id==="door") renderDoorGuide(content);
+  if(openRoom?.id==="study") {
     const dataShelf=frame&&frame.shelf;
     const summary=html("div","room-shelf-summary",undefined,content);
     if(!dataShelf||!dataShelf.enabled) {
@@ -4655,30 +4656,30 @@ function roomPanelRecord(content,room,focusedHearthVisit=null) {
       const waiting=openNeeds();
       html("p","small",waiting.length?`Asked of the Steward · ${waiting.length} ${waiting.length===1?"ask waits":"asks wait"} for an answer`:"Asked of the Steward · nothing waiting",summary);
     }
-    if(dataShelf?.enabled&&roomStatus(room)==="open")renderStudyDesk(summary,dataShelf);
+    if(dataShelf?.enabled)renderStudyDesk(summary,dataShelf);
     const link=html("a","room-shelf-link","View the public shelf",summary);
     link.id="study-public-shelf";
     link.href="#shelf-card";
   }
   if(current)renderRoomRepairLink(content,room);
-  if(room?.id==="steward"&&roomStatus(room)==="open") renderStewardDesk(content);
-  if(room?.id==="toolshed"&&roomStatus(room)==="open") renderToolShedRoom(content);
-  if(room?.id==="bench"&&roomStatus(room)==="open") renderRepairBench(content);
-  if(room?.id==="longtable"&&roomStatus(room)==="open") renderLongTableRoom(content);
-  if(room?.id==="salvage"&&roomStatus(room)==="open") renderSalvageRoom(content);
-  if(room?.id==="archive") {renderCraftOutcomes(content);renderLessons(content);}
-  if(room?.id==="hearth") renderHearth(content,focusedHearthVisit);
-  if(room?.id==="council") renderCouncilRoom(content);
+  if(openRoom?.id==="steward") renderStewardDesk(content);
+  if(openRoom?.id==="toolshed") renderToolShedRoom(content);
+  if(openRoom?.id==="bench") renderRepairBench(content);
+  if(openRoom?.id==="longtable") renderLongTableRoom(content);
+  if(openRoom?.id==="salvage") renderSalvageRoom(content);
+  if(openRoom?.id==="archive") {renderCraftOutcomes(content);renderLessons(content);}
+  if(openRoom?.id==="hearth") renderHearth(content,focusedHearthVisit);
+  if(openRoom?.id==="council") renderCouncilRoom(content);
   if(room?.id==="chronicle"&&room.status==="open") {
     renderChronicleRoom(content);
     const link=html("a","room-shelf-link","Read the Chronicle →",content);
     link.href="chronicle/index.html";
     if(!current)html("p","small","Opens the latest published Chronicle, not a reconstruction of this earlier page.",content);
   }
-  if(room?.id==="parlor") renderCatchupPanel(content);
-  if(room?.id==="counting"&&roomStatus(room)==="open") renderCountingRoom(content);
-  if(room?.id==="assay"&&roomStatus(room)==="open") renderAssayRoom(content);
-  if((!room&&rooms.some(r=>r.id==="workshop"))||room?.id==="workshop") renderWorkshopTasks(content);
+  if(openRoom?.id==="parlor") renderCatchupPanel(content);
+  if(openRoom?.id==="counting") renderCountingRoom(content);
+  if(openRoom?.id==="assay") renderAssayRoom(content);
+  if(openRoom?.id==="workshop"||(!room&&rooms.some(r=>r.id==="workshop"&&roomStatus(r)==="open"))) renderWorkshopTasks(content);
   const roomScars=room?visibleScars().filter(s=>s.room===room.id):[];
   // Capture this room's standings and visitability before the global frame changes.
   // The native disclosure builds its rows only on first opening.
