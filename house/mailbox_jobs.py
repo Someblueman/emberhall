@@ -300,6 +300,20 @@ def lane(record: Record, item: dict) -> str:
     return "inspection" if args.command in {"view", "read-site"} or (args.command == "integrate" and args.inspect) else "worker"
 
 
+def unfinished_changes(record: Record, run: str) -> list[dict]:
+    changes = []
+    for item in jobs(record):
+        if item["run"] != run or item["status"] not in {"queued", "running"}:
+            continue
+        try:
+            job_lane = lane(record, item)
+        except ValueError:
+            job_lane = "worker"
+        if job_lane == "worker":
+            changes.append(item)
+    return changes
+
+
 # Read-only looks run side by side (Steward, 21 November: "Still can't see anything different really?").
 # One inspection at a time took 20 to 60 seconds each; a reviewer asking for ten paths held the lane for up to
 # fifteen minutes, and five reviews that afternoon gave up with nothing decided. Inspections change nothing, so

@@ -304,7 +304,8 @@ def workload(state: dict, at: float) -> dict:
             and not staffing.helper(run)
             and not (requests.get(run.get("help_request"), {}).get("status") == "assigned")]
     ready = [key for key, task in state["tasks"].items()
-             if backlog_enabled(state) and task.get("ready") is True and task["status"] != "done" and task["until"] <= at
+             if backlog_enabled(state) and task.get("ready") is True
+             and task["status"] not in {"done", "withdrawn"} and task["until"] <= at
              and not (task["status"] == "claimed" and task["owner"] in active_residents)
              and key not in reserved and key not in task_reservations
              and (not project_routing or "project" not in task
@@ -384,6 +385,7 @@ def apply(state, event):
             require(source.get("status") == "completed", "source review requires a stopped contribution")
         if "task" in data:
             require(data["task"] in state["tasks"], "unknown help task")
+            require(state["tasks"][data["task"]]["status"] != "withdrawn", "task is withdrawn")
         if "agent" in data:
             require(data["agent"] in KINDS, "unknown agent kind")
         if "model" in data:

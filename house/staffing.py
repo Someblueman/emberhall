@@ -84,7 +84,8 @@ def metadata(state: dict, value: str, *, clear: bool = False) -> None:
 
 
 def task_eligible(task: dict) -> bool:
-    return task.get("helper") in ROLES and task.get("ready") is True and task.get("status") != "done"
+    return (task.get("helper") in ROLES and task.get("ready") is True
+            and task.get("status") not in {"done", "withdrawn"})
 
 
 def help_eligible(state: dict, request: dict, at: float, *, help_id: str | None = None) -> bool:

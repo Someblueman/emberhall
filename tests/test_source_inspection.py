@@ -150,6 +150,21 @@ class SourceInspectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'bounded reason'):
             integrate(f.record, 'one', 'alice', reject=' ')
 
+    def test_inspection_shows_terminal_outcome_with_or_without_source(self):
+        f = self.f
+        room = f.candidate('one', 'first\n')
+        result = integrate(f.record, 'one', 'alice', reject='Needs a repair.')
+        outcome = {'status': 'rejected', 'candidate_head': None}
+        inspection = inspect_contribution(f.record, 'one', 'alice', path='document.txt')
+        self.assertEqual(inspection['status'], 'inspection')
+        self.assertEqual(inspection['content'], 'first\n')
+        self.assertEqual(inspection['outcome'], outcome)
+
+        shutil.rmtree(room)
+        shutil.rmtree(f.private / 'one' / ('source-' + result['contribution'] + '.git'))
+        self.assertEqual(inspect_contribution(f.record, 'one', 'alice'), {
+            'run': 'one', 'contribution': result['contribution'], 'status': 'decided', 'outcome': outcome})
+
     def project(self):
         f = self.f
         room = f.candidate('one', 'base\n')

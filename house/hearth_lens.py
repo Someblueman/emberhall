@@ -88,7 +88,7 @@ def row(event: dict, sequence: int, data: dict) -> dict:
         elif value is None or type(value) in (bool, int) or (type(value) is float and math.isfinite(value)):
             if key in data:
                 result["fields"][key] = value
-    if event["op"] in ("claim", "ready"):
+    if event["op"] in ("claim", "ready", "withdraw"):
         result["fields"]["generation"] = data["expect"] + 1
     if event["op"] in ("claim", "renew"):
         result["fields"]["lease_until"] = event["at"] + data["seconds"]

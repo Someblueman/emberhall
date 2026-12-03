@@ -86,6 +86,15 @@ RETIRED = {"codex": {"gpt-6.2-astra": "gpt-6.1-sol"}}
 # every list above is used unchanged, so the journal replays exactly as before. Explorers and great
 # works on OpenCode take DeepSeek, the cheapest route with the longest record in the house.
 ROUTES = "upgrade-20261130-routes-and-reviews"
+
+# Steward, 1–3 December: enable task withdrawal and keep residents awake while their changes are pending.
+HOUSEKEEPING = "upgrade-20261203-tasks-reviews-and-disk"
+
+
+def housekeeping_changed(state: dict) -> bool:
+    return HOUSEKEEPING in state.get("maintenance", {}).get("migrations", {})
+
+
 ROUTES_ROTATION = {
     "codex": ("gpt-6.2-sol",),
     "opencode": ("opencode-go/deepseek-v4.1-flash", "opencode-go/mimo-v2.6-flash",

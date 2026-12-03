@@ -106,7 +106,7 @@ def render(record: Record, observed_at: float | None = None) -> str:
     has_clock = "watch-keeper" in state["residents"]
     awake = [(k, v) for k, v in residents.items() if v["awake"]]
     asleep = [(k, v) for k, v in residents.items() if not v["awake"]]
-    tasks = [(k, v) for k, v in state["tasks"].items() if v["status"] != "done"]
+    tasks = [(k, v) for k, v in state["tasks"].items() if v["status"] not in {"done", "withdrawn"}]
     expired = {k for k, v in tasks if v["status"] == "claimed" and v["until"] <= observed_at}
     # These are recorded repair claims, not a fresh independent audit of their evidence.
     scars = [(k, v) for k, v in state["lessons"].items()

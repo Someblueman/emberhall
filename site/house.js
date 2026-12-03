@@ -962,6 +962,7 @@ function latelySentence(item) {
   if(say)return `${name} ${say}`;
   if(item.op==="claim")return `${name} took up ${work||"a thread"}`;
   if(item.op==="finish")return `${name} finished ${work||"a thread"}`;
+  if(item.op==="withdraw")return `${name} withdrew ${work||"a thread"}`;
   if(item.op==="task")return `${name} opened a thread${work?`: ${work}`:""}`;
   if(item.op==="release")return `${name} set down ${work||"a thread"}`;
   if(item.op.startsWith("council"))return `${name} brought something to the council`;

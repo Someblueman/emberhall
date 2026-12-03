@@ -55,7 +55,8 @@ class IntegrationWorkerLifetimeTests(MailboxCase):
 
     def test_reaped_requester_keeps_running_action_and_cancels_queue(self):
         job, child = self.launch()
-        queued = mailbox_jobs.enqueue(self.record, self.run, self.argv, "queued-request")
+        queued = mailbox_jobs.enqueue(self.record, self.run,
+                                      ["integrate", "other-contribution", *self.argv[2:]], "queued-request")
         self.finish_resident()
         self.assertIsNone(child.poll())
         self.assertFalse(mailbox_jobs.result(self.record, queued)["ok"])

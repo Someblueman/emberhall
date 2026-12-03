@@ -309,7 +309,19 @@ def inspect_contribution(
     content_offset = _validate_cursor(content_after, "content_after")
     if content_offset is not None and path is None:
         raise ValueError("content continuation requires an exact changed path")
-    workspace, report = source(record, run, actor, retained_inspection=True)
+    from .source_delivery import review_result
+    decided = None
+    if re.fullmatch(r"[A-Za-z0-9_-]{1,100}", run):
+        decided = review_result(record.common / "house-home", run)
+    if decided:
+        outcome = {"status": decided["status"], "candidate_head": decided.get("candidate_head")}
+    try:
+        workspace, report = source(record, run, actor, retained_inspection=True)
+    except (OSError, ValueError):
+        if decided:
+            return {"run": run, "contribution": decided.get("contribution"),
+                    "status": "decided", "outcome": outcome}
+        raise
     selected = paths
     paths = changed_paths(workspace, report["base"], report["commit"])
     if path is not None and path not in paths:
@@ -317,6 +329,8 @@ def inspect_contribution(
     diff_start = 0 if diff_offset is None else diff_offset
     result = {"run": run, "base": report["base"], "contribution": report["commit"],
               "paths": paths, "status": "inspection", "limit_bytes": INSPECTION_LIMIT}
+    if decided:
+        result["outcome"] = outcome
     if preview:
         result["preview"] = conflict_preview(record.root, workspace, report)
     if bundle:

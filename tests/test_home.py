@@ -593,3 +593,28 @@ class CompletedHelpTests(HouseCase):
         self.start_record("reviewer")
         self.coordinator.finish("reviewer", self.result("failed"))
         self.assertEqual(self.record.read()[0]["life"]["requests"]["build"]["status"], "resolved")
+
+    def test_successful_reviewer_handoff_resolves_help_once(self):
+        from tests.test_explorer_dispatch_home import configure
+        from tests.test_source_review import SourceReviewTests
+        configure(self, SourceReviewTests)
+        self.coordinator = home.Coordinator(self.record, self.runtime)
+        self.start_record("source", key=None)
+        self.record.append("life", CONTROLLER, {"kind": "run-finish", "run": "source",
+            **self.result("success")})
+        self.offer("review", review_run="source")
+        reviewer = self.start_record("reviewer", key="review")
+        saved = self.coordinator.private / "source"
+        saved.mkdir()
+        (saved / "contribution.json").write_text(json.dumps({"commit": "b" * 40}))
+        (saved / "integration.json").write_text(json.dumps({"run": "source",
+            "contribution": "b" * 40, "status": "integrated"}))
+        self.record.append("sleep", reviewer, {"through": 0, "note": "Integration completed"})
+
+        self.coordinator.finish("reviewer", self.result("success"))
+        state, events, _ = self.record.read()
+        self.assertEqual(state["life"]["requests"]["review"]["status"], "resolved")
+        self.assertEqual(state["life"]["runs"]["reviewer"]["status"], "completed")
+        self.assertEqual(state["life"]["runs"]["reviewer"]["outcome"], "success")
+        self.assertEqual(sum(e["data"].get("kind") == "help-resolved"
+                             and e["data"].get("request") == "review" for e in events), 1)

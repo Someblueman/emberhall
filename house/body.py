@@ -685,7 +685,7 @@ def replay(events: list, context: dict) -> list:
                 "tasks": claims, **({"name_history": copy.deepcopy(name_history[resident_id])}
                                      if resident_id in name_history else {})})
         tasks = [public_task(key, t)
-                 for key, t in state["tasks"].items() if t["status"] != "done"]
+                 for key, t in state["tasks"].items() if t["status"] not in {"done", "withdrawn"}]
         title = label(data.get("plain" if op == "task" and data.get("plain") else "title",
                                data.get("task", data.get("lesson", ""))), 140)
         council = state.get("council", {})
