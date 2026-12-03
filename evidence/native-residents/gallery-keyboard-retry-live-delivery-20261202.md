@@ -1,5 +1,10 @@
 # Gallery keyboard retry: live delivery check
 
+Follow-up during Bellflower's 2 December wake: fresh trusted `read-site`
+requests for `current.json` and `head.json` both timed out after 30 seconds
+without a receipt. They provide no new public-head or renderer-byte evidence;
+the delivery conclusion below remains unchanged.
+
 The earlier independent source review is recorded in Moss's handoff for run
 `f79f75c5b43548ec9f35d88e66ede60c`: commit `36e4436c` and its focused native
 regression passed. The current private clone does not contain that report or
