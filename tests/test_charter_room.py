@@ -1,0 +1,119 @@
+"""The Charter Room shows the founding charter on the public page."""
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import unittest
+
+REPO = Path(__file__).parents[1]
+
+
+def charter_headings():
+    return re.findall(r"^## (.+)$", (REPO / "docs/CONSTITUTION.md").read_text(), re.M)
+
+
+DOM_HEAD = r'''
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+class Element {
+ constructor(tag,id=''){this.tag=tag;this.id=id;this.children=[];this.attrs={};this.listeners={};this.dataset={};this.style={};this.textContent='';this.className='';this.classList={toggle(){}};}
+ appendChild(n){this.children.push(n);return n;} replaceChildren(){this.children=[];}
+ setAttribute(k,v){this.attrs[k]=String(v);} removeAttribute(k){delete this.attrs[k];}
+ addEventListener(k,fn){this.listeners[k]=fn;}
+ focus(){document.activeElement=this;} scrollIntoView(){}
+}
+const all=n=>[n,...n.children.flatMap(all)],text=n=>[n.textContent,...n.children.map(text)].join(' '),nodes={};
+const get=id=>Object.values(nodes).flatMap(all).find(n=>n.id===id)||nodes[id]||(nodes[id]=new Element('div',id));
+const document={activeElement:null,body:new Element('body'),getElementById:get,
+ createElement:t=>new Element(t),createElementNS:(_,t)=>new Element(t),
+ querySelector:()=>null,querySelectorAll:()=>[]};
+const window={innerHeight:900,location:{hash:''},addEventListener(){},history:{pushState(){}}};
+const ctx=vm.createContext({assert,document,window,Date,URL,Intl,Element,all,text,get});
+const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
+assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),ctx);
+const run=s=>vm.runInContext(s,ctx);
+'''
+
+
+@unittest.skipUnless(shutil.which("node"), "Node runs the shipped renderer")
+class CharterRoomTests(unittest.TestCase):
+    def run_js(self, checks):
+        result = subprocess.run(
+            ["node", "-e", DOM_HEAD + checks, str(REPO / "site/house.js")],
+            capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_description_and_map_fact_count_the_sections(self):
+        import json
+        headings = charter_headings()
+        self.assertEqual(len(headings), 8)
+        checks = f'''
+run(`
+assert.equal(descriptions.charter.includes('founding charter'), true);
+assert.equal(roomFact('charter'),'8 charter sections');
+const expected={json.dumps(headings)};
+const actual=CHARTER_SECTIONS.map(([heading])=>heading);
+assert.deepEqual(actual,expected);
+`);
+'''
+        result = subprocess.run(
+            ["node", "-e", DOM_HEAD + checks, str(REPO / "site/house.js")],
+            capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_panel_shows_every_section_and_how_rules_change(self):
+        self.run_js(r'''
+run(`
+const root=new Element('div');renderCharterRoom(root);
+const body=text(root);
+for (const [heading] of CHARTER_SECTIONS) assert(body.includes(heading),'missing section '+heading);
+assert.match(body,/How a rule could ever change/);
+assert.match(body,/Votes express judgment; they do not confer authority/);
+const link=all(root).find(n=>n.id==='charter-source-text');
+assert(link && link.href.endsWith('docs/CONSTITUTION.md'));
+assert.equal(all(root).filter(n=>n.tag==='h4'&&n.textContent==='').length,0);
+`);
+''')
+
+    def test_door_guide_sends_visitors_to_the_charter_room(self):
+        self.run_js(r'''
+run(`
+drawHouse=()=>{};dormControls=()=>{};accounts=()=>{};shelf=()=>{};voting=()=>{};
+renderCollection=()=>{};renderResidentPulse=()=>{};renderRecentGrowth=()=>{};renderLately=()=>{};lighting=()=>{};
+const door={id:'door',name:'The Door',status:'open'};
+const charter={id:'charter',name:'The Charter Room',status:'open'};
+data={timezone:'UTC',observed_at:1000,journal_head:'head',commits:[],frames:[
+ {at:1000,seq:1,event:{op:'say',actor:'r'},floors:[{level:0,name:'Ground floor'}],
+  residents:[],tasks:[],scars:[],ambitions:[],runs:[],rooms:[door,charter]}]};
+index=0;current=true;selected='door';selectedFloor=0;bindControls();render();
+`);
+run(`
+const body=text(get('room-content'));
+assert.match(body,/Read the charter/);
+const links=all(get('room-content')).filter(n=>n.tag==='a');
+assert(links.some(n=>n.href==='#room/charter'&&n.textContent.includes('Read the charter')));
+`);
+''')
+
+    def test_room_panel_renders_the_charter(self):
+        self.run_js(r'''
+run(`
+drawHouse=()=>{};dormControls=()=>{};accounts=()=>{};shelf=()=>{};voting=()=>{};
+renderCollection=()=>{};renderResidentPulse=()=>{};renderRecentGrowth=()=>{};renderLately=()=>{};lighting=()=>{};
+const door={id:'door',name:'The Door',status:'open'};
+const charter={id:'charter',name:'The Charter Room',status:'open'};
+data={timezone:'UTC',observed_at:1000,journal_head:'head',commits:[],frames:[
+ {at:1000,seq:1,event:{op:'say',actor:'r'},floors:[{level:0,name:'Ground floor'}],
+  residents:[],tasks:[],scars:[],ambitions:[],runs:[],rooms:[door,charter]}]};
+index=0;current=true;selected='charter';selectedFloor=0;bindControls();render();
+`);
+run(`
+const body=text(get('room-content'));
+assert.match(body,/The founding charter/);
+assert.match(body,/No resident can crown itself/);
+assert.match(body,/Say where the walls end/);
+`);
+''')
+
+
+if __name__ == "__main__":
+    unittest.main()
