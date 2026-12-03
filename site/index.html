@@ -986,10 +986,17 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Embe
       const input = document.getElementById("event-number");
       const result = document.getElementById("event-number-result");
       let submission = 0;
+      let formVisit = null;
       document.getElementById("event-open").disabled = false;
       input.addEventListener("input", () => {
         submission++;
         input.removeAttribute("aria-invalid");
+        // A newer visit from another history control belongs to that control.
+        if (formVisit && formVisit.navigation === boundedNavigation &&
+            boundedNavigation.pending != null &&
+            formVisit.generation === boundedNavigation.generation) {
+          boundedNavigation.cancel();
+        }
         result.textContent = "";
       });
       form.addEventListener("submit", async event => {
@@ -1016,8 +1023,11 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Embe
             input.focus({preventScroll:true});
             return;
           }
-          await jumpToSequence(sequence);
-          if (request !== submission) return;
+          const opening = jumpToSequence(sequence);
+          const visit = {navigation: boundedNavigation, generation: boundedNavigation.generation};
+          formVisit = visit;
+          await opening;
+          if (formVisit === visit) formVisit = null;
           return;
         }
         if (typeof data !== "undefined" && data?.history?.current_only) {

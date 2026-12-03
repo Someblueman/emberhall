@@ -115,6 +115,44 @@ submit('20');assert(!input.attrs['aria-invalid']);assert.equal(frame.seq,20);
 })().catch(error=>{throw error;});
 ''')
 
+    def test_edit_cancels_only_the_pending_visit_from_the_event_form(self):
+        self.run_js(r'''
+(async()=>{
+ seed();
+ const identity={house_id:'house',journal_head:'journal',source_head:'source',
+   total_frames:50,first_sequence:1,last_sequence:50};
+ const projection=seq=>({...identity,frames:[{seq}]});
+ const arrivals=new Map();
+ boundedNavigation=new EmberhallHistoryNavigation.HistoryNavigation({
+  present:{identity,projection:projection(50)},
+  reader:{cancel(){},visit(seq){
+   return new Promise(resolve=>arrivals.set(seq,()=>resolve({identity,projection:projection(seq)})));
+  }},
+  onSelect(next){frame=next.projection.frames[0];historyNotice(`Opened event ${frame.seq}.`);}
+ });
+ input.focus();
+ const older=submit('20');
+ input.value='30';input.listeners.input();
+ arrivals.get(20)();await older;
+ assert.equal(frame.seq,50);
+ assert.equal(input.value,'30');
+ assert.equal(document.activeElement,input);
+ assert.equal(result.textContent,'');
+ const replacement=submit('30');
+ arrivals.get(30)();await replacement;
+ assert.equal(frame.seq,30);
+ assert.match(result.textContent,/Opened event 30/);
+
+ const form=submit('20');
+ const other=boundedNavigation.jump(40);
+ input.value='45';input.listeners.input();
+ arrivals.get(20)();await form;
+ assert.equal(boundedNavigation.pending,40);
+ arrivals.get(40)();await other;
+ assert.equal(frame.seq,40);
+})().catch(error=>{throw error;});
+''')
+
     def test_unloaded_history_and_draft_survives_redraw(self):
         self.run_js(r'''
 for(const unavailable of [undefined, null, {}, {frames:[]}]) {
