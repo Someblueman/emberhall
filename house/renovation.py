@@ -1,14 +1,7 @@
-"""Council renovation: residents install changes to the house's own code.
+"""Install changes to the house's own code after review or legacy council approval.
 
-The Steward's course correction of 15 November 2026 hands ordinary changes to
-the house's code and runtime to residents and the council. A renovation is a
-council proposal (mode ``renovation``) whose text is a JSON descriptor binding
-exact file hashes. It follows the normal ratification process: a trial, two
-independent endorsements by residents other than its author, and the full
-24-hour notice on the Steward's bell. Once enacted, the coordinator stops
-admitting new residents, waits for the house to drain, runs the full test
-suite in the restrictive sandbox, records the installation and restarts itself
-on the new runtime. Failures are recorded and nothing is installed.
+The coordinator drains the house, runs the full suite in the sandbox, records
+the installation and restarts on the new runtime. Failures leave it unchanged.
 
 Steward-only files can never be renovated: money, credentials, irreversible
 actions, sandbox and web safeguards, ratification and this route stay with the
@@ -28,6 +21,7 @@ import tempfile
 import time
 
 from .model import require
+from .providers import install_after_review
 
 STEWARD_ONLY = frozenset({
     "house/maintenance.py", "house/owner_upgrade.py", "house/renovation.py",
@@ -81,18 +75,112 @@ def descriptor(value: str) -> dict:
 
 
 def pending(state: dict) -> list[str]:
-    """Enacted renovations not yet installed or failed, oldest first."""
+    """Enacted renovations first, followed by the latest integrated target."""
     rules = state.get("council", {}).get("rules", {})
-    return sorted((name for name, rule in rules.items()
-                   if rule.get("mode") == "renovation" and rule["status"] == "approved"),
-                  key=lambda name: rules[name]["enacted_sequence"])
+    waiting = sorted((name for name, rule in rules.items()
+                      if rule.get("mode") == "renovation" and rule["status"] == "approved"),
+                     key=lambda name: rules[name]["enacted_sequence"])
+    review = pending_review(state)
+    if review:
+        waiting.append(review["request"])
+    return waiting
+
+
+def pending_review(state: dict, proposal: str | None = None) -> dict | None:
+    if install_after_review(state):
+        review = state["maintenance"].get("review_install")
+        if review and (proposal is None or review["request"] == proposal):
+            return review
+    return None
 
 
 def target_manifest(state: dict, proposal: str) -> dict:
     from .maintenance import protected_manifest
     manifest = dict(protected_manifest(state))
-    manifest.update(state["council"]["rules"][proposal]["renovation"]["files"])
+    review = pending_review(state, proposal)
+    if review:
+        manifest.update(review["files"])
+    else:
+        manifest.update(state["council"]["rules"][proposal]["renovation"]["files"])
     return manifest
+
+
+def packaged_path(name: str) -> bool:
+    return name == "docs/WATCH_PROMPT.md" or (name.startswith("house/") and name.endswith(".py"))
+
+
+def packaged_files(files: dict) -> dict:
+    return {name: value for name, value in files.items() if packaged_path(name)}
+
+
+def require_clean_main(record, commit: str) -> None:
+    require(record.git("rev-parse", "--symbolic-full-name", "HEAD").strip() == b"refs/heads/main"
+            and record.ref("refs/heads/main") == commit
+            and not record.git("status", "--porcelain", "--untracked-files=all").strip(),
+            "reviewed target is not the clean main tip")
+
+
+def review_snapshot(record, commit: str) -> dict:
+    from .wake_policy import source_snapshot
+    require_clean_main(record, commit)
+    snapshot = source_snapshot(record.root)
+    require(snapshot["source_head"] == commit, "reviewed target is not the clean main tip")
+    return snapshot
+
+
+def review_files(record, state: dict, active: dict, snapshot: dict) -> dict:
+    """Compute the whole runtime delta, including modules outside the protected manifest."""
+    from .maintenance import protected_manifest
+    files = snapshot["files"]
+    packaged = packaged_files(active["files"])
+    protected = protected_manifest(state)
+    changed = {name for name in packaged.keys() | packaged_files(files).keys()
+               if packaged.get(name) != files.get(name)}
+    changed.update(name for name in protected if protected[name] != files.get(name))
+    steward_changes = record.git("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z",
+                                 active["source_head"], snapshot["source_head"], "--",
+                                 *sorted(STEWARD_ONLY)).decode().split("\0")
+    blocked = sorted((changed | set(steward_changes)) & STEWARD_ONLY)
+    require(not blocked, "Steward-only files differ from the active runtime: " + ", ".join(blocked))
+    unsupported = sorted(name for name in changed if name not in files or not PATH.fullmatch(name))
+    require(not unsupported, "unsupported runtime changes: " + ", ".join(unsupported[:12]))
+    return {name: files[name] for name in sorted(changed)}
+
+
+def review_request_id(run: str) -> str:
+    return "review-install:" + run
+
+
+def request_after_review(record, data: dict, base: str) -> dict:
+    """Record the outcome of a verified private integration, under the integration lock."""
+    from .integrate import changed_paths
+    from .life import CONTROLLER
+    from .runtime import selected
+    state, events, _ = record.read()
+    request = review_request_id(data["run"])
+    if request in state["receipts"]:
+        event = events[state["receipts"][request] - 1]
+        prior = event["data"]
+        require(event["op"] == "renovation-request" and event["actor"] == CONTROLLER
+                and all(prior.get(key) == value for key, value in data.items()), "review install receipt changed")
+        return {"status": prior["status"], "request": request} | (
+            {"reason": prior["reason"]} if "reason" in prior else {})
+    try:
+        snapshot = review_snapshot(record, data["commit"])
+        if not pending_review(state) and not any(packaged_path(name) for name in
+                                               changed_paths(record.root, base, data["commit"])):
+            return {"status": "skipped"}
+        files = review_files(record, state, selected(record), snapshot)
+        if not files:
+            return {"status": "skipped"}
+        require_clean_main(record, data["commit"])
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        reason = str(error)[:2000] or type(error).__name__
+        outcome = {"status": "refused", "reason": reason}
+        record.append("renovation-request", CONTROLLER, data | outcome, request)
+        return outcome | {"request": request}
+    record.append("renovation-request", CONTROLLER, data | {"status": "queued", "files": files}, request)
+    return {"status": "queued", "request": request}
 
 
 # Renovations an owner upgrade delivered (Steward, 29 November: "did these install in the next batch?"). Two
@@ -142,11 +230,43 @@ def _apply_delivered(state: dict, event: dict) -> None:
     state["proposals"][proposal].update(installation="installed")
 
 
+def apply_request(state: dict, event: dict) -> None:
+    from .council import fields
+    require(install_after_review(state), "install after review is not enabled")
+    data = event["data"]
+    status = data.get("status")
+    require(status in {"queued", "refused"}, "invalid review install outcome")
+    fields(data, {"run", "author", "reviewer", "contribution", "commit", "status",
+                  "files" if status == "queued" else "reason"})
+    run_id = data["run"]
+    require(isinstance(run_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", run_id)
+            and event["id"] == review_request_id(run_id), "invalid review install request ID")
+    run = state.get("life", {}).get("runs", {}).get(run_id)
+    require(run and run["status"] == "completed" and run["resident"] == data["author"]
+            and isinstance(data["reviewer"], str) and data["reviewer"] in state["residents"]
+            and data["reviewer"] != data["author"], "install requires an independent integration")
+    require(all(isinstance(data[key], str) and re.fullmatch(r"[0-9a-f]{40}", data[key])
+                for key in ("contribution", "commit")), "invalid integration commit")
+    if status == "refused":
+        require(isinstance(data["reason"], str) and 0 < len(data["reason"]) <= 2000, "invalid refusal reason")
+        return
+    files = data["files"]
+    require(isinstance(files, dict) and files, "review install requires runtime changes")
+    for name, value in files.items():
+        require(PATH.fullmatch(name) and name not in STEWARD_ONLY and isinstance(value, str)
+                and re.fullmatch(r"[0-9a-f]{64}", value), "invalid reviewed runtime file")
+    state["maintenance"]["review_install"] = data | {"request": event["id"]}
+
+
 def apply(state: dict, event: dict) -> None:
-    """Journal reducer for renovation-install, renovation-failed and renovation-delivered."""
+    """Replay installation decisions from journal attestations alone."""
     from .council import fields
     from .life import CONTROLLER
     from .maintenance import fingerprint, protected_manifest
+    if event["op"] == "renovation-request":
+        require(event["actor"] == CONTROLLER, "only the controller requests review installs")
+        apply_request(state, event)
+        return
     require(enabled(state), "council renovation is not enabled")
     require(event["actor"] == CONTROLLER, "only the coordinator installs renovations")
     if event["op"] == "renovation-delivered":
@@ -155,11 +275,16 @@ def apply(state: dict, event: dict) -> None:
     data = event["data"]
     proposal = data.get("proposal")
     require(proposal in pending(state), "renovation is not awaiting installation")
-    rule = state["council"]["rules"][proposal]
+    review = pending_review(state, proposal)
+    if not review:
+        rule = state["council"]["rules"][proposal]
     seq = state["sequence"] + 1
     if event["op"] == "renovation-failed":
         fields(data, {"proposal", "reason"})
         require(isinstance(data["reason"], str) and 0 < len(data["reason"]) <= 2000, "invalid failure reason")
+        if review:
+            del state["maintenance"]["review_install"]
+            return
         rule.update(status="failed", failed_at=event["at"], failed_sequence=seq, reason=data["reason"])
         state["proposals"][proposal].update(installation="failed")
         return
@@ -168,9 +293,12 @@ def apply(state: dict, event: dict) -> None:
     old = protected_manifest(state)
     require(data["previous_manifest_sha256"] == fingerprint(old), "stale protected manifest")
     require(data["protected_files"] == target_manifest(state, proposal),
+            "installed files differ from the reviewed runtime delta" if review else
             "installed files differ from the enacted renovation")
     require(isinstance(data["source_head"], str) and re.fullmatch(r"[0-9a-f]{40}", data["source_head"]),
             "invalid source commit")
+    if review:
+        require(data["source_head"] == review["commit"], "installed commit differs from the reviewed target")
     require(all(isinstance(data[key], str) and re.fullmatch(r"[0-9a-f]{64}", data[key]) for key in
                 ("previous_runtime_sha256", "runtime_sha256", "test_output_sha256")), "invalid digest")
     require(type(data["test_count"]) is int and data["test_count"] > 0,
@@ -182,6 +310,9 @@ def apply(state: dict, event: dict) -> None:
     maintenance.setdefault("renovations", {})[proposal] = {
         "source_head": data["source_head"], "runtime_sha256": data["runtime_sha256"],
         "test_count": data["test_count"], "at": event["at"], "sequence": seq}
+    if review:
+        del maintenance["review_install"]
+        return
     rule.update(status="installed", installed_at=event["at"], installed_sequence=seq,
                 runtime_sha256=data["runtime_sha256"], source_head=data["source_head"])
     state["proposals"][proposal].update(installation="installed")
@@ -203,13 +334,23 @@ def drained(record, private: Path) -> bool:
 
 
 def outdated(record, state: dict) -> str | None:
-    """Why the oldest enacted renovation cannot be installed from main as it stands.
+    """Why the pending renovation cannot be installed from main as it stands.
 
     Checked before the house is held, so a renovation that main has already
     moved past (for example one an owner upgrade delivered) costs no drain.
     """
     from .wake_policy import source_snapshot
     proposal = pending(state)[0]
+    review = pending_review(state, proposal)
+    if review:
+        from .runtime import selected
+        try:
+            snapshot = review_snapshot(record, review["commit"])
+            require(review_files(record, state, selected(record), snapshot) == review["files"],
+                    "active runtime changed since the review install was queued")
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            return str(error) or type(error).__name__
+        return None
     files = source_snapshot(record.root)["files"]
     mismatched = sorted(name for name, value in target_manifest(state, proposal).items() if files.get(name) != value)
     if not mismatched:
@@ -303,7 +444,7 @@ def record_failure(record, proposal: str, reason: str) -> None:
 
 
 def install(record, private: Path) -> dict:
-    """Install the oldest enacted renovation. Call only from the drained coordinator."""
+    """Install the pending renovation from the drained coordinator."""
     from .life import CONTROLLER
     from .maintenance import fingerprint, protected_manifest
     from .owner_upgrade import passed_count
@@ -314,17 +455,25 @@ def install(record, private: Path) -> dict:
     from . import test_sandbox
     state = record.read()[0]
     proposal = pending(state)[0]
+    review = pending_review(state, proposal)
     request = "renovation-" + proposal
 
     def fail(reason: str) -> dict:
         record_failure(record, proposal, reason)
         return {"installed": False, "proposal": proposal, "reason": reason}
 
-    snapshot = source_snapshot(record.root)
     manifest = target_manifest(state, proposal)
+    if review:
+        try:
+            snapshot = review_snapshot(record, review["commit"])
+        except ValueError as error:
+            return fail(str(error))
+    else:
+        snapshot = source_snapshot(record.root)
     reason = outdated(record, state)
     if reason:
         return fail(reason)
+    candidate_changed = False
     with tempfile.TemporaryDirectory(prefix="emberhall-renovation-") as temporary, \
             tempfile.TemporaryFile() as output:
         candidate = Path(temporary) / "source"
@@ -334,6 +483,10 @@ def install(record, private: Path) -> dict:
                         snapshot["source_head"]], check=True, capture_output=True)
         tested = test_sandbox.run([str(Path(sys.executable).resolve()), *SUITE_ARGS],
                                   cwd=candidate, stdout=output, timeout=1800)
+        if review and tested.returncode == 0:
+            from .home_work import git
+            candidate_changed = (git(candidate, "rev-parse", "HEAD") != review["commit"]
+                                 or git(candidate, "status", "--porcelain", "--untracked-files=all"))
         output.seek(0)
         raw = output.read(800001)
     report = private / f"renovation-{proposal}-tests.txt"
@@ -343,10 +496,28 @@ def install(record, private: Path) -> dict:
         count = passed_count(raw, tested.returncode)
     except ValueError:
         return fail(f"tests did not pass (exit {tested.returncode}); private output {report.name}")
-    if source_snapshot(record.root) != snapshot:
+    if review:
+        if candidate_changed:
+            return fail("candidate source changed while the renovation was being tested")
+        try:
+            require(review_snapshot(record, review["commit"]) == snapshot,
+                    "main changed while the renovation was being tested")
+        except ValueError as error:
+            return fail(str(error))
+    elif source_snapshot(record.root) != snapshot:
         return fail("main changed while the renovation was being tested; it will need re-enacting")
     previous = selected(record)
+    if review and review_files(record, state, previous, snapshot) != review["files"]:
+        return fail("active runtime changed during review install tests")
     target = prepare_runtime(record, private)
+    if review:
+        try:
+            require(target["source_head"] == review["commit"]
+                    and packaged_files(target["files"]) == packaged_files(snapshot["files"])
+                    and review_snapshot(record, review["commit"]) == snapshot,
+                    "runtime archive differs from the tested main tip")
+        except ValueError as error:
+            return fail(str(error))
     data = {"proposal": proposal, "source_head": snapshot["source_head"], "protected_files": manifest,
             "previous_manifest_sha256": fingerprint(protected_manifest(state)),
             "previous_runtime_sha256": previous["runtime_sha256"], "runtime_sha256": target["runtime_sha256"],

@@ -108,10 +108,15 @@ ROUTES_RETIRED = {
 # Steward, 3 December: withdraw a task, wait for your own merge before sleeping, review queue that keeps
 # moving, workspaces that do not wait on review, run records kept 72 hours, and no new residents on low disk.
 HOUSEKEEPING = "upgrade-20261203-tasks-reviews-and-disk"
+INSTALL_AFTER_REVIEW = "upgrade-20261204-install-after-review"
 
 
 def housekeeping_changed(state: dict) -> bool:
     return HOUSEKEEPING in state.get("maintenance", {}).get("migrations", {})
+
+
+def install_after_review(state: dict) -> bool:
+    return INSTALL_AFTER_REVIEW in state.get("maintenance", {}).get("migrations", {})
 
 
 def routes_changed(state: dict) -> bool:

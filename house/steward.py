@@ -111,6 +111,7 @@ def publish_notice(record: Record, actor: str, proposal: str) -> dict:
     item = state["proposals"][proposal]
     if item.get("mode") not in council.MODES or item["status"] != "pending":
         raise ValueError("only a pending named rule can be noticed")
+    council.require_renovation_open(state, item.get("mode"))
     context()
     body = notice_body(proposal, item)
     marker = body.splitlines()[0]
@@ -212,6 +213,8 @@ def main(argv: list[str] | None = None) -> int:
             result = publish_notice(record, args.actor, args.proposal)
         elif args.command == "enact":
             # No caller-supplied snapshot: every attempted enactment refreshes the bell.
+            proposal = state.get("proposals", {}).get(args.proposal, {})
+            council.require_renovation_open(state, proposal.get("mode"))
             sync(record, args.actor)
             result = record.append("council-enact", args.actor, {"proposal": args.proposal},
                                    f"council-enact-{args.proposal}")

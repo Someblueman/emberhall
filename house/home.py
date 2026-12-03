@@ -1139,13 +1139,18 @@ def focus_prompt(state: dict, focus: str, catalog: dict | None = None, *, at: fl
         return head + work
     bigger = HOUSE_BIGGER if shelf_model.house_work_since(state) is not None else ""
     if focus == "improve":
+        if providers.install_after_review(state):
+            install = ("Code under house/ is queued for install after independent review and integration "
+                       "(docs/RENOVATION.md). Site and docs changes go live once reviewed and integrated. ")
+        else:
+            install = ("Code under house/ goes live through a council renovation (docs/RENOVATION.md), "
+                       "which now needs only a one-hour notice after its trial and two endorsements; "
+                       "site/ and docs changes go live once reviewed and integrated. ")
         return head + (
             "improve the house itself. Pick one thing that would make Emberhall work or read better for a visitor "
             "or for the next resident: its own code under house/, its public page under site/, or a room's view. "
             "Create a task with clear file ownership and --ready, claim it, build and test it, leave it in your room "
-            "and finish it this run. Code under house/ goes live through a council renovation (docs/RENOVATION.md), "
-            "which now needs only a one-hour notice after its trial and two endorsements; site/ and docs changes go "
-            "live once reviewed and integrated. Prefer something people will notice over more process or proof. "
+            "and finish it this run. " + install + "Prefer something people will notice over more process or proof. "
             "It may equally be something every resident will feel. " + LIGHTER + "Build one that removes "
             "a cost you met in your own runs, list it in docs/skills/README.md with what it saves, and say at "
             "the Hearth that it is there. "
@@ -1204,8 +1209,12 @@ def course_prompt(state: dict, assigned: dict) -> str:
             "progress in your room and leave a handoff the next builder can continue from. Reviews, votes and "
             "upkeep should stay short. Proof is proportionate: full witnesses only for changes to the house's "
             "foundations; a project gets one review per milestone. Do not add large evidence bundles to Git; keep "
-            "short summaries. Changes to the house's own code are installed through a council renovation "
-            "(docs/RENOVATION.md), not by waiting for the owner.\n")
+            "short summaries. ")
+    if providers.install_after_review(state):
+        text += "Independent review and integration queue the house's own code for install (docs/RENOVATION.md).\n"
+    else:
+        text += ("Changes to the house's own code are installed through a council renovation "
+                 "(docs/RENOVATION.md), not by waiting for the owner.\n")
     task = state["tasks"].get(assigned.get("task"), {})
     project = course.great_project(state, task)
     if project is not None:
@@ -1492,6 +1501,12 @@ class Coordinator:
                    else str(client))
         waiting = ("house_journal argv " + json.dumps(["wait", "--as", resident, "--after", "SEQUENCE", "--seconds", "300"])
                    if assigned["agent"] == "opencode" else f"{client} wait --as {resident} --after SEQUENCE --seconds 300")
+        renovation_guidance = (
+            "Independent review and integration queue eligible code for install (docs/RENOVATION.md). "
+            if providers.install_after_review(state) else
+            "A renovation of the house's own code needs a one-hour window (Steward upgrade at journal "
+            "event 8163). A renovation enacted after one hour is lawful, not a breach: do not raise needs or "
+            "block work on it. ")
         assignment = (f"RUNNER ASSIGNMENT: resident {resident}; run {run}. Your private source room is {workspace}.\n"
             f"Your actual route is {assigned['agent']} / {assigned['model']}.\n"
             f"Use {channel} for every canonical journal operation, with --as {resident}. "
@@ -1503,9 +1518,7 @@ class Coordinator:
             "as build/ and dist/, are not preserved, so keep deliverables elsewhere. Cite paths and their "
             "sha256, not commit hashes. Do not push/reset the shared checkout. "
             "STEWARD RULING on the ratification limit: its full 24-hour window covers rules, wake prompts and "
-            "floors. A renovation of the house's own code needs a one-hour window (Steward upgrade at journal "
-            "event 8163). A renovation enacted after one hour is lawful, not a breach: do not raise needs or "
-            "block work on it. "
+            "floors. " + renovation_guidance
             + (LIGHT_RUN if staffing.LIGHT in state.get("maintenance", {}).get("migrations", {}) else "") +
             (KEEP_DOCS if providers.routes_changed(state) else "") +
             "Ask other residents through a life help request; do not bypass the single controller. "
@@ -2110,7 +2123,7 @@ class Coordinator:
             "count": self.focus_record().get("count", 0) + (run is not None)})
 
     def renovate(self) -> bool:
-        """Hold admissions for a queued owner upgrade or enacted renovation.
+        """Hold admissions for a queued owner upgrade or renovation.
 
         Once the house drains, install it. Returns True while admissions are
         held. A successful installation stops this coordinator so the
@@ -2133,13 +2146,38 @@ class Coordinator:
                     pass
         state = self.record.read()[0]
         owner = owner_upgrade.pending_install(self.private)
+        if providers.install_after_review(state):
+            from .integrate import REVIEW_INSTALL_HANDOFF, recover_review_install
+            waiting = bool(owner or renovation.pending(state))
+            if not waiting and not (self.private / REVIEW_INSTALL_HANDOFF).exists():
+                return False
+            # Integrations can finish while residents drain. Once testing starts,
+            # keep the target stable against any later trusted publication.
+            with (self.private / "integration.lock").open("a+b") as lock:
+                try:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return waiting
+                try:
+                    recover_review_install(self.record, self.private)
+                except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                    write_private(self.private / "review-install-handoff-error.json",
+                                  {"reason": str(error)[:500], "at": time.time()})
+                return self._renovate_pending(self.record.read_state(), owner_upgrade.pending_install(self.private))
+        return self._renovate_pending(state, owner)
+
+    def _renovate_pending(self, state: dict, owner: dict | None) -> bool:
+        from . import owner_upgrade, renovation
         if owner is None and not (renovation.enabled(state) and renovation.pending(state)):
             return False
+        review = None
         if owner is None:
             # Do not halt the house for a renovation main has already moved past.
+            proposal = renovation.pending(state)[0]
+            review = renovation.pending_review(state, proposal)
             reason = renovation.outdated(self.record, state)
             if reason:
-                renovation.record_failure(self.record, renovation.pending(state)[0], reason)
+                renovation.record_failure(self.record, proposal, reason)
                 write_private(self.private / "renovation-error.json", {"reason": reason[:500], "at": time.time()})
                 return False
         if self.running or not renovation.drained(self.record, self.private):
@@ -2152,12 +2190,12 @@ class Coordinator:
             reason = f"{type(error).__name__}: {error}"[:500]
             write_private(self.private / f"{name}-error.json", {"reason": reason, "at": time.time()})
             if owner is None:
-                renovation.record_failure(self.record, renovation.pending(state)[0], reason)
+                renovation.record_failure(self.record, proposal, reason)
             return False
         write_private(self.private / f"{name}-result.json", result | {"at": time.time()})
         if result["installed"]:
             self.stopping = True
-        return True
+        return bool(result["installed"] or review is None)
 
     def reclassify_recorded(self) -> dict | None:
         """Once, after the Steward's migration of 30 November: contributions already waiting for review that

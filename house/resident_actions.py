@@ -5,8 +5,10 @@ import argparse
 import base64
 import json
 from pathlib import Path
+import re
 
 from .files import artifact, workspace_path
+from .providers import install_after_review
 from .record import Record
 
 ACTIONS = frozenset({"council", "integrate", "runtime-test", "runtime-refresh", "checkpoint", "review-complete",
@@ -89,6 +91,16 @@ def known_result(record: Record, resident: str, run: str, argv: list[str], reque
 
         return review_result(record, args.task, resident, args.token, requestid)
     state, events, _ = record.read()
+    if (args.command == "integrate" and args.publish and install_after_review(state)
+            and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", args.target)
+            and not (args.bundle or args.preview or args.file_contents)
+            and all(value is None for value in (args.path, args.diff_after, args.content_after, args.paths,
+                                                args.offset))):
+        from .source_delivery import review_result
+        receipt = review_result(record.common / "house-home", args.target)
+        if (receipt and receipt["status"] == "integrated" and receipt.get("actor") == resident
+                and "review_install" in receipt):
+            return receipt
     key = requestid
     if args.command == "council" and args.action in {"notice", "enact"}:
         key = "council-" + args.action + "-" + args.proposal
@@ -175,6 +187,9 @@ def execute(record: Record, workspace: Path, resident: str, run: str, argv: list
     if args.action == "notice":
         return steward.publish_notice(record, resident, args.proposal)
     if args.action == "enact":
+        from .council import require_renovation_open
+        proposal = state.get("proposals", {}).get(args.proposal, {})
+        require_renovation_open(state, proposal.get("mode"))
         steward.sync(record, resident, requestid + "-sync")
         return record.append("council-enact", resident, {"proposal": args.proposal},
                              "council-enact-" + args.proposal)

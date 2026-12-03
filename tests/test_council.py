@@ -1,6 +1,7 @@
 """Council gates on simulated clocks: these tests are not a lived 24-hour trial."""
 import base64
 import copy
+import json
 import unittest
 from unittest.mock import patch
 import uuid
@@ -9,6 +10,7 @@ from house import council
 from house.__main__ import parser, run
 from house.governance import digest
 from house.model import apply_event
+from house.providers import INSTALL_AFTER_REVIEW
 from house.record import Record
 from house.steward import notice_body
 from tests.support import HouseCase
@@ -102,6 +104,33 @@ class CouncilTests(unittest.TestCase):
         for key in ("rules", "rule_revision", "owner_key", "proposals", "tasks"):
             self.assertEqual(self.state[key], before[key])
         self.reject("council-authorize", approval(), "already authorized")
+
+    def test_review_install_migration_retires_renovation_proposals_and_wake_actions(self):
+        from house import checks, course, steward
+
+        self.authorize()
+        self.state["maintenance"] = {"migrations": {course.SCOPE: {}}}
+        renovation = {"proposal": "runtime-change", "mode": "renovation", "title": "Runtime change",
+                      "text": json.dumps({"source_commit": "a" * 40, "files": {"house/home.py": "b" * 64},
+                                          "summary": "Fixture"}),
+                      "reason": "Fixture", "base": self.state["rule_revision"]}
+        self.event("council-propose", renovation)
+        self.assertTrue(any("runtime-change" in line for line in checks.council(self.state, "alice")))
+        self.state["maintenance"]["migrations"][INSTALL_AFTER_REVIEW] = {}
+        self.reject("council-propose", renovation | {"proposal": "another-runtime-change"},
+                    "installs now follow independent review")
+        self.reject("council-enact", {"proposal": "runtime-change"}, "installs now follow independent review")
+        self.assertFalse(any("runtime-change" in line for line in checks.council(self.state, "alice")))
+        with patch.object(steward, "context") as github:
+            record = type("Record", (), {"read": lambda _: (self.state, [], None)})()
+            with self.assertRaisesRegex(ValueError, "installs now follow independent review"):
+                steward.publish_notice(record, "alice", "runtime-change")
+            github.assert_not_called()
+        self.ready()
+        self.now += council.WAIT_SECONDS
+        self.sync()
+        self.enact()
+        self.assertEqual(self.state["council"]["rules"]["rule-one"]["status"], "active")
 
     def test_process_changes_unknown_ops_and_legacy_paths_cannot_bypass(self):
         self.reject("council-enact", {"proposal": "rule-one"}, "not authorized")

@@ -323,6 +323,13 @@ class RenovationTests(unittest.TestCase):
         self.assertEqual("installed", state["council"]["rules"]["reno-1"]["status"])
         self.assertEqual([], renovation.pending(state))
 
+    def test_already_enacted_renovation_still_installs_after_review_install_migration(self):
+        from house.providers import INSTALL_AFTER_REVIEW
+        state = self.state()
+        state["maintenance"]["migrations"][INSTALL_AFTER_REVIEW] = {}
+        renovation.apply(state, self.install_event(state))
+        self.assertEqual("installed", state["council"]["rules"]["reno-1"]["status"])
+
     def test_install_rejects_other_files_resident_actor_active_runs_and_no_tests(self):
         for change, message in [
                 ({"protected_files": {"house/home.py": "b" * 64, "house/council.py": "9" * 64}}, "differ"),
@@ -449,7 +456,7 @@ class OwnerInstallTests(unittest.TestCase):
 
     def coordinator(self):
         from house import home
-        fake = type("C", (), {})()
+        fake = object.__new__(home.Coordinator)
         fake.record, fake.private, fake.running, fake.stopping = self.record, self.private, {}, False
         return fake, home.Coordinator.renovate
 
