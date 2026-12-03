@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from house import housekeeping
+from house import home_work, housekeeping, providers
 
 NOW = 1_000_000.0
 
@@ -33,6 +33,7 @@ class HousekeepingTests(unittest.TestCase):
         self.private = self.root / ".git/house-home"
         (self.private / "jobs").mkdir(parents=True)
         self.runs = {}
+        self.migrations = {}
         test = self
 
         class FakeRecord:
@@ -40,7 +41,7 @@ class HousekeepingTests(unittest.TestCase):
             common = test.root / ".git"
 
             def read(self):
-                return {"life": {"runs": test.runs}}, [], "h"
+                return {"life": {"runs": test.runs}, "maintenance": {"migrations": test.migrations}}, [], "h"
         self.record = FakeRecord()
         patcher = patch.object(housekeeping, "workspace_path",
                                side_effect=lambda record, run, state: self.root / ".house-residents" / run)
@@ -66,6 +67,67 @@ class HousekeepingTests(unittest.TestCase):
 
     def sweep(self, **kwargs):
         return housekeeping.sweep(self.record, self.private, now=NOW, **kwargs)
+
+    def pending(self, run, *, retained):
+        room = self.room(run, commit=True)
+        path = self.private / run / "contribution.json"
+        report = home_work.contribution(room, self.head, path, journal_artifacts={})
+        archive = path.parent / ("source-" + report["commit"] + ".git")
+        if not retained:
+            shutil.rmtree(archive)
+            report.pop("retained_source")
+            path.write_text(json.dumps(report))
+        return room, path, archive
+
+    def test_pending_review_room_with_retained_source_is_removed_only_after_migration(self):
+        room, path, archive = self.pending("waiting", retained=True)
+        self.assertEqual(self.sweep(apply=True)["rooms"], [])
+        self.assertTrue(room.exists())
+        self.migrations[providers.HOUSEKEEPING] = {}
+        self.assertEqual([item["run"] for item in self.sweep()["rooms"]], ["waiting"])
+        self.assertTrue(room.exists())
+        removed, = self.sweep(apply=True)["rooms"]
+        self.assertEqual(removed["kept_commits"], "room-commits.bundle")
+        self.assertFalse(room.exists())
+        self.assertFalse((path.parent / "integration.json").exists())
+        self.assertEqual(git(archive, "show", "HEAD:b.txt"), "resident work")
+
+    def test_unverifiable_retained_source_keeps_room(self):
+        self.migrations[providers.HOUSEKEEPING] = {}
+        for run, corrupt in (("alternates", "objects/info/alternates"), ("objects", "objects/pack")):
+            with self.subTest(run=run):
+                room, _, archive = self.pending(run, retained=True)
+                damaged = archive / corrupt
+                if damaged.is_dir():
+                    shutil.rmtree(damaged)
+                else:
+                    damaged.write_text(str(room / ".git/objects") + "\n")
+                self.assertEqual(self.sweep(apply=True)["rooms"], [])
+                self.assertTrue(room.exists())
+
+    def test_no_retained_source_keeps_room_when_backfill_fails(self):
+        room, path, archive = self.pending("legacy", retained=False)
+        self.migrations[providers.HOUSEKEEPING] = {}
+        before = path.read_bytes()
+        with patch.object(home_work, "retain_source", side_effect=ValueError("verification failed")):
+            self.assertEqual(self.sweep(apply=True)["rooms"], [])
+        self.assertTrue(room.exists())
+        self.assertFalse(archive.exists())
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_legacy_backfill_runs_only_on_apply_and_is_bounded(self):
+        first, path, archive = self.pending("first", retained=False)
+        second, _, _ = self.pending("second", retained=False)
+        self.assertEqual(self.sweep(apply=True)["rooms"], [])
+        self.migrations[providers.HOUSEKEEPING] = {}
+        self.assertEqual(self.sweep()["rooms"], [])
+        self.assertFalse(archive.exists())
+        with patch.object(housekeeping, "BACKFILL_LIMIT", 1):
+            self.assertEqual([item["run"] for item in self.sweep(apply=True)["rooms"]], ["first"])
+        self.assertFalse(first.exists())
+        self.assertTrue(second.exists())
+        self.assertEqual(json.loads(path.read_text())["retained_source"], "git-objects-v1")
+        self.assertEqual(git(archive, "show", "HEAD:b.txt"), "resident work")
 
     def test_only_rooms_nothing_needs_are_removed(self):
         done = self.room("done")

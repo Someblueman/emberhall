@@ -6,6 +6,7 @@ import shutil
 import hashlib
 import base64
 import subprocess
+import sys
 import unittest
 
 from house.home_work import contribution, git
@@ -49,9 +50,39 @@ class SourceInspectionTests(unittest.TestCase):
         self.assertFalse((f.private / 'one/integration.json').exists())
         with self.assertRaisesRegex(ValueError, 'different, awake'):
             inspect_contribution(f.record, 'one', 'author-one', bundle=True)
-        # Inspection fallback does not authorize execution/publication from a bare archive.
-        with self.assertRaises(subprocess.CalledProcessError):
-            integrate(f.record, 'one', 'alice', publish=True)
+
+    def test_deleted_room_can_be_reviewed_and_published(self):
+        f = self.f
+        room = f.candidate('one', 'base\n')
+        note = 'research/explorations/retained.md'
+        (room / note).parent.mkdir(parents=True)
+        (room / note).write_text('Retained contribution.\n')
+        self.amend(room)
+        shutil.rmtree(room)
+
+        self.assertEqual(integrate(f.record, 'one', 'alice')['status'], 'reviewed')
+        self.assertEqual(git(f.repo, 'rev-parse', 'HEAD'), f.base)
+        result = subprocess.run([sys.executable, '-m', 'house.integrate', '--repo', str(f.repo),
+                                 'one', '--as', 'bob', '--publish'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt['status'], 'integrated')
+        self.assertEqual(git(f.repo, 'rev-parse', 'HEAD'), receipt['candidate_head'])
+        self.assertEqual((f.repo / note).read_text(), 'Retained contribution.\n')
+        self.assertFalse(room.exists())
+
+    def test_deleted_room_can_be_rejected(self):
+        f = self.f
+        room = f.candidate('one', 'first\n')
+        shutil.rmtree(room)
+        result = subprocess.run([sys.executable, '-m', 'house.integrate', '--repo', str(f.repo),
+                                 'one', '--as', 'alice', '--reject', 'Needs revision'],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt['status'], 'rejected')
+        self.assertEqual(git(f.repo, 'rev-parse', 'HEAD'), f.base)
+        self.assertEqual(inspect_contribution(f.record, 'one', 'bob', path='document.txt')['content'], 'first\n')
 
     def test_missing_or_changed_retained_source_fails_closed(self):
         f = self.f
@@ -71,6 +102,11 @@ class SourceInspectionTests(unittest.TestCase):
         (archive / 'objects/info/alternates').write_text(str(room / '.git/objects') + '\n')
         with self.assertRaisesRegex(ValueError, 'object dependency changed'):
             inspect_contribution(f.record, 'one', 'alice', bundle=True)
+        for options in ({'reject': 'Needs revision'}, {'publish': True}):
+            with self.subTest(options=options):
+                with self.assertRaisesRegex(ValueError, 'object dependency changed'):
+                    integrate(f.record, 'one', 'alice', **options)
+        self.assertFalse((report_path.parent / 'integration.json').exists())
         shutil.rmtree(archive)
         with self.assertRaisesRegex(ValueError, 'retained source is unavailable'):
             export_contribution(f.record, 'one', 'alice', f.repo)
@@ -483,13 +519,15 @@ class SourceInspectionTests(unittest.TestCase):
                         '--as', 'request-reader']
         self.assertEqual(lane(f.record, item), 'inspection')
         before = f.record.read()[2], git(f.repo, 'rev-parse', 'HEAD')
+        self.assertEqual((candidate / 'document.txt').read_text(), 'candidate 😀\n')
+        shutil.rmtree(candidate)
         result = execute(f.record, requester, 'request-reader', 'requester', argv, 'export-one')
         patch = requester / result['path']
         self.assertEqual(hashlib.sha256(patch.read_bytes()).hexdigest(), result['patch_sha256'])
         self.assertEqual(execute(f.record, requester, 'request-reader', 'requester', argv, 'export-one'), result)
         self.assertEqual((requester / 'document.txt').read_text(), 'base\n')
         self.assertEqual((f.repo / 'document.txt').read_text(), 'base\n')
-        self.assertEqual((candidate / 'document.txt').read_text(), 'candidate 😀\n')
+        self.assertFalse(candidate.exists())
         self.assertEqual(before, (f.record.read()[2], git(f.repo, 'rev-parse', 'HEAD')))
         with self.assertRaises(ValueError):
             execute(f.record, candidate, 'request-reader', 'requester', argv, 'wrong-room')

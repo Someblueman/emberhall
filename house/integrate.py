@@ -20,7 +20,7 @@ import sys
 import tempfile
 import uuid
 
-from .home_work import git
+from .home_work import RETAINED_SOURCE, git, validate_contribution_identity, verify_retained_source
 from .record import Record
 from . import test_sandbox
 from .files import workspace_path
@@ -39,7 +39,7 @@ JOURNAL_EXCLUDED_FIELDS = frozenset({"candidate", "diagnostics"})
 
 
 def source(record: Record, run: str, actor: str, *, admitted: bool = False,
-           allow_absent_workspace: bool = False, retained_inspection: bool = False):
+           allow_absent_workspace: bool = False):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", run):
         raise ValueError("invalid run ID")
     state, _, _ = record.read()
@@ -51,26 +51,20 @@ def source(record: Record, run: str, actor: str, *, admitted: bool = False,
     if actor == item["resident"] or (not admitted and not state["residents"][actor]["awake"]):
         raise ValueError("integration requires a different, awake resident")
     workspace = workspace_path(record, run, state)
-    report = json.loads((record.common / "house-home" / run / "contribution.json").read_text())
-    if (any(not isinstance(report.get(key), str) or not re.fullmatch(r"[0-9a-f]{40}", report[key])
-            for key in ("base", "commit")) or report["base"] != item["source_head"]):
-        raise ValueError("contribution identity changed")
-    if retained_inspection and not workspace.exists() and not workspace.is_symlink():
-        if report.get("retained_source") != "git-objects-v1":
-            raise ValueError("stopped source room is absent and has no retained source")
-        workspace = record.common / "house-home" / run / ("source-" + report["commit"] + ".git")
-        if workspace.is_symlink() or not workspace.is_dir():
-            raise ValueError("retained source is unavailable")
-        if (git(workspace, "rev-parse", "--is-bare-repository") != "true"
-                or (workspace / "objects/info/alternates").read_text().splitlines()
-                != [str((record.common / "objects").resolve())]):
-            raise ValueError("retained source object dependency changed")
-    # A terminal receipt outlives its source room. Existing rooms must still
-    # match their recorded contribution; missing rooms never authorize new work.
-    if (not (allow_absent_workspace and not workspace.exists())
-            and report["commit"] != git(workspace, "rev-parse", "HEAD")):
-        raise ValueError("contribution identity changed")
-    return workspace, report
+    folder = record.common / "house-home" / run
+    report = json.loads((folder / "contribution.json").read_text())
+    validate_contribution_identity(report, item["source_head"])
+    if workspace.exists() or workspace.is_symlink():
+        if report["commit"] != git(workspace, "rev-parse", "HEAD"):
+            raise ValueError("contribution identity changed")
+        return workspace, report
+    if report.get("retained_source") == RETAINED_SOURCE:
+        target = folder / ("source-" + report["commit"] + ".git")
+        return verify_retained_source(target, record.common, report["base"], report["commit"]), report
+    # Legacy terminal receipts can outlive their source room without an archive.
+    if allow_absent_workspace and "retained_source" not in report:
+        return workspace, report
+    raise ValueError("stopped source room is absent and has no retained source")
 
 
 def changed_paths(workspace: Path, base: str, commit: str) -> list[str]:
@@ -316,7 +310,7 @@ def inspect_contribution(
     if decided:
         outcome = {"status": decided["status"], "candidate_head": decided.get("candidate_head")}
     try:
-        workspace, report = source(record, run, actor, retained_inspection=True)
+        workspace, report = source(record, run, actor)
     except (OSError, ValueError):
         if decided:
             return {"run": run, "contribution": decided.get("contribution"),
@@ -429,7 +423,7 @@ def inspect_contribution(
 def export_contribution(record: Record, run: str, actor: str, room: Path,
                         paths: list[str] | None = None) -> dict:
     """Fixed-channel worker export to its authenticated requesting room only."""
-    workspace, report = source(record, run, actor, retained_inspection=True)
+    workspace, report = source(record, run, actor)
     changed = changed_paths(workspace, report["base"], report["commit"])
     selected = _selected_paths(changed, paths)
     command = _patch_command(report, selected)

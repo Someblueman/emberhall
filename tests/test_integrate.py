@@ -85,13 +85,14 @@ class IntegrationTests(HouseCase):
 
     def stale_prepared(self, run):
         """A tested candidate whose publish lost the race with another change to shared source."""
-        self.candidate(run, "first\n")
+        room = self.candidate(run, "first\n")
         with patch("house.integrate.publish_prepared",
                    side_effect=ValueError("shared source changed during review; candidate retained")):
             with self.assertRaisesRegex(ValueError, "shared source changed"):
                 integrate(self.record, run, "alice", publish=True)
         path = self.private / run / "integration.json"
         self.assertEqual(json.loads(path.read_text())["status"], "prepared")
+        shutil.rmtree(room)
         (self.repo / "other.txt").write_text("unrelated\n")
         git(self.repo, "add", "other.txt")
         git(self.repo, "-c", "commit.gpgsign=false", "-c", "user.name=Test", "-c", "user.email=test@local",
@@ -155,22 +156,29 @@ class IntegrationTests(HouseCase):
                 integrate(self.record, run, "author-" + run)
             report_path = self.private / run / "contribution.json"
             report = json.loads(report_path.read_text())
+            report.pop("retained_source")  # Legacy reports can replay a terminal receipt without an archive.
+            report_path.write_text(json.dumps(report))
+            self.assertEqual(integrate(self.record, run, "bob"), result)
             report_path.write_text(json.dumps(dict(report, commit="0" * 40)))
             with self.assertRaisesRegex(ValueError, "receipt is inconsistent"):
                 integrate(self.record, run, "bob")
             self.assertEqual(path.read_bytes(), original)
 
-    def test_new_and_prepared_reviews_still_require_the_source_room(self):
+    def test_new_and_prepared_reviews_without_retention_still_require_the_source_room(self):
         for status in (None, "prepared"):
             with self.subTest(status=status):
                 run = status or "new"
                 workspace = self.candidate(run, "first\n")
+                report_path = self.private / run / "contribution.json"
+                report = json.loads(report_path.read_text())
+                report.pop("retained_source")
+                report_path.write_text(json.dumps(report))
                 path = self.private / run / "integration.json"
                 if status:
                     path.write_text(json.dumps({"run": run, "status": status}))
                 shutil.rmtree(workspace)
                 journal = self.record.read()[2]
-                with self.assertRaises(subprocess.CalledProcessError):
+                with self.assertRaisesRegex(ValueError, "no retained source"):
                     integrate(self.record, run, "alice", publish=True)
                 self.assertEqual(self.record.read()[2], journal)
                 self.assertEqual(git(self.repo, "rev-parse", "HEAD"), self.base)
