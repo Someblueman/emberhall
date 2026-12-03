@@ -100,8 +100,8 @@ def _validate_receipt_against_source(record: Record, receipt: dict, review_run: 
     _require(status in TERMINAL_STATUSES,
              "integration receipt is not terminal (prepared/reviewed/absent)")
     admitted = bool(os.environ.get("EMBERHALL_ACTION_JOB"))
-    # Like integration replay, a terminal decision can outlive its source room.
-    # Existing rooms must still match the durable contribution report.
+    # Check the room or retained source when present. Legacy terminal decisions
+    # can outlive their room even when no archive was recorded.
     _workspace, report = source(record, review_run, reviewer, admitted=admitted,
                                 allow_absent_workspace=True)
     # Exact source identity: receipt.base is shared HEAD at review (may advance

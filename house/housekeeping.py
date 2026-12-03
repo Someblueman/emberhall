@@ -5,12 +5,12 @@ attempt another. Nothing removed them, so a busy day left hundreds behind.
 
 A resident room is removed only when its run has been finished for a while,
 its uncommitted bytes were already saved privately (preservation.json), its
-contribution (if any) has a final review result, no action job for the run is
-still open, and any commits not already on main were first kept as a verified
-git bundle in the run's private folder. An integration checkout is removed
-once the review receipt that names it is final, or, if no receipt names it,
-once it is old and no integration is running. The sweep holds the integration
-lock, so it never races an integration.
+contribution (if any) has a final review result or verified retained source,
+no action job for the run is still open, and any commits not already on main
+were first kept as a verified git bundle in the run's private folder. An
+integration checkout is removed once the review receipt that names it is final,
+or, if no receipt names it, once it is old and no integration is running.
+The sweep holds the integration lock, so it never races an integration.
 
     python3 -m house.housekeeping            # report what would be removed
     python3 -m house.housekeeping --apply    # remove it
@@ -28,12 +28,15 @@ import subprocess
 import sys
 import time
 
+from . import home_work, providers
 from .files import workspace_path
 from .record import Record
 
 GRACE_SECONDS = 3600
+BACKFILL_LIMIT = 4
 FINAL = {"integrated", "rejected", "conflict", "tests-failed"}
 CANDIDATE = re.compile(r"integration-[0-9a-f]{32}")
+PENDING_REVIEW = "contribution still awaits a final review"
 
 
 def _git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -78,7 +81,7 @@ def open_jobs(private: Path) -> set[str]:
 
 
 def room_hold(record: Record, private: Path, run: str, item: dict, room: Path,
-              jobs: set[str], now: float) -> str | None:
+              jobs: set[str], now: float, *, retained: bool) -> str | None:
     """Why this finished room must stay, or None when it is safe to remove."""
     if item.get("status") != "completed":
         return "run is not finished"
@@ -97,14 +100,53 @@ def room_hold(record: Record, private: Path, run: str, item: dict, room: Path,
         return "contribution record unreadable"
     if contribution.get("status") == "pending-review":
         receipt = _json(folder / "integration.json") or {}
-        if receipt.get("contribution") != contribution.get("commit") or receipt.get("status") not in FINAL:
-            return "contribution still awaits a final review"
+        if receipt.get("contribution") == contribution.get("commit") and receipt.get("status") in FINAL:
+            return None
+        if not retained or "retained_source" not in contribution:
+            return PENDING_REVIEW
+        try:
+            base, head = _contribution_heads(item, contribution, room)
+            if contribution["retained_source"] != home_work.RETAINED_SOURCE:
+                raise ValueError("unknown retained source format")
+            home_work.verify_retained_source(folder / ("source-" + head + ".git"), record.common, base, head)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return "retained contribution could not be verified"
     return None
+
+
+def _contribution_heads(item: dict, contribution: dict, room: Path) -> tuple[str, str]:
+    home_work.validate_contribution_identity(contribution, item.get("source_head"))
+    head = contribution["commit"]
+    if _room_head(room) != head:
+        raise ValueError("contribution identity changed")
+    return contribution["base"], head
+
+
+def _room_head(room: Path) -> str:
+    return _git(room, "rev-parse", "--verify", "HEAD").stdout.decode().strip()
+
+
+def backfill_retained_source(path: Path, item: dict, room: Path) -> bool:
+    """Copy one legacy contribution off its room before marking it retained."""
+    report = _json(path)
+    if report is None or report.get("status") != "pending-review" or "retained_source" in report:
+        return False
+    try:
+        base, head = _contribution_heads(item, report, room)
+        if base == head:
+            return False
+        home_work.retain_source(room, base, head, path)
+        report["retained_source"] = home_work.RETAINED_SOURCE
+        report.pop("retained_source_error", None)
+        home_work.write_contribution(path, report)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return True
 
 
 def keep_commits(record: Record, private: Path, run: str, item: dict, room: Path) -> str | None:
     """Bundle the room's commits that main does not already contain."""
-    head = _git(room, "rev-parse", "--verify", "HEAD").stdout.decode().strip()
+    head = _room_head(room)
     base = item.get("source_head")
     if head == base:
         return None
@@ -143,6 +185,8 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
         except BlockingIOError:
             return report | {"skipped": "an integration is running"}
         state = record.read()[0]
+        retained = providers.housekeeping_changed(state)
+        backfills = BACKFILL_LIMIT
         jobs = open_jobs(private)
         for run, item in state.get("life", {}).get("runs", {}).items():
             if limit is not None and len(report["rooms"]) + len(report["checkouts"]) >= limit:
@@ -153,7 +197,11 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
                 continue
             if not room.is_dir() or room.is_symlink():
                 continue
-            hold = room_hold(record, private, run, item, room, jobs, now)
+            hold = room_hold(record, private, run, item, room, jobs, now, retained=retained)
+            if hold == PENDING_REVIEW and retained and apply and backfills:
+                backfills -= 1
+                if backfill_retained_source(private / run / "contribution.json", item, room):
+                    hold = room_hold(record, private, run, item, room, jobs, now, retained=retained)
             if hold:
                 report["kept"][hold] = report["kept"].get(hold, 0) + 1
                 continue
