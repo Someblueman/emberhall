@@ -20,11 +20,11 @@ import zlib
 from .history_changes import _project_changes, _JS_SPACE
 from .history_room_index import allocation_slots, packed, _scalar
 
-MAX_INDEX_BYTES = 8_000_000
+MAX_INDEX_BYTES = 20_000_000
 MAX_COMPRESSED_BYTES = 2_000_000
 MAX_RESULT_BYTES = 4_000_000
 MAX_ROWS = 100_000
-MAX_FRAMES = 100_000
+MAX_FRAMES = 225_000
 MAX_LISTING_BYTES = 2048
 IDENTITY = ('house_id', 'journal_head', 'source_head')
 QUIET = {'life', 'renew', 'owner-admissions', 'owner-migrate', 'council-sync'}

@@ -149,7 +149,7 @@ async function prepareHistoryCompanions(identity) {
   }
   const otherTransferBytes=companionVisitBudget(),saved=boundedCompanionLoader.current;
   if(saved&&["house_id","journal_head","source_head"].every(key=>saved.identity[key]===identity[key])) {
-    if(saved.transferBytes+otherTransferBytes>4000000)throw new Error("Complete history visit exceeds transfer budget");
+    if(saved.transferBytes+otherTransferBytes>6000000)throw new Error("Complete history visit exceeds transfer budget");
     return saved;
   }
   return boundedCompanionLoader.load(identity,{otherTransferBytes});
@@ -2330,7 +2330,7 @@ async function loadBoundedCatchup(button,status) {
       !Number.isSafeInteger(listing.decoded_bytes)||listing.decoded_bytes<1||listing.decoded_bytes>4000000)
       throw new Error("Catch-up listing belongs to another publication or exceeds its limits");
     const portions=boundedReader?.listing,portion=portions?.portions.find(entry=>entry.first<=sequence&&entry.last>=sequence);
-    if(listingBytes.length+listing.compressed_bytes+(portions?boundedReader.listingBytes+portions.metadata.bytes+(portion?.bytes||0):0)+(boundedSelectedCompanions?.transferBytes||0)+(boundedArchiveLoader?.current?.transferBytes||0)>4000000)
+    if(listingBytes.length+listing.compressed_bytes+(portions?boundedReader.listingBytes+portions.metadata.bytes+(portion?.bytes||0):0)+(boundedSelectedCompanions?.transferBytes||0)+(boundedArchiveLoader?.current?.transferBytes||0)>6000000)
       throw new Error("Catch-up and this moment exceed the combined visit budget");
     const compressed=await request(listing.path,listing.compressed_bytes);
     const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",compressed)),n=>n.toString(16).padStart(2,"0")).join("");

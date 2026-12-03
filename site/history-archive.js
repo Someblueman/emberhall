@@ -1,9 +1,9 @@
 /* One sealed public lesson trail; inactive until explicitly constructed. */
 (function(root){
 "use strict";
-const LIMITS=Object.freeze({listing:500000,compressed:256000,decoded:1000000,visit:4000000,lessons:8000,rows:100000,slots:1000000});
+const LIMITS=Object.freeze({listing:500000,compressed:256000,decoded:1000000,visit:6000000,lessons:8000,rows:100000,slots:1000000});
 const keys=['house_id','journal_head','source_head'],fields=['id','key','claim','author','status','reviews'];
-const fail=message=>{throw Error(message);},integer=(v,low=1,high=100000)=>Number.isSafeInteger(v)&&v>=low&&v<=high;
+const fail=message=>{throw Error(message);},integer=(v,low=1,high=225000)=>Number.isSafeInteger(v)&&v>=low&&v<=high;
 const decoder=new TextDecoder('utf-8',{fatal:true}),encoder=new TextEncoder();
 const same=(a,b)=>keys.every(k=>a?.[k]===b?.[k]);
 function text(value,limit){

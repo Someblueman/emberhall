@@ -16,7 +16,7 @@ from .history_room_index import allocation_slots, packed
 IDENTITY = ('house_id', 'journal_head', 'source_head')
 FIELDS = ('id', 'key', 'claim', 'author', 'status', 'reviews')
 SPEC = ('list', fields(*FIELDS))
-MAX_FRAMES = 100_000
+MAX_FRAMES = 225_000
 MAX_LESSONS = 8_000
 MAX_ROWS = 100_000
 MAX_INDEX = 8_000_000

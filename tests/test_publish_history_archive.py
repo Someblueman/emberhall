@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import house
 from house import publish as publisher
+from house.history_portions import MAX_VISIT
 from house.public_history import join_parts
 from tests import test_publish_history_companions as companion_tests
 
@@ -292,7 +293,7 @@ class ArchivePublicationTests(companion_tests.CompanionPublicationTests):
                 self.api.open_trail(listing, entry[0], self.shown(f'history/archive-{entry[1]}.json.gz'), identity)
             paths = self.record.git('ls-tree', '-r', '--name-only', publisher.BRANCH).decode().splitlines()
             self.assertEqual(sum(path.startswith('history/archive-') for path in paths), len(entries))
-            self.assertLessEqual(costs[0], 4_000_000)
+            self.assertLessEqual(costs[0], MAX_VISIT)
             print(json.dumps({'frames': count, 'lessons': len(entries), 'cold_visit_bytes': costs[0],
                               'publish_seconds': round(seconds, 3),
                               'archive_listing_sha256': hashlib.sha256(self.shown('archive.json')).hexdigest()}, sort_keys=True))
@@ -316,7 +317,7 @@ class ArchivePublicationTests(companion_tests.CompanionPublicationTests):
             self.assertEqual(latest['total_frames'], count)
             for entry in (entries[0], entries[len(entries)//2], entries[-1]):
                 self.api.open_trail(listing, entry[0], self.shown(f'history/archive-{entry[1]}.json.gz'), identity)
-            self.assertLessEqual(costs[-1], 4_000_000)
+            self.assertLessEqual(costs[-1], MAX_VISIT)
             print(json.dumps({'phase': 'source-only-with-archive', 'frames': count,
                               'projected_companion_frames': projected[-1],
                               'cold_visit_bytes': costs[-1], 'publish_seconds': round(warm_seconds, 3)}, sort_keys=True))
@@ -337,7 +338,7 @@ class ArchivePublicationTests(companion_tests.CompanionPublicationTests):
                 self.assertLess(append_phases['subprocess_calls'], 150)
                 self.assertEqual(projected[-1], 21)
                 self.assert_exact_archive_files(self.api.prepare(after_body, after_parts, public_nodes=after_nodes)[0])
-                self.assertLessEqual(costs[-1], 4_000_000)
+                self.assertLessEqual(costs[-1], MAX_VISIT)
                 # Every complete previous directory survives, not just selected probes.
                 self.verify_archive(latest)
                 self.assertEqual(len(json.loads(self.shown(publisher.ARCHIVE_RETAINED_INDEX))), 2)

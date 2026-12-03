@@ -90,7 +90,7 @@ vm.runInContext(`(async()=>{
   assert.deepEqual(JSON.parse(JSON.stringify(actual)),JSON.parse(JSON.stringify(input.expected[j])));
  }
  await jumpToSequence(311);const retained=data,answers=boundedSelectedCompanions,focus=document.activeElement;
- boundedReader.listing.metadata.bytes=4000000;
+ boundedReader.listing.metadata.bytes=EmberhallHistoryCompanionLoader.LIMITS.visit;
  assert.equal(await jumpToSequence(1),false);assert.equal(data,retained);assert.equal(frame.seq,311);
  assert.equal(boundedSelectedCompanions,answers);assert.equal(document.activeElement,focus);
  assert.match($('event-number-result').textContent,/budget/);

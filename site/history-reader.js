@@ -1,7 +1,7 @@
 /* Experimental bounded history reader. Not loaded by the house page yet. */
 (function(root){
 "use strict";
-const LIMITS=Object.freeze({listing:500000,compressed:3500000,decoded:32000000,visit:4000000,slots:2000000,nodes:100000,frames:256});
+const LIMITS=Object.freeze({listing:500000,compressed:3500000,decoded:32000000,visit:6000000,slots:2000000,nodes:100000,frames:256});
 const encoder=new TextEncoder(), decoder=new TextDecoder("utf-8",{fatal:true});
 const bytes=value=>encoder.encode(JSON.stringify(value)).length;
 const object=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
