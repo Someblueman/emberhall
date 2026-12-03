@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from house import home_work, housekeeping, maintenance, providers, source_delivery
+from house import home, home_work, housekeeping, maintenance, providers, source_delivery
 from house.life import CONTROLLER
 
 NOW = 1_000_000.0
@@ -176,6 +176,38 @@ class HousekeepingTests(unittest.TestCase):
         self.assertEqual({}, self.notices)
         self.assertIsNone(source_delivery.review_result(self.private, "old"))
         self.assertFalse((self.private / "old" / source_delivery.STALE_REVIEW_PENDING).exists())
+
+    def test_queue_closes_only_a_unchanged_merge_and_releases_its_room(self):
+        self.migrations.update({maintenance.DELIVERY_SCOPE: {}, providers.ROUTES: {}, providers.REVIEW_QUEUE: {}})
+        same, _, _ = self.pending("same", retained=True)
+        different, report, _ = self.pending("different", retained=True)
+        os.chmod(different / ".git/objects", 0o700)
+        (different / "new.txt").write_text("Still missing from main.\n")
+        home_work.contribution(different, self.head, report, journal_artifacts={})
+        for sequence, run in enumerate(("same", "different"), 1):
+            self.runs[run].update(ended_sequence=sequence)
+        (self.root / "b.txt").write_bytes((same / "b.txt").read_bytes())
+        (self.root / "unrelated.txt").write_text("Main has other changes.\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "Same change with unrelated work")
+        main = git(self.root, "rev-parse", "refs/heads/main")
+
+        self.assertEqual([], home.pending_contributions(self.private, requests=self.requests))
+        self.queue_reviews()
+        self.queue_reviews()
+        self.assertEqual(["source-review-different"], list(self.requests))
+        self.assertEqual(["different"], [item["run"] for item in
+                                         home.pending_contributions(self.private, requests=self.requests)])
+        self.assertIsNone(source_delivery.review_result(self.private, "different"))
+        receipt = source_delivery.review_result(self.private, "same")
+        self.assertEqual(("rejected", CONTROLLER, main, "Already in shared source."),
+                         (receipt["status"], receipt["actor"], receipt["base"], receipt["reason"]))
+        self.assertEqual({"source-review-present-same": (CONTROLLER,
+                          "house-integration-v1 " + json.dumps(receipt, sort_keys=True))}, self.notices)
+        self.assertEqual(["same"], [item["run"] for item in self.sweep(apply=True)["rooms"]])
+        self.assertFalse(same.exists())
+        self.assertTrue(different.exists())
+        self.assertEqual(main, git(self.root, "rev-parse", "refs/heads/main"))
 
     def test_pending_review_room_with_retained_source_is_removed_only_after_migration(self):
         room, path, archive = self.pending("waiting", retained=True)

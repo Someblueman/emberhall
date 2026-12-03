@@ -24,7 +24,7 @@ from .home_work import RETAINED_SOURCE, git, validate_contribution_identity, ver
 from .record import Record
 from . import test_sandbox
 from .files import workspace_path
-from .providers import install_after_review
+from .providers import install_after_review, review_queue_changed
 
 
 INSPECTION_LIMIT = 64_000
@@ -49,6 +49,12 @@ def source(record: Record, run: str, actor: str, *, admitted: bool = False,
         raise ValueError("integrator must be a resident")
     if actor == item["resident"] or (not admitted and not state["residents"][actor]["awake"]):
         raise ValueError("integration requires a different, awake resident")
+    return contribution_source(record, run, state, allow_absent_workspace=allow_absent_workspace)
+
+
+def contribution_source(record: Record, run: str, state: dict, *, allow_absent_workspace: bool = False):
+    """Resolve the stopped run's exact live or retained source."""
+    item = state["life"]["runs"][run]
     workspace = workspace_path(record, run, state)
     folder = record.common / "house-home" / run
     report = json.loads((folder / "contribution.json").read_text())
@@ -429,6 +435,8 @@ def inspect_contribution(
 def export_contribution(record: Record, run: str, actor: str, room: Path,
                         paths: list[str] | None = None) -> dict:
     """Fixed-channel worker export to its authenticated requesting room only."""
+    from .mailbox import directory
+
     workspace, report = source(record, run, actor)
     changed = changed_paths(workspace, report["base"], report["commit"])
     selected = _selected_paths(changed, paths)
@@ -438,13 +446,15 @@ def export_contribution(record: Record, run: str, actor: str, room: Path,
         size = patch.tell(); patch.seek(0)
         digest = hashlib.file_digest(patch, "sha256").hexdigest()
         name = "salvage-" + run + "-" + digest + ".patch"
-        directory = os.open(room, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
+        parts = ()
+        if review_queue_changed(record.read_state()):
+            parts = (".git",)  # Readable in the room, outside its Git worktree.
+        with directory(room, *parts) as target:
             try:
                 fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                             0o600, dir_fd=directory)
+                             0o600, dir_fd=target)
             except FileExistsError:
-                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=target)
                 with os.fdopen(fd, "rb") as existing:
                     info = os.fstat(existing.fileno())
                     if (not stat.S_ISREG(info.st_mode) or info.st_size != size
@@ -457,21 +467,27 @@ def export_contribution(record: Record, run: str, actor: str, room: Path,
                         while chunk := patch.read(INSPECTION_LIMIT):
                             output.write(chunk)
                         output.flush(); os.fsync(output.fileno())
-                    os.fsync(directory)
+                    os.fsync(target)
                 except BaseException:
                     # This action created this file exclusively; never remove a prior candidate.
-                    os.unlink(name, dir_fd=directory)
+                    os.unlink(name, dir_fd=target)
                     raise
-        finally:
-            os.close(directory)
     return {"status": "exported", "run": run, "base": report["base"],
             "contribution": report["commit"], "selected_paths": selected,
-            "path": name, "patch_bytes": size, "patch_sha256": digest}
+            "path": "/".join((*parts, name)), "patch_bytes": size, "patch_sha256": digest}
 
 
 def conflict_preview(shared: Path, workspace: Path, report: dict) -> dict:
     """Merge exact heads in disposable objects; never touch source refs or indexes."""
     current = git(shared, "rev-parse", "HEAD")
+    status, text, truncated = merge_preview(shared, workspace, current, report["commit"], base=report["base"])
+    return {"base": report["base"], "current": current, "contribution": report["commit"],
+            "status": status, "output": text, "truncated": truncated}
+
+
+def merge_preview(shared: Path, workspace: Path, current: str, commit: str,
+                  *, base: str | None = None) -> tuple[str, str, bool]:
+    """Use Git's merge base by default, and keep any new objects disposable."""
     with tempfile.TemporaryDirectory(prefix="house-preview-") as directory:
         root = Path(directory)
         subprocess.run(["git", "init", "--bare", "--quiet", str(root)], check=True, timeout=30)
@@ -480,17 +496,17 @@ def conflict_preview(shared: Path, workspace: Path, report: dict) -> dict:
             path = Path(git(repo, "rev-parse", "--git-path", "objects"))
             objects.append(str((path if path.is_absolute() else repo / path).resolve()))
         (root / "objects/info/alternates").write_text("\n".join(objects) + "\n")
+        command = ["git", "--git-dir", str(root), "merge-tree", "--write-tree"]
+        if base is not None:
+            command.append("--merge-base=" + base)
         with tempfile.TemporaryFile() as output:
-            process = subprocess.run(["git", "--git-dir", str(root), "merge-tree", "--write-tree",
-                                      "--merge-base=" + report["base"], current, report["commit"]],
+            process = subprocess.run([*command, current, commit],
                                      stdout=output, stderr=subprocess.DEVNULL, timeout=30)
             if process.returncode not in (0, 1):
                 raise ValueError("merge-tree preview unavailable")
             size = output.tell(); output.seek(0)
             text = output.read(DIAGNOSTIC_LIMIT).decode("utf-8", "replace")
-    return {"base": report["base"], "current": current, "contribution": report["commit"],
-            "status": "conflict" if process.returncode else "clean",
-            "output": text, "truncated": size > DIAGNOSTIC_LIMIT}
+    return "conflict" if process.returncode else "clean", text, size > DIAGNOSTIC_LIMIT
 
 
 def failure_diagnostics(log: Path, test_exit: int) -> dict:

@@ -152,10 +152,12 @@ def provider_shares(state: dict, now: float) -> dict:
     return share
 
 
-def pending_contributions(private: Path) -> list[dict]:
-    from .source_delivery import review_result
+def pending_contributions(private: Path, *, requests: dict | None = None) -> list[dict]:
+    from .source_delivery import review_result, under_review
     result = []
     for path in sorted(private.glob("*/contribution.json")):
+        if requests is not None and not under_review(requests, path.parent.name):
+            continue
         item = json.loads(path.read_text())
         reviewed = review_result(private, path.parent.name)
         if reviewed:
@@ -1821,7 +1823,12 @@ class Coordinator:
                            "and addresses are removed). Speak there as you would in public: plain words about what "
                            "you did or found, never secrets, raw tool output or private details.\n")
         from .source_delivery import integration_inflight
-        candidates = [] if integration_inflight(self.record, self.private) else pending_contributions(self.private)
+        requests = None
+        if providers.review_queue_changed(state):
+            requests = state["life"]["requests"]
+        candidates = []
+        if not integration_inflight(self.record, self.private):
+            candidates = pending_contributions(self.private, requests=requests)
         if candidates:
             assignment += ("Earlier source contributions await an actual resident review (never automatically accepted):\n" +
                            json.dumps(candidates[:12], ensure_ascii=False) + "\n" +
@@ -1951,8 +1958,10 @@ class Coordinator:
             extra.update(task=task_id, task_generation=task_generation)
             if ballot_work.enabled(state) and "ballot_choice" in bound_task:
                 extra["ballot_open"] = state["shelf"]["choices"][bound_task["ballot_choice"]]["status"] == "open"
-        mode = ("review" if "review_run" in request else "work") if project_work.enabled(state) else (
-            "review" if pending_contributions(self.private) else "work")
+        if project_work.enabled(state) or providers.review_queue_changed(state):
+            mode = "review" if "review_run" in request else "work"
+        else:
+            mode = "review" if pending_contributions(self.private) else "work"
         if model in staffing.HELPER_MODELS and task_id is not None:
             mode = "review" if state["tasks"][task_id].get("helper") == "review" else "work"
         if repairing:

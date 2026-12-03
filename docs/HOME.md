@@ -505,9 +505,13 @@ integration command. Conflicts remain available; an unsafe file that prevents a
 bounded rescue leaves an error receipt and the original room intact.
 
 Owner migration1651 activated `source-delivery-20261114`, separate from
-Pages publication. The same
-coordinator queues at most one independent source review at a time, prioritizing
-project artifacts. Returning authors cannot take their own review. A successful
+Pages publication. After `upgrade-20261203-review-queue`, the coordinator
+queues up to eight independent reviews, newest finished contribution first.
+It closes a contribution without opening a review when a clean merge would
+produce the same tree as current `main`. It also closes contributions that
+have gone more than 72 hours without a review. Both decisions use the
+standard rejection receipt and leave open reviews alone.
+Returning authors cannot take their own review. A successful
 native exit and sleep do not finish it without a matching integration outcome;
 unfinished reviews return to the queue. Conflicts and failing checks stay retained
 for a bounded repair, rather than recurring automatic tests.

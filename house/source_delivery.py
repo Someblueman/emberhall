@@ -58,6 +58,8 @@ REVIEW_PATHS = 25    # paths named in a review request
 STALE_REVIEW_SECONDS = 72 * 3600
 STALE_REVIEW_BATCH = 10
 STALE_REVIEW_PENDING = "stale-review-pending.json"
+STALE_REASON = "Went unreviewed for 72 hours. Resubmit on current main if it still matters."
+ALREADY_IN_MAIN = "Already in shared source."
 
 
 def under_review(requests: dict, run: str) -> bool:
@@ -65,49 +67,75 @@ def under_review(requests: dict, run: str) -> bool:
                for r in requests.values())
 
 
-class ReviewRequestOpened(ValueError):
-    """A request arrived while the coordinator was closing a stale contribution."""
+class ReviewClosureChanged(ValueError):
+    """A review opened or main moved before an automatic closure was recorded."""
 
 
-def expire_stale_reviews(record, private: Path, candidates: list[dict]) -> None:
+def close_review(record, private: Path, candidate: dict, head: str, reason: str) -> None:
+    """Use the same terminal rejection receipt for both automatic closures."""
     from .home import write_private
     from .integrate import save_result
 
+    run = candidate["run"]
+    path = private / run / "integration.json"
+    if path.exists():
+        return  # The integration lock protects any receipt already there.
+    pending = path.with_name(STALE_REVIEW_PENDING)
+    try:
+        if pending.exists():
+            receipt = json.loads(pending.read_text())
+        else:
+            receipt = {"run": run, "actor": CONTROLLER, "base": head, "contribution": candidate["commit"],
+                       "status": "rejected", "reason": reason}
+        already_present = receipt["reason"] == ALREADY_IN_MAIN
+
+        def check(state: dict) -> None:
+            if under_review(state["life"]["requests"], run):
+                raise ReviewClosureChanged
+            if already_present and git(record.root, "rev-parse", "refs/heads/main") != receipt["base"]:
+                raise ReviewClosureChanged
+
+        request = ("source-review-present-" if already_present else "source-review-stale-") + run
+        # Finish an interrupted notice with the same payload before exposing the receipt.
+        save_result(record, CONTROLLER, pending, receipt, request, check=check)
+        pending.replace(path)
+    except ReviewClosureChanged:
+        pending.unlink(missing_ok=True)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        write_private(private / "source-review-error.json", {"at": time.time(), "run": run,
+            "error": type(error).__name__, "reason": str(error)[:500]})
+
+
+def expire_stale_reviews(record, private: Path, candidates: list[dict]) -> None:
     with (private / "integration.lock").open("a+b") as lock:
         try:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        head = None
+        head = git(record.root, "rev-parse", "HEAD")
         for candidate in candidates[:STALE_REVIEW_BATCH]:
-            run = candidate["run"]
-            path = private / run / "integration.json"
-            if path.exists():
-                continue  # Preserve any work from an integrator that held the lock before us.
+            close_review(record, private, candidate, head, STALE_REASON)
 
-            def check(state: dict) -> None:
-                if under_review(state["life"]["requests"], run):
-                    raise ReviewRequestOpened
 
-            # Keep the exact notice payload across retries. A final receipt is
-            # made visible only after its matching journal notice is durable.
-            pending = path.with_name(STALE_REVIEW_PENDING)
-            try:
-                if pending.exists():
-                    receipt = json.loads(pending.read_text())
-                else:
-                    if head is None:
-                        head = git(record.root, "rev-parse", "HEAD")
-                    receipt = {"run": run, "actor": CONTROLLER, "base": head,
-                               "contribution": candidate["commit"], "status": "rejected",
-                               "reason": "Went unreviewed for 72 hours. Resubmit on current main if it still matters."}
-                save_result(record, CONTROLLER, pending, receipt, "source-review-stale-" + run, check=check)
-                pending.replace(path)
-            except ReviewRequestOpened:
-                pending.unlink(missing_ok=True)
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                write_private(private / "source-review-error.json", {"at": time.time(), "run": run,
-                    "error": type(error).__name__, "reason": str(error)[:500]})
+def unchanged_main(record, state: dict, candidate: dict) -> str | None:
+    """Return the exact main commit only if a clean merge produces its tree."""
+    from .integrate import contribution_source, merge_preview
+
+    run = candidate["run"]
+    if not state["life"]["runs"][run].get("source_head"):
+        return None
+    try:
+        main = git(record.root, "rev-parse", "--verify", "refs/heads/main")
+        workspace, report = contribution_source(record, run, state)
+        if report["commit"] != candidate["commit"]:
+            return None
+        status, output, _ = merge_preview(record.root, workspace, main, report["commit"])
+        tree = git(record.root, "rev-parse", main + "^{tree}")
+        if status == "clean" and output.partition("\n")[0] == tree:
+            return main
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None  # An unavailable preview leaves the contribution for review.
+    return None
 
 
 def queue_review(record, private: Path) -> None:
@@ -134,7 +162,7 @@ def queue_review(record, private: Path) -> None:
     if not changed and opened(requests) >= limit:
         return  # Before the Steward's migration of 30 November, one review assignment at a time.
     runs = state["life"]["runs"]
-    stale = {}
+    closing = {}
     if keeping_up:
         # Run IDs are random. Use the recorded completion order.
         candidates = sorted(pending_contributions(private), key=lambda c:
@@ -147,24 +175,26 @@ def queue_review(record, private: Path) -> None:
         for candidate in reversed(candidates):
             run = candidate["run"]
             item = runs.get(run, {})
-            if item.get("status") != "completed" or item.get("ended_at", cutoff) >= cutoff:
+            if item.get("status") != "completed":
                 continue
             folder = private / run
             if (folder / "integration.json").exists():
                 continue
             # A notice that already committed can finish its private receipt
             # even if a review request appeared after the notice.
-            if under_review(requests, run) and not (folder / STALE_REVIEW_PENDING).exists():
-                continue
-            stale[run] = candidate
-        if stale:
-            expire_stale_reviews(record, private, list(stale.values()))
+            if (folder / STALE_REVIEW_PENDING).exists():
+                closing[run] = candidate
+            elif item.get("ended_at", cutoff) < cutoff and not under_review(requests, run):
+                closing[run] = candidate
+        if closing:
+            expire_stale_reviews(record, private, list(closing.values()))
             requests = record.read()[0]["life"]["requests"]
     if opened(requests) >= limit:
         return
+    already_present = 0
     for candidate in candidates:
         run = candidate["run"]
-        if run in stale:
+        if run in closing:
             continue
         item = state["life"]["runs"].get(run)
         if not item or item["status"] != "completed" or review_result(private, run):
@@ -172,6 +202,19 @@ def queue_review(record, private: Path) -> None:
         key = "source-review-" + run
         if key in requests or (keeping_up and under_review(requests, run)):
             continue
+        if changed and not (private / run / "integration.json").exists():
+            main = unchanged_main(record, state, candidate)
+            if main is not None:
+                with (private / "integration.lock").open("a+b") as lock:
+                    try:
+                        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        continue  # Leave this candidate for the next pass and keep filling review slots.
+                    close_review(record, private, candidate, main, ALREADY_IN_MAIN)
+                already_present += 1
+                if already_present >= STALE_REVIEW_BATCH:
+                    return
+                continue
         # Steward, 3 December: one contribution touching 2,758 files made this request longer than the
         # journal allows, and the queue stopped there for two days. Name a few paths; inspect lists them all.
         paths = candidate["paths"]

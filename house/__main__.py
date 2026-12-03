@@ -391,6 +391,22 @@ def append_command(record: Record, args: argparse.Namespace) -> dict:
         source = Path(args.artifacts_from).resolve() if args.artifacts_from else record.root
         if names is not None:
             data["artifacts"] = {name: artifact(source, name) for name in names}
+        if command == "finish":
+            from .home_work import check_finish_docs
+            from .providers import review_queue_changed
+
+            def check(state: dict) -> None:
+                if not review_queue_changed(state):
+                    return
+                base = "HEAD"
+                if source != record.root:
+                    for item in state.get("life", {}).get("runs", {}).values():
+                        if item["status"] == "active" and item["resident"] == args.actor:
+                            base = item["source_head"]
+                            break
+                check_finish_docs(source, base, names or [])
+
+            return record.append(command, args.actor, data, args.request, check=check)
     result = record.append(command, args.actor, data, args.request)
     if command == "wake":
         result["next"] = f"python3 -m house read --as {args.actor}"
