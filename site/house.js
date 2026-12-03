@@ -5490,7 +5490,11 @@ function updateMountedRoom(topic) {
   const active=document.activeElement;
   const id=active?.id&&mount.slot.contains(active)?active.id:
     active===document.body||active?.isConnected===false?mount.retryFocus:null;
+  // An Archive history response can arrive while the visitor edits this search.
+  const selection=id==="archive-search"&&Number.isInteger(active.selectionStart)
+    ?[active.selectionStart,active.selectionEnd,active.selectionDirection]:null;
   paintMountedRoom(mount,id?mount.focusAfterUpdate(id):null);
+  if(selection)$(id)?.setSelectionRange(...selection);
   return true;
 }
 function renderGalleryRoom(content) {

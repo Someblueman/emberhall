@@ -19,6 +19,7 @@ class Element {
   setAttribute(k,v){this.attrs[k]=v;}
   addEventListener(k,fn){this.listeners[k]=fn;}
   focus(){document.activeElement=this;}
+  setSelectionRange(start,end,direction){Object.assign(this,{selectionStart:start,selectionEnd:end,selectionDirection:direction});}
   scrollIntoView(){this.scrolled=true;}
 }
 const all=n=>[n,...n.children.flatMap(all)];
@@ -166,6 +167,36 @@ mountedRoom.slot.isConnected=true;
 frame={...frame,seq:91};
 assert.equal(updateMountedRoom('archive'),false);
 assert.equal(paints,0);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
+
+    def test_bounded_arrival_preserves_search_selection_while_editing(self):
+        self.run_renderer(r'''
+(async()=>{
+boundedNavigation={};
+data.history={current_only:true,total_frames:90,last_sequence:90};
+archiveState.trailId=10;
+show();
+let resolveLoad;
+boundedArchiveLoader={current:null,load:()=>new Promise(resolve=>{resolveLoad=resolve;})};
+const load=get('archive-history-load');
+load.focus();
+const pending=load.listeners.click();
+const search=get('archive-search');
+search.focus();
+search.value='receipt';
+search.listeners.input();
+search.setSelectionRange(2,5,'backward');
+boundedArchiveLoader.current={identity:{house_id:'h',journal_head:'j',source_head:'s'},
+  trail:{lesson_id:10,last_sequence:90,rows:[[10,frame.archive[0]]]}};
+resolveLoad();
+await pending;
+const replacement=get('archive-search');
+assert.notEqual(replacement,search);
+assert.equal(document.activeElement,replacement);
+assert.equal(replacement.value,'receipt');
+assert.deepEqual([replacement.selectionStart,replacement.selectionEnd,replacement.selectionDirection],[2,5,'backward']);
+assert.match(text(get('archive-trail')),/First available view · event 10/);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 ''')
 
