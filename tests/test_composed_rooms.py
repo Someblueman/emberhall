@@ -29,6 +29,19 @@ class ComposedRoomTests(unittest.TestCase):
             capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_live_redraw_keeps_focus_on_the_passage_to_the_same_room(self):
+        self.check(r'''
+frame.rooms.push({id:'workshop',name:'Workshop'},{id:'hearth',name:'Hearth'});
+const redraw=()=>{root.replaceChildren();roomPassages(root,'workshop');};
+const passage=()=>all(root).find(node=>node.href==='#room/hearth');
+redraw();
+const original=passage();
+original.focus();
+preserveRefreshPosition(redraw);
+assert.notEqual(passage(),original);
+assert.equal(document.activeElement,passage());
+''')
+
     def test_bench_keeps_holder_project_and_real_account_together(self):
         self.check(r'''
 frame.shelf.projects=[{id:'project-one',title:'The real work',owner:'fern',status:'active',
