@@ -33,6 +33,14 @@ from .files import workspace_path
 from .record import Record
 
 GRACE_SECONDS = 3600
+RECORD_SECONDS = 72 * 3600    # Steward, 3 December: "Not sure why we would ever need anything after 72h"
+RECORD_LIMIT = 40             # finished runs whose records one sweep tidies
+# Nothing the house still needs reads these once a run has been over for 72 hours: the coordinator takes usage,
+# outcome and waits from them before run-finish, and OpenCode's files serve only that run.
+SPENT = ("mailbox.tar.gz", "prompt.txt", "launch.json", "agy.log", "final.txt", "opencode.db", "opencode.db-wal",
+         "opencode.db-shm", "opencode.db-journal", "xdg_data_home", "opencode-config", "opencode-settings")
+# Receipts and waits stay readable from the run's verified cold-records archive, so the originals can go.
+PACKED = ("mailbox", "logs", "stdout.jsonl", "stderr.log")
 BACKFILL_LIMIT = 4
 FINAL = {"integrated", "rejected", "conflict", "tests-failed"}
 CANDIDATE = re.compile(r"integration-[0-9a-f]{32}")
@@ -217,6 +225,8 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
                 _remove(room)
             report["rooms"].append(entry)
             report["bytes"] += size
+        if providers.housekeeping_changed(state):
+            tidy_records(state, private, now, report, apply=apply)
         for name, status in sorted(candidates(private).items()):
             if limit is not None and len(report["rooms"]) + len(report["checkouts"]) >= limit:
                 break
@@ -233,6 +243,56 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
             report["checkouts"].append({"name": name, "status": status, "bytes": size})
             report["bytes"] += size
     return report
+
+
+def tidy_records(state: dict, private: Path, now: float, report: dict, *, apply: bool) -> None:
+    """Pack a finished run's mailbox and logs into its verified archive, then drop what nothing reads."""
+    from .maintenance import FAILED_ATTEMPTS
+    from .mailbox_archive import (LOCATOR_NAME, archive_dir_for, collect_sources, migrate_closed_run,
+                                  verify_archive)
+    keep = {proof.run for proof in FAILED_ATTEMPTS.values()}    # owner-release evidence stays exactly as it is
+    report.setdefault("records", {"runs": 0, "bytes": 0})
+    tidied = 0
+    for run, item in state.get("life", {}).get("runs", {}).items():
+        if tidied >= RECORD_LIMIT:
+            break
+        if (run in keep or item.get("status") != "completed"
+                or now - item.get("ended_at", now) < RECORD_SECONDS or not re.fullmatch(r"[0-9a-f]{32}", run)):
+            continue
+        folder = private / run
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        names = [name for name in SPENT + PACKED if (folder / name).exists() or (folder / name).is_symlink()]
+        if not names:
+            continue
+        tidied += 1
+        archive = archive_dir_for(folder)
+        packed = False
+        if any(name in PACKED for name in names):
+            try:
+                if not (archive / LOCATOR_NAME).is_file() and not collect_sources(folder):
+                    packed = True                 # only empty folders: nothing to keep
+                else:
+                    if apply and not (archive / LOCATOR_NAME).is_file():
+                        migrate_closed_run(folder)    # verifies every entry, accounting and a receipt first
+                    verify_archive(archive)
+                    packed = True
+            except (OSError, ValueError):
+                key = "records not packed: archive could not be made or verified"
+                report["kept"][key] = report["kept"].get(key, 0) + 1
+        for name in names:
+            if name in PACKED and not packed:
+                continue
+            path = folder / name
+            size = 0 if path.is_symlink() else _size(path) if path.is_dir() else path.stat().st_size
+            if apply:
+                if path.is_dir() and not path.is_symlink():
+                    _remove(path)
+                else:
+                    path.unlink()
+            report["records"]["bytes"] += size
+            report["bytes"] += size
+        report["records"]["runs"] += 1
 
 
 def main() -> int:
