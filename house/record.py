@@ -227,7 +227,11 @@ class Record:
             return {"head": head, "anchor": self.ref(ANCHOR), "events": state["sequence"],
                     "bundle": str(target)}
 
-    def restore(self, source: str, expected_anchor: str) -> dict:
+    def restore(self, source: str, expected_anchor: str, *, selected_head: str | None = None) -> dict:
+        """Restore a full bundle or a verified first-parent point within that bundle."""
+        if selected_head is not None:
+            require(len(selected_head) == 40 and all(c in "0123456789abcdef" for c in selected_head),
+                    "selected checkpoint head must be a full lowercase SHA-1 object ID")
         with self.locked():
             require(not self.ref(REF) and not self.ref(ANCHOR), "refuse to overwrite an existing house")
             source = str(Path(source).resolve())
@@ -240,6 +244,11 @@ class Record:
             try:
                 self.git("fetch", "--no-write-fetch-head", source,
                          f"{REF}:{prefix}/ledger", f"{ANCHOR}:{prefix}/foundation")
+                if selected_head is not None and selected_head != refs[REF]:
+                    lineage = self.git("rev-list", "--first-parent", refs[REF]).decode().splitlines()
+                    require(selected_head in lineage,
+                            "selected checkpoint is outside the bundle's first-parent history")
+                    refs[REF] = selected_head
                 # Validate the imported chain using an isolated Record view.
                 reader = Record(self.root)
                 original_ref = reader.ref
