@@ -22,7 +22,7 @@ def write_fixture(destination):
     (base/'trial.js').write_text('''data={timezone:'UTC'};frame={residents:[],shelf:{needs:[
     {id:'instrument',status:'open',for:'Sample instrument',plain:'An instrument for the workshop.',ask:'Please provide an instrument for careful measurements.',author:'trial',unlocks:'Measurements another reader can repeat.'},
     {id:'answered',status:'granted',for:'Sample library',plain:'Access to a research library.',ask:'Please provide library access.',note:'Access is ready.',author:'trial'}]}};
-    roomPanel=()=>{const root=document.getElementById('trial-desk');root.replaceChildren();renderStewardDesk(root);};
+    roomPanel=()=>{const root=document.getElementById('trial-desk');clearCountingContents(root);renderStewardDesk(root);};
     lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
     roomPanel();document.getElementById('trial-refresh').addEventListener('click',()=>setTimeout(()=>{
     refreshView();const root=document.getElementById('trial-desk');
@@ -41,13 +41,23 @@ const need={id:'ask / one',status:'open',for:'The instrument',plain:'An instrume
  ask:'Please provide the instrument.',author:'mica'};
 frame={residents:[],shelf:{needs:[need,{...need,id:'answered',status:'granted',note:'It is ready.'}]}};
 const original=JSON.stringify(frame);
-roomPanel=()=>{root.replaceChildren();renderStewardDesk(root);};
+root.querySelectorAll=selector=>all(root).filter(node=>node.tag===selector);
+roomPanel=()=>{clearCountingContents(root);renderStewardDesk(root);};
 lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
 render=()=>roomPanel();
 const rows=cls=>all(root).filter(n=>n.className===cls);
 const summary=row=>row.children.find(n=>n.tag==='summary');
 const toggle=(row,open)=>{row.open=open;row.listeners.toggle?.();};
 roomPanel();
+const pending=rows('steward-order')[0];
+pending.open=true;
+summary(pending).focus();
+refreshView();
+assert.equal(rows('steward-order')[0].open,true,'The open state survives before toggle fires');
+assert.equal(document.activeElement,summary(rows('steward-order')[0]));
+rows('steward-order')[0].open=false;
+refreshView(true);
+assert.equal(rows('steward-order')[0].open,false,'The closed state survives before toggle fires');
 toggle(rows('steward-order')[0],true);
 toggle(rows('steward-ask')[0],true);
 toggle(rows('steward-answered')[0],true);
@@ -76,7 +86,7 @@ for(const changed of [false,true]) {
 }
 toggle(rows('steward-ask')[0],false);refreshView();assert.equal(rows('steward-ask')[0].open,false);
 // A queued toggle from a detached old letter cannot undo newer reading state.
-const detached=rows('steward-order')[0];detached.isConnected=false;detached.open=false;
+const detached=pending;detached.isConnected=false;detached.open=false;
 detached.listeners.toggle();refreshView();assert.equal(rows('steward-order')[0].open,true);
 // Reordering asks keeps the state attached to identity, not list position.
 frame.shelf.needs.reverse();refreshView();
