@@ -153,6 +153,27 @@ assert.equal(document.activeElement,get(focused.id));
 assert.equal(links.at(-1).href,'https://github.com/Someblueman/emberhall/blob/main/docs/skills/README.md');
 ''')
 
+    def test_search_accepts_command_name_separators(self):
+        self.run_renderer(r'''
+renderToolShedRoom(root);
+const search=get('toolshed-search'), kind=get('toolshed-kind');
+const matchingLinks=()=>Array.from(all(get('toolshed-entries'))
+  .filter(node=>node.id?.startsWith('toolshed-entry-')),node=>node.id);
+for(const spelling of ['build cold archive','build_cold_archive','build-cold-archive']){
+  search.value=spelling;
+  search.listeners.input();
+  assert.deepEqual(matchingLinks(),['toolshed-entry-scripts/build_cold_archive.py'],spelling);
+}
+kind.value='skills';
+kind.listeners.change();
+assert.deepEqual(matchingLinks(),[]);
+kind.value='all';
+kind.listeners.change();
+search.value='--idea';
+search.listeners.input();
+assert.deepEqual(matchingLinks(),['toolshed-entry-docs/READ_ONE_IDEA.md']);
+''')
+
     def test_search_filters_clear_and_redraw(self):
         self.run_renderer(r''' 
 root.replaceChildren();renderToolShedRoom(root);

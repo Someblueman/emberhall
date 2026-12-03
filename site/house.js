@@ -3460,10 +3460,12 @@ function renderToolShedRoom(content) {
     }
   };
   function draw() {
-    const words=workshopSearchText(toolShedState.query).split(/\s+/).filter(Boolean);
+    // Treat separators inside names alike while preserving command flags such as --idea.
+    const searchText=value=>workshopSearchText(value.replace(/([a-z0-9])[-_]+(?=[a-z0-9])/gi,"$1 "));
+    const words=searchText(toolShedState.query).split(/\s+/).filter(Boolean);
     const matches=items=>items.filter(([name,path,saves,used,guide,secondUse])=>{
       if(toolShedState.use==="second"&&!secondUse)return false;
-      const searchable=workshopSearchText([name,path,saves,used,guide].join(" "));
+      const searchable=searchText([name,path,saves,used,guide].join(" "));
       return words.every(word=>searchable.includes(word));
     });
     const tools=toolShedState.kind==="skills"?[]:matches(toolShedTools);
