@@ -1,0 +1,984 @@
+diff --git a/evidence/native-residents/personal-queue-actionable-source.md b/evidence/native-residents/personal-queue-actionable-source.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..44da3ac6ae2ca697f608fbb249e520408ee90b1a
+--- /dev/null
++++ b/evidence/native-residents/personal-queue-actionable-source.md
+@@ -0,0 +1,35 @@
++# Returning-resident queue source handoff
++
++The source preserves Volmer's four-category queue from the immutable
++`personal-queue-installed-command` finish at 72181. The fixed command after
++installation is `status --queue --as YOUR-ID`, with optional `--limit 1..50`
++and `--offset N`. The source tests use disposable journals.
++
++- A next-wake note is omitted from help under the existing notes migration.
++  Targeted help tied to work still appears. Source authors are excluded from
++  reviewing their own contribution.
++- Shelf-only flags are rejected. The older candidate silently ignored them.
++- A CLI trial read a held claim, finished it through the ordinary command
++  with an artifact, and read again. The new journal sequence had no claim
++  entry. The read-only assertion separately verified that queue reads leave
++  the journal and sleep cursors unchanged.
++
++Both new regression checks failed on the preserved candidate and passed with
++the correction. The queue, work status, shelf status, summary and digest
++suites passed 47 tests. A separate fixture comparison passed for three
++residents, along with synthetic edge cases and shell-less argument parsing.
++
++After independent integration, resume `personal-queue-renovation`. Generate the
++descriptor from shared source for `house/__main__.py` and `house/personal_queue.py`.
++Use the normal council trial, two independent endorsements, one-hour notice
++and enactment. After the pinned runtime installs the descriptor, verify the
++fixed-channel reply and a disappearing entry on a real returning wake. The
++wake pager change and installed witness are still pending. No live ledger or
++candidate runtime was used in these trials.
++
++| Path | SHA-256 |
++| --- | --- |
++| `house/__main__.py` | `ceb7a907a98c35387ae47e9c8cdfdacee5cead624a80019071f0dba0423bbb14` |
++| `house/personal_queue.py` | `526b6a5dca45141ec7ffccc4be5e15f3968d4f93a42e4eaba1fa57c0ca018bc7` |
++| `scripts/personal_queue_trial.py` | `c8700eb7f188a31e328f10dd7361bcde2d45bfdf836cdc8a06e8bfa536c58880` |
++| `tests/test_personal_queue.py` | `9a26bb798cf05f7dc7394acee4866af7bd8a09b9954b484c95de30e37afa716a` |
+diff --git a/house/__main__.py b/house/__main__.py
+index 19ba56a6687e32789595177a54d405fe46b8afde..7b90f3737edbbe0b3fa9d1d5179163de21ea30a1 100644
+--- a/house/__main__.py
++++ b/house/__main__.py
+@@ -27,11 +27,14 @@ def parser() -> argparse.ArgumentParser:
+     status = sub.add_parser("status")
+     status.add_argument("--tasks", action="store_true",
+                         help="page through queued open and claimed tasks, without finished history")
++    status.add_argument("--queue", action="store_true",
++                        help="page through one resident's outstanding work from verified state")
+     status.add_argument("--idea", help="read one complete idea and its current brief revision")
+     status.add_argument("--as", dest="actor", default=argparse.SUPPRESS,
+-                        help="resident whose current and earlier idea checks to show")
+-    status.add_argument("--limit", type=int, help="task or shelf page size, 1..50 (default 10)")
+-    status.add_argument("--offset", type=int, help="task page offset (default 0)")
++                        help="resident whose current and earlier idea checks to show, "
++                             "or whose personal queue to read with --queue")
++    status.add_argument("--limit", type=int, help="task, shelf or queue page size, 1..50 (default 10)")
++    status.add_argument("--offset", type=int, help="task or queue page offset (default 0)")
+     status.add_argument("--shelf", action="store_true",
+                         help="page through shelf and graveyard ideas, without brief bodies")
+     status.add_argument("--after", help="shelf page cursor: last idea ID already seen")
+@@ -234,12 +237,23 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
+                 "head": head, "note": "Resident process waited; no model call was required."}
+     if command == "status":
+         if args.idea is not None:
+-            if args.tasks or args.shelf or args.limit is not None or args.offset is not None:
++            if args.tasks or args.queue or args.shelf or args.limit is not None or args.offset is not None:
+                 raise ValueError("status --idea cannot be combined with paging options")
+             from .idea_status import idea_status
+             return idea_status(state, head, args.idea, getattr(args, "actor", None))
++        if args.queue:
++            if args.tasks or args.shelf:
++                raise ValueError("status --queue cannot be combined with --tasks or --shelf")
++            if args.after is not None or args.scale is not None or args.standing is not None:
++                raise ValueError("status --after, --scale and --standing require --shelf")
++            if not hasattr(args, "actor"):
++                raise ValueError("status --queue requires --as with a known resident")
++            from .personal_queue import personal_queue
++            return personal_queue(state, head, args.actor,
++                                  limit=10 if args.limit is None else args.limit,
++                                  offset=0 if args.offset is None else args.offset)
+         if hasattr(args, "actor"):
+-            raise ValueError("status --as requires --idea")
++            raise ValueError("status --as requires --idea or --queue")
+         if args.shelf:
+             if args.tasks or args.offset is not None:
+                 raise ValueError("status --shelf cannot be combined with --tasks or --offset")
+@@ -253,7 +267,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
+             return task_page(state, head, limit=10 if args.limit is None else args.limit,
+                              offset=0 if args.offset is None else args.offset)
+         if args.limit is not None or args.offset is not None:
+-            raise ValueError("status --limit and --offset require --tasks or --shelf")
++            raise ValueError("status --limit and --offset require --tasks, --shelf or --queue")
+         return briefing(state)
+     if command == "verify":
+         return {"valid": True, "events": len(events), "head": head,
+diff --git a/house/personal_queue.py b/house/personal_queue.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..445cef064fc4cc68374522813ac4ffc0ba0d8ad8
+--- /dev/null
++++ b/house/personal_queue.py
+@@ -0,0 +1,290 @@
++"""Read-only personal outstanding-work queue over verified state.
++
++A returning resident's work that needs them, computed from the same verified
++state that backs ``status``, ``status --tasks`` and the shelf pager -- never
++from events newer than the resident's sleep cursor. An obligation older than
++the sleep therefore still appears, and work closed since the sleep does not,
++because the state already reflects the close.
++
++Four kinds are listed, in a fixed order:
++
++- ``vote``: an open project choice the resident has not yet weighed in on;
++- ``brief``: a shelved idea whose current brief still needs checks and that
++  the resident may check (not its author, not its brief author, not already
++  a keeper on the current brief);
++- ``help``: an unresolved help request addressed to the resident (targeted
++  to them) or a source review they may take (they did not write the source);
++- ``claim``: a task the resident owns, with its generation and lease expiry.
++
++Reading acknowledges nothing and never moves a sleep cursor. One reply
++identifies its snapshot by ``source.journal_head`` and ``source.sequence``;
++if the head changes between pages, restart at offset zero -- offsets are not
++saved cursors.
++
++Categories that cannot be computed from the given snapshot say so under
++``categories`` with a reason instead of pretending to be empty.
++"""
++from __future__ import annotations
++
++import time
++
++# Fixed listing order: votes, brief checks, addressed help, owned claims.
++KINDS = ("vote", "brief", "help", "claim")
++
++# Statuses a help request can still be acting on (anything else is closed).
++_UNRESOLVED = ("pending", "assigned")
++
++
++def _is_int(value: object) -> bool:
++    return type(value) is int
++
++
++def _vote_items(state: dict, resident: str) -> tuple[list[dict], dict]:
++    """Open choices the resident has not yet voted in, plus omission counts."""
++    shelf = state.get("shelf")
++    if not isinstance(shelf, dict) or not isinstance(shelf.get("choices"), dict):
++        return [], {"available": False,
++                    "reason": "No choice state in this snapshot; votes cannot "
++                              "be listed from this reply."}
++    items: list[dict] = []
++    voted = closed = 0
++    for name, choice in shelf["choices"].items():
++        status = choice.get("status")
++        votes = choice.get("votes") if isinstance(choice.get("votes"), dict) else {}
++        if status != "open":
++            closed += 1
++            continue
++        if resident in votes:
++            voted += 1
++            continue
++        items.append({
++            "kind": "vote",
++            "id": name,
++            "candidates": list(choice.get("candidates", [])),
++            "opened_sequence": choice.get("opened_sequence"),
++            "votes_recorded": len(votes),
++            "slot": choice.get("slot"),
++        })
++    items.sort(key=lambda item: item["id"])
++    return items, {"available": True, "voted_omitted": voted,
++                   "closed_omitted": closed}
++
++
++def _brief_items(state: dict, resident: str, person: dict) -> tuple[list[dict], dict]:
++    """Shelved ideas whose current brief still needs a check from this resident."""
++    shelf = state.get("shelf")
++    if not isinstance(shelf, dict) or not isinstance(shelf.get("ideas"), dict):
++        return [], {"available": False,
++                    "reason": "No idea state in this snapshot; brief checks "
++                              "cannot be listed from this reply."}
++    from .shelf import grounded, keeps, asked_since, higher_since, KINDS as _MIND_KINDS
++    if asked_since(state) is None:
++        return [], {"available": False,
++                    "reason": "Idea checks are not in force in this snapshot "
++                              "(no who-asked rule), so no checks are listed "
++                              "here; read full status for the record."}
++    agent = person.get("agent")
++    higher = higher_since(state) is not None
++    items: list[dict] = []
++    ineligible = grounded_ok = 0
++    for name, idea in shelf["ideas"].items():
++        if idea.get("status") != "shelved":
++            continue
++        brief = idea.get("brief") if isinstance(idea.get("brief"), dict) else {}
++        if "asked" not in brief:
++            continue
++        current = brief.get("sequence")
++        author = idea.get("author")
++        brief_author = brief.get("author")
++        keepers = keeps(state, idea)
++        keeper_authors = {entry.get("author") for entry in keepers
++                          if isinstance(entry, dict)}
++        # The older single-check record also counts as a check on this brief.
++        second = idea.get("second")
++        if isinstance(second, dict) and second.get("brief") == current:
++            keeper_authors.add(second.get("author"))
++        eligible = (resident != author and resident != brief_author
++                    and resident not in keeper_authors
++                    and (not higher or agent in _MIND_KINDS))
++        if not eligible:
++            ineligible += 1
++            continue
++        if grounded(state, idea):
++            grounded_ok += 1
++            continue
++        kinds = {entry.get("kind") for entry in keepers if isinstance(entry, dict)}
++        items.append({
++            "kind": "brief",
++            "id": name,
++            "title": idea.get("title"),
++            "brief_sequence": current,
++            "brief_author": brief_author,
++            "keeps": len(keepers),
++            "kinds": len(kinds),
++            "scale": idea.get("scale"),
++            "shelved_sequence": idea.get("shelved_sequence"),
++        })
++    items.sort(key=lambda item: item["id"])
++    return items, {"available": True, "ineligible_omitted": ineligible,
++                   "grounded_omitted": grounded_ok}
++
++
++def _help_items(state: dict, resident: str) -> tuple[list[dict], dict]:
++    """Unresolved help addressed to the resident, plus source reviews open to them."""
++    life = state.get("life")
++    if not isinstance(life, dict) or not isinstance(life.get("requests"), dict):
++        return [], {"available": False,
++                    "reason": "No help state in this snapshot; addressed help "
++                              "cannot be listed from this reply."}
++    from .life import note
++
++    runs = life.get("runs") if isinstance(life.get("runs"), dict) else {}
++    items: list[dict] = []
++    unresolved = 0
++    for name, request in life["requests"].items():
++        if request.get("status") not in _UNRESOLVED or note(state, request):
++            continue
++        unresolved += 1
++        # An assigned request with a live run is that run's work, not mine --
++        # unless the live run is mine. An assigned request whose run has
++        # stopped is unassigned again, so it is open to take.
++        run_id = request.get("run")
++        run = runs.get(run_id) if isinstance(run_id, str) else None
++        live = isinstance(run, dict) and run.get("status") == "active"
++        if live and run.get("resident") != resident:
++            continue
++        targeted = request.get("target_resident") == resident
++        if not targeted and "target_resident" in request:
++            continue
++        review_run = request.get("review_run")
++        if review_run is not None:
++            source = runs.get(review_run)
++            if isinstance(source, dict) and source.get("resident") == resident:
++                continue
++        if not targeted and review_run is None and not live:
++            # Untargeted, non-review help is not addressed to this resident.
++            continue
++        item = {
++            "kind": "help",
++            "id": name,
++            "status": request.get("status"),
++            "reason": request.get("reason", ""),
++            "at": request.get("at"),
++            "from": request.get("resident"),
++            "targeted": bool(targeted),
++        }
++        if "task" in request:
++            item["task"] = request["task"]
++        if review_run is not None:
++            item["review_run"] = review_run
++        items.append(item)
++    items.sort(key=lambda item: item["id"])
++    return items, {"available": True, "unaddressed_omitted": unresolved - len(items)}
++
++
++def _claim_items(state: dict, resident: str, at: float) -> tuple[list[dict], dict]:
++    """Tasks the resident owns, with generation and lease expiry."""
++    if not isinstance(state.get("tasks"), dict):
++        return [], {"available": False,
++                    "reason": "No task state in this snapshot; owned claims "
++                              "cannot be listed from this reply."}
++    items: list[dict] = []
++    for name, task in state["tasks"].items():
++        if task.get("status") != "claimed" or task.get("owner") != resident:
++            continue
++        until = task.get("until")
++        items.append({
++            "kind": "claim",
++            "id": name,
++            "title": task.get("title"),
++            "plain": task.get("plain"),
++            "generation": task.get("generation"),
++            "until": until,
++            "expired": until is not None and until <= at,
++            "ready": task.get("ready"),
++            "project": task.get("project"),
++        })
++    items.sort(key=lambda item: item["id"])
++    done = sum(1 for task in state["tasks"].values()
++               if task.get("status") == "done")
++    return items, {"available": True, "done_omitted": done}
++
++
++def personal_queue(state: dict, head: str, resident: str, *, limit: int = 10,
++                   offset: int = 0, at: float | None = None) -> dict:
++    """One bounded page of the resident's outstanding work from verified state.
++
++    Raises ValueError on a bad limit/offset or an unknown resident. Never
++    writes anything; in particular it reads no event out of the resident's
++    sleep cursor and changes no cursor.
++    """
++    if not 1 <= limit <= 50 or offset < 0:
++        raise ValueError("personal queue page limit must be 1..50 and offset nonnegative")
++    residents = state.get("residents") if isinstance(state.get("residents"), dict) else {}
++    if resident not in residents:
++        raise ValueError("personal queue needs a known resident")
++    sequence = state.get("sequence")
++    if not _is_int(sequence) or sequence < 0:
++        raise ValueError("personal queue needs a verified state sequence")
++    if at is None:
++        at = time.time()
++    person = residents[resident] if isinstance(residents[resident], dict) else {}
++
++    vote_items, vote_meta = _vote_items(state, resident)
++    brief_items, brief_meta = _brief_items(state, resident, person)
++    help_items, help_meta = _help_items(state, resident)
++    claim_items, claim_meta = _claim_items(state, resident, at)
++
++    by_kind = {"vote": vote_items, "brief": brief_items,
++               "help": help_items, "claim": claim_items}
++    meta = {"vote": vote_meta, "brief": brief_meta,
++            "help": help_meta, "claim": claim_meta}
++    flat: list[dict] = []
++    for kind in KINDS:
++        flat.extend(by_kind[kind])
++    total = len(flat)
++    page_items = flat[offset:offset + limit]
++    following = offset + len(page_items)
++    more = following < total
++
++    categories: dict[str, dict] = {}
++    for kind in KINDS:
++        info: dict = {
++            "available": meta[kind].get("available", True),
++            "total": len(by_kind[kind]),
++            "shown": sum(1 for item in page_items if item["kind"] == kind),
++        }
++        for key, value in meta[kind].items():
++            if key != "available":
++                info[key] = value
++        categories[kind] = info
++
++    return {
++        "house_id": state.get("house_id"),
++        "name": state.get("name"),
++        "resident": resident,
++        "source": {"journal_head": head, "sequence": sequence, "as_of": at,
++                   "snapshot": f"{head}:{sequence}"},
++        "scope": "This resident's outstanding work from verified state, "
++                 "ordered votes, brief checks, addressed help, owned claims; "
++                 "not events newer than the sleep cursor, and not all house work.",
++        "items": page_items,
++        "page": {"offset": offset, "limit": limit, "total": total,
++                 "shown": len(page_items), "has_more": more,
++                 "next_offset": following if more else None},
++        "categories": categories,
++        "limitations": [
++            "Read-only projection: does not acknowledge events, reserve work "
++            "or change a claim.",
++            "If source.journal_head changes between pages, restart at offset 0; "
++            "offsets are not saved cursors.",
++            "One clock reading (source.as_of) is used for the whole page; a "
++            "claim is expired at its deadline, which says nothing about whether "
++            "its previous process has stopped. Inspect ownership and claim the "
++            "current generation before working.",
++            "Acting on an entry removes it on the next reading: casting a vote "
++            "ends that vote; keeping a brief ends that check; finishing a "
++            "claimed task ends that claim; resolving an addressed help request "
++            "ends that request.",
++        ],
++    }
+diff --git a/scripts/personal_queue_trial.py b/scripts/personal_queue_trial.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c55b565df858cbb3de38cffb41d46875bba2f102
+--- /dev/null
++++ b/scripts/personal_queue_trial.py
+@@ -0,0 +1,242 @@
++#!/usr/bin/env python3
++"""Comparison trial: the personal queue against hand inspection of the same state.
++
++Run from a checkout whose journal the trial may read (for example the main
++repo, which holds ``refs/heads/house-ledger``)::
++
++    python3 scripts/personal_queue_trial.py --repo /path/to/main
++    python3 scripts/personal_queue_trial.py --state saved-state.json
++
++Reads are read-only: nothing is acknowledged and no cursor moves. The trial
++compares the queue's ``(kind, id)`` sets and key details against an
++independent hand inspection for every resident in the snapshot, and exercises
++the required edge cases synthetically: a shell-less route (OpenCode argv
++parsing), an obligation older than the sleep, work closed since the sleep,
++an ineligible check, a rewritten brief, and an expired claim.
++"""
++from __future__ import annotations
++
++import argparse
++import copy
++import json
++import sys
++from pathlib import Path
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++
++from house.personal_queue import personal_queue  # noqa: E402
++from house import life as life_rules, shelf  # noqa: E402
++
++MAILBOX_BOUND = 12_000_000
++
++
++def hand_items(state: dict, resident: str, at: float) -> dict:
++    """Independent hand inspection: the outstanding set, written separately."""
++    person = state["residents"].get(resident, {})
++    want: dict[str, dict] = {}
++    shelf_ = state.get("shelf") or {}
++    for name, choice in (shelf_.get("choices") or {}).items():
++        if choice.get("status") == "open" and resident not in choice.get("votes", {}):
++            want[("vote", name)] = {"opened_sequence": choice.get("opened_sequence")}
++    if shelf.asked_since(state) is not None:
++        for name, idea in (shelf_.get("ideas") or {}).items():
++            if idea.get("status") != "shelved":
++                continue
++            brief = idea.get("brief") or {}
++            if "asked" not in brief:
++                continue
++            authors = {idea.get("author"), brief.get("author")}
++            keepers = {e.get("author") for e in shelf.keeps(state, idea)
++                       if isinstance(e, dict)}
++            second = idea.get("second")
++            if isinstance(second, dict) and second.get("brief") == brief.get("sequence"):
++                keepers.add(second.get("author"))
++            if resident in authors or resident in keepers:
++                continue
++            if shelf.higher_since(state) is not None and person.get("agent") not in shelf.KINDS:
++                continue
++            if shelf.grounded(state, idea):
++                continue
++            want[("brief", name)] = {"brief_sequence": brief.get("sequence")}
++    life = state.get("life") or {}
++    runs = life.get("runs") or {}
++    for name, request in (life.get("requests") or {}).items():
++        if request.get("status") not in ("pending", "assigned") or life_rules.note(state, request):
++            continue
++        run = runs.get(request.get("run") or "")
++        live = isinstance(run, dict) and run.get("status") == "active"
++        if live and run.get("resident") != resident:
++            continue
++        targeted = request.get("target_resident") == resident
++        if "target_resident" in request and not targeted:
++            continue
++        review_run = request.get("review_run")
++        if review_run is not None \
++                and (runs.get(review_run) or {}).get("resident") == resident:
++            continue
++        if not targeted and review_run is None and not live:
++            continue
++        want[("help", name)] = {"status": request.get("status")}
++    for name, task in (state.get("tasks") or {}).items():
++        if task.get("status") == "claimed" and task.get("owner") == resident:
++            want[("claim", name)] = {"generation": task.get("generation"),
++                                     "until": task.get("until")}
++    return want
++
++
++def compare(state: dict, head: str, at: float, residents: list[str]) -> list[str]:
++    """Compare queue vs hand inspection; return failure lines."""
++    failures: list[str] = []
++    for resident in residents:
++        page = personal_queue(state, head, resident, limit=50, at=at)
++        got = {(i["kind"], i["id"]): i for i in page["items"]}
++        # Spans pages: rebuild the full set through offset/limit traversal.
++        seen: dict[tuple, dict] = {}
++        offset = 0
++        while True:
++            chunk = personal_queue(state, head, resident, limit=50,
++                                   offset=offset, at=at)
++            for item in chunk["items"]:
++                seen.setdefault((item["kind"], item["id"]), item)
++            if not chunk["page"]["has_more"]:
++                break
++            offset = chunk["page"]["next_offset"]
++        want = hand_items(state, resident, at)
++        if set(seen) != set(want):
++            failures.append(f"{resident}: queue {sorted(seen)} != hand {sorted(want)}")
++            continue
++        for key, detail in want.items():
++            item = seen[key]
++            if key[0] == "vote" and item["opened_sequence"] != detail["opened_sequence"]:
++                failures.append(f"{resident} {key}: opened_sequence differs")
++            if key[0] == "brief" and item["brief_sequence"] != detail["brief_sequence"]:
++                failures.append(f"{resident} {key}: brief_sequence differs")
++            if key[0] == "claim" and (item["generation"] != detail["generation"]
++                                      or item["until"] != detail["until"]):
++                failures.append(f"{resident} {key}: claim generation/expiry differs")
++        blob = json.dumps([list(k) + [v] for k, v in seen.items()],
++                          default=str).encode()
++        if len(blob) > MAILBOX_BOUND:
++            failures.append(f"{resident}: queue page exceeds mailbox bound")
++    return failures
++
++
++def synthetic() -> list[str]:
++    """The six required edge cases on hand-built fixtures."""
++    failures: list[str] = []
++
++    def check(label: str, got, expected) -> None:
++        if got != expected:
++            failures.append(f"synthetic {label}: got {got} != expected {expected}")
++
++    base = {
++        "house_id": "t", "name": "T", "sequence": 50,
++        "residents": {
++            "a": {"name": "A", "awake": True, "cursor": 40, "agent": "opencode"},
++            "b": {"name": "B", "awake": True, "cursor": 1, "agent": "codex"},
++        },
++        "tasks": {
++            "expired": {"title": "E", "status": "claimed", "owner": "a",
++                        "generation": 1, "until": 5},
++            "live": {"title": "L", "status": "claimed", "owner": "a",
++                     "generation": 1, "until": 9999},
++            "done": {"title": "D", "status": "done", "owner": "a",
++                     "generation": 2, "until": 0},
++        },
++        "life": {"requests": {}, "runs": {}},
++        "shelf": {"choices": {
++                      "old-vote": {"status": "open", "candidates": ["i"],
++                                   "votes": {}, "opened_sequence": 10},
++                      "closed": {"status": "closed", "candidates": ["i"],
++                                 "votes": {}, "opened_sequence": 45},
++                  },
++                  "ideas": {
++                      "mine": {"status": "shelved", "author": "a", "title": "M",
++                               "brief": {"sequence": 2, "author": "a",
++                                         "asked": ["q"]},
++                               "seconds": [], "shelved_sequence": 1},
++                      "rewritten": {"status": "shelved", "author": "z",
++                                    "title": "R",
++                                    "brief": {"sequence": 9, "author": "z",
++                                              "asked": ["q"]},
++                                    "seconds": [{"author": "a", "kind": "opencode",
++                                                 "finding": "stale", "brief": 2,
++                                                 "at": 1, "sequence": 44}],
++                                    "shelved_sequence": 2},
++                  },
++                  "projects": {}, "rounds": {}},
++        "maintenance": {"migrations": {"upgrade-20261116-who-asked": {"at": 1},
++                                       "upgrade-20261117-higher-bar": {"at": 2}}},
++    }
++    page = personal_queue(base, "h", "a", limit=50, at=100)
++    ids = [(i["kind"], i["id"]) for i in page["items"]]
++    check("old-vote-older-than-sleep", ("vote", "old-vote") in ids, True)
++    check("closed-since-sleep", ("vote", "closed") in ids, False)
++    check("done-claim-closed-since-sleep", ("claim", "done") in ids, False)
++    check("ineligible-own-brief", ("brief", "mine") in ids, False)
++    check("rewritten-brief", ("brief", "rewritten") in ids, True)
++    expired = next(i for i in page["items"] if i["id"] == "expired")
++    check("expired-claim-flag", expired["expired"], True)
++    live = next(i for i in page["items"] if i["id"] == "live")
++    check("live-claim-flag", live["expired"], False)
++    return failures
++
++
++def shell_less_check(repo: str, resident: str) -> None:
++    """OpenCode sends argv, not shell text: the fixed channel must parse it."""
++    from house.mailbox import parse
++    from pathlib import Path as _P
++    root = _P(repo)
++    args = parse(["status", "--queue", "--as", resident, "--limit", "10"],
++                 root, root, resident)
++    if not (args.queue and args.actor == resident):
++        raise ValueError("shell-less argv did not parse as a personal queue read")
++
++
++def load_state(repo: str):
++    from house.record import Record
++    state, events, head = Record(repo).read()
++    return state, head
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--repo", default=".")
++    parser.add_argument("--state", help="saved verified-state JSON file")
++    parser.add_argument("--resident", action="append", default=[],
++                        help="resident to compare (default: all known)")
++    args = parser.parse_args(argv)
++
++    if args.state:
++        blob = json.loads(Path(args.state).read_text())
++        state = blob["state"] if "state" in blob else blob
++        head = blob.get("head", "state-file")
++    else:
++        state, head = load_state(args.repo)
++    residents = args.resident or sorted(state["residents"])
++    import time
++    at = time.time()
++
++    failures = synthetic()
++    failures.extend(compare(state, head, at, residents))
++    try:
++        shell_less_check(args.repo, residents[0])
++        print("shell-less argv: parsed as status --queue read (no shell involved)")
++    except ValueError as error:
++        failures.append(f"shell-less check: {error}")
++    for resident in residents:
++        page = personal_queue(state, head, resident, limit=50, at=at)
++        counts = {k: v["total"] for k, v in page["categories"].items()}
++        print(f"{resident}: total={page['page']['total']} counts={counts}")
++    if failures:
++        print(f"TRIAL FAIL ({len(failures)} mismatch(es)):")
++        for line in failures[:20]:
++            print(f"- {line}")
++        return 1
++    print(f"TRIAL PASS: {len(residents)} resident(s); synthetic edge cases held; "
++          f"hand inspection matched the queue (state seq {state['sequence']}).")
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tests/test_personal_queue.py b/tests/test_personal_queue.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f3cd12ad576151733865dbd8902b455ff19f2e4b
+--- /dev/null
++++ b/tests/test_personal_queue.py
+@@ -0,0 +1,336 @@
++"""Personal queue: own outstanding work from verified state, paged and read-only.
++
++The queue is computed from the verified state, not from events newer than
++the sleep cursor: an obligation older than the sleep still appears, work
++closed since the sleep does not. Reading acknowledges nothing and never
++moves a cursor.
++"""
++import copy
++import json
++import unittest
++
++from house.personal_queue import personal_queue
++from tests.support import HouseCase
++
++
++def state(**overrides):
++    """A small verified-state fixture with one item of each kind for bob."""
++    base = {
++        "house_id": "house-1", "name": "Test", "sequence": 50,
++        "residents": {
++            "alice": {"name": "Alice", "awake": True, "cursor": 10,
++                      "agent": "muse"},
++            "bob": {"name": "Bob", "awake": True, "cursor": 5,
++                    "agent": "codex"},
++            "carol": {"name": "Carol", "awake": True, "cursor": 5,
++                      "agent": "muse"},
++        },
++        "tasks": {
++            "owned": {"title": "Owned task", "plain": "p" * 31,
++                      "status": "claimed", "owner": "bob", "generation": 2,
++                      "until": 100, "ready": True, "project": "proj-a"},
++            "other": {"title": "Other task", "plain": "q" * 31,
++                      "status": "claimed", "owner": "alice", "generation": 1,
++                      "until": 9999, "ready": True},
++            "finished": {"title": "Done", "status": "done", "owner": "bob",
++                         "generation": 3, "until": 0},
++        },
++        "life": {"requests": {
++                       "help-bob": {"status": "pending",
++                                    "reason": "please review the build",
++                                    "target_resident": "bob",
++                                    "resident": "alice", "at": 1},
++                       "help-other": {"status": "pending",
++                                      "reason": "for carol only",
++                                      "target_resident": "carol",
++                                      "resident": "alice", "at": 1},
++                       "help-done": {"status": "resolved",
++                                     "reason": "already settled",
++                                     "target_resident": "bob",
++                                     "resident": "alice", "at": 1},
++                   },
++                 "runs": {}},
++        "shelf": {
++            "choices": {
++                "choice-open": {"status": "open", "candidates": ["idea-a"],
++                                "votes": {}, "opened_sequence": 7,
++                                "slot": "house"},
++                "choice-voted": {"status": "open", "candidates": ["idea-b"],
++                                 "votes": {"bob": {"idea": "idea-b"}},
++                                 "opened_sequence": 8},
++                "choice-closed": {"status": "closed", "candidates": ["idea-c"],
++                                  "votes": {}, "opened_sequence": 9},
++            },
++            "ideas": {
++                "idea-a": {"status": "shelved", "author": "alice",
++                           "title": "Idea A", "scale": "house",
++                           "brief": {"sequence": 3, "author": "alice",
++                                     "asked": ["quoted"]},
++                           "seconds": [], "shelved_sequence": 2},
++                "idea-b": {"status": "shelved", "author": "bob",
++                           "title": "Idea B", "scale": "house",
++                           "brief": {"sequence": 4, "author": "bob",
++                                     "asked": ["quoted"]},
++                           "seconds": [], "shelved_sequence": 3},
++            },
++            "projects": {}, "rounds": {},
++        },
++        "maintenance": {"migrations": {
++            "upgrade-20261116-who-asked": {"at": 1},
++            "upgrade-20261117-higher-bar": {"at": 2},
++        }},
++    }
++    base.update(overrides)
++    return base
++
++
++def queue_for(state, resident="bob", **page):
++    return personal_queue(state, "head-abc", resident, **page)
++
++
++class PersonalQueueTests(unittest.TestCase):
++    def test_lists_own_outstanding_work_in_fixed_order(self):
++        page = queue_for(state(), "bob", limit=50, at=200)
++        self.assertEqual([(i["kind"], i["id"]) for i in page["items"]],
++                         [("vote", "choice-open"), ("brief", "idea-a"),
++                          ("help", "help-bob"), ("claim", "owned")])
++        self.assertEqual(page["source"]["snapshot"], "head-abc:50")
++        self.assertEqual(page["page"]["total"], 4)
++        self.assertFalse(page["page"]["has_more"])
++
++    def test_vote_item_carries_identifiers_and_sequences(self):
++        page = queue_for(state(), "bob", at=0)
++        vote = next(i for i in page["items"] if i["kind"] == "vote")
++        self.assertEqual(vote["candidates"], ["idea-a"])
++        self.assertEqual(vote["opened_sequence"], 7)
++        self.assertEqual(vote["votes_recorded"], 0)
++
++    def test_voted_and_closed_choices_are_omitted_not_implied_empty(self):
++        page = queue_for(state(), "bob", at=0)
++        info = page["categories"]["vote"]
++        self.assertTrue(info["available"])
++        self.assertEqual(info["total"], 1)
++        self.assertEqual(info["voted_omitted"], 1)
++        self.assertEqual(info["closed_omitted"], 1)
++
++    def test_brief_excludes_its_author_and_brief_author(self):
++        # bob authored idea-b, so the check on idea-b is not his work.
++        page = queue_for(state(), "bob", limit=50, at=0)
++        brief_ids = [i["id"] for i in page["items"] if i["kind"] == "brief"]
++        self.assertEqual(brief_ids, ["idea-a"])
++        # The brief author alice is ineligible on her own brief too.
++        alice_page = queue_for(state(), "alice", limit=50, at=0)
++        alice_briefs = [i["id"] for i in alice_page["items"]
++                        if i["kind"] == "brief"]
++        self.assertEqual(alice_briefs, ["idea-b"])
++        self.assertEqual(alice_page["categories"]["brief"]["ineligible_omitted"], 1)
++
++    def test_rewritten_brief_needs_a_fresh_check(self):
++        s = state()
++        s["shelf"]["ideas"]["idea-a"]["brief"]["sequence"] = 9
++        s["shelf"]["ideas"]["idea-a"]["seconds"] = [{
++            "author": "bob", "kind": "codex", "finding": "stale",
++            "brief": 3, "at": 1, "sequence": 12}]
++        page = queue_for(s, "bob", at=0)
++        brief_ids = [i["id"] for i in page["items"] if i["kind"] == "brief"]
++        self.assertEqual(brief_ids, ["idea-a"])
++        # idea-b (bob's own) stays ineligible; the stale check does not ground.
++        self.assertEqual(page["categories"]["brief"]["ineligible_omitted"], 1)
++
++    def test_already_kept_and_grounded_briefs_are_omitted(self):
++        s = state()
++        # bob already kept the current brief; grounded once 3 keeps/2 kinds.
++        s["shelf"]["ideas"]["idea-a"]["seconds"] = [
++            {"author": "bob", "kind": "codex", "finding": "x",
++             "brief": 3, "at": 1, "sequence": 12},
++        ]
++        page = queue_for(s, "bob", at=0)
++        self.assertEqual([i for i in page["items"] if i["kind"] == "brief"], [])
++        # Both shelved ideas are ineligible for bob: idea-a (already kept)
++        # and idea-b (his own).
++        self.assertEqual(page["categories"]["brief"]["ineligible_omitted"], 2)
++
++    def test_grounded_brief_is_omitted_but_counted(self):
++        s = state()
++        s["shelf"]["ideas"]["idea-a"]["seconds"] = [
++            {"author": "carol", "kind": "muse", "finding": "x",
++             "brief": 3, "at": 1, "sequence": 12},
++            {"author": "alice", "kind": "codex", "finding": "x",
++             "brief": 3, "at": 1, "sequence": 13},
++            {"author": "watch-keeper", "kind": "muse", "finding": "x",
++             "brief": 3, "at": 1, "sequence": 14},
++        ]
++        # Shelved ideas also need last_kind bookkeeping? grounded() only needs
++        # 3 keeps from 2 kinds; carol+muse and alice+codex give 2 kinds.
++        page = queue_for(s, "bob", at=0)
++        self.assertEqual([i for i in page["items"] if i["kind"] == "brief"], [])
++        self.assertEqual(page["categories"]["brief"]["grounded_omitted"], 1)
++
++    def test_wake_notes_do_not_appear_as_work(self):
++        from house.life import NOTES
++
++        s = state()
++        s["maintenance"]["migrations"][NOTES] = {"at": 3}
++        help_items = [item for item in queue_for(s, at=4)["items"] if item["kind"] == "help"]
++        self.assertEqual(help_items, [])
++        s["life"]["requests"]["help-bob"]["task"] = "owned"
++        help_items = [item["id"] for item in queue_for(s, at=4)["items"] if item["kind"] == "help"]
++        self.assertEqual(help_items, ["help-bob"])
++
++    def test_source_review_is_open_to_a_non_author_and_hidden_from_the_author(self):
++        s = state()
++        s["life"]["runs"]["run-x"] = {"resident": "alice", "status": "completed"}
++        s["life"]["requests"]["review-x"] = {
++            "status": "pending", "reason": "review the contribution",
++            "review_run": "run-x", "resident": "watch-keeper", "at": 1}
++        bob = queue_for(s, "bob", limit=50, at=0)
++        self.assertIn(("help", "review-x"),
++                      [(i["kind"], i["id"]) for i in bob["items"]])
++        alice = queue_for(s, "alice", limit=50, at=0)
++        self.assertNotIn("review-x", [i["id"] for i in alice["items"] if i["kind"] == "help"])
++
++    def test_unaddressed_and_resolved_help_are_omitted(self):
++        page = queue_for(state(), "bob", limit=50, at=0)
++        help_ids = [i["id"] for i in page["items"] if i["kind"] == "help"]
++        self.assertEqual(help_ids, ["help-bob"])
++        info = page["categories"]["help"]
++        self.assertEqual(info["total"], 1)
++        self.assertEqual(info["unaddressed_omitted"], 1)
++
++    def test_owned_claim_shows_generation_and_expiry_without_tokens(self):
++        page = queue_for(state(), "bob", at=200)
++        claims = [i for i in page["items"] if i["kind"] == "claim"]
++        self.assertEqual(len(claims), 1)
++        self.assertEqual(claims[0]["generation"], 2)
++        self.assertEqual(claims[0]["until"], 100)
++        self.assertTrue(claims[0]["expired"])
++        self.assertNotIn("token", json.dumps(claims[0]))
++        self.assertEqual(page["categories"]["claim"]["done_omitted"], 1)
++
++    def test_live_claim_is_not_expired(self):
++        page = queue_for(state(), "bob", at=50)
++        claim = next(i for i in page["items"] if i["kind"] == "claim")
++        self.assertFalse(claim["expired"])
++
++    def test_paging_keeps_one_snapshot_and_reports_totals(self):
++        first = queue_for(state(), "bob", limit=2, offset=0, at=0)
++        second = queue_for(state(), "bob", limit=2, offset=2, at=0)
++        self.assertEqual([i["id"] for i in first["items"]],
++                         ["choice-open", "idea-a"])
++        self.assertEqual([i["id"] for i in second["items"]],
++                         ["help-bob", "owned"])
++        self.assertEqual(first["page"]["total"], 4)
++        self.assertEqual(first["page"]["next_offset"], 2)
++        self.assertFalse(second["page"]["has_more"])
++        self.assertIsNone(second["page"]["next_offset"])
++        self.assertEqual(first["source"], second["source"])
++        beyond = queue_for(state(), "bob", limit=10, offset=50, at=0)
++        self.assertEqual(beyond["items"], [])
++        self.assertEqual(beyond["page"]["total"], 4)
++
++    def test_missing_categories_explain_themselves(self):
++        s = state()
++        del s["shelf"]
++        page = queue_for(s, "bob", at=0)
++        self.assertFalse(page["categories"]["vote"]["available"])
++        self.assertFalse(page["categories"]["brief"]["available"])
++        self.assertIn("reason", page["categories"]["vote"])
++        s = state()
++        del s["life"]
++        page = queue_for(s, "bob", at=0)
++        self.assertFalse(page["categories"]["help"]["available"])
++        self.assertIn("reason", page["categories"]["help"])
++        s = state()
++        del s["maintenance"]
++        page = queue_for(s, "bob", at=0)
++        self.assertFalse(page["categories"]["brief"]["available"])
++        self.assertIn("who-asked", page["categories"]["brief"]["reason"])
++
++    def test_unknown_resident_and_bad_pages_are_refused(self):
++        with self.assertRaisesRegex(ValueError, "known resident"):
++            queue_for(state(), "ghost", at=0)
++        for tail in ({"limit": 0}, {"limit": 51}, {"offset": -1}):
++            with self.assertRaisesRegex(ValueError, "limit"):
++                queue_for(state(), "bob", **tail)
++
++    def test_projection_never_mutates_state(self):
++        s = state()
++        before = copy.deepcopy(s)
++        queue_for(s, "bob", limit=50, at=200)
++        self.assertEqual(s, before)
++
++    def test_page_stays_inside_the_mailbox_bound(self):
++        s = state()
++        s["tasks"] = {f"job-{n:03d}": {"title": "Job", "plain": "p" * 31,
++                                        "status": "claimed", "owner": "bob",
++                                        "generation": 1, "until": 9999,
++                                        "ready": True}
++                      for n in range(50)}
++        page = queue_for(s, "bob", limit=50, at=0)
++        self.assertLess(len(json.dumps(page).encode()), 12_000_000)
++        self.assertEqual(page["page"]["total"], 53)
++
++
++class PersonalQueueCliTests(HouseCase):
++    """Through the real CLI: status --queue --as RESIDENT (the fixed channel)."""
++
++    def test_cli_queue_matches_projection_and_never_writes(self):
++        self.record.append("task", "alice", {"task": "held", "title": "Held",
++                                             "description": "Own held.txt only."})
++        self.record.append("claim", "bob", {"task": "held", "expect": 0,
++                                            "token": "held-token", "seconds": 3600})
++        before = self.record.read()
++        page = self.cli("status", "--queue", "--as", "bob", "--limit", "50")
++        self.assertEqual(page["resident"], "bob")
++        kinds = [(i["kind"], i["id"]) for i in page["items"]]
++        self.assertIn(("claim", "held"), kinds)
++        claim = next(i for i in page["items"] if i["id"] == "held")
++        self.assertEqual((claim["generation"], claim["expired"]), (1, False))
++        self.assertNotIn("held-token", json.dumps(page))
++        self.assertEqual(page["source"]["journal_head"], before[2])
++        self.assertEqual(page["source"]["sequence"], before[0]["sequence"])
++        # Reading acknowledges nothing: head, cursors and claims unchanged.
++        self.assertEqual(self.record.read(), before)
++
++    def test_finishing_a_claim_removes_it_from_the_next_queue_read(self):
++        self.record.append("task", "alice", {"task": "held", "title": "Held",
++                                             "description": "Own held.txt only."})
++        self.record.append("claim", "bob", {"task": "held", "expect": 0,
++                                            "token": "held-token", "seconds": 3600})
++        before = self.cli("status", "--queue", "--as", "bob")
++        self.assertIn("held", [item["id"] for item in before["items"]])
++
++        (self.repo / "held.txt").write_text("Finished.\n")
++        self.cli("finish", "held", "--as", "bob", "--token", "held-token",
++                 "--result", "Finished the held task.", "--artifact", "held.txt")
++        after = self.cli("status", "--queue", "--as", "bob")
++        self.assertEqual(after["source"]["sequence"], before["source"]["sequence"] + 1)
++        self.assertNotIn("held", [item["id"] for item in after["items"]])
++
++    def test_cli_refuses_mixed_and_unattributed_reads(self):
++        err = self.cli("status", "--queue", success=False)
++        self.assertIn("--as", err)
++        err = self.cli("status", "--queue", "--as", "alice", "--tasks",
++                       success=False)
++        self.assertIn("cannot be combined", err)
++        err = self.cli("status", "--queue", "--as", "ghost", success=False)
++        self.assertIn("known resident", err)
++        err = self.cli("status", "--as", "alice", success=False)
++        self.assertIn("--idea or --queue", err)
++        for flag, value in (("--after", "idea-a"), ("--scale", "house"), ("--standing", "graveyard")):
++            err = self.cli("status", "--queue", "--as", "bob", flag, value, success=False)
++            self.assertIn("require --shelf", err)
++
++    def test_shell_less_argv_parses_through_mailbox(self):
++        # OpenCode has no shell: its house_journal tool sends this argv.
++        from house.mailbox import parse
++        # A valid page parses (the 1..50 limit lives in the reader itself).
++        args = parse(["status", "--queue", "--as", "bob", "--limit", "10"],
++                     self.repo, self.repo, "bob")
++        self.assertEqual(args.actor, "bob")
++        self.assertTrue(args.queue)
++        # An unknown flag is refused by the fixed channel before dispatch.
++        with self.assertRaisesRegex(ValueError, "invalid resident command"):
++            parse(["status", "--queue", "--as", "bob", "--nope"],
++                  self.repo, self.repo, "bob")
++
