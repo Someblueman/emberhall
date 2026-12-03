@@ -1,4 +1,6 @@
 """Chronicle kinds compose with its reader and remain bounded to the viewed frame."""
+from pathlib import Path
+import subprocess
 import unittest
 from tests import test_chronicle_room_reader as reader
 
@@ -51,3 +53,40 @@ root.replaceChildren();renderChronicleReturn(root);chronicleState.kind='room-clo
 get('workshop-room-story').listeners.click();assert.equal(get('chronicle-kind').value,'room-open');
 assert.equal(document.activeElement.id,'chronicle-work-study-3');assert.match(text(root),/4 of 7 recorded changes/);
 ''')
+
+    def test_room_visit_switches_floor_before_focusing_the_room(self):
+        script = r'''
+const fs=require('node:fs'), vm=require('node:vm'), assert=require('node:assert/strict');
+const source=fs.readFileSync(process.argv[1], 'utf8');
+const card={focus(){context.focusedFloor=context.paintedFloor;},scrollIntoView(){}};
+const document={getElementById:id=>nodes[id],querySelector:()=>card,querySelectorAll:()=>[]};
+const nodes={overview:{}};
+const context=vm.createContext({assert,document,nodes,card});
+vm.runInContext(source.slice(0,source.lastIndexOf('\nrefresh();')),context);
+vm.runInContext(`
+frame={rooms:[{id:'chronicle'},{id:'study',floor:1}]};
+selected='chronicle';selectedFloor=0;
+let fullPaints=0;
+globalThis.paintedFloor=0;globalThis.focusedFloor=null;
+clearRepairLinkScope=()=>{};
+drawHouse=()=>{globalThis.paintedFloor=selectedFloor;};
+roomPanel=()=>{};dormControls=()=>{};
+render=()=>{fullPaints++;drawHouse();};
+choose('study');
+assert.equal(selected,'study');
+assert.equal(selectedFloor,1);
+assert.equal(globalThis.focusedFloor,1);
+assert.equal(fullPaints,1);
+choose('study');
+assert.equal(fullPaints,1);
+choose('chronicle');
+assert.equal(globalThis.focusedFloor,0);
+assert.equal(fullPaints,2);
+`,context);
+'''
+        result = subprocess.run(
+            [reader.shutil.which("node"), "-e", script,
+             str(Path(__file__).parents[1] / "site/house.js")],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)

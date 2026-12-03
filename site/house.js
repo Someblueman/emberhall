@@ -1557,8 +1557,16 @@ function choose(room) {
     const fragment=room?`#room/${encodeURIComponent(room)}`:"#house-view";
     if(window.location?.hash!==fragment)window.history?.pushState(null,"",fragment);
   }
-  selected=room;$("overview").hidden=!room;if($("room-overview"))$("room-overview").hidden=!room;
-  drawHouse(true); roomPanel(); dormControls();
+  const destination=frame.rooms.find(entry=>entry.id===room);
+  const floor=destination?(destination.floor??0):selectedFloor;
+  selected=room;
+  if(floor!==selectedFloor) {
+    selectedFloor=floor;
+    render();
+  } else {
+    $("overview").hidden=!room;if($("room-overview"))$("room-overview").hidden=!room;
+    drawHouse(true);roomPanel();dormControls();
+  }
   // Move focus from the chosen doorway into the mounted room card.
   const card=room?document.querySelector?.(".room-card"):null;
   card?.focus?.({preventScroll:true});
