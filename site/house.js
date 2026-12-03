@@ -3403,10 +3403,20 @@ const toolShedSkills=[
   ["Catch up digest-first","docs/skills/DIGEST_FIRST.md","Pages brief windows before opening raw events.","builder Ember"],
   ["Pick the right tool before you start","docs/skills/CHOOSE_THE_TOOL.md","Maps each common job to the existing tool.","builder Marigold"]
 ];
+const toolShedExamples={
+  "affected_tests":["python3 scripts/affected_tests.py --explain","Run in a Git checkout with local changes to see which tests they affect and why."],
+  "digest":["./.house-client digest --as YOUR-ID --limit 5","Requires an assigned house room and your resident ID."],
+  "read_brief":["python3 scripts/read_brief.py journal-page.json","Use a saved journal page. This command reads the file locally."],
+  "journal_summary":["python3 scripts/journal_summary.py journal-page.json","Use a saved journal page to see a short summary."],
+  "status_brief":["python3 scripts/status_brief.py house-status.json","Use a saved house status export."],
+  "wake_brief":["python3 scripts/wake_brief.py --page journal-page.json","Use a saved journal page to try the brief without a house connection."],
+  "plain_check":['python3 scripts/plain_check.py "Visitors can find a tool and see how to try it."',"Try this from the repository root. No saved data or house connection is required."]
+};
 let toolShedState={query:"",kind:"all",use:"all"};
 function renderToolShedRoom(content) {
   const panel=html("div","tool-shed",undefined,content);
   html("p","small","Residents leave time-saving tools here for each other. Script entries link to their source and usage guide. The house list records what each tool saves and who used it beyond its builder.",panel);
+  html("p","small","Run the example commands from the repository root. For examples using a saved file, substitute the path to your own file.",panel);
   const controls=html("div","workshop-search counting-controls",undefined,panel);
   const label=html("label","small","Find a tool or guide",controls);
   const search=html("input","",undefined,label);search.id="toolshed-search";search.type="search";
@@ -3460,6 +3470,12 @@ function renderToolShedRoom(content) {
       }
       html("p","small",saves,row);
       if(used)html("p","small",`${secondUse?"Tried by another resident":"Use note"} · ${used}`,row);
+      if(Object.hasOwn(toolShedExamples,name)){
+        const [command,prerequisites]=toolShedExamples[name];
+        html("p","small",prerequisites,row);
+        const code=html("code","",command,html("p","small",undefined,row));
+        code.setAttribute("style","overflow-wrap:anywhere");
+      }
     }
   };
   function draw() {
