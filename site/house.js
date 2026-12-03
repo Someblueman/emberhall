@@ -4020,7 +4020,13 @@ function renderSalvageRoom(content) {
       });
     });
   }
-  next.addEventListener("click",()=>{salvagePractice.index=(salvagePractice.index+1)%salvageCases.length;draw();$("salvage-file-"+salvagePractice.index)?.focus({preventScroll:true});});
+  next.addEventListener("click",()=>{
+    salvagePractice.index=(salvagePractice.index+1)%salvageCases.length;
+    draw();
+    const target=$("salvage-file-"+salvagePractice.index);
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView?.({block:"nearest"});
+  });
   reset.addEventListener("click",()=>{salvagePractice={index:0,answers:{},fingerprintsOpen:false};draw(false);reset.focus({preventScroll:true});});
   draw();
 }

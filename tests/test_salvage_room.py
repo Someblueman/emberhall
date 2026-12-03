@@ -21,6 +21,7 @@ class Element {
  setAttribute(k,v){this.attrs[k]=String(v);} addEventListener(k,fn){this.listeners[k]=fn;}
  querySelector(selector){return all(this).find(n=>n.id===selector.slice(1));}
  focus(){document.activeElement=this;}
+ scrollIntoView(options){this.scrollOptions=options;}
 }
 const root=new Element('div'),nodes={};
 const all=n=>[n,...n.children.flatMap(all)],text=n=>[n.textContent,...n.children.map(text)].join(' ');
@@ -136,6 +137,7 @@ assert.match(text(root),/Your practice: 6 of 6 decisions right/);
 assert.match(find('salvage-result').textContent,/7 of 9 files.*2 remain missing/);
 root.replaceChildren();renderSalvageRoom(root);assert.match(text(root),/6 of 6/);
 click('salvage-next');assert.equal(document.activeElement.id,'salvage-file-0');
+assert.equal(document.activeElement.scrollOptions.block,'nearest');
 click('salvage-reset');assert.match(text(root),/Your turn: 6 practice files are waiting/);assert.doesNotMatch(text(root),/0 of 6/);
 assert.equal(document.activeElement.id,'salvage-reset');
 assert.equal(find('salvage-choice-0').attrs['aria-pressed'],'false');
