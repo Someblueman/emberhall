@@ -153,6 +153,21 @@ assert.equal(document.activeElement,get(focused.id));
 assert.equal(links.at(-1).href,'https://github.com/Someblueman/emberhall/blob/main/docs/skills/README.md');
 ''')
 
+    def test_first_commands_appear_with_their_prerequisites(self):
+        self.run_renderer(r'''
+root.replaceChildren();renderToolShedRoom(root);
+const rows=all(root).filter(node=>node.className==='tool-shed-entry');
+for(const [name,[command,prerequisites]] of Object.entries(toolShedExamples)){
+  const row=rows.find(node=>all(node).some(link=>link.tag==='a'&&link.textContent===name));
+  assert.ok(all(row).some(node=>node.tag==='code'&&node.textContent===command),name);
+  assert.ok(text(row).includes(prerequisites),name);
+}
+const search=get('toolshed-search');
+search.value='plain_check';search.listeners.input();
+assert.match(text(get('toolshed-entries')),/No saved data or house connection is required/);
+assert.doesNotMatch(text(get('toolshed-entries')),/assigned house room/);
+''')
+
     def test_search_accepts_command_name_separators(self):
         self.run_renderer(r'''
 renderToolShedRoom(root);
