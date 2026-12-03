@@ -117,7 +117,7 @@
 /* Experimental bounded history reader. Not loaded by the house page yet. */
 (function(root){
 "use strict";
-const LIMITS=Object.freeze({listing:500000,compressed:3500000,decoded:32000000,visit:4000000,slots:2000000,nodes:100000,frames:256});
+const LIMITS=Object.freeze({listing:500000,compressed:3500000,decoded:32000000,visit:6000000,slots:2000000,nodes:100000,frames:256});
 const encoder=new TextEncoder(), decoder=new TextDecoder("utf-8",{fatal:true});
 const bytes=value=>encoder.encode(JSON.stringify(value)).length;
 const object=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
@@ -399,7 +399,7 @@ else root.EmberhallHistoryNavigation=api;
 /* Bounded public room/summary queries. No network, publisher or page activation. */
 (function(root){
 "use strict";
-const LIMITS=Object.freeze({index:8000000,result:4000000,frames:100000,tasks:8000,rows:100000,slots:1000000,text:16384});
+const LIMITS=Object.freeze({index:20000000,result:4000000,frames:225000,tasks:8000,rows:100000,slots:1000000,text:16384});
 const encoder=new TextEncoder(), bytes=value=>encoder.encode(JSON.stringify(value)).length;
 const object=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
 const own=(value,key)=>Object.hasOwn(value,key);
@@ -608,7 +608,7 @@ if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.Embe
 /* Sealed room/summary transport. Dormant until explicitly called by a renderer. */
 (function(root){
 "use strict";
-const LIMITS=Object.freeze({listing:2048,compressed:2000000,decoded:8000000,visit:4000000});
+const LIMITS=Object.freeze({listing:2048,compressed:2000000,decoded:20000000,visit:6000000});
 const keys=["house_id","journal_head","source_head"];
 const decoder=new TextDecoder("utf-8",{fatal:true});
 const fail=message=>{throw new Error(message);};
@@ -702,9 +702,9 @@ else root.EmberhallHistoryCompanionLoader=api;
 /* One sealed public lesson trail; inactive until explicitly constructed. */
 (function(root){
 "use strict";
-const LIMITS=Object.freeze({listing:500000,compressed:256000,decoded:1000000,visit:4000000,lessons:8000,rows:100000,slots:1000000});
+const LIMITS=Object.freeze({listing:500000,compressed:256000,decoded:1000000,visit:6000000,lessons:8000,rows:100000,slots:1000000});
 const keys=['house_id','journal_head','source_head'],fields=['id','key','claim','author','status','reviews'];
-const fail=message=>{throw Error(message);},integer=(v,low=1,high=100000)=>Number.isSafeInteger(v)&&v>=low&&v<=high;
+const fail=message=>{throw Error(message);},integer=(v,low=1,high=225000)=>Number.isSafeInteger(v)&&v>=low&&v<=high;
 const decoder=new TextDecoder('utf-8',{fatal:true}),encoder=new TextEncoder();
 const same=(a,b)=>keys.every(k=>a?.[k]===b?.[k]);
 function text(value,limit){

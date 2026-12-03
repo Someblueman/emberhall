@@ -31,7 +31,7 @@ test verifies reuse and rejection of old metadata mixed with a new listing.
 ## Bounds and failures
 
 The listing is capped at 500,000 bytes. A cold visit's listing, metadata and
-selected portion together must fit 4,000,000 compressed/transferred bytes and
+selected portion together must fit 6,000,000 compressed/transferred bytes and
 32,000,000 decompressed JSON bytes. Each companion has its own byte cap too.
 When companions are published beside portions, the complete visit also
 includes the companion bundle and extra transfer. `Archive.export` takes an

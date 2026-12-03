@@ -1,7 +1,7 @@
 /* Bounded public room/summary queries. No network, publisher or page activation. */
 (function(root){
 "use strict";
-const LIMITS=Object.freeze({index:8000000,result:4000000,frames:100000,tasks:8000,rows:100000,slots:1000000,text:16384});
+const LIMITS=Object.freeze({index:20000000,result:4000000,frames:225000,tasks:8000,rows:100000,slots:1000000,text:16384});
 const encoder=new TextEncoder(), bytes=value=>encoder.encode(JSON.stringify(value)).length;
 const object=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
 const own=(value,key)=>Object.hasOwn(value,key);

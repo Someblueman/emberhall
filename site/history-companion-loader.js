@@ -1,7 +1,7 @@
 /* Sealed room/summary transport. Dormant until explicitly called by a renderer. */
 (function(root){
 "use strict";
-const LIMITS=Object.freeze({listing:2048,compressed:2000000,decoded:8000000,visit:4000000});
+const LIMITS=Object.freeze({listing:2048,compressed:2000000,decoded:20000000,visit:6000000});
 const keys=["house_id","journal_head","source_head"];
 const decoder=new TextDecoder("utf-8",{fatal:true});
 const fail=message=>{throw new Error(message);};

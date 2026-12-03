@@ -8,7 +8,7 @@ import random
 import unittest
 from unittest.mock import patch
 
-from house.history_portions import Archive, decoded_work, json_bytes, read_portion, validate_listing
+from house.history_portions import Archive, MAX_VISIT, decoded_work, json_bytes, read_portion, validate_listing
 from house.public_history import decode, encode
 
 
@@ -178,8 +178,8 @@ class HistoryPortionTests(unittest.TestCase):
 
     def test_combined_cold_visit_budget_includes_metadata_and_listing(self):
         archive, listing, _ = self.export()
-        listing["metadata"]["bytes"] = 2_100_000
-        listing["portions"][0]["bytes"] = 2_100_000
+        listing["metadata"]["bytes"] = MAX_VISIT // 2
+        listing["portions"][0]["bytes"] = MAX_VISIT // 2
         with self.assertRaisesRegex(ValueError, "Cold visit"):
             validate_listing(listing, archive.identity)
 

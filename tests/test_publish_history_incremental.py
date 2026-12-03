@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from house import publish as publisher
 from house.history_companion_publish import IncrementalProducer
+from house.history_portions import MAX_VISIT
 from house.home_work import git
 from tests.support import HouseCase
 from tests import test_publish_history_companions as companion_tests
@@ -176,7 +177,7 @@ class IncrementalPublicationTests(HouseCase):
                     self.assertEqual(self.shown(path), data)
                 self.verify_bundle(self.bundle())
                 self.assertEqual(calls[-1]['projected_frames'], count if count == 61303 else 21)
-                self.assertLessEqual(calls[-1]['max_cold_visit_bytes'], 4_000_000)
+                self.assertLessEqual(calls[-1]['max_cold_visit_bytes'], MAX_VISIT)
                 self.assertFalse(publisher.publish(self.record)['changed'])
             rows.append({'frames': count, 'seconds': round(seconds, 3), 'exact': True,
                          'projected_frames': calls[-1]['projected_frames'],

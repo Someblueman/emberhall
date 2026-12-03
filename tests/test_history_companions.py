@@ -119,7 +119,7 @@ const dense=structuredClone(summary);dense.growth=[[0,{seq:summary.sequences[0],
 assert.throws(()=>api.validateSummary(dense,identity),/Container allocation/);
 assert.equal(api.ordinalForSequence({sequences:[1,5,9]},5),1);
 assert.throws(()=>api.ordinalForSequence({sequences:[1,5,9]},6));assert.throws(()=>api.ordinalForSequence(summary,true));
-const huge=structuredClone(summary);huge.excess='x'.repeat(8000001);assert.throws(()=>api.validateSummary(huge,identity),/byte ceiling/);
+const huge=structuredClone(summary);huge.excess='x'.repeat(api.LIMITS.index+1);assert.throws(()=>api.validateSummary(huge,identity),/byte ceiling/);
 assert.throws(()=>api.latelyEvents(summary,-1,8));assert.throws(()=>api.recentGrowth(summary,true,0));
 assert.throws(()=>api.latelyEvents(summary,0,601));assert.throws(()=>api.workshopTasks(room,0,{seq:999},0));
 '''

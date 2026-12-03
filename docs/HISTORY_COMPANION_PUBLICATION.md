@@ -14,7 +14,7 @@ public archive. Both producer calls borrow the publisher's public nodes; their
 part seals and overlap are checked before use. Expected house, journal and
 source identities come from the captured publication snapshot. Changes are
 sealed and reopened before `prepare` receives their actual listing/body transfer
-cost, the portion listing, the public nodes and the expected identity. The four
+cost, the portion listing, the public nodes and the expected identity. The six
 million byte cold-visit limit includes all three index listings/bodies, the
 portion listing, metadata and the largest selected portion. Portions reserve
 the bundle ceiling plus the archive transfer when splitting, so a growing

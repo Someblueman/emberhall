@@ -13,6 +13,7 @@ from unittest.mock import patch
 from house import history_room_index as rooms, history_summary_index as summaries
 from house.history_companion_publish import PublicViews, prepare, reference, IncrementalProducer
 from house import history_changes as changes
+from house.history_portions import MAX_VISIT
 from house.public_history import encode
 from tests.test_history_room_index import fixture as room_fixture
 from tests.test_history_summary_index import fixture as summary_fixture
@@ -118,13 +119,13 @@ class CompanionPublisherTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare(rooms.packed(value), {}, portion_listing=wrong)
         with self.assertRaises(ValueError):
-            prepare(rooms.packed(value), {}, portion_listing=listing, extra_transfer_bytes=4_000_000)
+            prepare(rooms.packed(value), {}, portion_listing=listing, extra_transfer_bytes=MAX_VISIT)
 
     def test_reserved_portions_keep_a_large_cold_visit_under_the_ceiling(self):
         # A history whose companion bundle is large beside heavy portions
         # exceeds the cold-visit ceiling unless portions reserve the bundle.
         # Portions split finer and the complete visit fits MAX_VISIT.
-        from house.history_portions import Archive, MAX_VISIT, json_bytes
+        from house.history_portions import Archive, json_bytes
 
         rng = random.Random(20261203)
         full = fixture(320)
@@ -141,15 +142,17 @@ class CompanionPublisherTests(unittest.TestCase):
         loose_listing = loose.export(loose_files.__setitem__)
         loose_sizes = [entry['bytes'] for entry in loose_listing['portions']]
         cold = total + len(json_bytes(loose_listing)) + loose_listing['metadata']['bytes'] + max(loose_sizes)
-        self.assertGreater(cold, MAX_VISIT)
-        with self.assertRaises(ValueError):
-            prepare(body, {}, portion_listing=loose_listing)
+        ceiling = cold - 1
+        with patch('house.history_portions.MAX_VISIT', ceiling), \
+                patch('house.history_companion_publish.MAX_VISIT', ceiling):
+            with self.assertRaisesRegex(ValueError, 'Complete cold visit byte ceiling'):
+                prepare(body, {}, portion_listing=loose_listing)
 
-        reserved = Archive(value)
-        reserved_files = {}
-        reserved_listing = reserved.export(reserved_files.__setitem__, overhead=total)
-        _, stats = prepare(body, {}, portion_listing=reserved_listing)
-        self.assertLessEqual(stats['max_cold_visit_bytes'], MAX_VISIT)
+            reserved = Archive(value)
+            reserved_files = {}
+            reserved_listing = reserved.export(reserved_files.__setitem__, overhead=total)
+            _, stats = prepare(body, {}, portion_listing=reserved_listing)
+        self.assertLessEqual(stats['max_cold_visit_bytes'], ceiling)
         self.assertLess(max(e['bytes'] for e in reserved_listing['portions']), max(loose_sizes))
 
         with self.assertRaises(ValueError):
@@ -289,7 +292,7 @@ class IncrementalCompanionTests(unittest.TestCase):
         self.assertEqual((producer._body, producer._digest), saved)
         listing = Archive(encode(full, chunked=True)).export(lambda *args: None)
         with self.assertRaises(ValueError):
-            producer.prepare(wire(full), {}, portion_listing=listing, extra_transfer_bytes=4_000_000)
+            producer.prepare(wire(full), {}, portion_listing=listing, extra_transfer_bytes=MAX_VISIT)
         self.assertEqual((producer._body, producer._digest), saved)
         self.assertEqual(producer.prepare(wire(full), {})[1]['projected_frames'], 0)
 
@@ -457,7 +460,7 @@ class IncrementalCompanionTests(unittest.TestCase):
         portions = Archive({**joined, 'version': 4, 'parts': []}).export(lambda *args: None)
         final, budget = producer.prepare(rebound, load, public_nodes=joined['nodes'], portion_listing=portions)
         self.assertEqual(final, got)
-        self.assertLessEqual(budget['max_cold_visit_bytes'], 4_000_000)
+        self.assertLessEqual(budget['max_cold_visit_bytes'], MAX_VISIT)
         report.append({'phase': 'source-only', 'seconds': round(elapsed, 3), 'exact': True,
                        'projected_frames': 0, 'max_cold_visit_bytes': budget['max_cold_visit_bytes']})
         print(json.dumps({'incremental_acceptance': report}, sort_keys=True))

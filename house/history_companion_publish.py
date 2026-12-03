@@ -18,10 +18,10 @@ from . import history_room_index as rooms, history_summary_index as summaries, h
 from .history_portions import MAX_VISIT, validate_listing
 from .public_history import join_parts
 
-MAX_SOURCE_BYTES = 128_000_000
+MAX_SOURCE_BYTES = 320_000_000
 MAX_PART_BYTES = 16_000_000
-MAX_SOURCE_NODES = 1_000_000
-MAX_SOURCE_SLOTS = 10_000_000
+MAX_SOURCE_NODES = 1_500_000
+MAX_SOURCE_SLOTS = 20_000_000
 MAX_FRAME_SLOTS = 100_000
 MAX_FRAME_BYTES = 4_000_000
 MAX_VIEW_NODES = 20_000
@@ -29,7 +29,7 @@ MAX_CACHE_SLOTS = 100_000
 MAX_CACHE_BYTES = 4_000_000
 MAX_STEPS = 1_000_000
 MAX_DEPTH = 64
-MAX_BUNDLE_BYTES = 2_000_000
+MAX_BUNDLE_BYTES = 3_000_000
 PART_PATH = re.compile(r'history/part-[0-9]{4,}-[0-9a-f]{16}\.json\Z')
 SCALAR = 'scalar'
 MISSING = object()
