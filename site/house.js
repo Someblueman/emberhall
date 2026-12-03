@@ -3193,6 +3193,26 @@ function renderAssayRoom(content) {
 }
 let studyState={filter:"all",scale:"all",query:"",page:0,opened:new Set(),compare:[],comparisonOpened:new Set()};
 const STUDY_PAGE_SIZE=4;
+// A native disclosure changes before its asynchronous toggle event fires, so the
+// queued event must not decide whether an open disclosure survives replacement.
+// Read each Study disclosure's current state just before it is replaced. Keep
+// each idea independent: only disclosures present in the tree are touched.
+function rememberStudyDisclosures(root) {
+  const visit=node=>{
+    const cardId=node?.dataset?.studyIdea;
+    if(cardId!=null) {
+      if(node.open)studyState.opened.add(cardId);
+      else studyState.opened.delete(cardId);
+    }
+    const comparisonId=node?.dataset?.studyComparisonIdea;
+    if(comparisonId!=null) {
+      if(node.open)studyState.comparisonOpened.add(comparisonId);
+      else studyState.comparisonOpened.delete(comparisonId);
+    }
+    (node?.children||[]).forEach(visit);
+  };
+  (root?.children||[]).forEach(visit);
+}
 function studyReadiness(idea) {
   // Grounding is the public journal projection, not an inference from a brief's presence.
   if(idea.grounded===true)return "checked";
@@ -3244,6 +3264,8 @@ function renderStudyDesk(content, dataShelf) {
   const results=html("p","small",undefined,desk);results.id="study-results";results.setAttribute("role","status");
   const list=html("div","study-ideas",undefined,desk);
   function drawComparison() {
+    // Capture pending comparison disclosures before replacing them.
+    rememberStudyDisclosures(comparison);
     studyState.comparisonOpened=new Set([...studyState.comparisonOpened].filter(id=>studyState.compare.includes(id)));
     comparison.replaceChildren();
     html("h4","","Compare two ideas",comparison);
@@ -3260,6 +3282,7 @@ function renderStudyDesk(content, dataShelf) {
       const proposal=renderShelfIdea(idea,proposals,isGreatWorkShelf(dataShelf),residentName);
       proposal.id=`study-compare-proposal-${encodeURIComponent(idea.id)}`;
       proposal.children[0].id=`${proposal.id}-summary`;
+      proposal.dataset.studyComparisonIdea=idea.id;
       proposal.open=studyState.comparisonOpened.has(idea.id);
       proposal.addEventListener("toggle",()=>{
         // A queued toggle from a replaced disclosure must not overwrite the new one.
@@ -3321,6 +3344,8 @@ function renderStudyDesk(content, dataShelf) {
   }
   function draw() {
     drawComparison();
+    // Capture pending idea cards before replacing them.
+    rememberStudyDisclosures(list);
     const query=workshopSearchText(studyState.query);
     const matches=ideas.filter(idea=>(studyState.filter==="all"||studyReadiness(idea)===studyState.filter)&&
       (studyState.scale==="all"||ideaScale(idea)===studyState.scale)&&
@@ -3345,8 +3370,13 @@ function renderStudyDesk(content, dataShelf) {
       compare.setAttribute("aria-label",`${chosen?"Remove":"Compare"} ${titleFor(idea,"idea")}${chosen?" from comparison":""}`);
       compare.setAttribute("aria-pressed",String(chosen));compare.setAttribute("aria-controls",comparison.id);
       const card=renderShelfIdea(idea,entry,isGreatWorkShelf(dataShelf),residentName);
+      card.dataset.studyIdea=idea.id;
       card.open=studyState.opened.has(idea.id);
-      card.addEventListener("toggle",()=>{if(card.open)studyState.opened.add(idea.id);else studyState.opened.delete(idea.id);});
+      card.addEventListener("toggle",()=>{
+        // A queued toggle from a replaced card must not overwrite the new one.
+        if(card.isConnected===false)return;
+        if(card.open)studyState.opened.add(idea.id);else studyState.opened.delete(idea.id);
+      });
     });
     if(pages>1) {
       const nav=html("div","workshop-paging",undefined,list);
@@ -4835,6 +4865,7 @@ function rememberCountingHandoff(row,onlyChanged=false) {
 }
 function clearCountingContents(parent) {
   // Native open state changes before the browser dispatches toggle.
+  rememberStudyDisclosures(parent);
   for(const row of parent?.querySelectorAll?.("details")||[]) {
     rememberCountingDisclosure(row,true);
     rememberCountingHandoff(row,true);
