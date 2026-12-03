@@ -1,21 +1,23 @@
-"""Independent publication, durable install requests, and the coordinator drain."""
+"""Independent publication, batched installs, and coordinator restart recovery."""
 import json
+from pathlib import Path
 import subprocess
+import time
 import uuid
+import zipfile
 from unittest.mock import patch
 
-from house import council, integrate, maintenance, renovation, runtime, wake_policy
+from house import council, integrate, mailbox_jobs, maintenance, owner_upgrade, renovation, runtime, wake_policy
 from house.governance import canonical
 from house.home import Coordinator
-from house.home_work import contribution, git, room
+from house.home_work import client, contribution, git, room
 from house.life import CONTROLLER
 from house.owner_upgrade import REQUEST, atomic_json
 from house.providers import INSTALL_AFTER_REVIEW
 from house.record import Record
 from house.resident_actions import execute, known_result
-from house.testrun import SUITE_ARGS
 from house.watch_recovery import prepare_runtime
-from tests.support import HouseCase
+from tests.support import HouseCase, SOURCE
 from tests.test_council import approval
 
 
@@ -49,9 +51,7 @@ class ReviewInstallTests(HouseCase):
         self.addCleanup(historical.stop)
         self.migrate(maintenance.COURSE_SCOPE, maintenance.COURSE_SHA256,
                      extra=maintenance.OWNER_MODULES | maintenance.COURSE_MODULES)
-        self.coordinator = object.__new__(Coordinator)
-        self.coordinator.record, self.coordinator.private = self.record, self.private
-        self.coordinator.running, self.coordinator.stopping = {}, False
+        self.coordinator = Coordinator(self.record, Path(self.active["entry"]))
 
     def commit(self, title):
         git(self.repo, "add", ".")
@@ -98,27 +98,30 @@ class ReviewInstallTests(HouseCase):
         with patch("house.integrate.test_sandbox.run", return_value=subprocess.CompletedProcess([], 0)):
             return integrate.integrate(self.record, run, "bob", publish=publish)
 
-    def install(self, target, *, fail=False, drift=False):
-        def suite(command, cwd, *, stdout, timeout):
-            self.assertEqual(command[1:], SUITE_ARGS)
-            self.assertEqual(git(cwd, "rev-parse", "HEAD"), target)
-            if drift:
-                (self.repo / "docs/later.md").write_text("New source after testing began\n")
-                self.commit("Source drift")
-            stdout.write(b"\nRan 1 test in 0.01s\n\nFAILED\n" if fail else b"\nRan 1 test in 0.01s\n\nOK\n")
-            return subprocess.CompletedProcess(command, int(fail))
+    def batch_due(self):
+        activated = self.record.read_state()["maintenance"]["migrations"][INSTALL_AFTER_REVIEW]["at"]
+        return activated + renovation.INSTALL_INTERVAL_SECONDS
 
-        with patch("house.test_sandbox.run", side_effect=suite) as run:
-            held = self.coordinator.renovate()
-        run.assert_called_once()
-        return held
+    def install(self, now=None):
+        if now is None:
+            now = self.batch_due()
+        with patch("house.home.time.time", return_value=now), \
+                patch("house.test_sandbox.run", side_effect=AssertionError("no install-time suite")), \
+                patch("house.renovation.drained", side_effect=AssertionError("no drain")):
+            return self.coordinator.renovate()
 
-    def test_fixed_channel_integration_queues_and_installs_exact_commit_after_drain(self):
+    def start_launched(self, run, resident="fresh-reviewer"):
+        _, workspace = self.start(run, resident)
+        self.record.append("arrive", resident, {"name": resident})
+        self.record.append("life", CONTROLLER, {"kind": "run-launched", "run": run, "pgid": 12345})
+        for name in ("stdout.jsonl", "stderr.log"):
+            (self.private / run / name).touch()
+        return workspace
+
+    def test_fixed_channel_integration_installs_exact_commit_with_resident_active(self):
         self.migrate()
         self.candidate()
-        _, workspace = self.start("reviewer", "fresh-reviewer")
-        self.record.append("arrive", "fresh-reviewer", {"name": "Fresh reviewer"})
-        self.record.append("life", CONTROLLER, {"kind": "run-launched", "run": "reviewer", "pgid": 12345})
+        workspace = self.start_launched("reviewer")
         before = self.record.read_state()["rule_revision"]
         argv = ["integrate", "one", "--as", "fresh-reviewer", "--publish"]
         with patch("house.integrate.test_sandbox.run", return_value=subprocess.CompletedProcess([], 0)):
@@ -133,14 +136,17 @@ class ReviewInstallTests(HouseCase):
         self.assertEqual((request["data"]["run"], request["data"]["author"], request["data"]["reviewer"],
                           request["data"]["contribution"], request["data"]["commit"]),
                          ("one", "author-one", "fresh-reviewer", receipt["contribution"], receipt["candidate_head"]))
-        self.assertTrue(self.coordinator.renovate())
+        self.assertFalse(self.install(self.batch_due() - 1))
         self.assertEqual(runtime.selected(self.record), self.active)
-        self.finish("reviewer")
-        self.assertTrue(self.install(receipt["candidate_head"]))
+        self.assertTrue(self.install())
         self.assertTrue(self.coordinator.stopping)
         self.assertEqual(runtime.selected(self.record)["source_head"], receipt["candidate_head"])
-        self.assertEqual(renovation.pending(self.record.read_state()), [])
-        self.assertEqual(self.record.read_state()["rule_revision"], before)
+        state = self.record.read_state()
+        install = state["maintenance"]["renovations"][request["id"]]
+        self.assertEqual(install["test_count"], 0)
+        self.assertEqual(state["life"]["runs"]["reviewer"]["status"], "active")
+        self.assertEqual(renovation.pending(state), [])
+        self.assertEqual(state["rule_revision"], before)
 
     def test_only_independent_integrated_receipts_queue(self):
         self.migrate()
@@ -207,7 +213,21 @@ class ReviewInstallTests(HouseCase):
         self.assertNotEqual(queued["commit"], first["candidate_head"])
         self.assertEqual(queued["commit"], second["candidate_head"])
         self.assertEqual(set(queued["files"]), {"house/another.py", "house/example.py"})
-        self.assertTrue(self.install(second["candidate_head"]))
+        self.assertFalse(self.install(self.batch_due() - 1))
+        self.assertEqual(runtime.selected(self.record), self.active)
+        self.assertTrue(self.install())
+        self.assertEqual(runtime.selected(self.record)["source_head"], second["candidate_head"])
+
+    def test_batch_clock_uses_all_install_receipts_but_ignores_delivery_reconciliation(self):
+        interval = renovation.INSTALL_INTERVAL_SECONDS
+        state = {"at": 44, "maintenance": {"migrations": {INSTALL_AFTER_REVIEW: {"at": 40}},
+                 "renovations": {"legacy": {"at": 41}, "review": {"at": 42},
+                                 "delivered": {"at": 44, "owner_migration": "owner"}}}}
+        self.assertFalse(renovation.review_due(state, 42 + interval - 1))
+        self.assertTrue(renovation.review_due(state, 42 + interval))
+        state["maintenance"]["migrations"]["owner"] = {"at": 43}
+        self.assertFalse(renovation.review_due(state, 42 + interval))
+        self.assertTrue(renovation.review_due(state, 43 + interval))
 
     def test_owner_upgrade_has_priority_over_a_review_install(self):
         self.migrate()
@@ -220,6 +240,125 @@ class ReviewInstallTests(HouseCase):
         owner.assert_called_once()
         review.assert_not_called()
 
+    def queue_owner(self):
+        with patch.object(owner_upgrade, "authenticate_owner"):
+            return owner_upgrade.request_install(self.record, "alice", "upgrade-20261204-owner-fixture", "Owner fixture")
+
+    def test_owner_upgrade_installs_immediately_without_drain_or_suite(self):
+        self.migrate()
+        (self.repo / "house/council.py").write_text("# An authorized owner change\n")
+        self.commit("Owner change")
+        run = "a" * 32
+        self.start_launched(run)
+        queued = self.queue_owner()
+        argv = ["council", "--as", "fresh-reviewer", "status"]
+        job = mailbox_jobs.enqueue(self.record, run, argv, "queued-before-restart")
+        with patch("house.home.group_members", return_value=["native " + run]):
+            self.assertEqual(self.coordinator.recover(), [])
+        with patch("house.publication_worker.drained", side_effect=AssertionError("no publisher drain")), \
+                patch("house.home.kill_group") as kill, \
+                patch("house.mailbox_jobs.recover") as recover_jobs:
+            self.assertNotIn("draining", owner_upgrade.status(self.record))
+            self.assertTrue(self.install(self.batch_due() - 1))
+            self.coordinator.close()
+            kill.assert_not_called()
+            recover_jobs.assert_not_called()
+        selected = runtime.selected(self.record)
+        self.assertEqual(selected["source_head"], queued["source_commit"])
+        self.assertTrue(Path(self.active["entry"]).is_file())
+        state = self.record.read_state()
+        self.assertEqual(state["life"]["runs"][run]["status"], "active")
+        self.assertEqual(state["maintenance"]["migrations"][queued["scope"]]["test_count"], 0)
+        self.assertEqual(mailbox_jobs.jobs(self.record)[0]["id"], job)
+        Coordinator(self.record, Path(selected["entry"]))
+        with patch("house.mailbox_jobs.start", return_value=True) as launch:
+            mailbox_jobs.tick(self.record)
+        launched = launch.call_args.args[1]
+        self.assertEqual(launched["runtime"], selected["entry"])
+        self.assertEqual(launched["runtime_sha256"], selected["runtime_sha256"])
+
+    def test_owner_install_refuses_steward_only_and_ordinary_drift_after_request(self):
+        self.migrate()
+        for name, reason in (("house/council.py", "Steward-only house code changed"),
+                             ("house/example.py", "clean main tip")):
+            with self.subTest(name=name):
+                self.queue_owner()
+                (self.repo / name).write_text("# Drift after owner approval\n")
+                self.commit("Change after request")
+                self.assertFalse(self.install())
+                error = json.loads((self.private / "owner-install-error.json").read_text())
+                self.assertIn(reason, error["reason"])
+                self.assertEqual(runtime.selected(self.record), self.active)
+                self.assertIsNone(owner_upgrade.pending_install(self.private))
+
+    def test_live_group_reconnects_and_its_original_client_still_works(self):
+        self.migrate()
+        self.candidate()
+        self.publish()
+        run = "a" * 32
+        workspace = self.start_launched(run)
+        launch_archive = self.private / "launch-client.pyz"
+        with zipfile.ZipFile(launch_archive, "w") as archive:
+            for module in (SOURCE / "house").glob("*.py"):
+                archive.write(module, f"house/{module.name}")
+        old_client = client(self.record, workspace, "fresh-reviewer", launch_archive)
+        self.assertTrue(self.install())
+        fresh = Coordinator(self.record, Path(runtime.selected(self.record)["entry"]))
+        with patch("house.home.group_members", return_value=["native " + run]), \
+                patch("house.home.kill_group") as kill:
+            self.assertEqual(fresh.recover(), [])
+            self.assertIsNone(fresh.running[run].process)
+            process = subprocess.Popen([str(old_client), "say", "Still home", "--as", "fresh-reviewer"],
+                                       cwd=workspace, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                deadline = time.monotonic() + 5
+                while process.poll() is None and time.monotonic() < deadline:
+                    self.assertEqual(fresh.reap(), [])
+                    time.sleep(0.02)
+                output, errors = process.communicate(timeout=1)
+                self.assertEqual(process.returncode, 0, (output, errors))
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.communicate()
+            kill.assert_not_called()
+        log = self.private / run / "stdout.jsonl"
+        log.write_text('{"type":"turn.completed","usage":{"input_tokens":3}}\n')
+        with patch("house.home.group_members", return_value=[]), patch("house.home.kill_group") as kill:
+            self.assertEqual(fresh.reap(), [run])
+            kill.assert_not_called()
+        state, events, _ = self.record.read()
+        self.assertTrue(any(event["data"].get("text") == "Still home" for event in events))
+        result = state["life"]["runs"][run]
+        self.assertEqual((result["outcome"], result["exit_code"], result["usage"]),
+                         ("success", None, {"input_tokens": 3}))
+        self.assertTrue(launch_archive.is_file())
+
+    def test_reconnected_group_without_terminal_output_finishes_interrupted(self):
+        self.migrate()
+        self.start_launched("runner")
+        with patch("house.home.group_members", side_effect=[["native runner"], []]):
+            self.assertEqual(self.coordinator.recover(), [])
+            self.assertEqual(self.coordinator.reap(), ["runner"])
+        result = self.record.read_state()["life"]["runs"]["runner"]
+        self.assertEqual((result["outcome"], result["exit_code"]), ("interrupted", None))
+
+    def test_group_gone_at_startup_finishes_interrupted(self):
+        self.migrate()
+        self.start_launched("runner")
+        with patch("house.home.group_members", return_value=[]), patch("house.home.kill_group") as kill:
+            self.assertEqual(self.coordinator.recover(), ["runner"])
+            kill.assert_not_called()
+        self.assertEqual(self.record.read_state()["life"]["runs"]["runner"]["outcome"], "interrupted")
+
+    def test_before_migration_startup_kills_identified_live_group(self):
+        self.start_launched("runner")
+        with patch("house.home.group_members", return_value=["native runner"]), \
+                patch("house.home.kill_group") as kill, patch("house.home.group_stopped", return_value=True):
+            self.assertEqual(self.coordinator.recover(), ["runner"])
+            kill.assert_called_once_with(12345)
+        self.assertEqual(self.record.read_state()["life"]["runs"]["runner"]["outcome"], "interrupted")
+
     def assert_failed_install(self, reason):
         self.assertFalse(self.coordinator.stopping)
         self.assertEqual(runtime.selected(self.record), self.active)
@@ -229,18 +368,29 @@ class ReviewInstallTests(HouseCase):
         self.assertIn(reason, events[-1]["data"]["reason"])
         self.assertFalse(self.coordinator.renovate())
 
-    def test_failed_suite_installs_nothing_and_releases_admissions(self):
+    def test_failed_integration_suite_never_queues_an_install(self):
         self.migrate()
         self.candidate()
-        receipt = self.publish()
-        self.assertFalse(self.install(receipt["candidate_head"], fail=True))
-        self.assert_failed_install("tests did not pass")
+        with patch("house.integrate.test_sandbox.run", return_value=subprocess.CompletedProcess([], 1)):
+            receipt = integrate.integrate(self.record, "one", "bob", publish=True)
+        self.assertEqual(receipt["status"], "tests-failed")
+        self.assertEqual(renovation.pending(self.record.read_state()), [])
+        self.assertFalse(self.install())
+        self.assertEqual(runtime.selected(self.record), self.active)
 
-    def test_source_drift_during_the_suite_installs_nothing_and_releases_admissions(self):
+    def test_source_drift_during_archive_preparation_installs_nothing(self):
         self.migrate()
         self.candidate()
-        receipt = self.publish()
-        self.assertFalse(self.install(receipt["candidate_head"], drift=True))
+        self.publish()
+
+        def drift(*args):
+            target = prepare_runtime(*args)
+            (self.repo / "docs/later.md").write_text("Source drift\n")
+            self.commit("Source drift")
+            return target
+
+        with patch("house.watch_recovery.prepare_runtime", side_effect=drift):
+            self.assertFalse(self.install())
         self.assert_failed_install("clean main tip")
 
     def test_merge_interruption_is_recovered_by_the_coordinator(self):
@@ -252,7 +402,9 @@ class ReviewInstallTests(HouseCase):
         target = git(self.repo, "rev-parse", "HEAD")
         self.assertNotEqual(target, self.active["source_head"])
         self.assertEqual(renovation.pending(self.record.read_state()), [])
-        self.assertTrue(self.install(target))
+        self.assertFalse(self.install(self.batch_due() - 1))
+        self.assertEqual(renovation.pending_review(self.record.read_state())["commit"], target)
+        self.assertTrue(self.install())
         self.assertFalse((self.private / integrate.REVIEW_INSTALL_HANDOFF).exists())
 
     def test_lost_queue_reply_recovers_idempotently_and_replays_without_private_receipts(self):

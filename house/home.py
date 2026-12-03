@@ -1289,11 +1289,12 @@ HOUSEKEEPING_SECONDS = 600
 
 @dataclass
 class Running:
-    process: subprocess.Popen
+    process: subprocess.Popen | None
     run: str
     last_activity: float
     sizes: tuple[int, int]
     result: dict | None = None
+    pgid: int | None = None  # Reconnected groups have no child process handle.
 
 
 class Coordinator:
@@ -1317,6 +1318,7 @@ class Coordinator:
         self.next_housekeeping = 0.0
         self.focus = None
         self.stopping = False
+        self.restarting = False
 
     def life(self, kind: str, run: str, **data) -> dict:
         return self.record.append("life", CONTROLLER, {"kind": kind, "run": run, **data},
@@ -1461,6 +1463,7 @@ class Coordinator:
         publication_worker.recover(self.record)
         mailbox_jobs.recover(self.record)
         state, events, _ = self.record.read()
+        reconnect = providers.install_after_review(state)
         observations = {}
         for event in events:
             text = event["data"].get("text", "")
@@ -1478,6 +1481,14 @@ class Coordinator:
                 if members and not any(run in command for command in members):
                     raise ValueError("unidentified resident process group; no signal sent")
                 if members:
+                    if reconnect:
+                        path = self.private / run
+                        sizes = tuple((path / name).stat().st_size for name in ("stdout.jsonl", "stderr.log"))
+                        age = max(0, time.time() - max((path / name).stat().st_mtime
+                                                      for name in ("stdout.jsonl", "stderr.log")))
+                        self.running[run] = Running(None, run, time.monotonic() - age, sizes,
+                                                    observations.get(run), pgid=item["pgid"])
+                        continue
                     kill_group(item["pgid"])
                     if not group_stopped(item["pgid"]):
                         raise ValueError("resident group has not stopped")
@@ -2009,13 +2020,27 @@ class Coordinator:
             if sizes != running.sizes:
                 running.last_activity, running.sizes = time.monotonic(), sizes
             inactive = time.monotonic() - running.last_activity >= self.inactivity_seconds
-            code = running.process.poll()
-            if code is None and not inactive and not self.stopping:
-                continue
-            interrupted = code is None
-            if interrupted:
-                kill_group(running.process.pid)
-                code = running.process.wait()
+            process = running.process
+            if process is None:
+                code = None
+                members = group_members(running.pgid)
+                interrupted = bool(members)
+                if members:
+                    if not inactive and not self.stopping:
+                        continue
+                    if not any(run in command for command in members):
+                        raise ValueError("unidentified resident process group; no signal sent")
+                    kill_group(running.pgid)
+                    if not group_stopped(running.pgid):
+                        raise ValueError("resident group has not stopped")
+            else:
+                code = process.poll()
+                if code is None and not inactive and not self.stopping:
+                    continue
+                interrupted = code is None
+                if interrupted:
+                    kill_group(process.pid)
+                    code = process.wait()
             item = self.record.read()[0]["life"]["runs"][run]
             if running.result is None:
                 # Keep complete output private on disk, but bound parsing memory.
@@ -2029,7 +2054,10 @@ class Coordinator:
                         prefix = stream.read(64_000) + b"\n" if size > 8_000_000 else b""
                         stream.seek(max(0, size - 8_000_000))
                         tails.append((prefix + stream.read()).decode("utf-8", errors="replace"))
-                parsed = providers.result(item["agent"], *tails, code)
+                if process is None:
+                    parsed = providers.result(item["agent"], *tails, None, reconnected=True)
+                else:
+                    parsed = providers.result(item["agent"], *tails, code)
                 if parsed.get("retry_after_seconds"):
                     self.cooldown(item["agent"], run,
                                   "quota" if parsed["outcome"] == "quota" else "credentials unavailable",
@@ -2039,9 +2067,10 @@ class Coordinator:
                     "elapsed_seconds": max(0, time.time() - item["started_at"])}
             result = running.result
             self.observed(run, result)
-            kill_group(running.process.pid)
-            if not group_stopped(running.process.pid):
-                raise ValueError("cleanup pending; observed result retained before terminal receipt")
+            if process is not None:
+                kill_group(process.pid)
+                if not group_stopped(process.pid):
+                    raise ValueError("cleanup pending; observed result retained before terminal receipt")
             self.finish(run, result)
             del self.running[run]
             ended.append(run)
@@ -2123,13 +2152,7 @@ class Coordinator:
             "count": self.focus_record().get("count", 0) + (run is not None)})
 
     def renovate(self) -> bool:
-        """Hold admissions for a queued owner upgrade or renovation.
-
-        Once the house drains, install it. Returns True while admissions are
-        held. A successful installation stops this coordinator so the
-        LaunchAgent's launcher restarts it on the new runtime. A failure is
-        recorded and releases the hold; it is never retried in a loop.
-        """
+        """Install due runtime changes. Legacy installs may hold admissions while draining."""
         from . import owner_upgrade, renovation
         if not getattr(self, "delivered_checked", False):
             # Once per coordinator start (each install restarts it): record renovations the running owner
@@ -2148,16 +2171,21 @@ class Coordinator:
         owner = owner_upgrade.pending_install(self.private)
         if providers.install_after_review(state):
             from .integrate import REVIEW_INSTALL_HANDOFF, recover_review_install
-            waiting = bool(owner or renovation.pending(state))
-            if not waiting and not (self.private / REVIEW_INSTALL_HANDOFF).exists():
-                return False
-            # Integrations can finish while residents drain. Once testing starts,
-            # keep the target stable against any later trusted publication.
+            waiting = renovation.pending(state)
+            handoff = (self.private / REVIEW_INSTALL_HANDOFF).exists()
+            if owner is None and not handoff:
+                if not waiting:
+                    return False
+                if renovation.pending_review(state, waiting[0]) and not renovation.review_due(state, time.time()):
+                    return False
+            legacy = owner is None and waiting and not renovation.pending_review(state, waiting[0])
+            # Serialize source validation and activation with an in-flight integration.
+            # The rest of the house stays open while a live install waits for this lock.
             with (self.private / "integration.lock").open("a+b") as lock:
                 try:
                     fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    return waiting
+                    return bool(legacy)
                 try:
                     recover_review_install(self.record, self.private)
                 except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
@@ -2175,27 +2203,43 @@ class Coordinator:
             # Do not halt the house for a renovation main has already moved past.
             proposal = renovation.pending(state)[0]
             review = renovation.pending_review(state, proposal)
-            reason = renovation.outdated(self.record, state)
-            if reason:
-                renovation.record_failure(self.record, proposal, reason)
-                write_private(self.private / "renovation-error.json", {"reason": reason[:500], "at": time.time()})
-                return False
-        if self.running or not renovation.drained(self.record, self.private):
-            return True
+            if review:
+                if not renovation.review_due(state, time.time()):
+                    return False
+            else:
+                reason = renovation.outdated(self.record, state)
+                if reason:
+                    renovation.record_failure(self.record, proposal, reason)
+                    write_private(self.private / "renovation-error.json", {"reason": reason[:500], "at": time.time()})
+                    return False
+        live_install = bool(review or (owner is not None and providers.install_after_review(state)))
+        if not live_install:
+            if self.running or not renovation.drained(self.record, self.private):
+                return True
         name = "owner-install" if owner is not None else "renovation"
         try:
-            result = (owner_upgrade.install_requested(self.record, self.private) if owner is not None
-                      else renovation.install(self.record, self.private))
+            if owner is not None:
+                result = owner_upgrade.install_requested(self.record, self.private)
+            elif review:
+                with (self.private / "runtime.lock").open("a+b") as lock:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    result = renovation.install(self.record, self.private)
+            else:
+                result = renovation.install(self.record, self.private)
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            if live_install and isinstance(error, BlockingIOError):
+                return False  # A concurrent runtime selection owns the lock.
             reason = f"{type(error).__name__}: {error}"[:500]
             write_private(self.private / f"{name}-error.json", {"reason": reason, "at": time.time()})
             if owner is None:
                 renovation.record_failure(self.record, proposal, reason)
             return False
-        write_private(self.private / f"{name}-result.json", result | {"at": time.time()})
         if result["installed"]:
             self.stopping = True
-        return bool(result["installed"] or review is None)
+            if live_install:
+                self.restarting = True
+        write_private(self.private / f"{name}-result.json", result | {"at": time.time()})
+        return bool(result["installed"] or not live_install)
 
     def reclassify_recorded(self) -> dict | None:
         """Once, after the Steward's migration of 30 November: contributions already waiting for review that
@@ -2299,6 +2343,8 @@ class Coordinator:
         started = []
         if start and not self.stopping and service_trace.call(self, "renovation", self.renovate):
             start = False
+        if getattr(self, "restarting", False):
+            return {"started": started, "finished": ended, "active": list(self.running)}
         self.service_mailboxes()
         if start and not self.stopping:
             service_trace.call(self, "allowance", self.observe_allowance)
@@ -2493,6 +2539,8 @@ class Coordinator:
 
     def close(self) -> None:
         self.stopping = True
+        if getattr(self, "restarting", False):
+            return
         try:
             self.reap()
         finally:

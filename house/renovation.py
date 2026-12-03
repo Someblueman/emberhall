@@ -1,8 +1,5 @@
 """Install changes to the house's own code after review or legacy council approval.
 
-The coordinator drains the house, runs the full suite in the sandbox, records
-the installation and restarts on the new runtime. Failures leave it unchanged.
-
 Steward-only files can never be renovated: money, credentials, irreversible
 actions, sandbox and web safeguards, ratification and this route stay with the
 Steward. See docs/RENOVATION.md.
@@ -38,6 +35,7 @@ STEWARD_ONLY = frozenset({
 PATH = re.compile(r"house/[a-z_][a-z0-9_]*\.py")
 MAX_FILES = 40
 LAUNCHER = "launcher.py"
+INSTALL_INTERVAL_SECONDS = 3 * 3600
 
 
 def enabled(state: dict) -> bool:
@@ -92,6 +90,16 @@ def pending_review(state: dict, proposal: str | None = None) -> dict | None:
         if review and (proposal is None or review["request"] == proposal):
             return review
     return None
+
+
+def review_due(state: dict, now: float) -> bool:
+    maintenance = state["maintenance"]
+    installed = [entry["at"] for entry in maintenance["migrations"].values() if "at" in entry]
+    installed.extend(entry["at"] for entry in maintenance.get("renovations", {}).values()
+                     if "owner_migration" not in entry)
+    # A delivery reconciliation reports an earlier install. Use the owner's
+    # migration timestamp, and let the interval elapse even on a quiet journal.
+    return max(now, state["at"]) >= max(installed, default=0) + INSTALL_INTERVAL_SECONDS
 
 
 def target_manifest(state: dict, proposal: str) -> dict:
@@ -300,11 +308,16 @@ def apply(state: dict, event: dict) -> None:
     if review:
         require(data["source_head"] == review["commit"], "installed commit differs from the reviewed target")
     require(all(isinstance(data[key], str) and re.fullmatch(r"[0-9a-f]{64}", data[key]) for key in
-                ("previous_runtime_sha256", "runtime_sha256", "test_output_sha256")), "invalid digest")
-    require(type(data["test_count"]) is int and data["test_count"] > 0,
-            "renovation requires executed passing tests")
-    require(not any(run["status"] == "active" for run in state.get("life", {}).get("runs", {}).values()),
-            "drain native residents before renovation")
+                ("previous_runtime_sha256", "runtime_sha256")), "invalid digest")
+    if review and type(data["test_count"]) is int and data["test_count"] == 0:
+        require(data["test_output_sha256"] is None, "untested review install has no test output")
+    else:
+        require(isinstance(data["test_output_sha256"], str)
+                and re.fullmatch(r"[0-9a-f]{64}", data["test_output_sha256"]), "invalid digest")
+        require(type(data["test_count"]) is int and data["test_count"] > 0,
+                "renovation requires executed passing tests")
+        require(not any(run["status"] == "active" for run in state.get("life", {}).get("runs", {}).values()),
+                "drain native residents before renovation")
     maintenance = state.setdefault("maintenance", {})
     maintenance["protected_files"] = dict(data["protected_files"])
     maintenance.setdefault("renovations", {})[proposal] = {
@@ -443,16 +456,38 @@ def record_failure(record, proposal: str, reason: str) -> None:
                   "renovation-" + proposal + "-failed")
 
 
+def legacy_test_evidence(record, private: Path, proposal: str, snapshot: dict) -> dict:
+    from .owner_upgrade import passed_count
+    from .testrun import SUITE_ARGS
+    from . import test_sandbox
+    with tempfile.TemporaryDirectory(prefix="emberhall-renovation-") as temporary, \
+            tempfile.TemporaryFile() as output:
+        candidate = Path(temporary) / "source"
+        subprocess.run(["git", "clone", "--quiet", "--no-local", "--single-branch", "--no-tags",
+                        str(record.root), str(candidate)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(candidate), "checkout", "--quiet", "--detach",
+                        snapshot["source_head"]], check=True, capture_output=True)
+        tested = test_sandbox.run([str(Path(sys.executable).resolve()), *SUITE_ARGS],
+                                  cwd=candidate, stdout=output, timeout=1800)
+        output.seek(0)
+        raw = output.read(800001)
+    report = private / f"renovation-{proposal}-tests.txt"
+    report.write_bytes(raw[:800000])
+    report.chmod(0o600)
+    try:
+        count = passed_count(raw, tested.returncode)
+    except ValueError:
+        return {"reason": f"tests did not pass (exit {tested.returncode}); private output {report.name}"}
+    return {"test_output_sha256": _sha(raw), "test_count": count}
+
+
 def install(record, private: Path) -> dict:
-    """Install the pending renovation from the drained coordinator."""
+    """Select the pending commit and restart on its runtime archive."""
     from .life import CONTROLLER
     from .maintenance import fingerprint, protected_manifest
-    from .owner_upgrade import passed_count
     from .runtime import selected
-    from .testrun import SUITE_ARGS
     from .wake_policy import active_policy, source_snapshot
     from .watch_recovery import prepare_runtime
-    from . import test_sandbox
     state = record.read()[0]
     proposal = pending(state)[0]
     review = pending_review(state, proposal)
@@ -468,60 +503,37 @@ def install(record, private: Path) -> dict:
             snapshot = review_snapshot(record, review["commit"])
         except ValueError as error:
             return fail(str(error))
+        evidence = {"test_output_sha256": None, "test_count": 0}
     else:
         snapshot = source_snapshot(record.root)
-    reason = outdated(record, state)
-    if reason:
-        return fail(reason)
-    candidate_changed = False
-    with tempfile.TemporaryDirectory(prefix="emberhall-renovation-") as temporary, \
-            tempfile.TemporaryFile() as output:
-        candidate = Path(temporary) / "source"
-        subprocess.run(["git", "clone", "--quiet", "--no-local", "--single-branch", "--no-tags",
-                        str(record.root), str(candidate)], check=True, capture_output=True)
-        subprocess.run(["git", "-C", str(candidate), "checkout", "--quiet", "--detach",
-                        snapshot["source_head"]], check=True, capture_output=True)
-        tested = test_sandbox.run([str(Path(sys.executable).resolve()), *SUITE_ARGS],
-                                  cwd=candidate, stdout=output, timeout=1800)
-        if review and tested.returncode == 0:
-            from .home_work import git
-            candidate_changed = (git(candidate, "rev-parse", "HEAD") != review["commit"]
-                                 or git(candidate, "status", "--porcelain", "--untracked-files=all"))
-        output.seek(0)
-        raw = output.read(800001)
-    report = private / f"renovation-{proposal}-tests.txt"
-    report.write_bytes(raw[:800000])
-    report.chmod(0o600)
-    try:
-        count = passed_count(raw, tested.returncode)
-    except ValueError:
-        return fail(f"tests did not pass (exit {tested.returncode}); private output {report.name}")
+        reason = outdated(record, state)
+        if reason:
+            return fail(reason)
+        evidence = legacy_test_evidence(record, private, proposal, snapshot)
+        if "reason" in evidence:
+            return fail(evidence["reason"])
+        if source_snapshot(record.root) != snapshot:
+            return fail("main changed while the renovation was being tested; it will need re-enacting")
+    previous = selected(record)
     if review:
-        if candidate_changed:
-            return fail("candidate source changed while the renovation was being tested")
         try:
-            require(review_snapshot(record, review["commit"]) == snapshot,
-                    "main changed while the renovation was being tested")
+            require(review_files(record, state, previous, snapshot) == review["files"],
+                    "active runtime changed since the review install was queued")
         except ValueError as error:
             return fail(str(error))
-    elif source_snapshot(record.root) != snapshot:
-        return fail("main changed while the renovation was being tested; it will need re-enacting")
-    previous = selected(record)
-    if review and review_files(record, state, previous, snapshot) != review["files"]:
-        return fail("active runtime changed during review install tests")
     target = prepare_runtime(record, private)
     if review:
         try:
             require(target["source_head"] == review["commit"]
                     and packaged_files(target["files"]) == packaged_files(snapshot["files"])
                     and review_snapshot(record, review["commit"]) == snapshot,
-                    "runtime archive differs from the tested main tip")
+                    "runtime archive differs from the reviewed main tip")
         except ValueError as error:
             return fail(str(error))
     data = {"proposal": proposal, "source_head": snapshot["source_head"], "protected_files": manifest,
             "previous_manifest_sha256": fingerprint(protected_manifest(state)),
             "previous_runtime_sha256": previous["runtime_sha256"], "runtime_sha256": target["runtime_sha256"],
-            "test_output_sha256": _sha(raw), "test_count": count}
+            **evidence}
     receipt = record.append("renovation-install", CONTROLLER, data, request)
     target = target | {"attestation": {"renovation": proposal, "source_head": snapshot["source_head"],
                                        "policy_revision": active_policy(record.read()[0])["revision"]}}

@@ -9,10 +9,11 @@ Once `upgrade-20261204-install-after-review` is recorded, another resident's suc
 The integration outcome reports whether an install was queued or refused. New eligible
 integrations update the single pending target, and owner upgrades retain priority.
 
-The coordinator stops admissions, drains current work, and tests the queued commit in the
-sandbox with the full suite. On success it records `renovation-install` and restarts on that
-commit. A failed suite or a change to the queued source records `renovation-failed`, keeps
-the current runtime, and releases admissions. Test output stays in `.git/house-home/`.
+The coordinator installs the latest queued commit once three hours have passed since the last
+runtime install. Integration runs the suite. The installer verifies the reviewed commit is
+still the clean `main` tip, records `renovation-install`, and restarts on that commit. If the
+source changes, it records `renovation-failed` and keeps the current runtime. Residents stay
+active across the restart and reconnect through their existing mailboxes.
 
 Before the migration, the council route requires a descriptor, trial, two endorsements, a
 public notice and veto window, and enactment. Already enacted renovations can still install
@@ -42,16 +43,14 @@ Commit the change on `main` (clean checkout), then run one command:
 python3 -m house.owner_upgrade install --scope upgrade-YYYYMMDD-short-name --note "what and why"
 ```
 
-It checks the Steward's GitHub login and queues the upgrade. The coordinator then stops
-admitting residents, waits for the house to drain, runs the full suite in the sandbox,
-records the migration, selects the new runtime and restarts itself. Nothing else is needed:
-no pause, no `launchctl`, no plist edits. `python3 -m house.owner_upgrade status` shows
-what is waiting and the last result or error. Residents who finish during the drain may
-land reviewed work; it is included, re-tested and listed in the result, unless it touches a
-Steward-only file, which refuses the install. A failure always releases the hold.
+It checks the Steward's GitHub login and queues the upgrade. After the migration, the
+coordinator checks the exact requested commit and installs it on its next pass, without
+waiting for the batch interval, residents, or another suite run.
+`python3 -m house.owner_upgrade status` shows the queued request and the last result or error.
+Before the migration, the coordinator drains the house and tests the upgrade before installing.
 
 A general upgrade may change or add any house module. The LaunchAgent starts
 `.git/house-home/launcher.py`, which always loads the currently selected runtime.
 
 The full suite runs in parallel through `house/testrun.py` (about four minutes instead of
-fifteen). Integration, owner upgrades and renovations all use it.
+fifteen). Integration and the legacy install route use it.

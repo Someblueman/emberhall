@@ -17,6 +17,7 @@ import time
 from .mailbox import directory, read_json, write_json, parse, MAX_RESPONSE, ERRORS, ID
 from .record import Record
 from . import record_work
+from .providers import install_after_review
 from .resident_actions import ACTIONS, execute, known_result
 from .files import workspace_path
 from .watch import group_members, group_stopped, kill_group
@@ -355,6 +356,13 @@ def tick(record: Record) -> None:
         if runtime.is_symlink() or not runtime.is_file() or hashlib.sha256(runtime.read_bytes()).hexdigest() != item["runtime_sha256"]:
             complete(record, item, {"ok": False, "error": "trusted action runtime bytes changed before launch"})
             continue
+        current = getattr(record, "_mailbox_runtime", runtime)
+        if install_after_review(state) and runtime != current:
+            # Queued jobs have no live worker yet. Use the selected archive so
+            # they can replay the install event written while they were queued.
+            from .runtime import selected
+            active = selected(record)
+            item.update(runtime=active["entry"], runtime_sha256=active["runtime_sha256"])
         if start(record, item, name, processes):
             occupied[name] = occupied.get(name, 0) + 1
 

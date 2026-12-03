@@ -15,6 +15,7 @@ from types import MappingProxyType
 from . import council
 from .governance import canonical, digest
 from .model import require
+from .providers import install_after_review
 
 OPENCODE_APPROVAL = (
     "Owner report, 13 November 2026: opencode should work now as well\n"
@@ -408,11 +409,17 @@ def apply(state: dict, event: dict) -> None:
         require(isinstance(data["source_head"], str) and
                 re.fullmatch(r"[0-9a-f]{40}", data["source_head"]), "invalid source commit")
         require(all(_sha(data[key]) for key in ("source_sha256", "previous_runtime_sha256",
-                "runtime_sha256", "test_output_sha256")), "invalid maintenance digest")
-        require(type(data["test_count"]) is int and data["test_count"] > 0,
-                "owner migration requires executed passing tests")
-        require(not any(run["status"] == "active" for run in
-                state.get("life", {}).get("runs", {}).values()), "drain native residents before migration")
+                "runtime_sha256")), "invalid maintenance digest")
+        live_install = install_after_review(state)
+        if live_install and type(data["test_count"]) is int and data["test_count"] == 0:
+            require(data["test_output_sha256"] is None, "untested owner install has no test output")
+        else:
+            require(_sha(data["test_output_sha256"]), "invalid maintenance digest")
+            require(type(data["test_count"]) is int and data["test_count"] > 0,
+                    "owner migration requires executed passing tests")
+        if not live_install:
+            require(not any(run["status"] == "active" for run in
+                    state.get("life", {}).get("runs", {}).values()), "drain native residents before migration")
         resolution = verified_key_resolution(state, event) if scope == RESTORED_SCOPE else None
         if scope == SELECTION_SCOPE:
             enact_selection_repair(state, event)

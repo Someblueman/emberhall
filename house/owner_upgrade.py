@@ -5,10 +5,9 @@ Normal use is one command from a clean checkout of main with the change committe
     python3 -m house.owner_upgrade install --scope upgrade-YYYYMMDD-name --note "what and why"
 
 It checks the Steward's GitHub login and queues the upgrade. The coordinator
-then stops admitting residents, waits for the house to drain, runs the full
-suite in the sandbox, records the migration, selects the new runtime and
-restarts itself (the LaunchAgent's launcher loads the selected runtime). See
-``status`` for progress. ``prepare`` and ``apply`` remain for a cold manual
+records the migration, selects the new runtime and restarts. Before install
+after review is enabled it first drains the house and runs the full suite.
+See ``status`` for progress. ``prepare`` and ``apply`` remain for a manual
 upgrade with the coordinator stopped.
 """
 from __future__ import annotations
@@ -31,6 +30,7 @@ import zipfile
 from . import maintenance, runtime, steward, test_sandbox, wake_policy
 from .home import single_coordinator
 from .model import apply_event, require
+from .providers import install_after_review
 from .record import Record
 from .watch_recovery import prepare_runtime
 
@@ -82,6 +82,10 @@ def prepare(record: Record, actor: str, scope: str, approval_file: Path, source_
     snapshot = wake_policy.source_snapshot(record.root)
     require(snapshot["source_head"] == source_commit, "reviewed source commit changed")
     state, _, _ = record.read()
+    live_install = install_after_review(state)
+    if live_install:
+        from .renovation import require_clean_main
+        require_clean_main(record, source_commit)
     old = maintenance.protected_manifest(state)
     names = set(old) | maintenance.OWNER_MODULES
     if scope == maintenance.PROJECT_CONTINUATION_SCOPE:
@@ -128,13 +132,16 @@ def prepare(record: Record, actor: str, scope: str, approval_file: Path, source_
         "previous_manifest_sha256": maintenance.fingerprint(old),
         "previous_runtime_sha256": previous["runtime_sha256"],
         "runtime_sha256": target["runtime_sha256"], "test_output_sha256": "0" * 64, "test_count": 1}
+    if live_install:
+        data.update(test_output_sha256=None, test_count=0)
     if scope == maintenance.SELECTION_SCOPE:
         data["rule_base"] = state["rule_revision"]
     # Validate scope on a discarded projection. Preparation may run while the
     # current service lives; actual migration separately requires every run stopped.
     preview = copy.deepcopy(state)
-    for run in preview.get("life", {}).get("runs", {}).values():
-        run["status"] = "completed"
+    if not live_install:
+        for run in preview.get("life", {}).get("runs", {}).values():
+            run["status"] = "completed"
     apply_event(preview, {"op": "owner-migrate", "actor": actor, "id": "owner-upgrade-preview",
                          "at": max(time.time(), state["at"]), "data": data})
     plan_path = private / f"owner-upgrade-{scope}-{source_commit}.json"
@@ -144,6 +151,19 @@ def prepare(record: Record, actor: str, scope: str, approval_file: Path, source_
                 "existing owner preparation differs; preserve it")
         validate_plan(record, existing)
         return plan_path
+    output_path = None
+    if not live_install:
+        output_path = run_install_tests(record, private, plan_path, snapshot, data)
+    plan = {"format": "emberhall-owner-upgrade-v1", "actor": actor, "snapshot": snapshot,
+            "previous_runtime": previous, "target_runtime": target, "migration": data,
+            "test_output": output_path, "prepared_at": time.time()}
+    if live_install:
+        validate_plan(record, plan)
+    atomic_json(plan_path, plan)
+    return plan_path
+
+
+def run_install_tests(record: Record, private: Path, plan_path: Path, snapshot: dict, data: dict) -> str:
     with tempfile.TemporaryDirectory(prefix="emberhall-owner-tests-") as temporary, tempfile.TemporaryFile() as output:
         candidate = Path(temporary) / "source"
         subprocess.run(["git", "clone", "--quiet", "--no-local", "--single-branch", "--no-tags",
@@ -164,11 +184,7 @@ def prepare(record: Record, actor: str, scope: str, approval_file: Path, source_
         require(wake_policy.source_snapshot(record.root) == snapshot, "source changed during owner tests")
     except ValueError as error:
         raise ValueError(f"{error}; retained output: {output_path}") from error
-    plan = {"format": "emberhall-owner-upgrade-v1", "actor": actor, "snapshot": snapshot,
-            "previous_runtime": previous, "target_runtime": target, "migration": data,
-            "test_output": str(output_path), "prepared_at": time.time()}
-    atomic_json(plan_path, plan)
-    return plan_path
+    return str(output_path)
 
 
 def validate_plan(record: Record, plan: dict) -> None:
@@ -193,9 +209,13 @@ def validate_plan(record: Record, plan: dict) -> None:
                 all(sha(archive.read(name)) == value for name, value in target["files"].items()),
                 "owner archive contents differ")
     require(all(name == "__main__.py" or plan["snapshot"]["files"].get(name) == value
-                for name, value in target["files"].items()), "owner archive differs from tested source")
+                for name, value in target["files"].items()), "owner archive differs from reviewed source")
     require(all(plan["snapshot"]["files"].get(name) == value
                 for name, value in data["protected_files"].items()), "owner protected source binding changed")
+    if type(data["test_count"]) is int and data["test_count"] == 0:
+        require(plan["test_output"] is None and data["test_output_sha256"] is None,
+                "untested owner install has no test output")
+        return
     output = Path(plan["test_output"])
     require(output.parent == private and not output.is_symlink(), "owner test evidence outside private store")
     raw = output.read_bytes()
@@ -212,18 +232,20 @@ def apply(record: Record, plan_path: Path, *, coordinator: bool = False) -> dict
     request = "owner-migration-" + data["scope"]
     # This is a cold operator migration. The old imported coordinator must be
     # retired; switching its archive path would not replace its loaded code.
-    # (When the drained coordinator itself installs a queued request, it already
+    # (When the coordinator installs a queued request, it already
     # holds the coordinator lock and the owner authenticated when queuing.)
     with (nullcontext() if coordinator else single_coordinator(private)), \
             (private / "runtime.lock").open("a+b") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         state, events, _ = record.read()
-        require(not any(run["status"] == "active" for run in state.get("life", {}).get("runs", {}).values()),
-                "drain native residents before owner migration")
-        for job in (private / "jobs").glob("*/job.json"):
-            require(json.loads(job.read_text()).get("status") == "done", "drain trusted actions before migration")
-        from .publication_worker import drained
-        require(drained(record), "drain pages publisher before migration")
+        live_install = install_after_review(state)
+        if not live_install:
+            require(not any(run["status"] == "active" for run in state.get("life", {}).get("runs", {}).values()),
+                    "drain native residents before owner migration")
+            for job in (private / "jobs").glob("*/job.json"):
+                require(json.loads(job.read_text()).get("status") == "done", "drain trusted actions before migration")
+            from .publication_worker import drained
+            require(drained(record), "drain pages publisher before migration")
         if request in state["receipts"]:
             event = events[state["receipts"][request] - 1]
             require(event["op"] == "owner-migrate" and event["actor"] == actor and event["data"] == data,
@@ -231,10 +253,15 @@ def apply(record: Record, plan_path: Path, *, coordinator: bool = False) -> dict
         else:
             if not coordinator:
                 authenticate_owner()
-            require(wake_policy.source_snapshot(record.root) == plan["snapshot"], "prepared owner source changed")
+            if not live_install:
+                require(wake_policy.source_snapshot(record.root) == plan["snapshot"], "prepared owner source changed")
         selected = runtime.selected(record)
         require(selected["runtime_sha256"] in {data["previous_runtime_sha256"], data["runtime_sha256"]},
                 "runtime changed since owner preparation")
+        if live_install and (request not in state["receipts"] or selected["runtime_sha256"] != data["runtime_sha256"]):
+            from .renovation import require_clean_main
+            require_clean_main(record, data["source_head"])
+            require(wake_policy.source_snapshot(record.root) == plan["snapshot"], "prepared owner source changed")
         receipt = record.append("owner-migrate", actor, data, request)
         target = plan["target_runtime"] | {"attestation": {"owner_migration": data["scope"],
             "source_head": data["source_head"], "approval_sha256": data["approval_sha256"],
@@ -259,6 +286,9 @@ def request_install(record: Record, actor: str, scope: str, note: str) -> dict:
     require(scope not in state.get("maintenance", {}).get("migrations", {}), "that upgrade name is already used")
     authenticate_owner()
     snapshot = wake_policy.source_snapshot(record.root)
+    if install_after_review(state):
+        from .renovation import require_clean_main
+        require_clean_main(record, snapshot["source_head"])
     note_path = private / f"owner-note-{scope}.txt"
     note_path.write_text(note.strip() + "\n")
     note_path.chmod(0o600)
@@ -267,6 +297,8 @@ def request_install(record: Record, actor: str, scope: str, note: str) -> dict:
     request = {"format": "emberhall-owner-install-v1", "actor": actor, "scope": scope,
                "note": str(note_path), "source_commit": snapshot["source_head"], "requested_at": time.time()}
     atomic_json(private / REQUEST, request)
+    if install_after_review(state):
+        return request | {"next": "the coordinator installs it on its next pass; see status"}
     return request | {"next": "the coordinator installs it once the house drains; see status"}
 
 
@@ -276,11 +308,13 @@ def pending_install(private: Path) -> dict | None:
 
 
 def install_requested(record: Record, private: Path) -> dict:
-    """Run by the drained coordinator: test, migrate and select the new runtime.
+    """Run by the coordinator to migrate and select the new runtime.
 
     The request is consumed either way, so a failure never holds the house.
     """
     request = pending_install(private)
+    live_install = False
+    consume = True
     try:
         head = record.git("rev-parse", "--verify", "HEAD").decode().strip()
         base = request["source_commit"]
@@ -288,15 +322,23 @@ def install_requested(record: Record, private: Path) -> dict:
                                capture_output=True).returncode == 0, "main no longer contains the requested commit")
         # Residents finishing during the drain often land reviewed work. It is
         # included (and re-tested below) unless it touches Steward-only files.
-        from .renovation import STEWARD_ONLY
+        from .renovation import STEWARD_ONLY, require_clean_main
         moved = record.git("diff", "--name-only", base, head, "--", "house").decode().split()
         blocked = sorted(set(moved) & STEWARD_ONLY)
         require(not blocked, "Steward-only house code changed after the request (" + ", ".join(blocked) +
                 "); review it and request the install again")
+        live_install = install_after_review(record.read()[0])
+        if live_install:
+            require_clean_main(record, base)
         plan = prepare(record, request["actor"], request["scope"], Path(request["note"]), head)
         result = apply(record, plan, coordinator=True)
+    except BlockingIOError:
+        if live_install:
+            consume = False
+        raise
     finally:
-        (private / REQUEST).unlink(missing_ok=True)
+        if consume:
+            (private / REQUEST).unlink(missing_ok=True)
     return {"installed": True, "scope": request["scope"], "source_head": head,
             "runtime": result["runtime"]["entry"], "included_resident_changes": moved}
 
@@ -305,14 +347,15 @@ def status(record: Record) -> dict:
     private = record.common / "house-home"
     found = {"waiting": pending_install(private), "runtime": runtime.selected(record)["source_head"]}
     if found["waiting"] is not None:
-        from .publication_worker import drained
         state = record.read()[0]
-        found["draining"] = {
-            "active_residents": sorted(f"{run['agent']} {key[:8]}" for key, run in
-                                       state.get("life", {}).get("runs", {}).items() if run["status"] == "active"),
-            "unfinished_jobs": sum(json.loads(job.read_text()).get("status") != "done"
-                                   for job in (private / "jobs").glob("*/job.json")),
-            "pages_publisher_idle": drained(record)}
+        if not install_after_review(state):
+            from .publication_worker import drained
+            found["draining"] = {
+                "active_residents": sorted(f"{run['agent']} {key[:8]}" for key, run in
+                                           state.get("life", {}).get("runs", {}).items() if run["status"] == "active"),
+                "unfinished_jobs": sum(json.loads(job.read_text()).get("status") != "done"
+                                       for job in (private / "jobs").glob("*/job.json")),
+                "pages_publisher_idle": drained(record)}
     for name in OUTCOMES:
         if (private / name).is_file():
             found[name.removeprefix("owner-install-").removesuffix(".json")] = json.loads((private / name).read_text())

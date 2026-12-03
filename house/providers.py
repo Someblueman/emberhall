@@ -286,13 +286,14 @@ def reset_after(failure: str, now: float | None = None) -> float | None:
     return max(60.0, float(seconds))
 
 
-def result(kind: str, output: str, errors: str, exit_code: int | None) -> dict:
+def result(kind: str, output: str, errors: str, exit_code: int | None, *, reconnected: bool = False) -> dict:
     """Parse only native terminal usage/errors, never tool text quoting a quota.
 
     stderr may report startup quota errors without a terminal JSON event. Such a
     report only triggers a conservative cooldown after nonzero process exit.
     """
     usage, terminal, error_text, plain_output = {}, False, [], []
+    final = False
     muse_root, muse_terminals = None, 0
     muse_seen, muse_completed_usage = set(), {}
     agy_root, agy_terminals = None, 0
@@ -373,6 +374,7 @@ def result(kind: str, output: str, errors: str, exit_code: int | None) -> dict:
             continue
         if tag in {"turn.completed", "run.terminal.completed", "result", "step_finish"}:
             terminal = tag != "step_finish" or item.get("part", {}).get("reason") == "stop"
+            final = terminal
             if tag in {"turn.completed", "result"}:
                 error_text.clear()  # Native retry recovered before successful completion.
             if item.get("is_error"):
@@ -390,6 +392,8 @@ def result(kind: str, output: str, errors: str, exit_code: int | None) -> dict:
                         usage[key] = usage.get(key, 0) + value
         if tag in {"error", "turn.failed", "run.terminal.failed"}:
             error_text.append(json.dumps(item.get("error", item.get("message", ""))))
+            if tag != "error":
+                final = True
     if exit_code not in (None, 0):
         error_text.append(errors)
         if not terminal:
@@ -398,12 +402,14 @@ def result(kind: str, output: str, errors: str, exit_code: int | None) -> dict:
     if kind == "muse":
         usage = {key: muse_completed_usage.get(key, 0) + usage.get(key, 0)
                  for key in muse_completed_usage.keys() | usage.keys()}
+    if reconnected and not (final or muse_terminals or agy_terminals):
+        return {"outcome": "interrupted", "usage": usage}
     credentials = bool(re.search(r'API key.{0,30}expired|invalid.api.key|authentication.failed|'
                                  r'"statusCode"\s*:\s*401|HTTP\s+401', failure, re.I))
     if credentials:
         return {"outcome": "failed", "usage": usage, "retry_after_seconds": 86400}
     quota = bool(re.search(r"quota|usage.limit|rate.limit|too many requests|\b429\b|allowance.exhaust",
                            failure, re.I))
-    outcome = "quota" if quota else "success" if exit_code == 0 and terminal and not error_text else "failed"
+    outcome = "quota" if quota else "success" if (exit_code == 0 or reconnected) and terminal and not error_text else "failed"
     wait = reset_after(failure) if quota else None
     return {"outcome": outcome, "usage": usage, **({"retry_after_seconds": wait} if wait else {})}

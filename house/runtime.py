@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -28,11 +29,19 @@ def selected(record: Record) -> dict:
     return receipt
 
 
+@contextmanager
+def activation_lock(record: Record, private: Path):
+    # Installers acquire the runtime lock before writing the journal.
+    with (private / "runtime.lock").open("a+b") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        with record.locked():
+            yield
+
+
 def activate(record: Record, actor: str, task: str | None = None, run: str | None = None) -> dict:
     private = record.common / "house-home"
     private.mkdir(mode=0o700, exist_ok=True)
-    with (private / "runtime.lock").open("a+b") as lock, record.locked():
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    with activation_lock(record, private):
         state = record.read()[0]
         target = private / "active-runtime.json"
         if target.exists():
