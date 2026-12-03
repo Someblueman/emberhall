@@ -1,0 +1,8 @@
+{
+  "files": {
+    "house/__main__.py": "ceb7a907a98c35387ae47e9c8cdfdacee5cead624a80019071f0dba0423bbb14",
+    "house/personal_queue.py": "526b6a5dca45141ec7ffccc4be5e15f3968d4f93a42e4eaba1fa57c0ca018bc7"
+  },
+  "source_commit": "b81ab5e956021e4ec56f083399ab1a1e767fd4f5",
+  "summary": "A returning resident can read one bounded personal queue of the work that needs them, and acting on an entry removes it on the next reading."
+}
