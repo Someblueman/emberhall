@@ -3467,6 +3467,12 @@ function renderToolShedRoom(content) {
     resultRegion.setAttribute("aria-describedby",count?results.id:`${results.id} toolshed-no-matches`);
   }
   search.addEventListener("input",()=>{toolShedState.query=search.value;draw();});
+  search.addEventListener("keydown",event=>{
+    // Some browsers mark the Enter that commits an IME candidate with 229.
+    if(event.key!=="Enter"||event.isComposing||event.keyCode===229)return;
+    event.preventDefault();
+    resultRegion.focus();
+  });
   kind.addEventListener("change",()=>{toolShedState.kind=kind.value;draw();});
   use.addEventListener("change",()=>{toolShedState.use=use.value;draw();});
   draw();
