@@ -1,5 +1,6 @@
 """Open shelf entries stay open when the page rebuilds the shelf."""
 
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -92,13 +93,8 @@ assert.equal(run(`shelfOpen.has('idea:idea-1')`), true, 'a detached callback can
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def write_fixture(destination):
     """Reproduce the combined shelf/Council native trial with the real renderer."""
-    import json
     from tests.test_council_live_paging import write_fixture as council_fixture
     council_fixture(destination)
     base = Path(destination)
@@ -121,3 +117,103 @@ render=roomPanel;roomPanel();
         {'focus': '#shelf-need-sample-ask'}, {'wait': 900},
         {'click': '#trial-unchanged'}, {'focus': '#shelf-need-sample-ask'},
         {'wait': 900}]))
+
+
+def write_projects_viewer_fixture(target, updater):
+    """Prepare the real Projects page for a scheduled pair of live redraws."""
+    site = Path(__file__).resolve().parents[1] / "site"
+    target.mkdir(parents=True, exist_ok=True)
+    page = (site / "index.html").read_text()
+    page = page.replace(
+        "<body>",
+        '<body><p id="trial-result" role="status">Ready</p>'
+        '<button id="trial-refresh">Update after a pause</button>'
+        '<script src="trial.js" defer></script>',
+    )
+    (target / "index.html").write_text(page)
+    source = (site / "house.js").read_text()
+    tail = "refresh();\nsetInterval(watch,10000);\n"
+    assert source.endswith(tail)
+    (target / "house.js").write_text(source.removesuffix(tail))
+    for asset in ("house.css", "study-room.js", "archive-room.js", "gallery-room.js"):
+        shutil.copyfile(site / asset, target / asset)
+    shutil.copyfile(updater, target / "dom-patch.js")
+    snapshot = json.loads((site / "history.json").read_text())
+    snapshot["frames"] = snapshot["frames"][-1:]
+    snapshot["frames"][0]["shelf"] = {
+        "enabled": True,
+        "ideas": [],
+        "projects": [
+            {"id": "workbench", "title": "Workbench", "status": "active",
+             "plain": "Original workbench record", "milestone": "First cut"},
+            {"id": "lantern", "title": "Lantern", "status": "active"},
+        ],
+    }
+    (target / "trial.js").write_text("data=" + json.dumps(snapshot) + ";\n" + r'''
+render();
+bindViewRouting();
+showViewForHash("#projects-view");
+const result=$("trial-result");
+const search=$("projects-find-search");
+const summary=$("shelf-project-workbench");
+$("trial-refresh").addEventListener("click",()=>{
+  search.focus();
+  search.setSelectionRange(search.value.length,search.value.length);
+  setTimeout(()=>{
+    try {
+      data.frames[0].shelf.projects.reverse();
+      data.frames[0].shelf.projects[1].plain="Updated workbench record";
+      if(search.selectionStart!==2||search.selectionEnd!==2)
+        throw Error("Trial did not start with caret 2: "+search.selectionStart+":"+search.selectionEnd);
+      for(const changed of [true,false]){
+        refreshView(changed);
+        if($("projects-find-search")!==search||document.activeElement!==search||
+           search.value!=="work"||search.selectionStart!==2||search.selectionEnd!==2||
+           $("shelf-project-workbench")!==summary||!summary.parentElement.open||
+           !$("shelf").textContent.includes("Updated workbench record"))
+          throw Error("Projects lost state: "+JSON.stringify({
+            changed,sameSearch:$("projects-find-search")===search,
+            focused:document.activeElement?.id,value:search.value,
+            start:search.selectionStart,end:search.selectionEnd,
+            sameSummary:$("shelf-project-workbench")===summary,
+            open:summary.parentElement.open,updated:$("shelf").textContent.includes("Updated workbench record")
+          }));
+      }
+      summary.focus();
+      refreshView(false);
+      if(document.activeElement!==summary)throw Error("Projects lost summary focus");
+      result.textContent="Both updates kept the same open card and search caret. Summary focus also survived.";
+    } catch(error) {result.textContent=error.message;throw error;}
+  },2200);
+});
+$("shelf").addEventListener("click",event=>{
+  if(event.target.id!=="projects-find-reset")return;
+  if(search.value!==""||document.activeElement!==search||
+     !$("projects-find-status").textContent.includes("Showing all 2"))
+    throw Error("Search reset lost its live controls");
+  result.textContent+=" Reset worked.";
+});
+window.addEventListener("hashchange",()=>{
+  if(location.hash!=="#council-view")return;
+  if(!$("projects-view").hidden||$("council-view").hidden||search.isConnected)
+    throw Error("Council navigation kept the Projects panel");
+  result.textContent+=" Council navigation worked.";
+});
+''')
+    steps = [
+        {"click": "#shelf-project-workbench"},
+        {"fill": ["#projects-find-search", "work"]},
+        {"click": "#trial-refresh"},
+        {"press": "ArrowLeft"},
+        {"press": "ArrowLeft"},
+        {"wait": 1600},
+        {"wait": 1000},
+        {"click": "#projects-find-reset"},
+        {"click": '.view-nav a[href="#council-view"]'},
+        {"wait": 400},
+    ]
+    (target / "steps.json").write_text(json.dumps(steps))
+
+
+if __name__ == "__main__":
+    unittest.main()

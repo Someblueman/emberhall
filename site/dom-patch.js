@@ -91,27 +91,23 @@
       };
     }
     if (live.attributes && next.attributes) {
-      var liveNames = Object.keys(live.attributes);
+      var liveNames = live.getAttributeNames ? live.getAttributeNames() : Object.keys(live.attributes);
+      var nextNames = next.getAttributeNames ? next.getAttributeNames() : Object.keys(next.attributes);
       for (var i = 0; i < liveNames.length; i++) {
         var name = liveNames[i];
         if (tag === 'DETAILS' && name === 'open') continue;
-        if (!Object.prototype.hasOwnProperty.call(next.attributes, name)) {
+        if (!nextNames.includes(name)) {
           if (live.removeAttribute) live.removeAttribute(name);
           else delete live.attributes[name];
         }
       }
-      var nextNames = Object.keys(next.attributes);
       for (var j = 0; j < nextNames.length; j++) {
         var n = nextNames[j];
         if (tag === 'DETAILS' && n === 'open') continue;
-        if (live.setAttribute) live.setAttribute(n, next.attributes[n]);
-        else live.attributes[n] = String(next.attributes[n]);
-      }
-    } else if (live.setAttribute) {
-      /* Minimal fake DOM without attributes maps: still mirror open
-       * preservation by never touching live.open from the template. */
-      if (next.getAttribute) {
-        /* No-op: attributes were already handled above when maps exist. */
+        var value = next.getAttributeNames ? next.getAttribute(n) : next.attributes[n];
+        if (live.getAttributeNames && live.getAttribute(n) === value) continue;
+        if (live.setAttribute) live.setAttribute(n, value);
+        else live.attributes[n] = String(value);
       }
     }
     /* Mirror plain properties a template may set on a fresh node. */
@@ -211,16 +207,15 @@
         for (var u in used) if (used[u] === candidate) { alreadyUsed = true; break; }
         if (!alreadyUsed && nodeTag(candidate) === nodeTag(nextNode)) reuse = candidate;
       }
-      if (!reuse) {
-        for (var j = 0; j < desired.length && !reuse; j++) {
-          /* unkeyed pair-up: first unmatched same-tag sibling */
-          if (key === null) {
-            for (var m = 0; m < existing.length; m++) {
-              var e = existing[m];
-              var seen = false;
-              for (var s in used) if (used[s] === e) { seen = true; break; }
-              if (!seen && getNodeKey(e) === null && nodeTag(e) === nodeTag(nextNode)) { reuse = e; break; }
-            }
+      if (!reuse && key === null) {
+        // Unkeyed siblings pair in order, including the first child.
+        for (var m = 0; m < existing.length; m++) {
+          var e = existing[m];
+          var seen = false;
+          for (var slot in used) if (used[slot] === e) { seen = true; break; }
+          if (!seen && getNodeKey(e) === null && nodeTag(e) === nodeTag(nextNode)) {
+            reuse = e;
+            break;
           }
         }
       }

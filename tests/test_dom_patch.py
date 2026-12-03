@@ -137,6 +137,8 @@ function key(parent, keys) {
   const live = doc.createElement('details');
   live.setAttribute('data-key', 'd1');
   live.open = true;
+  live.setAttribute('class', 'old');
+  live.setAttribute('data-stale', 'yes');
   const summary = doc.createElement('summary');
   summary.textContent = 'Letter';
   live.appendChild(summary);
@@ -144,12 +146,17 @@ function key(parent, keys) {
   const fresh = doc.createElement('details');
   fresh.setAttribute('data-key', 'd1');
   fresh.open = false;
+  fresh.setAttribute('class', 'new');
+  live.getAttributeNames = fresh.getAttributeNames = function() { return Object.keys(this.attributes); };
   const freshSummary = doc.createElement('summary');
   freshSummary.textContent = 'Letter';
   fresh.appendChild(freshSummary);
   patcher.patchChildren(parent, [fresh], doc);
   assert.equal(parent.childNodes[0], live, 'details node must be reused');
   assert.equal(live.open, true, 'live open must win over a closed template');
+  assert.equal(live.childNodes[0], summary, 'first child must be reused');
+  assert.equal(live.getAttribute('class'), 'new');
+  assert.equal(live.getAttribute('data-stale'), null);
 }
 
 // 3. Mid-string caret and live value survive a stale template value.
