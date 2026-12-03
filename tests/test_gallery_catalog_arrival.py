@@ -90,6 +90,28 @@ const fail=()=>({ok:false,status:503});
  const outside=get('house-view');outside.focus();
  loading=arrival();requests.shift()(response());await loading;
  assert.equal(document.activeElement,outside,'Automatic recovery must leave outside focus alone');
+ // A source refresh clears the old collection before the new one arrives.
+ run(`frame.shelf.projects.push({idea:'second',status:'done'});
+ catalog.push({...catalog[0],id:'second',title:'Second creation',href:'projects/second/'});
+ roomPanel();`);
+ document.getElementById('gallery-room-next').focus();
+ run(`preserveRefreshPosition(roomPanel);`);
+ const next=document.getElementById('gallery-room-next');
+ assert.equal(next.disabled,false);
+ assert.equal(document.activeElement,next,'An available replacement pager must keep focus');
+ run(`catalog=null;catalogSource=null;preserveRefreshPosition(roomPanel);`);
+ assert.equal(document.activeElement,document.getElementById('gallery-room-catalog-retry'),
+   'A visitor on the old pager must reach the replacement Gallery control');
+ loading=arrival();requests.shift()(response());await loading;
+ assert.equal(document.activeElement,document.getElementById('gallery-room-display'),
+   'Catalog arrival must move the visitor from the temporary control to the display');
+ run(`catalog.push({...catalog[0],id:'second',title:'Second creation',href:'projects/second/'});
+ roomPanel();`);
+ document.getElementById('gallery-room-next').focus();
+ run(`frame.shelf.projects.pop();preserveRefreshPosition(roomPanel);`);
+ assert.equal(document.getElementById('gallery-room-next').disabled,true);
+ assert.equal(document.activeElement,document.getElementById('gallery-room-display'),
+   'A pager that becomes disabled must hand focus to the remaining creation');
  // A delayed catalog can redraw Projects after the visitor has started typing.
  active='projects-view';get('projects-view').id=active;
  const shelf=get('shelf');shelf.id='shelf';
