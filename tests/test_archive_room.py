@@ -117,6 +117,53 @@ assert.equal(get('archive-trail').hidden,true);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 ''')
 
+    def test_following_the_open_lesson_keeps_its_pending_history_and_retry(self):
+        self.run_renderer(r'''
+(async()=>{
+data.history={current_only:true,total_frames:90,last_sequence:90};
+boundedNavigation={};
+let rejectLoad;
+boundedArchiveLoader={current:null,load:()=>new Promise((_resolve,reject)=>{rejectLoad=reject;})};
+show();
+const follow=get('archive-follow-10');
+follow.listeners.click();
+const load=get('archive-history-load');
+const pending=load.listeners.click();
+follow.listeners.click();
+assert.match(text(get('archive-trail')),/Loading earlier lesson changes/);
+assert.equal(get('archive-history-load'),load);
+assert.equal(load.disabled,true);
+assert.equal(document.activeElement,get('archive-trail'));
+rejectLoad(new Error('fixture unavailable'));
+await pending;
+follow.listeners.click();
+assert.match(text(get('archive-trail')),/fixture unavailable/);
+assert.equal(load.disabled,false);
+get('archive-trail-close').listeners.click();
+follow.listeners.click();
+assert.notEqual(get('archive-history-load'),load);
+assert.doesNotMatch(text(get('archive-trail')),/fixture unavailable/);
+get('archive-follow-11').listeners.click();
+assert.match(text(get('archive-trail')),/How check bounds changed/);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
+
+    def test_following_the_open_lesson_keeps_its_older_page(self):
+        self.run_renderer(r'''
+const versions=Array.from({length:6},(_,i)=>({...frame,seq:85+i,
+  archive:[lesson(10,'keep-records','observed',1,'Alder',`Claim ${i}`),frame.archive[1]]}));
+frame=versions.at(-1);
+data.frames=versions;
+show();
+get('archive-follow-10').listeners.click();
+get('archive-trail-older').listeners.click();
+assert.match(text(get('archive-trail')),/5–6 of 6 changed views/);
+get('archive-follow-10').listeners.click();
+assert.match(text(get('archive-trail')),/5–6 of 6 changed views/);
+get('archive-follow-11').listeners.click();
+assert.equal(archiveState.trailPage,0);
+''')
+
     def test_bounded_arrival_repaints_slot_in_place_and_ignores_stale_or_hidden(self):
         self.run_renderer(r'''
 (async()=>{
