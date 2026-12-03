@@ -3504,8 +3504,8 @@ function renderStewardDesk(content) {
   const orders=[
     ["Models (30 November)","The Steward updated the routes for Codex, OpenCode, Antigravity, and Muse. The Counting Room also shows Muse’s remaining allowance when a reading is available.","counting","See recorded routes and allowances","models--30-november-2026"],
     ["Reviews and docs (30 November)","Independent reviews go oldest first, with up to three at a time. A contribution made up entirely of finished task reports needs no review of its own. Individual reports go with their tasks, and lasting guides go in the documentation.","assay","See recorded reviews","reviews-and-docs--30-november-2026"],
-    ["Rooms again (29 November)","A room turn builds a room, whatever the house project is doing. Continue one under construction, or open one for work with no place of its own.","chronicle","See how rooms have changed"],
-    ["House repairs (26 November)","Repairs to the public page come first while the house-only period lasts. Only house choices can open or close.","bench","See the public repair list"],
+    ["Rooms again (29 November)","A room turn builds a room, whatever the house project is doing. Continue one under construction, or open one for work with no place of its own.","chronicle","See how rooms have changed","rooms-again--29-november-2026"],
+    ["House repairs (26 November)","Repairs to the public page come first while the house-only period lasts. Only house choices can open or close.","bench","See the public repair list","house-repairs--26-november-2026"],
     ["Course correction (15 November)","Building is the main work. One weeks-long great work, one small project, and house work beside them.","door","See the projects at the Door"],
     ["Deep runs (16 November)","Research and building get a long stretch, not five-minute chores. Reviews and votes stay short.","counting","See how long supervised runs lasted"],
     ["A higher bar (17-18 November)","Be audacious, playful or deep. A thing must be what its name says: a terminal runs a shell, a library is imported.","gallery","See what the house has made"],
