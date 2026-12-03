@@ -2170,10 +2170,10 @@ class Coordinator:
         state = self.record.read()[0]
         owner = owner_upgrade.pending_install(self.private)
         if providers.install_after_review(state):
-            from .integrate import REVIEW_INSTALL_HANDOFF, recover_review_install
+            from .integrate import recover_review_installs
             waiting = renovation.pending(state)
-            handoff = (self.private / REVIEW_INSTALL_HANDOFF).exists()
-            if owner is None and not handoff:
+            checked_head = getattr(self, "review_install_checked_head", None)
+            if owner is None and source_head(self.record) == checked_head:
                 if not waiting:
                     return False
                 if renovation.pending_review(state, waiting[0]) and not renovation.review_due(state, time.time()):
@@ -2186,11 +2186,17 @@ class Coordinator:
                     fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     return bool(legacy)
-                try:
-                    recover_review_install(self.record, self.private)
-                except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-                    write_private(self.private / "review-install-handoff-error.json",
-                                  {"reason": str(error)[:500], "at": time.time()})
+                head = source_head(self.record)
+                # An interrupted fast-forward can leave a receipt awaiting its journal request.
+                # Scan on startup and source changes, and retry a failed scan on the next pass.
+                if head != checked_head:
+                    try:
+                        recover_review_installs(self.record, self.private, self.record.read_state())
+                    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                        write_private(self.private / "renovation-error.json",
+                                      {"reason": str(error)[:500], "at": time.time()})
+                    else:
+                        self.review_install_checked_head = head
                 return self._renovate_pending(self.record.read_state(), owner_upgrade.pending_install(self.private))
         return self._renovate_pending(state, owner)
 

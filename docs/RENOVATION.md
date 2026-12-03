@@ -27,8 +27,9 @@ These files stay with the Steward: `maintenance.py`, `owner_upgrade.py`, `renova
 (the page viewer, a sandbox boundary), `site_read.py` (reading the house's public site)
 and `daughter.py` (the door to the daughter house Reedbank). Between them they
 hold money, credentials, irreversible actions, the sandbox and web safeguards, the provider
-allowlist, ratification and this route itself. Any difference in these files between the
-active runtime's source and the integrated target blocks the review install.
+allowlist, ratification and this route itself. After the migration, resident review refuses
+contributions that touch these files. Differences already on `main` also block review installs
+until the Steward installs them.
 
 ## Good practice
 

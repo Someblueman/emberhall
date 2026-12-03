@@ -83,7 +83,7 @@ class ReviewInstallTests(HouseCase):
         self.record.append("life", CONTROLLER, {"kind": "run-finish", "run": run, "outcome": "success",
             "exit_code": 0, "usage": {}, "elapsed_seconds": 1})
 
-    def candidate(self, run="one", name="house/example.py", *, delete=False):
+    def candidate(self, run="one", name="house/example.py", *, delete=False, extra=()):
         author = "author-" + run
         head, workspace = self.start(run, author)
         self.record.append("arrive", author, {"name": author})
@@ -91,6 +91,8 @@ class ReviewInstallTests(HouseCase):
             (workspace / name).unlink()
         else:
             (workspace / name).write_text(f"# Contribution {run}\n")
+        for path in extra:
+            (workspace / path).write_text(f"# Contribution {run}\n")
         contribution(workspace, head, self.private / run / "contribution.json", journal_artifacts={})
         self.finish(run)
 
@@ -160,10 +162,40 @@ class ReviewInstallTests(HouseCase):
         self.assertEqual(renovation.pending(self.record.read_state()), [])
         self.assertFalse(any(event["op"] == "renovation-request" for event in self.record.read()[1]))
 
-    def test_steward_only_delta_refuses_even_outside_the_protected_manifest(self):
+    def test_review_refuses_steward_only_changes_before_testing_or_publishing(self):
+        self.migrate()
+        self.candidate(name="house/view.py", extra=("house/council.py",))
+        base = git(self.repo, "rev-parse", "HEAD")
+        with patch("house.integrate.test_sandbox.run") as suite:
+            for publish in (False, True):
+                with self.assertRaisesRegex(ValueError, "need the Steward.*house/council.py, house/view.py"):
+                    integrate.integrate(self.record, "one", "bob", publish=publish)
+            suite.assert_not_called()
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), base)
+        self.assertFalse((self.private / "one/integration.json").exists())
+        self.assertEqual(renovation.pending(self.record.read_state()), [])
+
+    def test_review_refuses_steward_only_candidate_prepared_before_migration(self):
+        self.candidate(name="house/view.py")
+        with patch.object(integrate, "publish_prepared", side_effect=OSError("stopped before publish")):
+            with self.assertRaisesRegex(OSError, "stopped before publish"):
+                self.publish()
+        path = self.private / "one/integration.json"
+        original = path.read_bytes()
+        self.assertEqual(json.loads(original)["status"], "prepared")
+        base = git(self.repo, "rev-parse", "HEAD")
+        self.migrate()
+        with self.assertRaisesRegex(ValueError, "need the Steward.*house/view.py"):
+            self.publish()
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), base)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_preexisting_steward_only_delta_still_blocks_review_install(self):
         self.migrate()
         self.assertNotIn("house/view.py", maintenance.protected_manifest(self.record.read_state()))
-        self.candidate(name="house/view.py")
+        (self.repo / "house/view.py").write_text("# Owner change still awaiting owner install\n")
+        self.commit("Steward source change")
+        self.candidate()
         receipt = self.publish()
         outcome = receipt["review_install"]
         self.assertEqual((receipt["status"], outcome["status"]), ("integrated", "refused"))
@@ -396,16 +428,48 @@ class ReviewInstallTests(HouseCase):
     def test_merge_interruption_is_recovered_by_the_coordinator(self):
         self.migrate()
         self.candidate()
+        self.assertFalse(self.install(self.batch_due() - 1))  # Cache the source tip before the merge.
         with patch("house.integrate.save_result", side_effect=OSError("interrupted before integrated receipt")):
             with self.assertRaisesRegex(OSError, "interrupted"):
                 self.publish()
         target = git(self.repo, "rev-parse", "HEAD")
         self.assertNotEqual(target, self.active["source_head"])
+        path = self.private / "one/integration.json"
+        interrupted = json.loads(path.read_text())
+        self.assertEqual(interrupted["status"], "prepared")
+        self.assertTrue(interrupted["review_install_pending"])
         self.assertEqual(renovation.pending(self.record.read_state()), [])
         self.assertFalse(self.install(self.batch_due() - 1))
         self.assertEqual(renovation.pending_review(self.record.read_state())["commit"], target)
         self.assertTrue(self.install())
-        self.assertFalse((self.private / integrate.REVIEW_INSTALL_HANDOFF).exists())
+        recovered = json.loads(path.read_text())
+        self.assertEqual((recovered["status"], recovered["review_install"]["status"]), ("integrated", "queued"))
+        self.assertNotIn("review_install_pending", recovered)
+        self.assertFalse((self.private / "review-install-handoff.json").exists())
+
+    def test_interruption_before_fast_forward_keeps_the_prepared_candidate(self):
+        self.migrate()
+        self.candidate()
+        base = git(self.repo, "rev-parse", "HEAD")
+        path = self.private / "one/integration.json"
+        run = subprocess.run
+
+        def interrupted(command, *args, **kwargs):
+            if command[:3] == ["git", "merge", "--ff-only"]:
+                self.assertTrue(json.loads(path.read_text())["review_install_pending"])
+                raise OSError("stopped before fast-forward")
+            return run(command, *args, **kwargs)
+
+        with patch("house.integrate.subprocess.run", side_effect=interrupted):
+            with self.assertRaisesRegex(OSError, "stopped before fast-forward"):
+                self.publish()
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), base)
+        self.assertFalse(self.install(self.batch_due() - 1))
+        self.assertEqual(renovation.pending(self.record.read_state()), [])
+        prepared = json.loads(path.read_text())
+        self.assertEqual(prepared["status"], "prepared")
+        self.assertNotIn("review_install_pending", prepared)
+        self.assertEqual(self.publish()["review_install"]["status"], "queued")
 
     def test_lost_queue_reply_recovers_idempotently_and_replays_without_private_receipts(self):
         self.migrate()
@@ -421,18 +485,23 @@ class ReviewInstallTests(HouseCase):
             with self.assertRaisesRegex(OSError, "interrupted"):
                 self.publish()
         state, _, head = self.record.read()
+        saved = json.loads((self.private / "one/integration.json").read_text())
+        self.assertEqual(saved["status"], "integrated")
+        self.assertTrue(saved["review_install_pending"])
         recovered = self.publish()
         self.assertEqual(recovered["review_install"]["status"], "queued")
+        self.assertNotIn("review_install_pending", recovered)
         self.assertEqual(self.record.read()[2], head)
         (self.private / "one/integration.json").unlink()
         (self.private / "one/contribution.json").unlink()
         self.assertEqual(canonical(Record(self.repo).read_state()), canonical(state))
 
     def test_before_migration_publication_keeps_legacy_receipt_and_creates_no_request(self):
-        self.candidate()
+        self.candidate(name="house/view.py")
         receipt = self.publish()
         self.assertEqual(receipt["status"], "integrated")
         self.assertNotIn("review_install", receipt)
+        self.assertNotIn("review_install_pending", receipt)
         state, events, head = self.record.read()
         self.assertEqual(renovation.pending(state), [])
         self.assertEqual(events[-1]["op"], "say")

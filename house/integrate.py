@@ -33,11 +33,8 @@ PROSE_TOTAL_LIMIT = 256_000
 PROSE_PATH_LIMIT = 64
 DIAGNOSTIC_LIMIT = 8_000
 DIAGNOSTIC_CHUNK = 64 * 1024
-# Receipt fields that must never reach the journal notice: a private candidate
-# name and raw candidate-authored test output. The durable private receipt keeps
-# both; the shared notice keeps the ordinary outcome fields only.
-JOURNAL_EXCLUDED_FIELDS = frozenset({"candidate", "diagnostics"})
-REVIEW_INSTALL_HANDOFF = "review-install-handoff.json"
+# The shared notice excludes private candidate names, test output and recovery state.
+JOURNAL_EXCLUDED_FIELDS = frozenset({"candidate", "diagnostics", "review_install_pending"})
 
 
 def source(record: Record, run: str, actor: str, *, admitted: bool = False,
@@ -74,6 +71,13 @@ def changed_paths(workspace: Path, base: str, commit: str) -> list[str]:
                              "--no-renames", "--name-only", "-z", base, commit, "--"],
                             cwd=workspace, capture_output=True, check=True, timeout=30).stdout
     return [p.decode("utf-8") for p in output.split(b"\0") if p]
+
+
+def require_resident_changes(workspace: Path, report: dict) -> None:
+    from .renovation import STEWARD_ONLY
+    blocked = sorted(STEWARD_ONLY.intersection(changed_paths(workspace, report["base"], report["commit"])))
+    if blocked:
+        raise ValueError("These Steward-only files need the Steward to integrate them: " + ", ".join(blocked))
 
 
 def validate_inspect_options(
@@ -725,8 +729,10 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
     source(record, run, actor, allow_absent_workspace=True)
     with (private / "integration.lock").open("a+b") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | (0 if job else fcntl.LOCK_NB))
-        if (private / REVIEW_INSTALL_HANDOFF).exists() and install_after_review(record.read_state()):
-            recover_review_install(record, private)
+        state = record.read_state()
+        after_review = install_after_review(state)
+        if after_review:
+            recover_review_installs(record, private, state)
         path = private / run / "integration.json"
         accepted = {}
         if path.exists():
@@ -772,16 +778,18 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                 if accepted.get("run") != run or accepted.get("contribution") != report["commit"]:
                     raise ValueError("rejected contribution receipt is inconsistent; preserve it")
                 return accepted
-            if accepted.get("status") == "prepared":
-                # Only an explicit publish may merge a prepared candidate.
-                # A reject or a non-publishing review replays without merging,
-                # leaving source unchanged and retaining the candidate.
-                if reject is not None:
-                    raise ValueError("prepared candidate retained; reject does not merge; preserve it")
-                if not publish:
-                    return accepted
-                return publish_prepared(record, run, actor, report, path, accepted, admitted=job,
-                                        lock_fd=lock.fileno())
+        if after_review and reject is None:
+            require_resident_changes(workspace, report)
+        if accepted.get("status") == "prepared":
+            # Only an explicit publish may merge a prepared candidate.
+            # A reject or a non-publishing review replays without merging,
+            # leaving source unchanged and retaining the candidate.
+            if reject is not None:
+                raise ValueError("prepared candidate retained; reject does not merge; preserve it")
+            if not publish:
+                return accepted
+            return publish_prepared(record, run, actor, report, path, accepted, admitted=job,
+                                    lock_fd=lock.fileno())
         if reject is not None:
             receipt = {"run": run, "actor": actor, "base": head, "contribution": report["commit"],
                        "status": "rejected", "reason": reject}
@@ -876,72 +884,73 @@ def publish_prepared(record: Record, run: str, actor: str, report: dict, path: P
         if head != base or git(record.root, "status", "--porcelain", "--untracked-files=all"):
             raise ValueError("shared source changed during review; candidate retained")
         git(record.root, "fetch", "--quiet", str(candidate), target)
-        _, current_report = source(record, run, actor, admitted=admitted)
+        workspace, current_report = source(record, run, actor, admitted=admitted)
         if current_report != report:
             raise ValueError("contribution changed during review; candidate retained")
         if (git(record.root, "rev-parse", "HEAD") != base
                 or git(record.root, "status", "--porcelain", "--untracked-files=all")):
             raise ValueError("shared source changed during review; candidate retained")
-        if install_after_review(record.read_state()):
-            private = path.parent.parent
-            persist_result(private / REVIEW_INSTALL_HANDOFF,
-                           {"run": run, "base": base, "commit": target, "contribution": report["commit"],
-                            "reviewer": receipt["actor"]})
+        state = record.read_state()
+        if install_after_review(state):
+            require_resident_changes(workspace, current_report)
+            receipt["review_install_pending"] = True
+            persist_result(path, receipt)
             subprocess.run(["git", "merge", "--ff-only", target], cwd=record.root, check=True,
                            capture_output=True, pass_fds=(lock_fd,))
-            return recover_review_install(record, private, merged=True)
+            return recover_review_install(record, path, receipt, state, merged=True)
         git(record.root, "merge", "--ff-only", target)
     receipt["status"] = "integrated"
     save_result(record, actor, path, receipt)
     return receipt
 
 
-def recover_review_install(record: Record, private: Path, *, merged: bool = False) -> dict | None:
+def recover_review_installs(record: Record, private: Path, state: dict) -> None:
+    """Look for interrupted review installs under integration.lock."""
+    for path in private.glob("*/integration.json"):
+        try:
+            receipt = json.loads(path.read_text())
+        except json.JSONDecodeError:
+            continue  # Legacy partial receipts cannot authorize an install.
+        if isinstance(receipt, dict) and receipt.get("review_install_pending") is True:
+            recover_review_install(record, path, receipt, state)
+
+
+def recover_review_install(record: Record, path: Path, receipt: dict, state: dict,
+                           *, merged: bool = False) -> dict | None:
     """Resume a migrated merge through its durable receipt and queue write. Hold integration.lock."""
     from .renovation import request_after_review
-    marker = private / REVIEW_INSTALL_HANDOFF
-    if not marker.exists():
-        return None
-    state = record.read_state()
-    if not install_after_review(state):
-        raise ValueError("install after review is not enabled")
-    handoff = json.loads(marker.read_text())
-    run, target, reviewer = handoff["run"], handoff["commit"], handoff["reviewer"]
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", run):
-        raise ValueError("invalid review install run")
-    path = private / run / "integration.json"
-    receipt = json.loads(path.read_text())
+    run = path.parent.name
+    target, reviewer = receipt.get("candidate_head"), receipt.get("actor")
     item = state.get("life", {}).get("runs", {}).get(run)
-    if (not item or item["status"] != "completed" or reviewer not in state["residents"]
-            or reviewer == item["resident"] or receipt.get("actor") != reviewer
+    if (not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", run) or not item or item["status"] != "completed"
+            or not isinstance(reviewer, str) or reviewer not in state["residents"] or reviewer == item["resident"]
             or receipt.get("run") != run or receipt.get("status") not in {"prepared", "integrated"}
-            or receipt.get("test_exit") != 0 or receipt.get("candidate_head") != target
-            or receipt.get("canonical_commit", target) != target or receipt.get("base") != handoff["base"]
-            or receipt.get("contribution") != handoff["contribution"]
-            or not all(re.fullmatch(r"[0-9a-f]{40}", handoff[key]) for key in ("base", "commit", "contribution"))):
-        raise ValueError("review install handoff does not match an independent integration receipt")
-    if "review_install" not in receipt:
-        if receipt["status"] == "prepared" and not merged:
-            refs = ["HEAD"]
-            if record.ref("refs/heads/main"):
-                refs.append("refs/heads/main")
-            if not any(subprocess.run(["git", "merge-base", "--is-ancestor", target, ref],
-                                      cwd=record.root, capture_output=True).returncode == 0 for ref in refs):
-                marker.unlink()
-                return None    # The worker stopped before the fast-forward.
-        report = json.loads((path.parent / "contribution.json").read_text())
-        validate_contribution_identity(report, item["source_head"])
-        if (report["commit"] != receipt["contribution"] or subprocess.run(
-                ["git", "merge-base", "--is-ancestor", report["commit"], target], cwd=record.root,
-                capture_output=True).returncode):
-            raise ValueError("review install target does not contain the stopped contribution")
-        receipt["status"] = "integrated"
-        save_result(record, reviewer, path, receipt, request="integrated-for-review-install:" + run)
-        data = {"run": run, "author": item["resident"], "reviewer": reviewer,
-                "commit": target, "contribution": report["commit"]}
-        receipt["review_install"] = request_after_review(record, data, receipt["base"])
-        persist_result(path, receipt)
-    marker.unlink()
+            or receipt.get("test_exit") != 0 or receipt.get("canonical_commit", target) != target
+            or not all(isinstance(receipt.get(key), str) and re.fullmatch(r"[0-9a-f]{40}", receipt[key])
+                       for key in ("base", "candidate_head", "contribution"))):
+        raise ValueError("review install requires an independent integration receipt; preserve it")
+    if receipt["status"] == "prepared" and not merged:
+        refs = ["HEAD"]
+        if record.ref("refs/heads/main"):
+            refs.append("refs/heads/main")
+        if not any(subprocess.run(["git", "merge-base", "--is-ancestor", target, ref],
+                                  cwd=record.root, capture_output=True).returncode == 0 for ref in refs):
+            del receipt["review_install_pending"]
+            persist_result(path, receipt)
+            return None    # The worker stopped before the fast-forward.
+    report = json.loads((path.parent / "contribution.json").read_text())
+    validate_contribution_identity(report, item["source_head"])
+    if (report["commit"] != receipt["contribution"] or subprocess.run(
+            ["git", "merge-base", "--is-ancestor", report["commit"], target], cwd=record.root,
+            capture_output=True).returncode):
+        raise ValueError("review install target does not contain the stopped contribution")
+    receipt["status"] = "integrated"
+    save_result(record, reviewer, path, receipt, request="integrated-for-review-install:" + run)
+    data = {"run": run, "author": item["resident"], "reviewer": reviewer,
+            "commit": target, "contribution": report["commit"]}
+    receipt["review_install"] = request_after_review(record, data, receipt["base"])
+    del receipt["review_install_pending"]
+    persist_result(path, receipt)
     return receipt
 
 
