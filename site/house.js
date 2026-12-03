@@ -2981,6 +2981,7 @@ function reviewOutcomeLabel(run) {
   return {interrupted:"interrupted",quota:"hit a usage limit",failed:"failed",unconfirmed:"ended without a recorded result"}[run.outcome]||"no outcome recorded";
 }
 let assayState={family:"all",outcome:"all",query:"",reviews:0,commits:0,scars:0,scarFilter:"all",scarQuery:"",scarsOpen:false};
+let renderedAssayScars=null;
 function renderAssayRoom(content) {
   const allRuns=(frame.runs||[]).filter(r=>!Number.isInteger(r.sequence)||r.sequence<=frame.seq);
   const runsById=new Map(allRuns.map(r=>[r.id,r]));
@@ -3122,7 +3123,7 @@ function renderAssayRoom(content) {
   if(scarsAt.length) {
     const scarBox=html("details","assay-scars",undefined,panel);
     scarBox.open=assayState.scarsOpen;
-    scarBox.addEventListener("toggle",()=>{assayState.scarsOpen=scarBox.open;});
+    renderedAssayScars=scarBox;
     html("summary","",`Scars at this moment (${scarCountWords(scarStandings)})`,scarBox).id="assay-scars-toggle";
     html("p","small","A scar is a historical receipt of a run that ended badly or a lease that ran out. It is not an open job unless it says Still unfinished.",scarBox);
     const scarControls=html("div","counting-controls",undefined,scarBox);
@@ -4514,6 +4515,11 @@ function roomPanel(focusedHearthVisit=null) {
   }
   const previousFingerprints=content.querySelector?.("#salvage-fingerprints");
   if(previousFingerprints)salvagePractice.fingerprintsOpen=previousFingerprints.open;
+  if(renderedAssayScars) {
+    // Read the native state even if the browser has not delivered toggle yet.
+    assayState.scarsOpen=renderedAssayScars.open;
+    renderedAssayScars=null;
+  }
   clearCountingContents(content);
   renderLongTableHistoryReturn(content);
   renderCatchupHistoryReturn(content);

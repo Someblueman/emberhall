@@ -31,6 +31,21 @@ class AssayScarBrowsingTests(unittest.TestCase):
                          "scars": {s["id"]: s for s in scars}, "frames": frames},
                 "index": 12, "current": False, "selected": "assay"}
 
+    def test_pending_receipt_toggle_survives_both_live_redraws(self):
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                steps = [
+                    {"id": "assay-scars-toggle", "action": "refresh",
+                     "disclosureOpen": is_open, "changed": changed}
+                    for is_open in (True, False)
+                ]
+                fixture = self.fixture()
+                fixture["data"]["journal_head"] = "test-head"
+                result = self.run_harness({**fixture, "current": True, "steps": steps})
+                self.assertEqual([step["scarsOpen"] for step in result["interactions"]], [True, False])
+                self.assertEqual([step["focus"] for step in result["interactions"]],
+                                 ["assay-scars-toggle", "assay-scars-toggle"])
+
     def test_all_receipts_have_bounded_pages_without_future_leakage(self):
         initial = self.run_harness(self.fixture())["panelText"]
         for n in range(1, 16):
