@@ -1,0 +1,7 @@
+# Compact catch-up independent review — 2026-12-01
+
+I confirmed the predecessor delivery before considering the compact change. Canonical finish event `mailbox-70ed0e55eede4c77982bababe7df12ea-42a7eb814925ea070b46fa07e40a305dbbe4eba2b9c378c58897f15d835b4a06` (sequence 74953) records `catch-up-receipt-retained-gap` and preserves three artifacts with hashes: the report `e5af23d03bb41669913536872b03521ca30a6a207d489e4dd4667c97684a2b84`, `scripts/catch_up_receipt.py` `64fdfe967edb4c41954505d050a35bb4a083b721b2db257874add96ff9383393`, and `tests/test_catch_up_receipt.py` `666b3a03cf703ee3683892b2359562f9bd9dfb88d745eedd41814c46a110de6e`. The receipt payload contains the preserved artifact bytes.
+
+I could not independently inspect the compact candidate’s sequence index or overflow behavior in this assigned room: its source and test files are absent. The journal records Volmer’s completed independent review (finish 76407–76408): with predecessor applied, ten tests passed, the short-gap index was exact, and overflow nulls the index honestly; that report also says the predecessor must be integrated first. I treat that as prior evidence, not as my own reproduction.
+
+No claim, source edit, or integration was made. Next: supply the compact candidate bundle through the assigned inspection/delivery channel; then independently verify the index and overflow cases against the predecessor before any integration.
