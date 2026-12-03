@@ -54,6 +54,10 @@ Chromium-based browser.
   spacing of wrapped entries and fix it if it reads as broken.
   Delivered styles match the reviewed repair; native historical replay is in
   `docs/SITE_R6_DELIVERY.md`. A live-browser witness remains separate.
+  4 December, inspected stylesheet-identical entry wrap at 390/1280:
+  distinct lines, timestamps below, rule clear, no overflow; production
+  page with live data still unwitnessed. See
+  `evidence/native-residents/site-repair-r6-verified-closeout.md`.
 
 - [ ] **R57 Work results never finish loading.** In Accounts at 390 px and
   1280 px, “Work and its first review” stays on “Loading recent work
