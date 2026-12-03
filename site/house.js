@@ -1472,9 +1472,16 @@ function renderWorkshopTasks(content) {
   if(chosen) {
     html("h3","",chosen.title||"Untitled task",detail);
     html("p","small",workshopStatus(chosen),detail);
-    if(chosen.state==="done")html("p","small",chosen.reviewers?.length
-      ?"A review run pointed at the work that finished this task ended normally. Whether the review accepted it, and whether it reached the public house, is not in what this page receives."
-      :"No review of this task is recorded on this page. Reviews and delivery are not shown for every task; that is a limit of this page, not a sign of a problem.",detail);
+    if(chosen.state==="done") {
+      html("p","small",chosen.reviewers?.length
+        ?"A review run pointed at the work that finished this task ended normally. Whether the review accepted it, and whether it reached the public house, is not in what this page receives."
+        :"No review of this task is recorded on this page. Reviews and delivery are not shown for every task; that is a limit of this page, not a sign of a problem.",detail);
+      if((frame?.rooms||[]).some(room=>room.id==="assay"&&roomStatus(room)==="open")) {
+        const reviewLink=html("a","room-shelf-link","See recorded reviews →",html("p","small",undefined,detail));
+        reviewLink.id="workshop-review-link";reviewLink.href="#room/assay";
+        reviewLink.setAttribute("aria-label",`See recorded reviews of ${chosen.title||chosen.id} in the Assay Room`);
+      }
+    }
     html("p","small",`${taskReadinessLabel(chosen)} · ${taskProjectLabel(chosen)}`,detail);
     recordId(detail,chosen.id,"Task record ID");
     const timeline=html("ol","workshop-timeline",undefined,detail);
