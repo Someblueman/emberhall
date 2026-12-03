@@ -1305,6 +1305,10 @@ class Coordinator:
         record._mailbox_runtime = self.runtime
         if not self.runtime.is_file():
             raise ValueError("a pinned runtime file is required")
+        from . import watch_recovery
+        self._service_trace_runtime_sha256, self._service_trace_runtime_binding = (
+            service_trace.runtime_identity(self.runtime, watch_recovery.RUNTIME)
+        )
         if min(inactivity_seconds, poll_seconds) <= 0:
             raise ValueError("coordinator intervals must be positive")
         self.private = record.common / "house-home"

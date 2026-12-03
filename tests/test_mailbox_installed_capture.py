@@ -1,6 +1,7 @@
+import hashlib
 import json
 import os
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -30,6 +31,42 @@ class InstalledCaptureTests(unittest.TestCase):
         path = self.process.private / f"coordinator-phases-{(tick - 1) % SLOTS}.json"
         path.write_text(json.dumps(row))
         path.chmod(0o600)
+
+    def write_service(self, tick, run, start=.05, end=.20, *, failed=False,
+                      read_calls=1, ref_checks=2, replay=0):
+        # A mailbox.service span inside the tick, carrying its run. Tick 16 then
+        # covers wall 1016.05..1016.20; receipt clocks in the tests sit inside.
+        wall = 1000 + tick
+        path = self.process.private / f"coordinator-phases-{(tick - 1) % SLOTS}.json"
+        row = json.loads(path.read_text())
+        record_work = dict.fromkeys(FIELDS, 0)
+        record_work.update(read_calls=read_calls, ref_checks=ref_checks,
+                           replay_apply_attempts=replay)
+        floor = dict.fromkeys(FIELDS, 0)
+        floor.update(read_calls=9, ref_checks=9, replay_apply_attempts=9)
+        row["spans"][0]["record_work"] = floor
+        row["spans"].append(dict(id=len(row["spans"]), parent=0, phase="mailbox.service",
+                                 start=start, end=end, elapsed=end - start,
+                                 wall_start=wall + start, wall_end=wall + end,
+                                 failed=failed, run=run, record_work=record_work))
+        path.write_text(json.dumps(row))
+        path.chmod(0o600)
+
+    def write_receipt(self, run, key, argv, queued, first, ready, **changes):
+        signature = hashlib.sha256(
+            json.dumps(argv, separators=(",", ":")).encode()).hexdigest()
+        item = {"sha256": signature,
+                "request": {"version": 1, "id": key, "argv": argv},
+                "queued_at": queued, "first_seen": first, "response_ready_at": ready,
+                "response": {"id": key, "sha256": signature, "ok": True,
+                             "result": {"through": 1}}}
+        item.update(changes)
+        box = self.process.private / run / "mailbox"
+        box.mkdir(parents=True, exist_ok=True)
+        path = box / f"{key}.json"
+        path.write_text(json.dumps(item))
+        path.chmod(0o600)
+        return key
 
     def grab(self, first=16, last=17, *, process=None, expected=None, workload=None):
         return capture(process or (lambda: self.process),
@@ -101,3 +138,152 @@ class InstalledCaptureTests(unittest.TestCase):
                 compare(sample, self.grab(workload=lambda *_: workload))
         with self.assertRaisesRegex(ValueError, "incomplete scheduled workload"):
             self.grab(workload=lambda *_: Workload("f" * 64, ((1, 2),)))
+
+    def test_batch_runtime_provenance_is_verified_and_reported(self):
+        for tick in (16, 17):
+            self.write_tick(tick, runtime_sha256="a" * 64,
+                            runtime_binding="executing-archive")
+        sample = self.grab()
+        self.assertTrue(sample.runtime_embedded)
+        self.assertEqual("executing-archive", sample.runtime_binding)
+        self.assertEqual("a" * 64, sample.runtime_sha256)
+        self.assertEqual(0, sample.receipts.joined)  # No receipts is valid quiet work.
+        self.write_tick(17, runtime_sha256="b" * 64, runtime_binding="executing-archive")
+        with self.assertRaisesRegex(ValueError, "archive identity"):
+            self.grab()
+        self.write_tick(17, runtime_sha256="a" * 64, runtime_binding="configured-runtime")
+        with self.assertRaisesRegex(ValueError, "binding changed"):
+            self.grab()
+        self.write_tick(17, runtime_sha256="a" * 64, runtime_binding="unknown")
+        with self.assertRaisesRegex(ValueError, "binding mismatch"):
+            self.grab()
+        self.write_tick(17, runtime_binding="executing-archive")
+        with self.assertRaisesRegex(ValueError, "archive identity"):
+            self.grab()
+
+    def test_batches_without_provenance_still_capture_as_unembedded(self):
+        self.write_tick(16)
+        self.write_tick(17)
+        sample = self.grab()
+        self.assertFalse(sample.runtime_embedded)
+        self.assertIsNone(sample.runtime_binding)
+        self.assertEqual("a" * 64, sample.runtime_sha256)
+
+    def test_receipts_join_service_spans_and_omit_private_data(self):
+        run = "c" * 32
+        key = "d" * 64
+        self.write_tick(16)
+        self.write_tick(17)
+        self.write_service(16, run)
+        self.write_receipt(run, key, ["read", "--as", "canary-runner"], 1016.06, 1016.10, 1016.15)
+        sample = self.grab(workload=lambda *_: self.workload)
+        self.assertEqual(1, sample.receipts.joined)
+        self.assertEqual(0, sample.receipts.outside_window)
+        self.assertAlmostEqual(0.04, sample.receipts.queue_seconds[0], places=6)
+        self.assertAlmostEqual(0.05, sample.receipts.service_seconds[0], places=6)
+        self.assertAlmostEqual(0.09, sample.receipts.wall_seconds[0], places=6)
+        # No request key, run identifier or command argument is retained in the
+        # exported receipt aggregates or in the comparison output.
+        for blob in (json.dumps(asdict(sample.receipts), sort_keys=True),
+                     json.dumps(compare(sample, sample), sort_keys=True)):
+            for secret in (key, run, "canary-runner"):
+                self.assertNotIn(secret, blob)
+        joined = compare(sample, sample)
+        self.assertEqual(1, joined["baseline_receipts"]["joined"])
+        self.assertAlmostEqual(0.04, joined["baseline_receipts"]["median_queue_seconds"], places=6)
+
+    def test_retained_historical_run_directories_are_counted_not_joined(self):
+        run = "c" * 32
+        history = "e" * 32
+        self.write_tick(16)
+        self.write_tick(17)
+        self.write_service(16, run)
+        self.write_receipt(run, "d" * 64, ["read"], 1016.06, 1016.10, 1016.15)
+        self.write_receipt(history, "f" * 64, ["read", "--as", "canary-old"],
+                           900.0, 900.1, 900.2)
+        sample = self.grab()
+        self.assertEqual(1, sample.receipts.joined)
+        self.assertEqual(1, sample.receipts.outside_window)
+        self.assertEqual(1, len(sample.receipts.wall_seconds))
+        self.assertNotIn("canary-old", json.dumps(asdict(sample.receipts), sort_keys=True))
+
+    def test_broken_receipt_joins_are_rejected(self):
+        run = "c" * 32
+        self.write_tick(16)
+        self.write_tick(17)
+        self.write_service(16, run)
+        # A receipt clock inside the window without a response is proof-incomplete.
+        self.write_receipt(run, "d" * 64, ["read"], 1016.06, 1016.10, 1016.15, response=None)
+        with self.assertRaisesRegex(ValueError, "incomplete or invalid receipt clocks"):
+            self.grab()
+        # Tampered signature.
+        self.write_receipt(run, "d" * 64, ["read"], 1016.06, 1016.10, 1016.15,
+                           sha256="e" * 64)
+        with self.assertRaisesRegex(ValueError, "invalid mailbox receipt signature"):
+            self.grab()
+        # Synchronous read split across two service spans.
+        self.write_service(16, run, .21, .24)
+        self.write_receipt(run, "d" * 64, ["read"], 1016.06, 1016.10, 1016.22)
+        with self.assertRaisesRegex(ValueError, "split across service spans"):
+            self.grab()
+
+    def test_wait_receipt_may_span_ordered_service_spans(self):
+        run = "c" * 32
+        self.write_tick(16)
+        self.write_tick(17)
+        self.write_service(16, run, .05, .10)
+        self.write_service(16, run, .15, .20)
+        self.write_receipt(run, "d" * 64, ["wait", "--seconds", "30"],
+                           1016.06, 1016.07, 1016.18)
+        sample = self.grab()
+        self.assertEqual(1, sample.receipts.joined)
+
+    def test_traced_run_missing_its_mailbox_directory_is_rejected(self):
+        run = "c" * 32
+        self.write_tick(16)
+        self.write_tick(17)
+        self.write_service(16, run)
+        with self.assertRaisesRegex(ValueError, "traced run missing"):
+            self.grab()
+
+    def test_receipt_without_journal_read_is_rejected(self):
+        run = "c" * 32
+        self.write_tick(16)
+        self.write_tick(17)
+        self.write_service(16, run, read_calls=0, ref_checks=2)
+        self.write_receipt(run, "d" * 64, ["read"], 1016.06, 1016.10, 1016.15)
+        with self.assertRaisesRegex(ValueError, "no journal read"):
+            self.grab()
+
+    def test_zero_apply_on_reads_is_verified_aggregately(self):
+        run = "c" * 32
+        self.write_tick(16)
+        self.write_tick(17)
+        self.write_service(16, run)
+        self.write_receipt(run, "d" * 64, ["read"], 1016.06, 1016.10, 1016.15)
+        sample = self.grab(workload=lambda *_: self.workload)
+        self.assertEqual(1, sample.receipts.read_spans)
+        self.assertIs(True, sample.receipts.zero_apply_on_reads)
+        joined = compare(sample, sample)
+        self.assertEqual(1, joined["baseline_receipts"]["read_spans"])
+        self.assertIs(True, joined["baseline_receipts"]["zero_apply_on_reads"])
+        # A read span that replayed reports the verdict as false, not zero.
+        self.write_tick(16)
+        self.write_service(16, run, .05, .20, replay=1)
+        sample = self.grab()
+        self.assertEqual(1, sample.receipts.read_spans)
+        self.assertIs(False, sample.receipts.zero_apply_on_reads)
+
+    def test_mixed_work_span_is_not_claimed_as_read_only(self):
+        run = "c" * 32
+        self.write_tick(16)
+        self.write_tick(17)
+        self.write_service(16, run)
+        self.write_receipt(run, "d" * 64, ["read"], 1016.06, 1016.10, 1016.15)
+        self.write_receipt(run, "e" * 64, ["say", "--as", "canary-mixed"],
+                           1016.07, 1016.11, 1016.16)
+        sample = self.grab()
+        self.assertEqual(2, sample.receipts.joined)
+        self.assertEqual(0, sample.receipts.read_spans)
+        self.assertIsNone(sample.receipts.zero_apply_on_reads)
+        self.assertNotIn("canary-mixed", json.dumps(asdict(sample.receipts), sort_keys=True))

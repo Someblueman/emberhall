@@ -1,4 +1,5 @@
 """Private timing is bounded observation, never a second dispatch authority."""
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -85,6 +86,54 @@ class TraceUnitTests(unittest.TestCase):
         self.assertEqual(3, item['elapsed'])
         self.assertLess(item['wall_end'], item['wall_start'])
 
+    def test_runtime_identity_distinguishes_source_tree_from_executing_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            configured = root / 'runtime.pyz'
+            configured.write_bytes(b'disposable archive bytes')
+            expected = hashlib.sha256(b'disposable archive bytes').hexdigest()
+            # No executing archive (source-tree disposable run): configured hash.
+            self.assertEqual((expected, 'configured-runtime'),
+                             service_trace.runtime_identity(configured, None))
+            # The executing archive resolving to the same file: archive binding.
+            self.assertEqual((expected, 'executing-archive'),
+                             service_trace.runtime_identity(configured, configured))
+            # An executing archive that disagrees is never stamped.
+            other = root / 'other.pyz'
+            other.write_bytes(b'different archive bytes')
+            self.assertEqual((None, None),
+                             service_trace.runtime_identity(configured, other))
+            # Missing, directory and oversized runtimes are never stamped.
+            self.assertEqual((None, None),
+                             service_trace.runtime_identity(root / 'absent.pyz', None))
+            self.assertEqual((None, None), service_trace.runtime_identity(root, None))
+            with patch.object(service_trace, 'RUNTIME_MAX_BYTES', 4):
+                self.assertEqual((None, None),
+                                 service_trace.runtime_identity(configured, None))
+
+    def test_batch_stamps_only_valid_runtime_provenance(self):
+        digest = 'a' * 64
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            batch = service_trace.Batch(runtime_sha256=digest,
+                                        runtime_binding='executing-archive')
+            batch.save(root, 0)
+            data = json.loads((root / 'coordinator-phases-0.json').read_text())
+            self.assertEqual(digest, data['runtime_sha256'])
+            self.assertEqual('executing-archive', data['runtime_binding'])
+            for bad in (('A' * 64, 'executing-archive'), ('a' * 63, 'executing-archive'),
+                        (digest, 'unknown-binding'), (digest, None), (None, 'executing-archive')):
+                batch = service_trace.Batch(runtime_sha256=bad[0], runtime_binding=bad[1])
+                self.assertIsNone(batch.runtime_sha256)
+                self.assertIsNone(batch.runtime_binding)
+                batch.save(root, 1)
+            data = json.loads((root / 'coordinator-phases-1.json').read_text())
+            self.assertNotIn('runtime_sha256', data)
+            self.assertNotIn('runtime_binding', data)
+            batch = service_trace.Batch()
+            self.assertIsNone(batch.runtime_sha256)
+            self.assertIsNone(batch.runtime_binding)
+
 
 class CoordinatorTraceTests(fixtures.MailboxFairnessTests):
     # Inherit real dispatch order, authority and non-draining controls. Each
@@ -156,6 +205,13 @@ class CoordinatorTraceTests(fixtures.MailboxFairnessTests):
         traces = ''.join(p.read_text() for p in self.coordinator.private.glob('coordinator-phases-*.json'))
         self.assertNotIn('private payload', traces)
         self.assertNotIn(key, traces)
+
+    def test_disposable_coordinator_stamps_configured_runtime_provenance(self):
+        self.quiet_tick(poll=False)
+        data = json.loads((self.coordinator.private / 'coordinator-phases-0.json').read_text())
+        self.assertEqual('configured-runtime', data.get('runtime_binding'))
+        expected = hashlib.sha256(self.coordinator.runtime.read_bytes()).hexdigest()
+        self.assertEqual(expected, data.get('runtime_sha256'))
 
     def test_real_tick_preserves_work_exception_when_persistence_fails(self):
         original = ValueError('controlled coordinator failure')
