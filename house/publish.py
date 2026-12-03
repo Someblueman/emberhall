@@ -856,7 +856,7 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
             raise ValueError("No source HEAD")
         contents = {name: committed_blob(record, head, "site/" + name)
                     for name in ("index.html", "house.css", "house.js")}
-        for room_asset in sorted(set(re.findall(rb'(?<=src=")([a-z0-9-]+-room\.js)(?=\?)', contents["index.html"]))):
+        for room_asset in sorted(set(re.findall(rb'(?<=src=")((?:[a-z0-9-]+-room|dom-patch)\.js)(?=\?)', contents["index.html"]))):
             asset_name = room_asset.decode("ascii")
             asset_bytes = committed_blob(record, head, "site/" + asset_name, optional=True)
             if asset_bytes is not None:
