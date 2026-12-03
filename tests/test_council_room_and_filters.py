@@ -26,9 +26,9 @@ class Element {
     this.classList = { toggle() {}, add() {}, remove() {} };
   }
   appendChild(node) { this.children.push(node); return node; }
-  replaceChildren() {
+  replaceChildren(...nodes) {
     if (all(this).includes(document.activeElement)) document.activeElement = document.body;
-    this.children = [];
+    this.children = [...nodes];
   }
   set innerHTML(_v) { throw new Error("Use safe DOM text, never innerHTML"); }
   setAttribute(k, v) { this.attrs[k] = String(v); if (k === "id") this.id = String(v); }
@@ -69,6 +69,9 @@ const document = {
 };
 const byId = (root, id) => all(root).find(n => n.id === id);
 const context = vm.createContext({ assert, document, URL, Intl, Date, nodes, text, visible, all, byId });
+const studyAssetPath = require("node:path").join(require("node:path").dirname(process.argv[1]), "study-room.js");
+assert(fs.existsSync(studyAssetPath), "site/study-room.js must be delivered beside the host");
+vm.runInContext(fs.readFileSync(studyAssetPath, "utf8"), context);
 const source = fs.readFileSync(process.argv[1], "utf8");
 const tail = "refresh();\nsetInterval(watch,10000);\n";
 assert(source.endsWith(tail));
