@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -28,6 +29,9 @@ from .watch_recovery import source_head
 
 RESULT_PREFIX = "house-home-result-v1 "
 KINDS = ("codex", "opencode", "muse", "agy")
+
+
+LOW_DISK_BYTES = 15 * 2**30    # Steward, 3 December: keep this much disk free
 
 
 def write_private(path: Path, value: dict) -> None:
@@ -2174,6 +2178,33 @@ class Coordinator:
                 errors[run] = f"{type(error).__name__}: {error}"[:200]
         return {"recorded": recorded, "errors": errors}
 
+    def disk_low(self) -> bool:
+        """Steward, 3 December: twice the disk filled and the Steward had to clear space in a hurry.
+        Below LOW_DISK_BYTES free, start no one, and say so once in the journal each time it changes."""
+        try:
+            state = self.record.read_state()
+            if not providers.housekeeping_changed(state):
+                return False
+            free = shutil.disk_usage(self.record.common).free
+        except (OSError, ValueError):
+            return False
+        low = free < LOW_DISK_BYTES
+        marker = self.private / "low-disk.json"
+        if low != marker.exists():
+            gigabytes = round(free / 2**30, 1)
+            text = (f"New residents are paused: only {gigabytes} GB of disk is free, below the "
+                    f"{LOW_DISK_BYTES // 2**30} GB the house keeps clear. Residents already at work carry on."
+                    if low else f"New residents may start again: {gigabytes} GB of disk is free.")
+            try:
+                self.record.append("say", CONTROLLER, {"text": text})
+            except (OSError, ValueError):
+                return low
+            if low:
+                write_private(marker, {"at": time.time(), "free_bytes": free})
+            else:
+                marker.unlink(missing_ok=True)
+        return low
+
     def observe_allowance(self) -> None:
         """Record Muse's own allowance report every providers.ALLOWANCE_SECONDS (Steward, 30 November).
 
@@ -2238,6 +2269,8 @@ class Coordinator:
                 write_private(self.private / "source-review-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
         self.service_mailboxes()
+        if start and not self.stopping and self.disk_low():
+            start = False    # residents already working carry on; none start until space returns
         with service_trace.phase(self, "admission"):
             if start and not self.stopping:
                 for _ in range(staffing.capacity(self.record.read()[0])["total_limit"]):
