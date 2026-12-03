@@ -179,11 +179,12 @@ def request_after_review(record, data: dict, base: str) -> dict:
             {"reason": prior["reason"]} if "reason" in prior else {})
     try:
         snapshot = review_snapshot(record, data["commit"])
-        if not pending_review(state) and not any(packaged_path(name) for name in
-                                               changed_paths(record.root, base, data["commit"])):
+        pending = pending_review(state)
+        if not pending and not any(packaged_path(name) for name in
+                                   changed_paths(record.root, base, data["commit"])):
             return {"status": "skipped"}
         files = review_files(record, state, selected(record), snapshot)
-        if not files:
+        if not files and not pending:
             return {"status": "skipped"}
         require_clean_main(record, data["commit"])
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
@@ -191,8 +192,9 @@ def request_after_review(record, data: dict, base: str) -> dict:
         outcome = {"status": "refused", "reason": reason}
         record.append("renovation-request", CONTROLLER, data | outcome, request)
         return outcome | {"request": request}
-    record.append("renovation-request", CONTROLLER, data | {"status": "queued", "files": files}, request)
-    return {"status": "queued", "request": request}
+    status = "queued" if files else "cleared"
+    record.append("renovation-request", CONTROLLER, data | {"status": status, "files": files}, request)
+    return {"status": status, "request": request}
 
 
 # Renovations an owner upgrade delivered (Steward, 29 November: "did these install in the next batch?"). Two
@@ -247,9 +249,9 @@ def apply_request(state: dict, event: dict) -> None:
     require(install_after_review(state), "install after review is not enabled")
     data = event["data"]
     status = data.get("status")
-    require(status in {"queued", "refused"}, "invalid review install outcome")
+    require(status in {"queued", "refused", "cleared"}, "invalid review install outcome")
     fields(data, {"run", "author", "reviewer", "contribution", "commit", "status",
-                  "files" if status == "queued" else "reason"})
+                  "reason" if status == "refused" else "files"})
     run_id = data["run"]
     require(isinstance(run_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", run_id)
             and event["id"] == review_request_id(run_id), "invalid review install request ID")
@@ -263,6 +265,10 @@ def apply_request(state: dict, event: dict) -> None:
         require(isinstance(data["reason"], str) and 0 < len(data["reason"]) <= 2000, "invalid refusal reason")
         return
     files = data["files"]
+    if status == "cleared":
+        require(files == {} and pending_review(state), "clearing a review install requires a pending target and no changes")
+        del state["maintenance"]["review_install"]
+        return
     require(isinstance(files, dict) and files, "review install requires runtime changes")
     for name, value in files.items():
         require(PATH.fullmatch(name) and name not in STEWARD_ONLY

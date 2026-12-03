@@ -1460,7 +1460,8 @@ class Coordinator:
 
     def recover(self) -> list[str]:
         from . import publication_worker
-        if providers.install_after_review(self.record.read_state()):
+        reconnect = providers.install_after_review(self.record.read_state())
+        if reconnect:
             from .runtime import recover_install
             try:
                 if recover_install(self.record):
@@ -1470,9 +1471,11 @@ class Coordinator:
                 write_private(self.private / "runtime-recovery-error.json",
                               {"reason": str(error)[:500], "at": time.time()})
         publication_worker.recover(self.record)
-        mailbox_jobs.recover(self.record)
+        if reconnect:
+            mailbox_jobs.recover(self.record, before_finalize=self.recover_startup_reviews)
+        else:
+            mailbox_jobs.recover(self.record)
         state, events, _ = self.record.read()
-        reconnect = providers.install_after_review(state)
         observations = {}
         for event in events:
             text = event["data"].get("text", "")
@@ -1515,6 +1518,16 @@ class Coordinator:
             recovered.append(run)
         service_trace.call(self, "help", self.resolve_completed_help)
         return recovered
+
+    def recover_startup_reviews(self) -> None:
+        with (self.private / "integration.lock").open("a+b") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            self.recover_review_receipts(source_head(self.record))
+
+    def recover_review_receipts(self, head: str) -> None:
+        from .integrate import recover_review_installs
+        recover_review_installs(self.record, self.private, self.record.read_state())
+        self.review_install_checked_head = head
 
     def record_leftover_group(self, run: str, pgid: int, members: list[str]) -> None:
         write_private(self.private / run / "leftover-process-group.json", {
@@ -2076,12 +2089,12 @@ class Coordinator:
                 code = None
                 members = group_members(running.pgid)
                 interrupted = False
-                if members and not any(run in command for command in members):
-                    self.record_leftover_group(run, running.pgid, members)
-                elif members:
-                    if not inactive and not self.stopping:
+                if members:
+                    # This coordinator identified the group at reconnection. Any
+                    # remaining children must stop before we preserve the room.
+                    interrupted = any(run in command for command in members)
+                    if interrupted and not inactive and not self.stopping:
                         continue
-                    interrupted = True
                     kill_group(running.pgid)
                     if not group_stopped(running.pgid):
                         raise ValueError("resident group has not stopped")
@@ -2110,7 +2123,8 @@ class Coordinator:
         # Reap residents first so their queued actions cannot start after exit.
         # Also poll when no residents remain, to finish or time out their worker.
         if not self.stopping:
-            service_trace.call(self, "action_workers", mailbox_jobs.tick, self.record)
+            options = {"launch_new": False} if self.live_install_due() else {}
+            service_trace.call(self, "action_workers", mailbox_jobs.tick, self.record, **options)
         self.service_mailboxes()
         return ended
 
@@ -2183,6 +2197,18 @@ class Coordinator:
         write_private(self.private / "home-focus.json", {"run": run, "focus": focus, "at": time.time(),
             "count": self.focus_record().get("count", 0) + (run is not None)})
 
+    def live_install_due(self) -> bool:
+        from . import owner_upgrade, renovation
+        state = self.record.read_state()
+        if not providers.install_after_review(state):
+            return False
+        if owner_upgrade.pending_install(self.private) is not None:
+            return True
+        waiting = renovation.pending(state)
+        # Enacted legacy renovations still drain queued work in the old order.
+        return bool(waiting and renovation.pending_review(state, waiting[0])
+                    and renovation.review_due(state, time.time()))
+
     def renovate(self) -> bool:
         """Install due runtime changes. Legacy installs may hold admissions while draining."""
         from . import owner_upgrade, renovation
@@ -2202,7 +2228,6 @@ class Coordinator:
         state = self.record.read()[0]
         owner = owner_upgrade.pending_install(self.private)
         if providers.install_after_review(state):
-            from .integrate import recover_review_installs
             waiting = renovation.pending(state)
             checked_head = getattr(self, "review_install_checked_head", None)
             if owner is None and source_head(self.record) == checked_head:
@@ -2223,12 +2248,10 @@ class Coordinator:
                 # Scan on startup and source changes, and retry a failed scan on the next pass.
                 if head != checked_head:
                     try:
-                        recover_review_installs(self.record, self.private, self.record.read_state())
+                        self.recover_review_receipts(head)
                     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                         write_private(self.private / "renovation-error.json",
                                       {"reason": str(error)[:500], "at": time.time()})
-                    else:
-                        self.review_install_checked_head = head
                 return self._renovate_pending(self.record.read_state(), owner_upgrade.pending_install(self.private))
         return self._renovate_pending(state, owner)
 
@@ -2566,8 +2589,9 @@ class Coordinator:
         if self.publish:
             from . import publication_worker
             try:
+                options = {"launch_new": False} if self.live_install_due() else {}
                 service_trace.call(self, "publication", publication_worker.tick, self.record, wanted=publication_target,
-                                        retry_seconds=self.poll_seconds)
+                                   retry_seconds=self.poll_seconds, **options)
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 write_private(self.private / "publish-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})

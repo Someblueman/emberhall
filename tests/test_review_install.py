@@ -5,7 +5,7 @@ import subprocess
 import time
 import uuid
 import zipfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from house import council, integrate, mailbox_jobs, maintenance, owner_upgrade, renovation, runtime, wake_policy
 from house.governance import canonical
@@ -297,6 +297,28 @@ class ReviewInstallTests(HouseCase):
         self.assertFalse(renovation.review_due(state, 42 + interval))
         self.assertTrue(renovation.review_due(state, 43 + interval))
 
+    def test_integration_restoring_active_bytes_clears_pending_install_on_replay(self):
+        self.migrate()
+        original = (self.repo / "house/example.py").read_bytes()
+        self.candidate()
+        self.assertEqual(self.publish()["review_install"]["status"], "queued")
+        base, workspace = self.start("restore", "author-restore")
+        self.record.append("arrive", "author-restore", {"name": "Restoring resident"})
+        (workspace / "house/example.py").write_bytes(original)
+        contribution(workspace, base, self.private / "restore/contribution.json", journal_artifacts={})
+        self.finish("restore")
+        restored = self.publish("restore")
+        self.assertEqual(restored["review_install"]["status"], "cleared")
+        state, events, head = self.record.read()
+        event = events[state["receipts"]["review-install:restore"] - 1]
+        self.assertEqual((event["op"], event["data"]["status"], event["data"]["files"]),
+                         ("renovation-request", "cleared", {}))
+        self.assertIsNone(renovation.pending_review(Record(self.repo).read_state()))
+        self.assertEqual(self.publish("restore"), restored)
+        self.assertFalse(self.install())
+        self.assertEqual(self.record.read()[2], head)
+        self.assertEqual(runtime.selected(self.record), self.active)
+
     def test_owner_upgrade_has_priority_over_a_review_install(self):
         self.migrate()
         self.candidate()
@@ -362,6 +384,60 @@ class ReviewInstallTests(HouseCase):
         with patch("house.mailbox_jobs.jobs", return_value=[{"status": "queued"}]):
             self.assertTrue(self.install())
         self.assertEqual(runtime.selected(self.record)["source_head"], receipt["candidate_head"])
+
+    def test_due_review_installs_after_worker_finishes_without_refilling_its_slot(self):
+        self.migrate()
+        self.candidate()
+        accepted = self.publish()
+        run = "a" * 32
+        self.start_launched(run)
+        argv = ["council", "--as", "fresh-reviewer", "status"]
+        running = mailbox_jobs.enqueue(self.record, run, argv, "running-during-batch")
+        queued = mailbox_jobs.enqueue(self.record, run, argv, "queued-during-batch")
+        job_path = self.private / "jobs" / running / "job.json"
+        now = self.batch_due()
+        item = mailbox_jobs.read(job_path)
+        item.update(status="running", started_at=now - 1)
+        mailbox_jobs.write(job_path, item)
+        process = Mock()
+        process.poll.return_value = None
+        self.record._mailbox_processes = {running: process}
+        self.coordinator.publish = True
+        self.record.append("life", "bob", {"kind": "help", "request": "new-resident", "reason": "Work while waiting"})
+
+        with patch("house.home.time.time", return_value=now), \
+                patch("house.mailbox_jobs.start") as launch, \
+                patch("house.publication_worker.tick") as publisher, \
+                patch.object(self.coordinator, "start", return_value=None) as admit:
+            self.coordinator.tick(poll=False)
+            self.assertFalse(self.coordinator.stopping)
+            admit.assert_called_once()
+            publisher.assert_called_once()
+            self.assertFalse(publisher.call_args.kwargs["launch_new"])
+            launch.assert_not_called()
+
+            process.poll.return_value = 0
+            mailbox_jobs.write(job_path.with_name("result.json"), {"ok": True, "result": {}})
+            self.coordinator.tick(poll=False)
+            launch.assert_not_called()
+        self.assertTrue(self.coordinator.restarting)
+        self.assertEqual(runtime.selected(self.record)["source_head"], accepted["candidate_head"])
+        self.assertIsNone(mailbox_jobs.result(self.record, queued))
+        self.assertEqual(mailbox_jobs.read(self.private / "jobs" / queued / "job.json")["status"], "queued")
+
+    def test_pending_owner_upgrade_pauses_action_launches_before_the_batch_is_due(self):
+        self.migrate()
+        self.queue_owner()
+        run = "a" * 32
+        self.start_launched(run)
+        argv = ["council", "--as", "fresh-reviewer", "status"]
+        queued = mailbox_jobs.enqueue(self.record, run, argv, "waiting-for-owner-install")
+        with patch("house.home.time.time", return_value=self.batch_due() - 1), \
+                patch("house.mailbox_jobs.start") as launch:
+            self.coordinator.tick(poll=False)
+        launch.assert_not_called()
+        self.assertTrue(self.coordinator.restarting)
+        self.assertIsNone(mailbox_jobs.result(self.record, queued))
 
     def test_owner_install_refuses_steward_only_and_ordinary_drift_after_request(self):
         self.migrate()
@@ -437,24 +513,44 @@ class ReviewInstallTests(HouseCase):
             kill.assert_not_called()
         self.assertEqual(self.record.read_state()["life"]["runs"]["runner"]["outcome"], "interrupted")
 
-    def test_unidentified_leftover_group_does_not_block_reap_or_startup(self):
+    def test_reconnected_leftover_group_stops_before_finish_and_unknown_group_stays_unsignalled(self):
         self.migrate()
         self.start_launched("runner")
         with patch("house.home.group_members", return_value=["native runner"]):
             self.assertEqual(self.coordinator.recover(), [])
         (self.private / "runner/stdout.jsonl").write_text('{"type":"turn.completed"}\n')
         with patch("house.home.group_members", return_value=["ordinary child"]), \
-                patch("house.home.kill_group") as kill:
+                patch("house.home.kill_group") as kill, \
+                patch("house.home.group_stopped", side_effect=[False, True]) as stopped, \
+                patch.object(self.coordinator, "finish", wraps=self.coordinator.finish) as finish:
+            with self.assertRaisesRegex(ValueError, "resident group has not stopped"):
+                self.coordinator.reap()
+            finish.assert_not_called()
             self.assertEqual(self.coordinator.reap(), ["runner"])
+            self.assertEqual(kill.call_count, 2)
+            self.assertEqual(stopped.call_count, 2)
+            kill.reset_mock()
             self.start_launched("later-run", "later-reviewer")
             self.assertEqual(self.coordinator.recover(), ["later-run"])
             kill.assert_not_called()
         runs = self.record.read_state()["life"]["runs"]
         self.assertEqual(runs["runner"]["outcome"], "success")
         self.assertEqual(runs["later-run"]["outcome"], "interrupted")
-        for run in ("runner", "later-run"):
-            leftover = json.loads((self.private / run / "leftover-process-group.json").read_text())
-            self.assertEqual((leftover["pgid"], leftover["members"]), (12345, 1))
+        leftover = json.loads((self.private / "later-run/leftover-process-group.json").read_text())
+        self.assertEqual((leftover["pgid"], leftover["members"]), (12345, 1))
+
+    def test_reconnect_startup_sets_a_cooldown_from_stderr_with_no_exit_code(self):
+        self.migrate()
+        self.start_launched("runner")
+        (self.private / "runner/stderr.log").write_text("HTTP 401: authentication failed\n")
+        with patch("house.home.group_members", return_value=[]):
+            self.assertEqual(self.coordinator.recover(), ["runner"])
+        life = self.record.read_state()["life"]
+        self.assertEqual(life["runs"]["runner"]["outcome"], "failed")
+        self.assertIsNone(life["runs"]["runner"]["exit_code"])
+        budget = life["budgets"]["codex"]
+        self.assertEqual(budget["reason"], "credentials unavailable")
+        self.assertGreater(budget["until"] - budget["at"], 86390)
 
     def test_group_finishing_during_restart_keeps_usage_and_resolves_help(self):
         self.migrate()
@@ -606,6 +702,43 @@ class ReviewInstallTests(HouseCase):
         self.assertEqual((recovered["status"], recovered["review_install"]["status"]), ("integrated", "queued"))
         self.assertNotIn("review_install_pending", recovered)
         self.assertFalse((self.private / "review-install-handoff.json").exists())
+
+    def test_startup_recovers_fast_forward_before_finalizing_the_mailbox_reply(self):
+        self.migrate()
+        self.candidate()
+        run = "a" * 32
+        workspace = self.start_launched(run)
+        argv = ["integrate", "one", "--as", "fresh-reviewer", "--publish"]
+        job = mailbox_jobs.enqueue(self.record, run, argv, "publish-before-crash")
+        path = self.private / "jobs" / job / "job.json"
+        item = mailbox_jobs.read(path)
+        item.update(status="running", pgid=23456)
+        mailbox_jobs.write(path, item)
+        with patch("house.integrate.test_sandbox.run", return_value=subprocess.CompletedProcess([], 0)), \
+                patch("house.integrate.save_result", side_effect=OSError("stopped after the fast-forward")):
+            with self.assertRaisesRegex(OSError, "stopped after the fast-forward"):
+                execute(self.record, workspace, "fresh-reviewer", run, argv, item["requestid"])
+        self.assertIsNone(known_result(self.record, "fresh-reviewer", run, argv, item["requestid"]))
+
+        coordinator = Coordinator(Record(self.repo), Path(self.active["entry"]))
+        recover_receipts = integrate.recover_review_installs
+
+        def after_worker_stops(*args):
+            kill.assert_called_once_with(23456)
+            stopped.assert_called_once_with(23456)
+            self.assertIsNone(mailbox_jobs.result(self.record, job))
+            recover_receipts(*args)
+
+        with patch("house.mailbox_jobs.group_members", return_value=["worker " + job]), \
+                patch("house.mailbox_jobs.kill_group") as kill, \
+                patch("house.mailbox_jobs.group_stopped", return_value=True) as stopped, \
+                patch("house.integrate.recover_review_installs", side_effect=after_worker_stops), \
+                patch("house.home.group_members", return_value=["native " + run]):
+            self.assertEqual(coordinator.recover(), [])
+        reply = mailbox_jobs.result(self.record, job)
+        self.assertTrue(reply["ok"])
+        self.assertEqual(reply["result"]["candidate_head"], git(self.repo, "rev-parse", "HEAD"))
+        self.assertEqual(reply["result"]["review_install"]["status"], "queued")
 
     def test_interruption_before_fast_forward_keeps_the_prepared_candidate(self):
         self.migrate()

@@ -252,8 +252,7 @@ def complete(record: Record, item: dict, response: dict):
     write(path / "job.json", item)
 
 
-def interrupt(record: Record, item: dict):
-    path = record.common / "house-home" / "jobs" / item["id"]
+def _stop_process(record: Record, item: dict) -> None:
     if item.get("pgid"):
         members = group_members(item["pgid"])
         if members and not any(item["id"] in command for command in members):
@@ -266,6 +265,10 @@ def interrupt(record: Record, item: dict):
     child = processes.pop(item["id"], None)
     if child is not None:
         child.wait(timeout=5)
+
+
+def _finish_interrupted(record: Record, item: dict) -> None:
+    path = record.common / "house-home" / "jobs" / item["id"]
     if (path / "result.json").exists():
         response = read(path / "result.json")
     else:
@@ -275,10 +278,23 @@ def interrupt(record: Record, item: dict):
     complete(record, item, response)
 
 
-def recover(record: Record):
-    for item in jobs(record):
-        if item["status"] == "running":
+def interrupt(record: Record, item: dict):
+    _stop_process(record, item)
+    _finish_interrupted(record, item)
+
+
+def recover(record: Record, *, before_finalize=None):
+    running = [item for item in jobs(record) if item["status"] == "running"]
+    if before_finalize is None:
+        for item in running:
             interrupt(record, item)
+    else:
+        # Stopped workers release integration.lock before receipt recovery reads their results.
+        for item in running:
+            _stop_process(record, item)
+        before_finalize()
+        for item in running:
+            _finish_interrupted(record, item)
 
 
 def stop(record: Record, run: str, *, running: bool = True):
@@ -322,7 +338,7 @@ def unfinished_changes(record: Record, run: str) -> list[dict]:
 SLOTS = {"worker": 1, "inspection": 3}
 
 
-def tick(record: Record) -> None:
+def tick(record: Record, *, launch_new: bool = True) -> None:
     all_jobs = jobs(record)
     processes = getattr(record, "_mailbox_processes", {})
     running = [item for item in all_jobs if item["status"] == "running"]
@@ -338,6 +354,8 @@ def tick(record: Record) -> None:
             continue
         interrupt(record, item)
         occupied[lane(record, item)] -= 1
+    if not launch_new:
+        return
     pending = sorted((item for item in all_jobs if item["status"] == "queued"), key=lambda item: (item["created_at"], item["id"]))
     for item in pending:
         try:
