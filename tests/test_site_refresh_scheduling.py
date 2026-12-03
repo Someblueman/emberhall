@@ -137,6 +137,35 @@ assert.equal(run('frame.seq'),4);assert.equal(run('data.frames.length'),1);
 await timers[0].fn();assert.deepEqual(calls,['head.json']);
 ''')
 
+    def test_catalog_arrival_keeps_projects_on_the_live_refresh_path(self):
+        self.run_page(r'''
+await start();
+run(`let catalogRedraws=[], finishCatalog;
+renderAuxiliaryViews=(retain=false)=>catalogRedraws.push(retain);
+loadCatalog=()=>new Promise(resolve=>{
+  finishCatalog=()=>{catalog=[];resolve(true);};
+});`);
+head='two';
+const liveRefresh=timers[0].fn();
+await new Promise(setImmediate);
+assert.equal(run('typeof finishCatalog'),'function');
+run('finishCatalog()');
+await liveRefresh;
+assert.equal(run('catalogRedraws[0]'),true);
+
+run('finishCatalog=undefined');
+head='three';
+const laterRefresh=timers[0].fn();
+await new Promise(setImmediate);
+assert.equal(run('typeof finishCatalog'),'function');
+await move(1);
+assert.equal(run('current'),false);
+run('finishCatalog()');
+await laterRefresh;
+assert.equal(run('catalogRedraws[1]'),false);
+assert.equal(run('frame.seq'),1);
+''')
+
     def test_first_history_control_loads_on_demand_and_shares_one_request(self):
         for initial_control in ("move(1)", "click('previous')", "submit('1')"):
             with self.subTest(control=initial_control):
