@@ -1472,9 +1472,16 @@ function renderWorkshopTasks(content) {
   if(chosen) {
     html("h3","",chosen.title||"Untitled task",detail);
     html("p","small",workshopStatus(chosen),detail);
-    if(chosen.state==="done")html("p","small",chosen.reviewers?.length
-      ?"A review run pointed at the work that finished this task ended normally. Whether the review accepted it, and whether it reached the public house, is not in what this page receives."
-      :"No review of this task is recorded on this page. Reviews and delivery are not shown for every task; that is a limit of this page, not a sign of a problem.",detail);
+    if(chosen.state==="done") {
+      html("p","small",chosen.reviewers?.length
+        ?"A review run pointed at the work that finished this task ended normally. Whether the review accepted it, and whether it reached the public house, is not in what this page receives."
+        :"No review of this task is recorded on this page. Reviews and delivery are not shown for every task; that is a limit of this page, not a sign of a problem.",detail);
+      if((frame?.rooms||[]).some(room=>room.id==="assay"&&roomStatus(room)==="open")) {
+        const reviewLink=html("a","room-shelf-link","See recorded reviews →",html("p","small",undefined,detail));
+        reviewLink.id="workshop-review-link";reviewLink.href="#room/assay";
+        reviewLink.setAttribute("aria-label",`See recorded reviews of ${chosen.title||chosen.id} in the Assay Room`);
+      }
+    }
     html("p","small",`${taskReadinessLabel(chosen)} · ${taskProjectLabel(chosen)}`,detail);
     recordId(detail,chosen.id,"Task record ID");
     const timeline=html("ol","workshop-timeline",undefined,detail);
@@ -3648,6 +3655,10 @@ function renderRoomRepairLink(content,room) {
   link.href=`#room/bench/${room.id}`;
 }
 let repairBenchState={query:"",room:"all",status:"all",doneOpen:false,linkScoped:false};
+function rememberRepairBenchDisclosure() {
+  const done=$("repair-done-list");
+  if(done)repairBenchState.doneOpen=done.open;
+}
 function clearRepairLinkScope() {
   if(repairBenchState.linkScoped)
     Object.assign(repairBenchState,{query:"",room:"all",status:"all",linkScoped:false});
@@ -3733,6 +3744,7 @@ function renderRepairBench(content) {
     const shownDone=repairBenchState.status==="open"?[]:done.filter(matches),count=shownOpen.length+shownDone.length;
     results.textContent=`${count} of ${REPAIR_BENCH.length} repairs match · ${shownOpen.length} open · ${shownDone.length} done`;
     clear.disabled=!repairBenchState.query&&repairBenchState.room==="all"&&repairBenchState.status==="all";
+    rememberRepairBenchDisclosure();
     list.replaceChildren();shownOpen.forEach(item=>rowFor(item,list));
     if(shownDone.length&&(words.length||repairBenchState.room!=="all"||repairBenchState.status==="done")) {
       html("h4","",`Done (${shownDone.length})`,list);
@@ -4323,7 +4335,6 @@ function composedRoom(content, room, title) {
   html("p","room-landmark",room==="workshop"?"Plans under the west window":room==="gallery"?"The long picture rail":"Words beside the fire",panel);
   return panel;
 }
-let openBenchAccounts=new Set();
 let openRoomReaders=new Set();
 let openRoomMarks=new Set(),openRoomRemembered=new Set();
 let renderedRoomMarks=null;
@@ -4350,11 +4361,7 @@ function renderWorkshopInterior(content) {
     html("p","bench-holder",`Project held by ${name(project.owner)}`,bench);
     html("h3","",titleFor(project,"project"),bench);
     html("p","bench-plan",clip(project.plain||project.milestone||"No current milestone is recorded.",190),bench);
-    const account=html("details","bench-account",undefined,bench);
-    account.open=openBenchAccounts.has(project.id);
-    account.addEventListener("toggle",()=>{
-      if(account.open)openBenchAccounts.add(project.id);else openBenchAccounts.delete(project.id);
-    });
+    const account=countingDisclosure(bench,"bench-account",`workshop-account-${project.id}`);
     const summary=html("summary","","Open project account",account);
     summary.id=`bench-account-${encodeURIComponent(project.id)}`;
     renderShelfProject(project,"In progress",account,name);
@@ -5483,7 +5490,11 @@ function updateMountedRoom(topic) {
   const active=document.activeElement;
   const id=active?.id&&mount.slot.contains(active)?active.id:
     active===document.body||active?.isConnected===false?mount.retryFocus:null;
+  // An Archive history response can arrive while the visitor edits this search.
+  const selection=id==="archive-search"&&Number.isInteger(active.selectionStart)
+    ?[active.selectionStart,active.selectionEnd,active.selectionDirection]:null;
   paintMountedRoom(mount,id?mount.focusAfterUpdate(id):null);
+  if(selection)$(id)?.setSelectionRange(...selection);
   return true;
 }
 function renderGalleryRoom(content) {
@@ -6958,8 +6969,7 @@ function refreshView(changed=false,liveRefresh=current) {
   }
   if(room==="bench") {
     // The browser changes the disclosure before its queued toggle event runs.
-    const done=$("repair-done-list");
-    if(done)repairBenchState.doneOpen=done.open;
+    rememberRepairBenchDisclosure();
   }
   if(room==="chronicle") {
     // Refresh may replace a reason before its queued toggle event fires.
