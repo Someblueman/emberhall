@@ -261,6 +261,56 @@ assert.equal(get('chronicle-search').value,'Room');assert.equal(get('chronicle-s
 assert.equal(get('chronicle-search').selectionEnd,3);assert.equal(get('chronicle-search').selectionDirection,'backward');
 ''')
 
+    def test_open_room_links_follow_viewed_room_state_and_keep_refresh_focus(self):
+        self.run_js(r'''
+rooms[0].history=[event(1)];
+rooms[1].floor=1;
+rooms[2].status='closed';
+rooms.push({id:'loft',name:'<script>Loft</script>',status:'construction',floor:2,history:[event(6,'room-plan')]});
+draw();
+// Event 4 is not in data.frames ([2,3,8]), yet Archive is present at the viewed moment.
+change('chronicle-room','archive');
+const openArchive=get('chronicle-open-archive-4');
+assert(openArchive,'entries without a visitable historical frame still offer the room at this moment');
+assert.equal(openArchive.textContent,'Visit Archive (closed) →');
+assert.equal(openArchive['aria-label'],'Visit Archive at this moment');
+assert.match(text(root),/no visitable frame/);
+openArchive.listeners.click();
+assert.equal(visitedRoom,'archive');assert.equal(visitedSequence,null);assert.equal(selectedFloor,0);
+assert.equal(document.activeElement,card);
+// Construction room with hostile name renders literal text and switches floor cleanly.
+change('chronicle-room','loft');
+const openLoft=get('chronicle-open-loft-6');
+assert(openLoft);
+assert.equal(openLoft.textContent,'Visit <script>Loft</script> (building) →');
+assert(!all(root).some(n=>n.tag==='script'));
+openLoft.listeners.click();
+assert.equal(visitedRoom,'loft');assert.equal(visitedSequence,null);assert.equal(selectedFloor,2);
+assert.equal(document.activeElement,card);
+// Open room on another floor uses its current name (Study, not Room 8) and opens without jumping history.
+change('chronicle-room','study');
+const openStudy=get('chronicle-open-study-8');
+assert(openStudy);
+assert.equal(openStudy.textContent,'Open Study →');
+assert.equal(openStudy['aria-label'],'Open Study at this moment');
+assert(get('chronicle-visit-study-8'),'historical moment jump remains separate');
+openStudy.listeners.click();
+assert.equal(visitedRoom,'study');assert.equal(visitedSequence,null);assert.equal(selectedFloor,1);
+assert.equal(document.activeElement,card);
+// Chronicle Room's own history does not render a redundant self-open button.
+change('chronicle-room','chronicle');
+assert(!get('chronicle-open-chronicle-1'),'no self-link for Chronicle Room');
+// Live refreshes keep keyboard focus on a Chronicle room-open button.
+change('chronicle-room','study');
+selected='chronicle';render=draw;roomPanel=draw;
+lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
+for(const changed of [true,false]){
+ get('chronicle-open-study-8').focus();
+ refreshView(changed);
+ assert.equal(document.activeElement,get('chronicle-open-study-8'));
+}
+''')
+
 
 if __name__ == "__main__":
     unittest.main()

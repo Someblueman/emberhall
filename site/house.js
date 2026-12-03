@@ -4155,8 +4155,32 @@ function renderChronicleRoom(content) {
         reason.addEventListener("toggle",()=>rememberChronicleReason(reason));
         html("p","small",event.reason,reason);
       }
-      if(hasPublishedSequence(event.sequence)) {
-        const visit=html("button","quiet-button","Visit this moment →",entry);
+      const targetRoom=frame.rooms.find(room=>room.id===event.roomId);
+      const canOpenRoom=Boolean(targetRoom&&targetRoom.id!=="chronicle");
+      const canVisitMoment=hasPublishedSequence(event.sequence);
+      const actions=canOpenRoom||canVisitMoment?html("div","shelf-project-actions",undefined,entry):null;
+      if(canOpenRoom) {
+        const status=roomStatus(targetRoom);
+        const label=status==="open"?`Open ${targetRoom.name} →`
+          :status==="construction"?`Visit ${targetRoom.name} (building) →`
+          :status==="closed"?`Visit ${targetRoom.name} (closed) →`
+          :`Visit ${targetRoom.name} →`;
+        const openRoom=html("button","quiet-button",label,actions);
+        openRoom.id=`chronicle-open-${encodeURIComponent(event.roomId)}-${event.sequence}`;
+        openRoom.type="button";
+        openRoom.setAttribute("aria-label",`${status==="open"?"Open":"Visit"} ${targetRoom.name} at this moment`);
+        openRoom.addEventListener("click",()=>{
+          const previousFloor=selectedFloor;
+          selectedFloor=targetRoom.floor??0;
+          if(previousFloor!==selectedFloor&&$("floor-picker"))floorControls();
+          choose(targetRoom.id);
+          const card=document.querySelector?.(".room-card");
+          card?.focus({preventScroll:true});
+          card?.scrollIntoView?.({block:"start"});
+        });
+      }
+      if(canVisitMoment) {
+        const visit=html("button","quiet-button","Visit this moment →",actions);
         visit.id=`chronicle-visit-${encodeURIComponent(event.roomId)}-${event.sequence}`;visit.type="button";
         visit.setAttribute("aria-label",`Visit ${event.roomName} at event ${event.sequence}`);
         visit.addEventListener("click",()=>{
