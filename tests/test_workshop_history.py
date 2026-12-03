@@ -121,7 +121,8 @@ assert.doesNotMatch(text(panel()),/PRIVATE-RESULT|a.txt|Immutable fixture/);
         parser = Assets()
         parser.feed(page)
         self.assertLessEqual(
-            {"house.js", "house.css", "gallery-room.js", "archive-room.js"}, parser.paths
+            {"house.js", "house.css", "gallery-room.js", "archive-room.js", "study-room.js", "dom-patch.js"},
+            parser.paths,
         )
         for path in sorted(parser.paths | {"index.html"}):
             target = self.repo / "site" / path
@@ -142,6 +143,31 @@ assert.doesNotMatch(text(panel()),/PRIVATE-RESULT|a.txt|Immutable fixture/);
                 self.assertEqual(published.stdout, (source / path).read_bytes())
         self.assertNotIn("renderWorkshopExplorer", (source / "house.js").read_text())
         self.assertNotIn("workshop.js", page)
+
+    def test_publisher_requires_unversioned_room_script_from_committed_source(self):
+        site = self.repo / "site"
+        site.mkdir(exist_ok=True)
+        (site / "index.html").write_text("<script defer src='./example-room.js'></script>")
+        for name in ("house.css", "house.js"):
+            (site / name).write_bytes(b"")
+        git(self.repo, "add", "site")
+        git(self.repo, "-c", "commit.gpgsign=false", "-c", "user.name=Test",
+            "-c", "user.email=test@local", "commit", "-m", "Declare room script")
+
+        script = site / "example-room.js"
+        script.write_bytes(b"// Committed room renderer\n")
+        with self.assertRaisesRegex(ValueError, "Missing committed public file: site/example-room.js"):
+            publish(self.record)
+
+        git(self.repo, "add", "site/example-room.js")
+        git(self.repo, "-c", "commit.gpgsign=false", "-c", "user.name=Test",
+            "-c", "user.email=test@local", "commit", "-m", "Provide room script")
+        script.write_bytes(b"// Uncommitted change\n")
+        publish(self.record)
+        published = subprocess.check_output(
+            ["git", "-C", str(self.repo), "show", f"{BRANCH}:example-room.js"]
+        )
+        self.assertEqual(published, b"// Committed room renderer\n")
 
 
 if __name__ == "__main__":

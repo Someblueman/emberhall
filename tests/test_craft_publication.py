@@ -17,8 +17,11 @@ class CraftPublication(HouseCase):
     def setUp(self):
         super().setUp()
         (self.repo / "site").mkdir()
-        for name in ("house.js", "house.css", "index.html"):
-            shutil.copyfile(SOURCE / "site" / name, self.repo / "site" / name)
+        source = SOURCE / "site"
+        target = self.repo / "site"
+        assets = ("house.js", "house.css", "index.html", "dom-patch.js")
+        for asset in [*(source / name for name in assets), *source.glob("*-room.js")]:
+            shutil.copyfile(asset, target / asset.name)
         (self.repo / "site/projects.json").write_text('{"version":1,"projects":[]}')
         git(self.repo, "add", "site")
         git(self.repo, "-c", "commit.gpgsign=false", "-c", "user.name=Test",

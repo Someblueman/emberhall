@@ -355,9 +355,11 @@ class CommittedHistoryActivationTests(HouseCase):
         target = self.repo / 'site'
         target.mkdir()
         # Use the actual activation pair, not a synthetic requesting comment.
-        for name in ('index.html', 'house.js', 'house.css', 'history-companions.js',
-                     'history-companion-loader.js', 'history-archive.js'):
-            shutil.copyfile(ROOT / 'site' / name, target / name)
+        source = ROOT / 'site'
+        assets = ('index.html', 'house.js', 'house.css', 'history-companions.js',
+                  'history-companion-loader.js', 'history-archive.js', 'dom-patch.js')
+        for asset in [*(source / name for name in assets), *source.glob('*-room.js')]:
+            shutil.copyfile(asset, target / asset.name)
         git(self.repo, 'add', 'site')
         git(self.repo, '-c', 'commit.gpgsign=false', '-c', 'user.name=Test',
             '-c', 'user.email=test@local', 'commit', '-m', 'Actual bounded page')

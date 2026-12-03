@@ -298,15 +298,20 @@ class GalleryRoomPublicationTests(HouseCase):
     def test_room_asset_comes_from_the_same_committed_source_as_the_page(self):
         site = self.repo / "site"
         site.mkdir()
-        (site / "index.html").write_text('<script src="gallery-room.js?v=1" defer></script>')
+        page = site / "index.html"
+        page.write_text("<h1>Previous public page</h1>")
         (site / "house.js").touch()
         (site / "house.css").touch()
         asset = site / "gallery-room.js"
         accepted = (ROOT / "site/gallery-room.js").read_bytes()
         self.commit_fixture()
-        publish(self.record)
-        self.assertIn("index.html", self.record.git("ls-tree", "--name-only", BRANCH).decode())
-        self.assertNotIn("gallery-room.js", self.record.git("ls-tree", "--name-only", BRANCH).decode())
+        previous = publish(self.record)["commit"]
+
+        page.write_text('<script src="gallery-room.js?v=1" defer></script>')
+        self.commit_fixture()
+        with self.assertRaisesRegex(ValueError, "Missing committed public file: site/gallery-room.js"):
+            publish(self.record)
+        self.assertEqual(self.record.git("rev-parse", BRANCH).decode().strip(), previous)
 
         asset.write_bytes(accepted)
         self.commit_fixture()
