@@ -70,11 +70,11 @@ class ReviewInstallTests(HouseCase):
             "previous_runtime_sha256": self.active["runtime_sha256"],
             "runtime_sha256": self.active["runtime_sha256"], "test_output_sha256": "b" * 64, "test_count": 1})
 
-    def start(self, run, resident):
+    def start(self, run, resident, **assignment):
         head = git(self.repo, "rev-parse", "HEAD")
         self.record.append("life", CONTROLLER, {"kind": "run-start", "run": run,
             "resident": resident, "agent": "codex", "model": "gpt-6.1-sol", "source_head": head,
-            "workspace": "residents/" + run, "policy_revision": "fixture", "mode": "work"})
+            "workspace": "residents/" + run, "policy_revision": "fixture", "mode": "work", **assignment})
         workspace = room(self.record, self.private, run, head)
         (self.private / run).mkdir()
         return head, workspace
@@ -112,8 +112,8 @@ class ReviewInstallTests(HouseCase):
                 patch("house.renovation.drained", side_effect=AssertionError("no drain")):
             return self.coordinator.renovate()
 
-    def start_launched(self, run, resident="fresh-reviewer"):
-        _, workspace = self.start(run, resident)
+    def start_launched(self, run, resident="fresh-reviewer", **assignment):
+        _, workspace = self.start(run, resident, **assignment)
         self.record.append("arrive", resident, {"name": resident})
         self.record.append("life", CONTROLLER, {"kind": "run-launched", "run": run, "pgid": 12345})
         for name in ("stdout.jsonl", "stderr.log"):
@@ -190,6 +190,27 @@ class ReviewInstallTests(HouseCase):
         self.assertEqual(git(self.repo, "rev-parse", "HEAD"), base)
         self.assertEqual(path.read_bytes(), original)
 
+    def test_publish_refuses_reversion_of_steward_change_since_the_room_base(self):
+        self.migrate()
+        base, workspace = self.start("one", "author-one")
+        self.record.append("arrive", "author-one", {"name": "Author"})
+        protected = workspace / "house/view.py"
+        original = protected.read_bytes()
+        (self.repo / "house/view.py").write_text("# Later Steward change\n")
+        self.commit("Steward change")
+        main = git(self.repo, "rev-parse", "HEAD")
+        git(workspace, "fetch", str(self.repo), main)
+        git(workspace, "merge", "--ff-only", main)
+        protected.write_bytes(original)
+        (workspace / "house/example.py").write_text("# Ordinary resident change\n")
+        report = contribution(workspace, base, self.private / "one/contribution.json", journal_artifacts={})
+        self.finish("one")
+        self.assertEqual(report["paths"], ["house/example.py"])
+        with self.assertRaisesRegex(ValueError, "need the Steward.*house/view.py"):
+            self.publish()
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), main)
+        self.assertEqual(renovation.pending(self.record.read_state()), [])
+
     def test_preexisting_steward_only_delta_still_blocks_review_install(self):
         self.migrate()
         self.assertNotIn("house/view.py", maintenance.protected_manifest(self.record.read_state()))
@@ -203,10 +224,25 @@ class ReviewInstallTests(HouseCase):
         self.assertEqual(json.loads((self.private / "one/integration.json").read_text())["review_install"], outcome)
         self.assertEqual(renovation.pending(self.record.read_state()), [])
 
-    def test_runtime_deletion_and_off_main_target_are_refused(self):
-        self.migrate()
+    def test_packaged_module_deletion_survives_coalescing_replay_and_install(self):
+        self.migrate(extra=("house/example.py",))
         self.candidate(delete=True)
-        self.assertIn("unsupported runtime changes", self.publish()["review_install"]["reason"])
+        self.assertEqual(self.publish()["review_install"]["status"], "queued")
+        self.candidate("later", "house/another.py")
+        later = self.publish("later")
+        state = Record(self.repo).read_state()
+        pending = renovation.pending_review(state)
+        self.assertEqual(pending["commit"], later["candidate_head"])
+        self.assertIsNone(pending["files"]["house/example.py"])
+        self.assertTrue(self.install())
+        manifest = maintenance.protected_manifest(Record(self.repo).read_state())
+        self.assertNotIn("house/example.py", manifest)
+        with zipfile.ZipFile(runtime.selected(self.record)["entry"]) as archive:
+            self.assertNotIn("house/example.py", archive.namelist())
+            self.assertIn("house/another.py", archive.namelist())
+
+    def test_off_main_target_is_refused(self):
+        self.migrate()
         git(self.repo, "switch", "-c", "side")
         self.candidate("side")
         self.assertIn("clean main tip", self.publish("side")["review_install"]["reason"])
@@ -287,10 +323,12 @@ class ReviewInstallTests(HouseCase):
         job = mailbox_jobs.enqueue(self.record, run, argv, "queued-before-restart")
         with patch("house.home.group_members", return_value=["native " + run]):
             self.assertEqual(self.coordinator.recover(), [])
-        with patch("house.publication_worker.drained", side_effect=AssertionError("no publisher drain")), \
-                patch("house.home.kill_group") as kill, \
-                patch("house.mailbox_jobs.recover") as recover_jobs:
+        with patch("house.publication_worker.drained", return_value=False):
             self.assertNotIn("draining", owner_upgrade.status(self.record))
+            self.assertFalse(self.install(self.batch_due() - 1))
+            self.assertFalse(self.coordinator.stopping)
+            self.assertTrue((self.private / REQUEST).exists())
+        with patch("house.home.kill_group") as kill, patch("house.mailbox_jobs.recover") as recover_jobs:
             self.assertTrue(self.install(self.batch_due() - 1))
             self.coordinator.close()
             kill.assert_not_called()
@@ -308,6 +346,22 @@ class ReviewInstallTests(HouseCase):
         launched = launch.call_args.args[1]
         self.assertEqual(launched["runtime"], selected["entry"])
         self.assertEqual(launched["runtime_sha256"], selected["runtime_sha256"])
+
+    def test_review_install_waits_for_running_jobs_and_publisher_without_holding_admissions(self):
+        self.migrate()
+        self.candidate()
+        receipt = self.publish()
+        with patch("house.mailbox_jobs.jobs", return_value=[{"status": "running"}]):
+            self.assertFalse(self.install())
+        with patch("house.mailbox_jobs.jobs", return_value=[{"status": "queued"}]), \
+                patch("house.publication_worker.drained", return_value=False):
+            self.assertFalse(self.install())
+            self.assertFalse(self.coordinator.stopping)
+            self.assertEqual(runtime.selected(self.record), self.active)
+            self.assertEqual(renovation.pending(self.record.read_state()), [receipt["review_install"]["request"]])
+        with patch("house.mailbox_jobs.jobs", return_value=[{"status": "queued"}]):
+            self.assertTrue(self.install())
+        self.assertEqual(runtime.selected(self.record)["source_head"], receipt["candidate_head"])
 
     def test_owner_install_refuses_steward_only_and_ordinary_drift_after_request(self):
         self.migrate()
@@ -383,13 +437,119 @@ class ReviewInstallTests(HouseCase):
             kill.assert_not_called()
         self.assertEqual(self.record.read_state()["life"]["runs"]["runner"]["outcome"], "interrupted")
 
+    def test_unidentified_leftover_group_does_not_block_reap_or_startup(self):
+        self.migrate()
+        self.start_launched("runner")
+        with patch("house.home.group_members", return_value=["native runner"]):
+            self.assertEqual(self.coordinator.recover(), [])
+        (self.private / "runner/stdout.jsonl").write_text('{"type":"turn.completed"}\n')
+        with patch("house.home.group_members", return_value=["ordinary child"]), \
+                patch("house.home.kill_group") as kill:
+            self.assertEqual(self.coordinator.reap(), ["runner"])
+            self.start_launched("later-run", "later-reviewer")
+            self.assertEqual(self.coordinator.recover(), ["later-run"])
+            kill.assert_not_called()
+        runs = self.record.read_state()["life"]["runs"]
+        self.assertEqual(runs["runner"]["outcome"], "success")
+        self.assertEqual(runs["later-run"]["outcome"], "interrupted")
+        for run in ("runner", "later-run"):
+            leftover = json.loads((self.private / run / "leftover-process-group.json").read_text())
+            self.assertEqual((leftover["pgid"], leftover["members"]), (12345, 1))
+
+    def test_group_finishing_during_restart_keeps_usage_and_resolves_help(self):
+        self.migrate()
+        self.record.append("life", "bob", {"kind": "help", "request": "help-bob", "reason": "A short handoff"})
+        self.start_launched("runner", help_request="help-bob")
+        self.record.append("sleep", "fresh-reviewer", {"through": self.record.read_state()["sequence"],
+                                                       "note": "Completed the handoff"})
+        (self.private / "runner/stdout.jsonl").write_text(
+            '{"type":"turn.completed","usage":{"input_tokens":7,"output_tokens":2}}\n')
+        with patch("house.home.group_members", return_value=[]), patch("house.home.kill_group") as kill:
+            self.assertEqual(self.coordinator.recover(), ["runner"])
+            kill.assert_not_called()
+        life = self.record.read_state()["life"]
+        result = life["runs"]["runner"]
+        self.assertEqual((result["outcome"], result["exit_code"], result["usage"]),
+                         ("success", None, {"input_tokens": 7, "output_tokens": 2}))
+        self.assertEqual(life["requests"]["help-bob"]["status"], "resolved")
+
     def test_before_migration_startup_kills_identified_live_group(self):
         self.start_launched("runner")
+        with patch("house.home.group_members", return_value=["ordinary child"]), \
+                patch("house.home.kill_group") as kill:
+            with self.assertRaisesRegex(ValueError, "unidentified resident process group"):
+                self.coordinator.recover()
+            kill.assert_not_called()
         with patch("house.home.group_members", return_value=["native runner"]), \
                 patch("house.home.kill_group") as kill, patch("house.home.group_stopped", return_value=True):
             self.assertEqual(self.coordinator.recover(), ["runner"])
             kill.assert_called_once_with(12345)
         self.assertEqual(self.record.read_state()["life"]["runs"]["runner"]["outcome"], "interrupted")
+
+    def lose_runtime_pointer_write(self, path, value):
+        if path.name == "active-runtime.json":
+            raise OSError("interrupted after the install receipt")
+        atomic_json(path, value)
+
+    def test_startup_completes_recorded_review_install_without_appending(self):
+        self.migrate()
+        self.candidate()
+        accepted = self.publish()
+        with patch.object(owner_upgrade, "atomic_json", side_effect=self.lose_runtime_pointer_write):
+            self.assertTrue(self.install())
+        self.assertTrue(self.coordinator.restarting)
+        self.assertEqual(runtime.selected(self.record), self.active)
+        head = self.record.read()[2]
+        target = self.private / f"runtime-{accepted['candidate_head']}.pyz"
+        original = target.read_bytes()
+        target.write_bytes(original + b"changed")
+        coordinator = Coordinator(self.record, Path(self.active["entry"]))
+        self.assertEqual(coordinator.recover(), [])
+        self.assertFalse(coordinator.restarting)
+        self.assertEqual(runtime.selected(self.record), self.active)
+        self.assertIn("archive bytes changed", (self.private / "runtime-recovery-error.json").read_text())
+        target.write_bytes(original)
+        with patch("house.mailbox_jobs.recover") as jobs:
+            self.assertEqual(coordinator.recover(), [])
+            jobs.assert_not_called()
+        self.assertTrue(coordinator.restarting)
+        self.assertEqual(runtime.selected(self.record)["source_head"], accepted["candidate_head"])
+        self.assertEqual(self.record.read()[2], head)
+
+    def test_startup_completes_recorded_owner_install_and_clears_its_stale_request(self):
+        self.migrate()
+        (self.repo / "house/council.py").write_text("# Authorized owner source\n")
+        self.commit("Owner change")
+        request = self.queue_owner()
+        with patch.object(owner_upgrade, "atomic_json", side_effect=self.lose_runtime_pointer_write):
+            self.assertTrue(self.install())
+        self.assertEqual(runtime.selected(self.record), self.active)
+        recorded = self.record.read_state()["maintenance"]["migrations"][request["scope"]]
+        # A hard crash can also leave the request that install_requested would have removed.
+        atomic_json(self.private / REQUEST, request)
+        head = self.record.read()[2]
+        coordinator = Coordinator(self.record, Path(self.active["entry"]))
+        self.assertEqual(coordinator.recover(), [])
+        self.assertTrue(coordinator.restarting)
+        selected = runtime.selected(self.record)
+        self.assertEqual(selected["runtime_sha256"], recorded["runtime_sha256"])
+        self.assertEqual(selected["attestation"]["owner_migration"], request["scope"])
+        self.assertIsNone(owner_upgrade.pending_install(self.private))
+        self.assertEqual(self.record.read()[2], head)
+
+    def test_startup_preserves_a_later_council_runtime_activation(self):
+        self.migrate()
+        (self.repo / "docs/another.md").write_text("Later reviewed source\n")
+        self.commit("Later council runtime source")
+        snapshot = wake_policy.source_snapshot(self.repo)
+        with patch("house.runtime.refresh_gate", return_value=snapshot):
+            active = runtime.activate(self.record, "alice", "tested-task", "later-run")
+        coordinator = Coordinator(self.record, Path(active["entry"]))
+        head = self.record.read()[2]
+        self.assertEqual(coordinator.recover(), [])
+        self.assertFalse(coordinator.restarting)
+        self.assertEqual(runtime.selected(self.record), active)
+        self.assertEqual(self.record.read()[2], head)
 
     def assert_failed_install(self, reason):
         self.assertFalse(self.coordinator.stopping)

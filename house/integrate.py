@@ -73,9 +73,9 @@ def changed_paths(workspace: Path, base: str, commit: str) -> list[str]:
     return [p.decode("utf-8") for p in output.split(b"\0") if p]
 
 
-def require_resident_changes(workspace: Path, report: dict) -> None:
+def require_resident_changes(workspace: Path, base: str, commit: str) -> None:
     from .renovation import STEWARD_ONLY
-    blocked = sorted(STEWARD_ONLY.intersection(changed_paths(workspace, report["base"], report["commit"])))
+    blocked = sorted(STEWARD_ONLY.intersection(changed_paths(workspace, base, commit)))
     if blocked:
         raise ValueError("These Steward-only files need the Steward to integrate them: " + ", ".join(blocked))
 
@@ -779,7 +779,7 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                     raise ValueError("rejected contribution receipt is inconsistent; preserve it")
                 return accepted
         if after_review and reject is None:
-            require_resident_changes(workspace, report)
+            require_resident_changes(workspace, report["base"], report["commit"])
         if accepted.get("status") == "prepared":
             # Only an explicit publish may merge a prepared candidate.
             # A reject or a non-publishing review replays without merging,
@@ -884,7 +884,7 @@ def publish_prepared(record: Record, run: str, actor: str, report: dict, path: P
         if head != base or git(record.root, "status", "--porcelain", "--untracked-files=all"):
             raise ValueError("shared source changed during review; candidate retained")
         git(record.root, "fetch", "--quiet", str(candidate), target)
-        workspace, current_report = source(record, run, actor, admitted=admitted)
+        _, current_report = source(record, run, actor, admitted=admitted)
         if current_report != report:
             raise ValueError("contribution changed during review; candidate retained")
         if (git(record.root, "rev-parse", "HEAD") != base
@@ -892,7 +892,7 @@ def publish_prepared(record: Record, run: str, actor: str, report: dict, path: P
             raise ValueError("shared source changed during review; candidate retained")
         state = record.read_state()
         if install_after_review(state):
-            require_resident_changes(workspace, current_report)
+            require_resident_changes(record.root, head, target)
             receipt["review_install_pending"] = True
             persist_result(path, receipt)
             subprocess.run(["git", "merge", "--ff-only", target], cwd=record.root, check=True,

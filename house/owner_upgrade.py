@@ -246,6 +246,9 @@ def apply(record: Record, plan_path: Path, *, coordinator: bool = False) -> dict
                 require(json.loads(job.read_text()).get("status") == "done", "drain trusted actions before migration")
             from .publication_worker import drained
             require(drained(record), "drain pages publisher before migration")
+        elif not coordinator:
+            from .renovation import workers_idle
+            require(workers_idle(record), "wait for running trusted actions and the pages publisher before migration")
         if request in state["receipts"]:
             event = events[state["receipts"][request] - 1]
             require(event["op"] == "owner-migrate" and event["actor"] == actor and event["data"] == data,

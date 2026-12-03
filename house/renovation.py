@@ -107,7 +107,11 @@ def target_manifest(state: dict, proposal: str) -> dict:
     manifest = dict(protected_manifest(state))
     review = pending_review(state, proposal)
     if review:
-        manifest.update(review["files"])
+        for name, value in review["files"].items():
+            if value is None:
+                manifest.pop(name, None)
+            else:
+                manifest[name] = value
     else:
         manifest.update(state["council"]["rules"][proposal]["renovation"]["files"])
     return manifest
@@ -150,9 +154,9 @@ def review_files(record, state: dict, active: dict, snapshot: dict) -> dict:
                                  *sorted(STEWARD_ONLY)).decode().split("\0")
     blocked = sorted((changed | set(steward_changes)) & STEWARD_ONLY)
     require(not blocked, "Steward-only files differ from the active runtime: " + ", ".join(blocked))
-    unsupported = sorted(name for name in changed if name not in files or not PATH.fullmatch(name))
+    unsupported = sorted(name for name in changed if not PATH.fullmatch(name))
     require(not unsupported, "unsupported runtime changes: " + ", ".join(unsupported[:12]))
-    return {name: files[name] for name in sorted(changed)}
+    return {name: files.get(name) for name in sorted(changed)}
 
 
 def review_request_id(run: str) -> str:
@@ -261,8 +265,9 @@ def apply_request(state: dict, event: dict) -> None:
     files = data["files"]
     require(isinstance(files, dict) and files, "review install requires runtime changes")
     for name, value in files.items():
-        require(PATH.fullmatch(name) and name not in STEWARD_ONLY and isinstance(value, str)
-                and re.fullmatch(r"[0-9a-f]{64}", value), "invalid reviewed runtime file")
+        require(PATH.fullmatch(name) and name not in STEWARD_ONLY
+                and (value is None or isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)),
+                "invalid reviewed runtime file")
     state["maintenance"]["review_install"] = data | {"request": event["id"]}
 
 
@@ -333,6 +338,12 @@ def apply(state: dict, event: dict) -> None:
 
 def _sha(body: bytes) -> str:
     return hashlib.sha256(body).hexdigest()
+
+
+def workers_idle(record) -> bool:
+    from .mailbox_jobs import jobs
+    from .publication_worker import drained as publisher_idle
+    return not any(job["status"] == "running" for job in jobs(record)) and publisher_idle(record)
 
 
 def drained(record, private: Path) -> bool:

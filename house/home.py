@@ -1460,6 +1460,15 @@ class Coordinator:
 
     def recover(self) -> list[str]:
         from . import publication_worker
+        if providers.install_after_review(self.record.read_state()):
+            from .runtime import recover_install
+            try:
+                if recover_install(self.record):
+                    self.stopping = self.restarting = True
+                    return []
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                write_private(self.private / "runtime-recovery-error.json",
+                              {"reason": str(error)[:500], "at": time.time()})
         publication_worker.recover(self.record)
         mailbox_jobs.recover(self.record)
         state, events, _ = self.record.read()
@@ -1479,8 +1488,10 @@ class Coordinator:
             if item.get("pgid"):
                 members = group_members(item["pgid"])
                 if members and not any(run in command for command in members):
-                    raise ValueError("unidentified resident process group; no signal sent")
-                if members:
+                    if not reconnect:
+                        raise ValueError("unidentified resident process group; no signal sent")
+                    self.record_leftover_group(run, item["pgid"], members)
+                elif members:
                     if reconnect:
                         path = self.private / run
                         sizes = tuple((path / name).stat().st_size for name in ("stdout.jsonl", "stderr.log"))
@@ -1492,12 +1503,52 @@ class Coordinator:
                     kill_group(item["pgid"])
                     if not group_stopped(item["pgid"]):
                         raise ValueError("resident group has not stopped")
-            result = observations.get(run, {"outcome": "interrupted", "exit_code": None,
-                "usage": {}, "elapsed_seconds": max(0, time.time() - item["started_at"])})
+            result = observations.get(run)
+            if result is None:
+                if reconnect:
+                    result = self.run_result(run, item, None, reconnected=True)
+                    self.observed(run, result)
+                else:
+                    result = {"outcome": "interrupted", "exit_code": None, "usage": {},
+                              "elapsed_seconds": max(0, time.time() - item["started_at"])}
             self.finish(run, result)
             recovered.append(run)
         service_trace.call(self, "help", self.resolve_completed_help)
         return recovered
+
+    def record_leftover_group(self, run: str, pgid: int, members: list[str]) -> None:
+        write_private(self.private / run / "leftover-process-group.json", {
+            "pgid": pgid, "members": len(members), "at": time.time(),
+            "reason": "No group member identifies this resident run; no signal sent."})
+
+    def run_result(self, run: str, item: dict, code: int | None, *,
+                   reconnected: bool = False, interrupted: bool = False) -> dict:
+        # Keep complete output private on disk, but bound parsing memory.
+        tails, truncated = [], False
+        for name in ("stdout.jsonl", "stderr.log"):
+            try:
+                with (self.private / run / name).open("rb") as stream:
+                    size = stream.seek(0, 2)
+                    truncated |= size > 8_000_000
+                    stream.seek(0)
+                    prefix = stream.read(64_000) + b"\n" if size > 8_000_000 else b""
+                    stream.seek(max(0, size - 8_000_000))
+                    tails.append((prefix + stream.read()).decode("utf-8", errors="replace"))
+            except FileNotFoundError:
+                if not reconnected:
+                    raise
+                tails.append("")  # The coordinator can stop before opening the launch logs.
+        if reconnected:
+            parsed = providers.result(item["agent"], *tails, None, reconnected=True)
+        else:
+            parsed = providers.result(item["agent"], *tails, code)
+        if parsed.get("retry_after_seconds"):
+            self.cooldown(item["agent"], run,
+                          "quota" if parsed["outcome"] == "quota" else "credentials unavailable",
+                          reset=time.time() + parsed["retry_after_seconds"], model=item["model"])
+        return {"outcome": "interrupted" if interrupted else parsed["outcome"],
+                "exit_code": code, "usage": {} if truncated else parsed["usage"],
+                "elapsed_seconds": max(0, time.time() - item["started_at"])}
 
     def refresh_runtime(self) -> None:
         if (self.private / "active-runtime.json").exists():
@@ -2024,12 +2075,13 @@ class Coordinator:
             if process is None:
                 code = None
                 members = group_members(running.pgid)
-                interrupted = bool(members)
-                if members:
+                interrupted = False
+                if members and not any(run in command for command in members):
+                    self.record_leftover_group(run, running.pgid, members)
+                elif members:
                     if not inactive and not self.stopping:
                         continue
-                    if not any(run in command for command in members):
-                        raise ValueError("unidentified resident process group; no signal sent")
+                    interrupted = True
                     kill_group(running.pgid)
                     if not group_stopped(running.pgid):
                         raise ValueError("resident group has not stopped")
@@ -2043,28 +2095,8 @@ class Coordinator:
                     code = process.wait()
             item = self.record.read()[0]["life"]["runs"][run]
             if running.result is None:
-                # Keep complete output private on disk, but bound parsing memory.
-                # Missing terminal data in this tail means unknown, never success.
-                tails, truncated = [], False
-                for name in ("stdout.jsonl", "stderr.log"):
-                    with (path / name).open("rb") as stream:
-                        size = stream.seek(0, 2)
-                        truncated |= size > 8_000_000
-                        stream.seek(0)
-                        prefix = stream.read(64_000) + b"\n" if size > 8_000_000 else b""
-                        stream.seek(max(0, size - 8_000_000))
-                        tails.append((prefix + stream.read()).decode("utf-8", errors="replace"))
-                if process is None:
-                    parsed = providers.result(item["agent"], *tails, None, reconnected=True)
-                else:
-                    parsed = providers.result(item["agent"], *tails, code)
-                if parsed.get("retry_after_seconds"):
-                    self.cooldown(item["agent"], run,
-                                  "quota" if parsed["outcome"] == "quota" else "credentials unavailable",
-                                  reset=time.time() + parsed["retry_after_seconds"], model=item["model"])
-                running.result = {"outcome": "interrupted" if interrupted else parsed["outcome"],
-                    "exit_code": code, "usage": {} if truncated else parsed["usage"],
-                    "elapsed_seconds": max(0, time.time() - item["started_at"])}
+                running.result = self.run_result(run, item, code, reconnected=process is None,
+                                                 interrupted=interrupted)
             result = running.result
             self.observed(run, result)
             if process is not None:
@@ -2219,9 +2251,11 @@ class Coordinator:
                     write_private(self.private / "renovation-error.json", {"reason": reason[:500], "at": time.time()})
                     return False
         live_install = bool(review or (owner is not None and providers.install_after_review(state)))
-        if not live_install:
-            if self.running or not renovation.drained(self.record, self.private):
-                return True
+        if live_install:
+            if not renovation.workers_idle(self.record):
+                return False
+        elif self.running or not renovation.drained(self.record, self.private):
+            return True
         name = "owner-install" if owner is not None else "renovation"
         try:
             if owner is not None:
@@ -2233,6 +2267,18 @@ class Coordinator:
             else:
                 result = renovation.install(self.record, self.private)
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            if providers.install_after_review(state):
+                current = self.record.read_state()["maintenance"]
+                if owner is None:
+                    installed = current.get("renovations", {}).get(proposal)
+                else:
+                    installed = current["migrations"].get(owner["scope"])
+                if installed and installed["sequence"] > state["sequence"]:
+                    # The journal accepted the install. Startup can finish the pointer switch.
+                    self.stopping = self.restarting = True
+                    write_private(self.private / f"{name}-error.json",
+                                  {"reason": str(error)[:500], "at": time.time()})
+                    return True
             if live_install and isinstance(error, BlockingIOError):
                 return False  # A concurrent runtime selection owns the lock.
             reason = f"{type(error).__name__}: {error}"[:500]
@@ -2602,6 +2648,8 @@ def main(argv: list[str] | None = None) -> int:
             record.append("arrive", CONTROLLER, {"name": "Watch keeper"}, "watch-keeper-arrival-v1")
             coordinator = Coordinator(record, args.runtime, publish=args.publish)
             coordinator.recover()
+            if coordinator.restarting:
+                return 0
             for signum in (signal.SIGTERM, signal.SIGINT):
                 signal.signal(signum, lambda *_: setattr(coordinator, "stopping", True))
             try:
