@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -34,7 +35,8 @@ from .record import Record
 
 GRACE_SECONDS = 3600
 RECORD_SECONDS = 72 * 3600    # Steward, 3 December: "Not sure why we would ever need anything after 72h"
-RECORD_LIMIT = 40             # finished runs whose records one sweep tidies
+RECORD_LIMIT = 10             # finished runs whose records one sweep tidies (a sweep every 10 minutes)
+RECORDS_KEPT = "records-kept.json"
 # Nothing the house still needs reads these once a run has been over for 72 hours: the coordinator takes usage,
 # outcome and waits from them before run-finish, and OpenCode's files serve only that run.
 SPENT = ("mailbox.tar.gz", "prompt.txt", "launch.json", "agy.log", "final.txt", "opencode.db", "opencode.db-wal",
@@ -225,8 +227,6 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
                 _remove(room)
             report["rooms"].append(entry)
             report["bytes"] += size
-        if providers.housekeeping_changed(state):
-            tidy_records(state, private, now, report, apply=apply)
         for name, status in sorted(candidates(private).items()):
             if limit is not None and len(report["rooms"]) + len(report["checkouts"]) >= limit:
                 break
@@ -242,16 +242,46 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
                 _remove(path)
             report["checkouts"].append({"name": name, "status": status, "bytes": size})
             report["bytes"] += size
+    if providers.housekeeping_changed(state):
+        # Outside the integration lock: packing must never hold up a merge.
+        with (private / "records.lock").open("a+b") as lock:
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return report
+            tidy_records(state, private, now, report, apply=apply)
     return report
+
+
+def _archive_covers(folder: Path, archive: Path) -> bool:
+    """True when every packed file still in the run folder is in the verified archive, byte for byte."""
+    from .mailbox_archive import list_entries, verify_archive
+    if archive.is_symlink() or any((folder / name).is_symlink() for name in PACKED):
+        return False
+    verify_archive(archive)
+    entries = {entry["name"]: entry for entry in list_entries(archive)}
+    files = [(path, path.relative_to(folder).as_posix()) for name in ("mailbox", "logs") if (folder / name).is_dir()
+             for path in sorted((folder / name).rglob("*")) if path.is_symlink() or path.is_file()]
+    # A finished run's top-level logs are archived as logs/<name>; if logs/ has its own copy, both must agree.
+    files += [(folder / name, "logs/" + name) for name in ("stdout.jsonl", "stderr.log") if (folder / name).exists()]
+    for path, name in files:
+        if path.is_symlink():
+            return False
+        data = path.read_bytes()
+        entry = entries.get(name)
+        if entry is None or entry["bytes"] != len(data) or entry["sha256"] != hashlib.sha256(data).hexdigest():
+            return False
+    return True
 
 
 def tidy_records(state: dict, private: Path, now: float, report: dict, *, apply: bool) -> None:
     """Pack a finished run's mailbox and logs into its verified archive, then drop what nothing reads."""
     from .maintenance import FAILED_ATTEMPTS
-    from .mailbox_archive import (LOCATOR_NAME, archive_dir_for, collect_sources, migrate_closed_run,
-                                  verify_archive)
+    from .mailbox_archive import LOCATOR_NAME, archive_dir_for, collect_sources, migrate_closed_run
+    from .home import write_private
     keep = {proof.run for proof in FAILED_ATTEMPTS.values()}    # owner-release evidence stays exactly as it is
     report.setdefault("records", {"runs": 0, "bytes": 0})
+    kept = report["kept"]
     tidied = 0
     for run, item in state.get("life", {}).get("runs", {}).items():
         if tidied >= RECORD_LIMIT:
@@ -265,33 +295,48 @@ def tidy_records(state: dict, private: Path, now: float, report: dict, *, apply:
         names = [name for name in SPENT + PACKED if (folder / name).exists() or (folder / name).is_symlink()]
         if not names:
             continue
+        if (folder / RECORDS_KEPT).exists():
+            key = "records kept: the archive did not cover them (see records-kept.json)"
+            kept[key] = kept.get(key, 0) + 1
+            continue
         tidied += 1
         archive = archive_dir_for(folder)
         packed = False
-        if any(name in PACKED for name in names):
-            try:
-                if not (archive / LOCATOR_NAME).is_file() and not collect_sources(folder):
+        try:
+            if any(name in PACKED for name in names):
+                published = (archive / LOCATOR_NAME).is_file() or archive.is_symlink()
+                if not published and not collect_sources(folder):
                     packed = True                 # only empty folders: nothing to keep
+                elif not published and not apply:
+                    packed = True                 # a dry run reports what apply would remove once packed
                 else:
-                    if apply and not (archive / LOCATOR_NAME).is_file():
+                    if not published:
                         migrate_closed_run(folder)    # verifies every entry, accounting and a receipt first
-                    verify_archive(archive)
-                    packed = True
-            except (OSError, ValueError):
-                key = "records not packed: archive could not be made or verified"
-                report["kept"][key] = report["kept"].get(key, 0) + 1
-        for name in names:
-            if name in PACKED and not packed:
-                continue
-            path = folder / name
-            size = 0 if path.is_symlink() else _size(path) if path.is_dir() else path.stat().st_size
+                    packed = _archive_covers(folder, archive)
+                    if not packed and apply:
+                        write_private(folder / RECORDS_KEPT, {"at": now, "reason": "archive does not cover these files"})
+        except (OSError, ValueError) as error:
             if apply:
-                if path.is_dir() and not path.is_symlink():
-                    _remove(path)
-                else:
-                    path.unlink()
-            report["records"]["bytes"] += size
-            report["bytes"] += size
+                write_private(folder / RECORDS_KEPT, {"at": now, "reason": f"{type(error).__name__}: {error}"[:500]})
+            key = "records not packed: archive could not be made or verified"
+            kept[key] = kept.get(key, 0) + 1
+        try:
+            for name in names:
+                if name in PACKED and not packed:
+                    continue
+                path = folder / name
+                size = 0 if path.is_symlink() else _size(path) if path.is_dir() else path.stat().st_size
+                if apply:
+                    if path.is_dir() and not path.is_symlink():
+                        _remove(path)
+                    else:
+                        path.unlink()
+                report["records"]["bytes"] += size
+                report["bytes"] += size
+        except OSError:
+            key = "records only partly removed"
+            kept[key] = kept.get(key, 0) + 1
+            continue
         report["records"]["runs"] += 1
 
 

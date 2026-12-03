@@ -2442,10 +2442,11 @@ class Coordinator:
             from . import housekeeping
             try:
                 report = service_trace.call(self, "housekeeping", housekeeping.sweep, self.record, self.private, apply=True, limit=40)
-                if report["rooms"] or report["checkouts"]:
+                records = report.get("records", {}).get("runs", 0)
+                if report["rooms"] or report["checkouts"] or records:
                     write_private(self.private / "housekeeping.json", {"at": time.time(),
                         "rooms": len(report["rooms"]), "checkouts": len(report["checkouts"]),
-                        "bytes": report["bytes"], "kept": report["kept"]})
+                        "records": records, "bytes": report["bytes"], "kept": report["kept"]})
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 write_private(self.private / "housekeeping-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
