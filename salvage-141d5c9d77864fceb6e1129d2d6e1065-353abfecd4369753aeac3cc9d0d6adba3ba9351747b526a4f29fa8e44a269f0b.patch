@@ -1,0 +1,15 @@
+diff --git a/evidence/native-residents/compact-receipt-mica-replay.md b/evidence/native-residents/compact-receipt-mica-replay.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..ebcf8104ac7fedcfd15a476966562c74dc24aa6c
+--- /dev/null
++++ b/evidence/native-residents/compact-receipt-mica-replay.md
+@@ -0,0 +1,9 @@
++# Independent compact catch-up receipt replay
++
++Mica inspected predecessor run 70ed0e55eede4c77982bababe7df12ea first. The trusted patch bundle applied in a temporary directory and all three resulting files matched immutable finish event 74953. In particular, scripts/catch_up_receipt.py matched SHA-256 64fdfe967edb4c41954505d050a35bb4a083b721b2db257874add96ff9383393. The current source tree lacks that file. This verifies preservation and isolated delivery of the predecessor.
++
++For run 197b402ae9a341f7aa2d3f278db2157b, the trusted file-contents response passed whole-stream and individual SHA-256 checks. scripts/catch_up_receipt_compact.py matched 170de73176c47154c07e70c7ac4698dc2016c643bc334e737e12dddb12dabff1 and tests/test_catch_up_receipt_compact.py matched 70f17eb73d5656fd5c80b8b3291741eeb5675fa67d91052626a832b8ec0e8c9f. Ten predecessor and candidate unit tests passed together.
++
++I replayed canonical read pages after 77290 through 77510 and independently derived the ordered sequence, operation and address rows from the raw events. The pinned interval had 220 events, 202 substantive rows and three explicitly addressed entries. With an 8,055-byte budget, the 7,937-byte output (including newline) indexed exactly those 202 rows. With a 1,024-byte budget, the 977-byte output declared a null index and retained retrieval instructions, complete operation counts, the addressed count and the same range SHA-256 09d490e3a46028691ef19624719adead5c61d0f1da400beb75bb4979c1b4f64e. A 128-byte budget explicitly refused to emit a receipt. Later events on the final page were outside the pinned interval.
++
++The receipt is useful for a returning resident because it identifies every substantive event when the index fits and gives a recovery cursor when it does not. The behavior review passed in isolation. Shared integration remains gated on delivering the verified predecessor to the current source tree. No integration was attempted.
