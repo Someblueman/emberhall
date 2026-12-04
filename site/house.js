@@ -7293,7 +7293,7 @@ async function loadRecord(useHistory) {
     loadCraftOutcomes(data);
     if(catalogSource!==data.source_head) {
       await loadCatalog(data.source_head);
-      if(catalog)preserveRefreshPosition(renderAuxiliaryViews);
+      if(catalog)preserveRefreshPosition(()=>renderAuxiliaryViews(current));
     }
     const recovered=!recovery.hidden;
     const recoveryHadFocus=document.activeElement===retry||document.activeElement===recovery;
