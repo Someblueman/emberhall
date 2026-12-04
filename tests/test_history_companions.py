@@ -98,6 +98,29 @@ class CompanionQueryTests(unittest.TestCase):
         self.compare(full, [{'end': i, 'at': i, 'limit': 8, 'catalog': entries,
                              'labels': [['__proto__', i], ['unknown', i]]} for i in range(6)])
 
+    def test_workshop_budget_counts_only_context_used_by_the_query(self):
+        full = combined(5)
+        moment = copy.deepcopy(full['frames'][-1])
+        moment['tasks'] = [{'id': 'work', 'title': 'Earlier work', 'status': 'done'}]
+        moment['residents'] = [{'id': 'reviewer', 'name': 'Independent reviewer'}]
+        moment['runs'] = [
+            {'id': 'built', 'resident': 'builder', 'finished_tasks': [{'task': 'work'}]},
+            {'id': 'reviewed', 'resident': 'reviewer', 'outcome': 'success',
+             'assignment': {'help_request': 'source-review-built', 'lane': 'review'}},
+        ]
+        clean = {'end': 4, 'at': moment['at'], 'limit': 0, 'moment': moment}
+        crowded = copy.deepcopy(clean)
+        for i in range(300):
+            crowded['moment']['runs'].append({
+                'id': f'unrelated-{i}', 'resident': 'builder',
+                'assignment': {'handoff': f'{i}: ' + 'x' * 14000},
+            })
+        first, second = browser_answers(
+            rooms.build(full), summaries.build(full), full['frames'], [clean, crowded])
+        self.assertEqual(first, second)
+        work = next(task for task in second['room']['tasks'] if task['id'] == 'work')
+        self.assertEqual(work['reviewers'], ['Independent reviewer'])
+
     def test_wrong_identity_shape_budget_and_negative_ordinals_refuse(self):
         full = combined(5)
         room, summary = rooms.build(full), summaries.build(full)

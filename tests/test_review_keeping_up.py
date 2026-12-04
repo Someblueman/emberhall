@@ -73,9 +73,13 @@ class ReviewRoomTests(unittest.TestCase):
         self.assertEqual(0, staffing.review_room(state))
 
     def test_the_extra_is_capped_at_the_review_slots(self):
-        self.assertEqual(3, staffing.REVIEW_SLOTS)
-        requests = {f"q{n}": review() for n in range(7)}
-        self.assertEqual(3, staffing.review_room(staffing_state(after=True, requests=requests)))
+        requests = {f"q{n}": review() for n in range(10)}
+        before = staffing_state(after=True, requests=requests)
+        after = staffing_state(after=True, requests=requests, extra_scopes=(providers.REVIEW_QUEUE,))
+        self.assertEqual(3, staffing.review_room(before))
+        self.assertEqual(8, staffing.review_room(after))
+        for limit in ("total_limit", "regular_limit", "helper_limit"):
+            self.assertEqual(staffing.capacity(before)[limit] + 5, staffing.capacity(after)[limit])
 
     def test_every_limit_rises_by_the_extra_and_nothing_else_changes(self):
         runs = {"live": {"status": "active", "agent": "codex", "model": "gpt-6.2-sol"}}
@@ -181,6 +185,13 @@ class QueueReviewTests(unittest.TestCase):
         source_delivery.queue_review(self.record, self.private)
         source_delivery.queue_review(self.record, self.private)
         self.assertEqual(["source-review-a", "source-review-b", "source-review-c"], self.opened())
+
+    def test_review_queue_migration_opens_eight_newest_first(self):
+        self.house(after=True, ended=dict(zip("abcdefghij", (6, 1, 8, 2, 9, 3, 10, 4, 7, 5))))
+        self.state["maintenance"]["migrations"][providers.REVIEW_QUEUE] = {}
+        source_delivery.queue_review(self.record, self.private)
+        source_delivery.queue_review(self.record, self.private)
+        self.assertEqual([f"source-review-{run}" for run in "geciajhf"], self.opened())
 
     def test_open_reviews_count_against_the_three_and_resolved_ones_do_not(self):
         requests = {"source-review-x": {"status": "assigned", "review_run": "x", "resident": CONTROLLER},

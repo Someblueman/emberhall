@@ -44,25 +44,34 @@ def codex_room(state: dict) -> bool:
 
 
 # Reviews keep up (Steward, 30 November: "make sure this actually increases the number of active residents
-# if there's a lot of review work to clear"). From the owner migration providers.ROUTES up to REVIEW_SLOTS
+# if there's a lot of review work to clear"). From the owner migration providers.ROUTES up to three
 # source reviews are open at once (source_delivery.queue_review), and each one waiting or under way adds a
 # place to every limit, so reviewers come on top of the building runs rather than in their place. The
 # coordinator offers waiting help, reviews included, the first start of each round.
-REVIEW_SLOTS = 3
+REVIEW_SLOTS = 8
+
+
+def review_slots(state: dict) -> int:
+    from .providers import review_queue_changed, routes_changed
+    if review_queue_changed(state):
+        return REVIEW_SLOTS
+    if routes_changed(state):
+        return 3
+    return 0
 
 
 def review_room(state: dict) -> int:
     """Extra places for source reviews waiting or under way (none before the migration)."""
     from .life import CONTROLLER
-    from .providers import routes_changed
-    if not routes_changed(state):
+    slots = review_slots(state)
+    if not slots:
         return 0
     life = state.get("life", {})
     runs = life.get("runs", {})
     open_reviews = sum(1 for request in life.get("requests", {}).values() if "review_run" in request and request.get("resident") == CONTROLLER and (
         request["status"] == "pending"
         or (request["status"] == "assigned" and runs.get(request.get("run"), {}).get("status") == "active")))
-    return min(REVIEW_SLOTS, open_reviews)
+    return min(slots, open_reviews)
 
 
 def capacity(state: dict) -> dict:

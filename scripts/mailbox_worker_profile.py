@@ -89,7 +89,7 @@ def profile(events=100, queued=1, samples=3, control='active', full_read_control
         rows = []
         for _ in range(samples):
             meter = Meter(); launches = []
-            def no_launch(record, item, name, processes):
+            def no_launch(record, item, name, processes, limit=None):
                 launches.append(name)
                 return False
             before = record_work.snapshot(record)

@@ -8,7 +8,9 @@ import base64
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
+from house import providers
 from house.home_work import contribution, git
 from house.integrate import check_plan, inspect_contribution, export_contribution, integrate, INSPECTION_LIMIT
 from house.home import pending_contributions
@@ -70,6 +72,32 @@ class SourceInspectionTests(unittest.TestCase):
         self.assertEqual(git(f.repo, 'rev-parse', 'HEAD'), receipt['candidate_head'])
         self.assertEqual((f.repo / note).read_text(), 'Retained contribution.\n')
         self.assertFalse(room.exists())
+
+    def test_exported_patch_stays_out_of_the_requesting_rooms_contribution(self):
+        f = self.f
+        f.candidate('one', 'first\n')
+        from house.home_work import room
+        requester = room(f.record, f.private, 'requester', f.base)
+        read_state = f.record.read_state
+
+        def migrated():
+            state = read_state()
+            state.setdefault('maintenance', {}).setdefault('migrations', {})[providers.REVIEW_QUEUE] = {}
+            return state
+
+        with patch.object(f.record, 'read_state', side_effect=migrated):
+            exported = export_contribution(f.record, 'one', 'alice', requester)
+            self.assertEqual(exported, export_contribution(f.record, 'one', 'alice', requester))
+            path = requester / exported['path']
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), exported['patch_sha256'])
+            path.write_bytes(b'preserve this candidate')
+            with self.assertRaisesRegex(ValueError, 'existing export differs'):
+                export_contribution(f.record, 'one', 'alice', requester)
+            self.assertEqual(b'preserve this candidate', path.read_bytes())
+        (requester / 'work.txt').write_text('Resident work.\n')
+        report = contribution(requester, f.base, f.private / 'requester/contribution.json', journal_artifacts={})
+        self.assertEqual(['work.txt'], report['paths'])
+        self.assertTrue(path.is_file())
 
     def test_deleted_room_can_be_rejected(self):
         f = self.f
