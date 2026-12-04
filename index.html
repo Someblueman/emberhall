@@ -117,7 +117,7 @@
 /* Experimental bounded history reader. Not loaded by the house page yet. */
 (function(root){
 "use strict";
-const LIMITS=Object.freeze({listing:500000,compressed:3500000,decoded:32000000,visit:4000000,slots:2000000,nodes:100000,frames:256});
+const LIMITS=Object.freeze({listing:500000,compressed:3500000,decoded:32000000,visit:6000000,slots:2000000,nodes:100000,frames:256});
 const encoder=new TextEncoder(), decoder=new TextDecoder("utf-8",{fatal:true});
 const bytes=value=>encoder.encode(JSON.stringify(value)).length;
 const object=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
@@ -399,7 +399,7 @@ else root.EmberhallHistoryNavigation=api;
 /* Bounded public room/summary queries. No network, publisher or page activation. */
 (function(root){
 "use strict";
-const LIMITS=Object.freeze({index:8000000,result:4000000,frames:100000,tasks:8000,rows:100000,slots:1000000,text:16384});
+const LIMITS=Object.freeze({index:20000000,result:4000000,frames:225000,tasks:8000,rows:100000,slots:1000000,text:16384});
 const encoder=new TextEncoder(), bytes=value=>encoder.encode(JSON.stringify(value)).length;
 const object=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
 const own=(value,key)=>Object.hasOwn(value,key);
@@ -608,7 +608,7 @@ if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.Embe
 /* Sealed room/summary transport. Dormant until explicitly called by a renderer. */
 (function(root){
 "use strict";
-const LIMITS=Object.freeze({listing:2048,compressed:2000000,decoded:8000000,visit:4000000});
+const LIMITS=Object.freeze({listing:2048,compressed:2000000,decoded:20000000,visit:6000000});
 const keys=["house_id","journal_head","source_head"];
 const decoder=new TextDecoder("utf-8",{fatal:true});
 const fail=message=>{throw new Error(message);};
@@ -702,9 +702,9 @@ else root.EmberhallHistoryCompanionLoader=api;
 /* One sealed public lesson trail; inactive until explicitly constructed. */
 (function(root){
 "use strict";
-const LIMITS=Object.freeze({listing:500000,compressed:256000,decoded:1000000,visit:4000000,lessons:8000,rows:100000,slots:1000000});
+const LIMITS=Object.freeze({listing:500000,compressed:256000,decoded:1000000,visit:6000000,lessons:8000,rows:100000,slots:1000000});
 const keys=['house_id','journal_head','source_head'],fields=['id','key','claim','author','status','reviews'];
-const fail=message=>{throw Error(message);},integer=(v,low=1,high=100000)=>Number.isSafeInteger(v)&&v>=low&&v<=high;
+const fail=message=>{throw Error(message);},integer=(v,low=1,high=225000)=>Number.isSafeInteger(v)&&v>=low&&v<=high;
 const decoder=new TextDecoder('utf-8',{fatal:true}),encoder=new TextEncoder();
 const same=(a,b)=>keys.every(k=>a?.[k]===b?.[k]);
 function text(value,limit){
@@ -811,7 +811,10 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Embe
 })(globalThis);
   </script>
   <script src="gallery-room.js?v=1" defer></script>
-  <script src="house.js?v=choice-progress-1&amp;gallery-room=1&amp;workshop=search-1&amp;load-recovery=1&amp;rooms=fit-1&amp;living=26&amp;council=room-2&amp;balance=legend-1&amp;assay=2&amp;skein=2&amp;bookmarks=1&amp;room-visits=1&amp;hearth-speaker=1&amp;study-keeps=1&amp;study-filters=1&amp;beds-runs=1&amp;council-links=1&amp;door=1&amp;interiors=2&amp;current=1&amp;bounded-history=1&amp;longtable=1&amp;history-feedback=1" id="house-renderer" defer></script>
+  <script src="archive-room.js?v=1" defer></script>
+  <script src="study-room.js?v=1" defer></script>
+  <script src="dom-patch.js?v=1" defer></script>
+  <script src="house.js?v=choice-progress-1&amp;toolshed-keyed=1&amp;shelf-live=1&amp;gallery-room=1&amp;archive-room=1&amp;study-room=1&amp;workshop=search-1&amp;load-recovery=1&amp;rooms=fit-1&amp;living=26&amp;council=room-2&amp;balance=legend-1&amp;assay=2&amp;skein=2&amp;bookmarks=1&amp;room-visits=1&amp;hearth-speaker=1&amp;study-keeps=1&amp;study-filters=1&amp;beds-runs=1&amp;council-links=1&amp;door=1&amp;interiors=2&amp;current=1&amp;bounded-history=1&amp;longtable=1&amp;history-feedback=1" id="house-renderer" defer></script>
 </head>
 <body>
   <a class="skip-link" id="skip-content" href="#house-view">Skip to content</a>
@@ -907,10 +910,10 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Embe
       </div>
       <section class="lately-strip" aria-labelledby="lately-title"><h2 id="lately-title" class="eyebrow-small">LATELY IN THE HOUSE</h2><ol id="lately" class="lately"></ol></section>
       <div class="time-machine" aria-label="House history">
-        <div class="time-heading"><span><span class="eyebrow-small">THE HOUSE REMEMBERS</span><strong id="moment-label">Loading history</strong></span><button id="present" class="pill active">Latest</button></div>
+        <div class="time-heading"><span><span class="eyebrow-small">THE HOUSE REMEMBERS</span><strong id="moment-label">Loading history</strong></span><button id="present" class="pill" disabled>Latest</button></div>
         <label for="history" class="sr-only">Choose any event in house history</label>
         <input id="history" type="range" min="1" max="1" value="1" step="1" disabled>
-        <div class="time-controls"><button id="previous" aria-label="Previous event">←</button><span id="event-label">Every mark has a beginning.</span><button id="next" aria-label="Next event">→</button></div>
+        <div class="time-controls"><button id="previous" aria-label="Previous event" disabled>←</button><span id="event-label">Every mark has a beginning.</span><button id="next" aria-label="Next event" disabled>→</button></div>
         <form id="event-navigation" class="event-navigation" novalidate>
           <label for="event-number">Open an event by number</label>
           <div class="event-navigation-row"><input id="event-number" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="e.g. 100" aria-describedby="event-number-hint event-number-result"><button id="event-open" class="quiet-button" type="submit" disabled>Open event</button></div>
@@ -983,10 +986,17 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Embe
       const input = document.getElementById("event-number");
       const result = document.getElementById("event-number-result");
       let submission = 0;
+      let formVisit = null;
       document.getElementById("event-open").disabled = false;
       input.addEventListener("input", () => {
         submission++;
         input.removeAttribute("aria-invalid");
+        // A newer visit from another history control belongs to that control.
+        if (formVisit && formVisit.navigation === boundedNavigation &&
+            boundedNavigation.pending != null &&
+            formVisit.generation === boundedNavigation.generation) {
+          boundedNavigation.cancel();
+        }
         result.textContent = "";
       });
       form.addEventListener("submit", async event => {
@@ -1013,8 +1023,11 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Embe
             input.focus({preventScroll:true});
             return;
           }
-          await jumpToSequence(sequence);
-          if (request !== submission) return;
+          const opening = jumpToSequence(sequence);
+          const visit = {navigation: boundedNavigation, generation: boundedNavigation.generation};
+          formVisit = visit;
+          await opening;
+          if (formVisit === visit) formVisit = null;
           return;
         }
         if (typeof data !== "undefined" && data?.history?.current_only) {
