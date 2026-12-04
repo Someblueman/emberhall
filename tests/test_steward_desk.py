@@ -76,11 +76,12 @@ selected='steward';
 renderStewardDesk(root);
 const navigation=all(root).find(n=>n.tag==='nav');
 assert.equal(navigation['aria-label'],'Steward’s Desk sections');
-assert.equal(navigation.children.length,2);
-for(const key of ['wishes','requests']) {
+const sectionKeys=['orders','wishes','requests'];
+assert.equal(navigation.children.length,sectionKeys.length);
+for(const [index,key] of sectionKeys.entries()) {
  const button=nodes[`steward-jump-${key}`];
  const heading=nodes[`steward-section-${key}`];
- assert(navigation.children.includes(button));
+ assert.equal(navigation.children[index],button);
  assert.equal(button.textContent,heading.textContent);
  assert.equal(heading.tag,'h3');
  assert.equal(heading.tabIndex,-1);

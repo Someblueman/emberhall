@@ -3546,7 +3546,7 @@ function renderStewardDesk(content) {
     });
     shortcut.id=`steward-jump-${key}`;
   };
-  html("h3","","Standing orders",panel);
+  sectionHeading("orders","Standing orders");
   html("p","small","These summaries describe today’s standing orders. Links into the house follow the moment selected in the history scrubber.",panel);
   const orders=[
     ["Models (30 November)","The Steward updated the routes for Codex, OpenCode, Antigravity, and Muse. The Counting Room also shows Muse’s remaining allowance when a reading is available.","counting","See recorded routes and allowances","models--30-november-2026"],
