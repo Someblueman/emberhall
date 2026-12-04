@@ -16,6 +16,15 @@ from tests.test_history_runs import IDENTITY, fixture
 from house.public_history import decode
 
 
+def writer_state(private, **changes):
+    with WriterStore(private) as writer:
+        cache = writer.load()
+        if changes:
+            cache.update(changes)
+            writer.save(cache)
+        return {**cache, "nodes": cache["nodes"][:]}
+
+
 class HistoryMemoryTests(unittest.TestCase):
     def source(self, count, private, cache=None):
         if cache is None:
@@ -84,19 +93,17 @@ class HistoryMemoryTests(unittest.TestCase):
     def test_disk_writer_keeps_node_order_and_retires_temporary_rows(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            legacy = root / "history-cache.marshal"
             cache = publish.new_cache("writer")
-            original = Encoder(cache["nodes"], cache["seen"], chunked=True)
-            expected = original.value({"z": 1, "a": [2, 3]})
-            with WriterStore(root, legacy) as disk:
+            with WriterStore(root) as disk:
                 disk.initialize(cache)
                 current = Encoder(disk.nodes, disk.seen, chunked=True)
+                expected = current.value({"z": 1, "a": [2, 3]})
                 self.assertEqual(current.value({"a": [2, 3], "z": 1}), expected)
                 current.temporary()
                 current.value({"tail": "temporary"})
                 current.forget()
                 disk.save(cache)
-            with WriterStore(root, legacy) as disk:
+            with WriterStore(root) as disk:
                 restored = disk.load()
                 self.assertEqual(list(restored["nodes"][expected["ref"]]), ["z", "a"])
                 self.assertIsNone(restored["seen"].get('{"tail":"temporary"}'))

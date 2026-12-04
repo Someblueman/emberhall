@@ -101,10 +101,20 @@ still exist, and verifies new objects with the journal verifier. The spool
 commits progress after each bounded batch. It periodically saves reducer state
 and replays the short authenticated tail after a stop. An append between
 snapshots writes only new spool rows.
-The writer imports its existing private frame cache on upgrade, under the
-same local permissions as before. New receipts use a separate mode-0600 key.
-Recomputing a file checksum cannot authenticate an edit. The publisher
-account and its private directory remain trusted.
+The writer builds its frame checkpoint from verified Git events. It ignores
+unsigned marshal checkpoints and version 1 writer databases, which may have
+imported those checkpoints. The first build on upgrade replays the frames once
+and saves its progress so an interrupted attempt can resume. New receipts use
+a separate mode-0600 key. Recomputing a file checksum cannot authenticate an
+edit. The publisher account and its private directory remain trusted.
+If the persistent key is unavailable, the publisher reports cold mode and
+starts over in separate private scratch space. Interrupted attempts there
+can resume authenticated verification and replay. A successful publication
+removes that work. An unchanged
+publication reuses its authenticated tree only after checking every named
+Git blob. An interrupted stage is removed once its lock is free.
+Craft reads a trailing window of up to 1,000 events and 32 MiB of serialized
+events. The publisher skips this window when the committed page omits Craft.
 If the temporary tail forces an extra part, that part is published for the
 current view only. It cannot set the cuts for later publications.
 

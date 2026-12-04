@@ -87,12 +87,13 @@ def write_checkpoint(db, table, payload, *, key=None, context=b""):
 
 
 class WriterStore:
-    NAME = "history-writer-v1.sqlite3"
-    REBUILD_NAME = "history-writer-v1.rebuild.sqlite3"
+    NAME = "history-writer-v2.sqlite3"
+    REBUILD_NAME = "history-writer-v2.rebuild.sqlite3"
+    # Version 1 could sign state imported from an unsigned marshal file.
+    STATE_SCOPE = b"writer-state-git-origin-v2"
 
-    def __init__(self, folder, legacy, *, name=NAME):
+    def __init__(self, folder, *, name=NAME):
         self.path = folder / name
-        self.legacy = legacy
         self.key = cache_key(folder)
         self.db = None
         self.nodes = StoredNodes(self)
@@ -121,11 +122,6 @@ class WriterStore:
     def __exit__(self, *error):
         self.db.close()
 
-    def reset(self):
-        self.db.close()
-        self.path.unlink(missing_ok=True)
-        self.open()
-
     def row(self, index, digest, node):
         body = sealed_node_bytes(node)
         return index, digest, seal(body, self.key, self.node_purpose(index, digest)), body
@@ -133,21 +129,14 @@ class WriterStore:
     def node_purpose(self, index, digest):
         return b"writer-node:"+self.generation+index.to_bytes(8, "big")+digest
 
-    def legacy_stamp(self):
-        try:
-            stat = self.legacy.stat()
-            return stat.st_ino, stat.st_size, stat.st_mtime_ns
-        except FileNotFoundError:
-            return None
-
     def load(self):
         try:
-            checkpoint = read_checkpoint(self.db, "state", key=self.key)
+            checkpoint = read_checkpoint(self.db, "state", key=self.key, context=self.STATE_SCOPE)
             if checkpoint is None:
                 return None
-            cache, size, legacy, generation = checkpoint
+            cache, size, generation = checkpoint
             last, = self.db.execute("SELECT MAX(id) FROM nodes").fetchone()
-            if (legacy != self.legacy_stamp() or size != (0 if last is None else last+1)
+            if (size != (0 if last is None else last+1)
                     or not isinstance(generation, bytes) or len(generation) != 32):
                 return None
             self.size = size
@@ -157,21 +146,22 @@ class WriterStore:
             return None
 
     def initialize(self, cache):
+        if cache["nodes"] or cache["seen"]:
+            raise ValueError("A new publisher writer must start empty")
         self.db.execute("DELETE FROM state")
         self.db.execute("DELETE FROM nodes")
         self.generation = os.urandom(32)
-        original = cache["nodes"]
-        if original:
-            self.db.executemany("INSERT INTO nodes VALUES (?, ?, ?, ?)", (
-                self.row(index, fingerprint(key), original[index])
-                for key, index in cache["seen"].items()))
-        self.size = len(original)
+        self.nodes.recent.clear()
+        self.seen.recent.clear()
+        self.seen.bytes = 0
+        self.pending = None
+        self.size = 0
         cache.update(nodes=self.nodes, seen=self.seen)
 
     def save(self, cache):
         body = marshal.dumps(({key: value for key, value in cache.items() if key not in ("nodes", "seen")},
-                              self.size, self.legacy_stamp(), self.generation))
-        write_checkpoint(self.db, "state", body, key=self.key)
+                              self.size, self.generation))
+        write_checkpoint(self.db, "state", body, key=self.key, context=self.STATE_SCOPE)
         self.db.commit()
 
 
@@ -186,9 +176,13 @@ class StoredNodes:
     def checked(self, row, expected=None):
         if row is not None:
             index, digest, mac, body = row
-            if ((expected is None or expected == digest) and isinstance(body, bytes)
+            if (isinstance(digest, bytes) and len(digest) == 32 and isinstance(body, bytes)
+                    and (expected is None or expected == digest)
                     and valid(body, mac, self.store.key, self.store.node_purpose(index, digest))):
-                return json.loads(body)
+                try:
+                    return json.loads(body)
+                except ValueError as error:
+                    raise InvalidWriterCache("A publisher node cannot be decoded") from error
         raise InvalidWriterCache("A publisher node is missing or damaged")
 
     def __getitem__(self, index):

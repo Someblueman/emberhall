@@ -1,14 +1,16 @@
 """The history cache survives code changes that do not change a frame (29 November)."""
 from __future__ import annotations
 
-import marshal
+import shutil
 import tempfile
 import time
 from pathlib import Path
 from unittest.mock import patch
 
 from house import publish as publisher
+from house.history_writer_store import WriterStore
 from tests.support import HouseCase
+from tests.test_history_memory import writer_state
 
 
 def sources(**changed):
@@ -52,8 +54,8 @@ class FrameCheckTests(HouseCase):
                 patch("house.publish.full_code_identity", return_value=full):
             return publisher._history_with_cache(self.record, self.private, 1_800_000_000.0, notes=notes)
 
-    def cached(self, name=publisher.HISTORY_CACHE):
-        return marshal.loads((self.private / name).read_bytes())
+    def cached(self):
+        return writer_state(self.private)
 
     def test_other_code_changes_keep_the_cache_once_its_first_frames_agree(self):
         self.build("code-1")
@@ -81,20 +83,19 @@ class FrameCheckTests(HouseCase):
         self.assertEqual(1, agree.call_count, "a failed check is not repeated on every publication")
         with patch("house.publish.code_identity", return_value="frames"), \
                 patch("house.publish.full_code_identity", return_value="code-2"):
-            result = publisher.advance_rebuild(self.record, self.private, time.monotonic() + 60)
+            result = publisher._advance(self.record, time.monotonic() + 60, private=self.private)
         self.assertTrue(result["promoted"])
         self.assertEqual(("frames", "code-2"), (self.cached()["code"], self.cached()["checked"]))
 
     def test_a_rebuild_whose_first_frames_differ_starts_again(self):
         self.build("code-1")
-        partial = self.cached() | {"checked": "code-1"}
+        shutil.copyfile(self.private / WriterStore.NAME, self.private / WriterStore.REBUILD_NAME)
         self.record.append("say", "bob", {"text": "after"})
-        (self.private / publisher.REBUILD_CACHE).write_bytes(marshal.dumps(partial))
         with patch("house.publish.code_identity", return_value="frames"), \
                 patch("house.publish.full_code_identity", return_value="code-2"), \
                 patch("house.publish.frames_agree", return_value=False) as agree, \
                 patch("house.publish.new_cache", wraps=publisher.new_cache) as fresh:
-            result = publisher.advance_rebuild(self.record, self.private, time.monotonic() + 60)
+            result = publisher._advance(self.record, time.monotonic() + 60, private=self.private)
         self.assertEqual(1, agree.call_count)
         self.assertEqual(1, fresh.call_count, "the partial rebuild is discarded")
         self.assertTrue(result["promoted"])

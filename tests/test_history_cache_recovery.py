@@ -4,20 +4,24 @@ import fcntl
 import hashlib
 import json
 import marshal
+import sqlite3
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
+from contextlib import closing
 from unittest.mock import patch
 
-from house import history_companion_ranges as ranges, history_journal, publish
-from house.history_cache import seal
+from house import craft_outcomes, history_companion_ranges as ranges, history_journal, publish
+from house.history_cache import KEY_NAME, seal
 from house.history_companion_publish import read_private_state, save_private_state
 from house.history_portions import json_bytes
 from house.history_portion_publish import FileBlob, RunPortionArchive, file_stamp
 from house.history_source import SegmentedViews
-from house.history_writer_store import InvalidWriterCache, read_checkpoint, write_checkpoint
+from house.history_writer_store import InvalidWriterCache, WriterStore, fingerprint, read_checkpoint, write_checkpoint
 from house.home_work import git
+from house.public_history import Encoder, decode
 from tests import test_history_memory
 from tests.support import HouseCase
 
@@ -36,6 +40,38 @@ def committed_site(repo, renderer="fixture"):
 
 
 class JournalRecoveryTests(HouseCase):
+    def test_unsigned_legacy_and_writer_signed_by_old_importer_are_ignored(self):
+        committed_site(self.repo)
+        self.record.append("learn", "bob", {"lesson": "verified", "key": "verified",
+                                           "claim": "Verified in Git", "evidence": "Recorded"})
+        private = self.record.common / "house-home"
+        private.mkdir()
+        _, events, head = self.record.read()
+        cache = publish.new_cache(publish.code_identity())
+        publish.extend_cache(cache, events)
+        cache.update(head=head, checked=publish.full_code_identity())
+        node = next(node for node in cache["nodes"] if isinstance(node, dict) and node.get("claim") == "Verified in Git")
+        node["claim"] = "Forged outside Git"
+        cache["seen"] = {json.dumps(node, sort_keys=True, separators=(",", ":")): i
+                         for i, node in enumerate(cache["nodes"])}
+        legacy = private / "history-cache.marshal"
+        legacy.write_bytes(marshal.dumps(cache))
+        with WriterStore(private) as writer:
+            # Simulate the old importer signing its copy of the forged nodes.
+            writer.initialize(publish.new_cache("empty"))
+            writer.db.executemany("INSERT INTO nodes VALUES (?, ?, ?, ?)", (
+                writer.row(i, fingerprint(key), cache["nodes"][i]) for key, i in cache["seen"].items()))
+            state = {k: v for k, v in cache.items() if k not in ("nodes", "seen")}
+            info = legacy.stat()
+            body = marshal.dumps((state, len(cache["nodes"]),
+                                  (info.st_ino, info.st_size, info.st_mtime_ns), writer.generation))
+            write_checkpoint(writer.db, "state", body, key=writer.key)
+            writer.db.commit()
+        commit = publish.publish(self.record)["commit"]
+        read = lambda name: self.record.git("show", commit+":"+name)
+        history = decode(json.loads(read("history.json")), read)
+        self.assertEqual(history["frames"][-1]["archive"][-1]["claim"], "Verified in Git")
+
     def test_state_with_only_a_recomputed_checksum_is_rebuilt(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "journal.sqlite3"
@@ -116,7 +152,6 @@ class JournalRecoveryTests(HouseCase):
                                            "claim": "Public words", "evidence": "Recorded"})
         result = publish.publish(self.record)
         self.assertTrue(result["changed"])
-        from house.public_history import decode
         projection = decode(json.loads(self.record.git("show", result["commit"]+":history.json")),
                             lambda name: self.record.git("show", result["commit"]+":"+name))
         lesson = projection["frames"][-1]["archive"][-1]
@@ -136,6 +171,50 @@ class JournalRecoveryTests(HouseCase):
         result = publish.publish(self.record)
         self.assertTrue(result["changed"])
         self.assertEqual(json.loads(self.record.git("show", result["commit"]+":head.json"))["seq"], 4)
+
+    def test_integer_body_in_checkpointed_craft_window_recovers(self):
+        committed_site(self.repo, '"craft.json";')
+        publish.publish(self.record)
+        spool = self.record.common / "house-home" / "history-verified.sqlite3"
+        with closing(sqlite3.connect(spool)) as db, db:
+            db.execute("UPDATE events SET body=42 WHERE seq=(SELECT MAX(seq) FROM events)")
+        self.record.append("say", "bob", {"text": "append"})
+        result = publish.publish(self.record)
+        craft = json.loads(self.record.git("show", result["commit"]+":craft.json"))
+        self.assertEqual((craft["first"], craft["through"]), (1, 4))
+        with closing(sqlite3.connect(spool)) as db:
+            self.assertEqual(db.execute("SELECT typeof(body) FROM events WHERE seq=3").fetchone(), ("blob",))
+
+    def test_craft_is_loaded_only_when_requested_and_has_a_byte_bound(self):
+        committed_site(self.repo)
+        with patch.object(history_journal.VerifiedJournal, "recent", side_effect=AssertionError("Craft disabled")):
+            publish.publish(self.record)
+        (self.repo / "site/house.js").write_text('"craft.json";')
+        git(self.repo, "add", "site/house.js")
+        git(self.repo, "-c", "commit.gpgsign=false", "-c", "user.name=Test", "-c", "user.email=test@local",
+            "commit", "-m", "Enable Craft")
+        self.record.append("say", "bob", {"text": "older "+500*"x"})
+        self.record.append("say", "bob", {"text": "latest"})
+        with patch.object(craft_outcomes, "PUBLIC_WINDOW_BYTES", 400):
+            result = publish.publish(self.record)
+        craft = json.loads(self.record.git("show", result["commit"]+":craft.json"))
+        self.assertEqual((craft["first"], craft["through"]), (5, 5))
+
+    def test_replay_reads_the_lesson_prefix_only_once(self):
+        for seq in range(5):
+            lesson = f"lesson-{seq}"
+            self.record.append("learn", "bob", {"lesson": lesson, "key": lesson,
+                                                "claim": "Claim", "evidence": "Recorded"})
+        with tempfile.TemporaryDirectory() as folder:
+            with history_journal.VerifiedJournal(Path(folder) / "journal.sqlite3", self.record, "test") as journal:
+                _, events, _ = journal.read()
+                cache = publish.new_cache("test")
+                publish.extend_cache(cache, events[:4])
+                with patch.object(journal, "update_lessons", wraps=journal.update_lessons) as update:
+                    publish.extend_cache(cache, events, batch=2)
+                self.assertEqual([call.args[1:] for call in update.call_args_list], [(0, 4), (4, 6), (6, 8)])
+                cache_labels = update.call_args.args[0]
+                self.assertEqual(cache_labels, {f"lesson-{i}": i+4 for i in range(5)})
 
 
 class DerivativeRecoveryTests(unittest.TestCase):
@@ -255,6 +334,51 @@ class GitBlobRecoveryTests(HouseCase):
                 self.assertTrue(publish.publish(self.record)["changed"])
             self.assertEqual(retries, [True, False])
 
+    def test_same_head_repairs_a_missing_blob_even_when_all_listings_exist(self):
+        for i in range(5):
+            self.record.append("say", "bob", {"text": str(i)})
+        with patch.object(publish, "PART_TARGET", 900):
+            first = publish.publish(self.record)["commit"]
+            body = json.loads(self.record.git("show", first+":history.json"))
+            path = body["parts"][0]["path"]
+            oid = self.record.git("rev-parse", first+":"+path).decode().strip()
+            loose = self.record.common / "objects" / oid[:2] / oid[2:]
+            loose.unlink()
+            repaired = publish.publish(self.record)["commit"]
+            self.assertTrue(loose.is_file())
+            actual = self.record.git("show", repaired+":"+path)
+            self.assertEqual(hashlib.sha256(actual).hexdigest(), body["parts"][0]["sha256"])
+
+    def test_abandoned_staging_is_cleaned_and_a_locked_stage_survives(self):
+        private = self.record.common / "house-home"
+        private.mkdir()
+        worker = self.script("""
+import os
+import sys
+from house.publish import public_staging
+from house.record import Record
+with public_staging(Record(sys.argv[1]).common / "house-home") as (stage, _):
+    (stage / "blob-1").write_bytes(b"abandoned")
+    print(stage, flush=True)
+    os._exit(0)
+""")
+        output, err = worker.communicate(timeout=10)
+        self.assertEqual((worker.returncode, err), (0, ""))
+        abandoned = Path(output.strip())
+        self.assertTrue(abandoned.is_dir())
+        live = private / "house-public-index-livefile"
+        live.mkdir()
+        unrelated = private / "house-public-index-old"
+        unrelated.mkdir()
+        with (live / "lock").open("a+b") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            publish.publish(self.record)
+            self.assertFalse(abandoned.exists())
+            self.assertTrue(live.exists())
+            self.assertTrue(unrelated.exists())
+        publish.publish(self.record)
+        self.assertFalse(live.exists())
+
     def test_cleanup_waits_for_the_exclusive_publisher(self):
         private = self.record.common / "house-home"
         private.mkdir()
@@ -276,6 +400,100 @@ except BlockingIOError:
             self.assertTrue(orphan.exists())
         publish.publish(self.record)
         self.assertFalse(orphan.exists())
+
+
+class PublisherRecoveryTests(HouseCase):
+    def setUp(self):
+        super().setUp()
+        committed_site(self.repo, BOUNDED_RENDERER)
+        self.private = self.record.common / "house-home"
+        self.private.mkdir()
+
+    def test_rebuild_retry_uses_a_fresh_writer_lookup(self):
+        original = publish.advance_rebuild
+        writers = []
+
+        def fail_after_interning(*args, writer, **kwargs):
+            writers.append(writer)
+            if len(writers) == 1:
+                writer.initialize(publish.new_cache("interrupted"))
+                Encoder(writer.nodes, writer.seen, chunked=True).intern({"stale": 1})
+                self.assertEqual(writer.seen.get('{"stale":1}'), 0)
+                raise InvalidWriterCache("Failed after interning")
+            self.assertIsNone(writer.seen.get('{"stale":1}'))
+            return original(*args, writer=writer, **kwargs)
+
+        with patch.object(publish, "advance_rebuild", side_effect=fail_after_interning):
+            self.assertTrue(publish._advance(self.record, time.monotonic()+60)["promoted"])
+        self.assertIsNot(*writers)
+        with WriterStore(self.private) as writer:
+            cache = writer.load()
+            self.assertEqual(cache["context"]["replayed"], 3)
+            self.assertGreater(len(cache["nodes"]), 0)
+
+    def test_unusable_key_publishes_cold_and_matches_the_warm_git_tree(self):
+        from house.body import export_inputs
+
+        ref = "refs/heads/"+publish.BRANCH
+        def fixed_inputs(record, observed_at=None, **kwargs):
+            return export_inputs(record, 1_800_000_000.0, **kwargs)
+
+        with patch.object(publish, "export_inputs", side_effect=fixed_inputs):
+            prior = publish.publish(self.record)["commit"]
+            self.record.append("say", "bob", {"text": "appended"})
+            warm = publish.publish(self.record)["commit"]
+            self.record.git("update-ref", ref, prior, warm)
+            key_path = self.private / KEY_NAME
+            key_path.unlink()
+            key_path.mkdir()
+            with (tempfile.TemporaryDirectory() as scratch, patch.object(tempfile, "tempdir", scratch),
+                  patch.object(publish, "prepare_history_fragments", wraps=publish.prepare_history_fragments) as prep):
+                cold = publish.publish(self.record)
+                self.assertFalse(list(Path(scratch).glob("house-public-staging-*/house-public-index-*")))
+                self.assertFalse(list(Path(scratch).glob("house-public-staging-*/rebuild")))
+            self.assertTrue(prep.call_args.kwargs["cold"])
+        self.assertEqual(cold["cache"], "cold")
+        self.assertTrue(key_path.is_dir())
+        self.assertFalse(list(self.private.glob("house-public-index-*")))
+        self.assertEqual(self.record.git("rev-parse", warm+"^{tree}"),
+                         self.record.git("rev-parse", cold["commit"]+"^{tree}"))
+
+    def test_unusable_key_can_resume_an_interrupted_cold_build(self):
+        (self.private / KEY_NAME).mkdir()
+        for n in range(8):
+            self.record.append("say", "bob", {"text": str(n)})
+        replay = publish.replay
+
+        def stopped(events, context, **options):
+            if len(events) > 8:
+                raise KeyboardInterrupt
+            return replay(events, context, **options)
+
+        with tempfile.TemporaryDirectory() as scratch, patch.object(tempfile, "tempdir", scratch):
+            with (patch.object(publish, "CHECKPOINT_SECONDS", 0),
+                  patch.object(publish, "replay", side_effect=stopped), self.assertRaises(KeyboardInterrupt)):
+                publish.publish(self.record)
+            work, = Path(scratch).glob("house-public-staging-*/rebuild")
+            with WriterStore(work) as writer:
+                self.assertEqual(writer.load()["context"]["replayed"], 8)
+            with patch.object(publish, "replay_context", side_effect=AssertionError("must resume")):
+                self.assertEqual(publish.publish(self.record)["cache"], "cold")
+            self.assertFalse(work.exists())
+
+    def test_optional_rebuild_lock_contention_keeps_a_successful_result(self):
+        original = publish._publish
+
+        def stale(*args, notes, **kwargs):
+            result = original(*args, notes=notes, **kwargs)
+            notes["stale"] = True
+            return result
+
+        with (patch.object(publish, "_publish", side_effect=stale),
+              patch.object(publish, "_advance", side_effect=BlockingIOError("publisher busy"))):
+            result = publish.publish(self.record)
+        self.assertTrue(result["changed"])
+        self.assertEqual(self.record.ref("refs/heads/"+publish.BRANCH), result["commit"])
+        self.assertEqual(result["rebuild"], {"promoted": False, "error": "publisher busy"})
 
 
 class CompanionRetentionRecoveryTests(HouseCase):

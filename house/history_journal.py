@@ -189,6 +189,12 @@ class VerifiedJournal:
     def valid_event(self, row):
         try:
             *fields, auth = row
+            seq, commit, blob, op, label, digest = fields
+            if (type(seq) is not int or not isinstance(commit, str) or len(commit) != 40
+                    or not isinstance(blob, bytes) or len(blob) != 20 or not isinstance(op, str)
+                    or (label is not None and not isinstance(label, bytes))
+                    or not isinstance(digest, bytes) or len(digest) != 32):
+                return False
             return valid(self.event_payload(*fields), auth, self.key, b"journal-event:"+self.scope)
         except (AttributeError, OverflowError, TypeError, ValueError):
             return False
@@ -213,9 +219,16 @@ class VerifiedJournal:
 
     def decode(self, row):
         *fields, body = row
-        if not self.valid_event(fields) or hashlib.sha256(body).digest() != fields[-2]:
+        if (not isinstance(body, bytes) or not self.valid_event(fields)
+                or hashlib.sha256(body).digest() != fields[-2]):
             raise InvalidWriterCache("A verified publication event is damaged")
-        return marshal.loads(body)
+        try:
+            event = marshal.loads(body)
+        except (EOFError, TypeError, ValueError) as error:
+            raise InvalidWriterCache("A verified publication event cannot be decoded") from error
+        if not isinstance(event, dict) or event.get("op") != fields[3] or not isinstance(event.get("data"), dict):
+            raise InvalidWriterCache("A verified publication event has invalid fields")
+        return event
 
     def __getitem__(self, index):
         if isinstance(index, slice):
@@ -232,9 +245,34 @@ class VerifiedJournal:
             raise InvalidWriterCache("A verified publication event is missing")
         return self.decode(row)
 
-    def lessons(self, stop):
-        return {label.decode("utf-8", "surrogatepass"): seq for label, seq in self.db.execute(
-            "SELECT label, seq FROM events WHERE op='learn' AND seq <= ? ORDER BY seq", (stop,))}
+    def update_lessons(self, sequences, first, stop):
+        rows = self.db.execute(f"SELECT {EVENT_FIELDS} FROM events "
+                               "WHERE op='learn' AND seq > ? AND seq <= ? ORDER BY seq", (first, stop))
+        for row in rows:
+            seq, _, _, _, label, *_ = row
+            if not isinstance(label, bytes) or not self.valid_event(row):
+                raise InvalidWriterCache("A verified lesson receipt is damaged")
+            try:
+                sequences[label.decode("utf-8", "surrogatepass")] = seq
+            except UnicodeError as error:
+                raise InvalidWriterCache("A verified lesson ID cannot be decoded") from error
+
+    def recent(self, count, byte_limit):
+        """Return a contiguous trailing window, bounded before materializing event bodies."""
+        rows = self.db.execute(f"SELECT {EVENT_FIELDS}, typeof(body), length(body) "
+                               "FROM events ORDER BY seq DESC LIMIT ?", (count,))
+        events = []
+        expected = self.length
+        for *fields, kind, size in rows:
+            if fields[0] != expected or kind != "blob" or not self.valid_event(fields):
+                raise InvalidWriterCache("A verified publication event is damaged")
+            if size > byte_limit:
+                break
+            events.append(self[expected-1])
+            expected -= 1
+            byte_limit -= size
+        events.reverse()
+        return events
 
     def chronicle_events(self):
         for row in self.db.execute(
