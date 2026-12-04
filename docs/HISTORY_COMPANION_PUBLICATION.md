@@ -29,10 +29,10 @@ ledger can open an older task at its handoff event.
 
 The reader downloads only the two sealed indexes for its requested sequence
 and keeps the directory for subsequent selections in the same publication.
-An absent directory falls back to the version 1 room and summary listings.
-For cached version 1 pages, `rooms.json` and `summary.json` still open the
-current publication using its latest range. Reload the page to browse
-earlier ranges.
+A missing directory falls back to the version 1 room and summary listings,
+and opening history retries the directory.
+Cached version 1 pages open the latest range through `rooms.json` and
+`summary.json` and must reload to select an event before that range's lookback.
 Catch-up changes and Archive trails retain their existing formats. Publication
 checks the largest transfer across intersecting portion and companion ranges,
 including the optional catch-up index and largest Archive trail.
@@ -53,8 +53,9 @@ An older same-head portion publication migrates once if that version differs
 or an index listing is missing. Subsequent identical publications skip the
 producers.
 
-The recovery manifest `history-companions-retained.json` stores listing sets
-for identities still in the bounded retained portion window. Old immutable
+The recovery manifest `history-companions-retained.json` stores distinct listing sets
+for identities still in the bounded retained portion window, including earlier
+seals from a same-head migration or rebuild. Old immutable
 bodies are revalidated against all three seals before retention. At most sixteen
 portion identities and eight million additional compressed companion bytes are
 retained. An incomplete, corrupt or over-budget set is omitted as a whole;

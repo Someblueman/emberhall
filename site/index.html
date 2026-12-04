@@ -766,9 +766,11 @@ class CompanionLoader{
         const a=values.rooms.sequences,b=values.summary.sequences;
         if(a.length!==b.length||a.some((seq,i)=>seq!==b[i]))fail("History companion range contexts differ");
       }
+      if(directory&&!range&&wanted.some(kind=>!values[kind].sequences.includes(sequence)))
+        fail("Event absent from this publication");
       check(controller.signal);if(generation!==this.generation)fail("Companion load superseded");
       const result=Object.freeze({identity:selected,values:Object.freeze(values),costs:Object.freeze(costs),range,transferBytes:cost()});
-      if(directory)this.rangeListing=directory;
+      if(directory?.value)this.rangeListing=directory;
       this.current=result;return result;
     }finally{clearTimeout(timer);if(this.controller===controller)this.controller=null;}
   }

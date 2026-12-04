@@ -246,3 +246,57 @@ const make=()=>new CompanionLoader({fetchImpl,cryptoImpl:crypto.webcrypto,api});
                 path.write_bytes(body)
             result = subprocess.run(["node", "-e", script, str(site), folder], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node provides the browser streams and gzip API")
+    def test_browser_retries_range_directory_after_falling_back_at_latest(self):
+        site = Path(__file__).resolve().parents[1] / "site"
+        files = dict(self.files)
+        ranges.legacy_listings(files, self.index)
+        script = r'''
+const assert=require("node:assert/strict"),fs=require("node:fs"),crypto=require("node:crypto"),vm=require("node:vm");
+const [site,folder]=process.argv.slice(1);
+const {CompanionLoader}=require(site+"/history-companion-loader.js");
+const api=require(site+"/history-companions.js"),path="history-companion-ranges.json";
+const index=JSON.parse(fs.readFileSync(folder+"/"+path)),calls=[];
+let directoryAvailable=false;
+const fetchImpl=async name=>{
+  calls.push(name);
+  if(name===path&&!directoryAvailable)return new Response("",{status:404});
+  return new Response(fs.readFileSync(folder+"/"+name));
+};
+const loader=new CompanionLoader({fetchImpl,cryptoImpl:crypto.webcrypto,api});
+const context=vm.createContext({
+  boundedCompanionLoader:loader,boundedPresentCompanions:null,boundedReader:null,
+  boundedCatchup:null,boundedArchiveLoader:null
+});
+const renderer=fs.readFileSync(site+"/house.js","utf8");
+vm.runInContext(renderer.slice(renderer.indexOf("function sameCompanionPublication("),
+                               renderer.indexOf("// Publisher opt-in:")),context);
+(async()=>{
+  const latest=await context.prepareHistoryCompanions(index);
+  assert.equal(latest.range,null);
+  assert.equal(latest.values.rooms.sequences.at(-1),index.last_sequence);
+  assert.ok(!latest.values.rooms.sequences.includes(1));
+  context.boundedPresentCompanions=latest;
+  assert.equal(calls[0],path);
+  assert.ok(calls.includes("rooms.json")&&calls.includes("summary.json"));
+  calls.length=0;
+
+  directoryAvailable=true;
+  const earlier=await context.prepareHistoryCompanions(index,1);
+  assert.equal(earlier.range.first,1);
+  assert.equal(api.ordinalForSequence(earlier.values.rooms,1),0);
+  assert.deepEqual(calls,[path,"history/rooms-"+index.ranges[0][1][0]+".json.gz",
+                              "history/summary-"+index.ranges[0][2][0]+".json.gz"]);
+  calls.length=0;
+  assert.equal(await context.prepareHistoryCompanions(index,2),earlier);
+  assert.deepEqual(calls,[]);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+'''
+        with tempfile.TemporaryDirectory() as folder:
+            for name, body in files.items():
+                path = Path(folder) / name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_bytes(body)
+            result = subprocess.run(["node", "-e", script, str(site), folder], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)

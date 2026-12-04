@@ -647,7 +647,7 @@ def chronicle_body(record: Record, contents: dict[str, bytes]) -> bytes:
 
 
 def retain_history_companions(contents, read_previous):
-    """Keep verified sealed targets for the retained portion identities.
+    """Keep distinct verified companion sets for the retained portion identities.
 
     Mutable listing names always describe the new head. Cached old listings
     can still fetch their immutable bodies; expired identities must refresh.
@@ -681,7 +681,7 @@ def retain_history_companions(contents, read_previous):
         try:
             entries = json.loads(old_manifest)
             if isinstance(entries, list):
-                candidates.extend(entries[:16])
+                candidates.extend(entries)
         except ValueError:
             pass
     retained, seen, charged = [], set(), 0
@@ -690,7 +690,12 @@ def retain_history_companions(contents, read_previous):
             root = candidate["ranges"] if "ranges" in candidate else candidate["rooms"]
             identity = {key: root[key] for key in summaries.IDENTITY}
             key = tuple(identity.values())
-            if key in seen or key not in identities:
+            if key not in identities:
+                continue
+            # A migration or rebuild can replace seals without changing either
+            # head. Cached listings still refer to the earlier immutable set.
+            bundle = json.dumps(candidate, sort_keys=True, separators=(",", ":"))
+            if bundle in seen:
                 continue
             additions = {}
             def verify(kind, listing, first=None, last=None):
@@ -736,7 +741,7 @@ def retain_history_companions(contents, read_previous):
             continue
         contents.update(additions)
         charged += cost
-        seen.add(key)
+        seen.add(bundle)
         retained.append(candidate)
     contents[manifest] = changes.packed(retained)
 

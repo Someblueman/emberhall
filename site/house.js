@@ -160,6 +160,9 @@ async function prepareHistoryCompanions(identity,sequence=identity.last_sequence
   const otherTransferBytes=companionVisitBudget(identity,sequence);
   for(const saved of [boundedPresentCompanions,boundedCompanionLoader.current]){
     if(!sameCompanionPublication(saved?.identity,identity))continue;
+    // Keep a working latest view after a directory miss, but retry the
+    // directory when opening history in case the miss was temporary.
+    if(!saved.range&&sequence!==identity.last_sequence)continue;
     if(saved.range&&(sequence<saved.range.first||sequence>saved.range.last))continue;
     if(saved.transferBytes+otherTransferBytes>6000000)throw new Error("Complete history visit exceeds transfer budget");
     return saved;
