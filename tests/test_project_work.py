@@ -15,7 +15,7 @@ from tests.test_mailbox import MailboxCase
 from tests.test_shelf import idea
 
 
-def projects(case):
+def projects(case, *, supervised_owner=False):
     """Enact a policy and choose two projects in a separate synthetic house."""
     record = Record(case.new_repo("project-journal"))
     with patch("house.record.uuid.uuid4", side_effect=[uuid.uuid4(), uuid.UUID(council.APPROVED_HOUSE)]):
@@ -26,33 +26,42 @@ def projects(case):
         return record.append(op, actor, data)
     send("council-authorize", approval())
     state = record.read()[0]
-    send("council-propose", {"proposal": "selection", "mode": "rule", "title": "Fixture selection",
+    selection = shelf_gate.REVISED_POLICY_ID
+    send("council-propose", {"proposal": selection, "mode": "rule", "title": "Fixture selection",
         "text": shelf_gate.REVISED_POLICY_TEXT, "reason": "Synthetic policy fixture", "base": state["rule_revision"]})
     send("task", {"task": "trial", "title": "Fixture", "description": "Synthetic trial"})
     send("claim", {"task": "trial", "expect": 0, "token": "trial", "seconds": 60})
     send("finish", {"task": "trial", "token": "trial", "result": "Synthetic evidence only",
         "artifacts": {"trial.txt": {"sha256": digest("fixture"), "base64": base64.b64encode(b"fixture").decode()}}})
-    send("council-trial", {"proposal": "selection", "task": "trial", "evidence": "Fixture"})
+    send("council-trial", {"proposal": selection, "task": "trial", "evidence": "Fixture"})
     for actor in ("bob", "carol"):
-        send("council-endorse", {"proposal": "selection", "evidence": "Fixture"}, actor)
-    send("council-notice", {"proposal": "selection", "repository": council.REPOSITORY,
+        send("council-endorse", {"proposal": selection, "evidence": "Fixture"}, actor)
+    send("council-notice", {"proposal": selection, "repository": council.REPOSITORY,
         "issue": council.ISSUE, "comment_id": 42, "text_sha256": digest(shelf_gate.REVISED_POLICY_TEXT)})
     at = record.read()[0]["at"] + council.WAIT_SECONDS + 1
     with patch("house.record.time.time", return_value=at):
         send("council-sync", {"repository": council.REPOSITORY, "issue": council.ISSUE,
             "owner_id": council.OWNER_ID, "checked_at": at, "comments": []})
-        send("council-enact", {"proposal": "selection"})
+        send("council-enact", {"proposal": selection})
     send("life", {"kind": "identity", "agent": "codex", "model": "gpt-6.1-sol"})
     send("shelf", {"kind": "explore-start", "round": "fixture", "expect": 0, "token": "fixture", "seconds": 60})
     send("shelf", {"kind": "explore-publish", "round": "fixture", "token": "fixture",
                    "ideas": [idea(key) for key in ("a", "b", "c")]})
+    owner = "alice"
+    if supervised_owner:
+        owner = "resident-planner"
+        send("life", start_data("planner"), life.CONTROLLER)
+        send("arrive", {"name": "Planner"}, owner)
     for key, picked, seconds in (("later", "a", 86400), ("earlier", "b", 3600)):
         store = record.read()[0]["shelf"]
         candidates = [k for k, v in store["ideas"].items() if v["status"] == "shelved"]
         send("shelf", {"kind": "choice-open", "choice": key,
-            "milestones": {k: {"milestone": "A usable fixture", "seconds": seconds} for k in candidates}})
+            "milestones": {k: {"milestone": "A usable fixture", "seconds": seconds} for k in candidates}}, owner)
         for actor in ("bob", "carol", "dana"):
             send("shelf", {"kind": "choice-vote", "choice": key, "idea": picked, "reason": "Fixture"}, actor)
+    if supervised_owner:
+        send("life", {"kind": "run-finish", "run": "planner", "outcome": "success",
+                      "exit_code": 0, "usage": {}, "elapsed_seconds": 1}, life.CONTROLLER)
     return record
 
 

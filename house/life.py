@@ -279,7 +279,9 @@ def workload(state: dict, at: float) -> dict:
     active_residents = {run["resident"] for run in active.values()}
     requests = life.get("requests", {})
     from . import ballot_work, project_work
+    from .providers import review_loop_changed
     project_routing = project_work.enabled(state)
+    review_loop = review_loop_changed(state)
     pending = [key for key, request in requests.items() if request["status"] == "pending"
                and project_work.help_available(state, request, at, help_id=key)
                and (not staffing.helper(request) or staffing.help_eligible(state, request, at, help_id=key))
@@ -302,6 +304,7 @@ def workload(state: dict, at: float) -> dict:
             and not ("task" in run and (project_routing or
                      (ballot_work.enabled(state) and "ballot_choice" in state["tasks"].get(run["task"], {}))))
             and not staffing.helper(run)
+            and not (review_loop and (run.get("mode") == "review" or "planning_project" in run))
             and not (requests.get(run.get("help_request"), {}).get("status") == "assigned")]
     ready = [key for key, task in state["tasks"].items()
              if backlog_enabled(state) and task.get("ready") is True
@@ -314,11 +317,18 @@ def workload(state: dict, at: float) -> dict:
     uncovered = len(uncovered_ids)
     explore = explorer_demand(state, at)
     capacity = staffing.capacity(state)
-    return {"ready_tasks": ready, "uncovered_task_ids": uncovered_ids, "idle_residents": idle, "pending_help": pending,
+    planning = {}
+    if review_loop:
+        planning = {key: route for key in state.get("shelf", {}).get("projects", {})
+                    if (route := project_work.planning_route(state, key, at)) is not None}
+    demand = {"ready_tasks": ready, "uncovered_task_ids": uncovered_ids, "idle_residents": idle, "pending_help": pending,
             "uncovered_tasks": uncovered, "explore_generation": explore,
             "wanted_starts": 0 if paused(state, at) else min(max(0, capacity["total_limit"] - len(active)),
                                  max(capacity["baseline"] - capacity["regular"],
-                                     len(pending) + uncovered + (explore is not None)))}
+                                     len(pending) + uncovered + len(planning) + (explore is not None)))}
+    if review_loop:
+        demand["planning_projects"] = planning
+    return demand
 
 
 def apply(state, event):
@@ -422,10 +432,13 @@ def apply(state, event):
         if kind == "run-start":
             from .home_control import paused
             require(not paused(state, at), "owner paused admissions")
+            from .providers import review_loop_changed, validate_model
+            review_loop = review_loop_changed(state)
+            optional = {"help_request", "backlog", "explore_generation", "task", "task_generation", "ballot_open"}
+            if review_loop:
+                optional.add("planning_project")
             fields(data, {"kind", "run", "resident", "agent", "model", "source_head",
-                          "workspace", "policy_revision", "mode"}, {"help_request", "backlog", "explore_generation",
-                                                          "task", "task_generation", "ballot_open"})
-            from .providers import validate_model
+                          "workspace", "policy_revision", "mode"}, optional)
             validate_model(data["agent"], data["model"])
             run = identifier(data, "run")
             resident = identifier(data, "resident")
@@ -451,10 +464,21 @@ def apply(state, event):
                 require(explorer_demand(state, at) == data["explore_generation"],
                         "Explorer demand changed")
             from . import ballot_work, project_work
-            request_task = life["requests"].get(data.get("help_request"), {}).get("task")
+            request = life["requests"].get(data.get("help_request"), {})
+            request_task = request.get("task")
             task_id = data.get("task", request_task)
             task = state["tasks"].get(task_id, {})
             requested_task = state["tasks"].get(request_task, {})
+            if "planning_project" in data:
+                project = identifier(data, "planning_project")
+                require(data["mode"] == "work" and data.keys().isdisjoint(optional - {"planning_project"}),
+                        "invalid project planning admission")
+                # Retry pacing and overlap after an owner transfer are scheduling rules.
+                # Earlier admissions may predate those rules even with REVIEW_LOOP active.
+                route = project_work.planning_route(state, project, at, check_schedule=False)
+                require(route == (data["agent"], data["model"])
+                        and state["shelf"]["projects"][project]["owner"] == resident,
+                        "project planning demand changed")
             if ballot_work.enabled(state) and "ballot_choice" in requested_task:
                 require(data.get("task") == request_task, "ballot task binding changed")
             if ballot_work.enabled(state) and "ballot_choice" in task:
@@ -478,8 +502,13 @@ def apply(state, event):
             if "backlog" in data:
                 require(data["backlog"] is True and "help_request" not in data,
                         "invalid backlog admission")
-                require(workload(state, at)["uncovered_tasks"] > 0,
-                        "ready backlog demand changed")
+                # A bound builder reserves a verified ready task. An unassigned wake's
+                # potential coverage cannot take away the project's reserved turn.
+                bound_builder = (review_loop and data["mode"] == "work" and "task" in data
+                                 and "project" in task and task.get("helper") != "review"
+                                 and "review_run" not in task)
+                if not bound_builder:
+                    require(workload(state, at)["uncovered_tasks"] > 0, "ready backlog demand changed")
             if "help_request" in data:
                 request = life["requests"].get(data["help_request"], {})
                 require(request.get("status") == "pending", "help already taken")
@@ -510,6 +539,12 @@ def apply(state, event):
                 permit.update(consumed_run=run, consumed_sequence=seq, consumed_at=at)
             life["runs"][run] = {**data, "status": "active", "started_at": at,
                                  "started_sequence": seq}
+            if review_loop and data["mode"] == "work" and "review_run" not in request:
+                project = data.get("planning_project")
+                if task.get("helper") != "review" and "review_run" not in task:
+                    project = project or task.get("project")
+                if project is not None:
+                    life["runs"][run]["building_project"] = project
         elif kind == "run-launched":
             fields(data, {"kind", "run", "pgid"})
             run = life["runs"][data["run"]]
