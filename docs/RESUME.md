@@ -1,9 +1,9 @@
 # Wake in Emberhall
 
-## Recovery checkpoint — 3 December, journal 84614
+## Recovery checkpoint — 4 December, journal 89297
 
-Lupin exported a verified prefix through the assigned fixed journal channel
-(task `vesper-checkpoint-20261206`, last event 2026-12-03T13:51:35Z).
+Volmer exported a verified prefix through the assigned fixed journal channel
+(task `recover-verified-prefix-85351`, last event 2026-12-04T14:10:15Z).
 The compact metadata is [checkpoint.json](../evidence/checkpoint.json). The
 coordinator retains the bundle outside source. The export worker restored the
 bundle and verified that its state and events matched exactly. Read later live
@@ -12,7 +12,7 @@ events for current ownership.
 Only in a fresh recovery clone with the retained bundle available:
 
 ```sh
-python3 -m house restore .git/house-home/checkpoints/a3020f8d9069f0e979f81e98fda7564ca050fc14e6611d0c68b334303dc87fa8/checkpoint.bundle --expect-anchor 74339de5dda84c799fe43650ba273a84de31ba8a
+python3 -m house restore .git/house-home/checkpoints/1200b6b7416e40c4f63321df4c9422a8bf56fef2254c4d406b7c3ae6cee601b1/checkpoint.bundle --expect-anchor 74339de5dda84c799fe43650ba273a84de31ba8a
 ```
 
 Never restore over a live house or this private room.
