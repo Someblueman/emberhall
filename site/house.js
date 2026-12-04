@@ -121,9 +121,11 @@ function renderRunPages(panel,room,page,resident=null) {
     context.textContent="Loading run records…";
     try{
       runHistoryLoader??=new EmberhallHistoryReader.RunHistory();
-      const overhead=companionVisitBudget(identity,sequence)+(boundedSelectedCompanions?.transferBytes||0)+
-        (current?(data.currentTransferBytes||0):0);
-      const result=await runHistoryLoader.load(identity,sequence,target,{prefix:"history-runs/",overhead,signal});
+      const overhead=companionVisitBudget(identity,sequence,{visible:true})+(boundedSelectedCompanions?.transferBytes||0);
+      const boundGeneration=data.history?.run_directory_version===1?generation:null;
+      const result=await runHistoryLoader.load(identity,sequence,target,{
+        prefix:"history-runs/",generation:boundGeneration,overhead,signal
+      });
       if(controller.signal.aborted||selected!==room||frame.seq!==sequence||generation!==data.history?.run_generation||
          !sameCompanionPublication(identity,data))return;
       runHistorySelection={room,resident,sequence,identity,generation,result};
@@ -175,7 +177,7 @@ async function loadBoundedArchive(id,button,status,hadFocus=document.activeEleme
   button.disabled=true;status.textContent="Loading earlier lesson changes…";
   try {
     // Count the chosen archive separately; do not double-charge a retained trail.
-    const other=companionVisitBudget(identity,sequence,false)+(boundedSelectedCompanions?.transferBytes||0);
+    const other=companionVisitBudget(identity,sequence,{archive:false,visible:true})+(boundedSelectedCompanions?.transferBytes||0);
     await boundedArchiveLoader.load(identity,id,{otherTransferBytes:other});
     if(frame.seq!==sequence||selected!==room||archiveState.trailId!==id||
        !["house_id","journal_head","source_head"].every(key=>data[key]===identity[key]))return false;
@@ -208,12 +210,16 @@ function companionContext(kind) {
 function sameCompanionPublication(value,identity) {
   return ["house_id","journal_head","source_head"].every(key=>value?.[key]===identity[key]);
 }
-function companionVisitBudget(identity,sequence,includeArchive=true) {
+function companionVisitBudget(identity,sequence,{archive=true,catchup=true,visible=false}={}) {
   let bytes=0;
-  if(boundedCatchup?.journal_head===identity.journal_head&&boundedCatchup.source_head===identity.source_head)
+  if(catchup&&boundedCatchup?.journal_head===identity.journal_head&&boundedCatchup.source_head===identity.source_head)
     bytes+=boundedCatchup.transferBytes;
-  const archive=boundedArchiveLoader?.current;
-  if(includeArchive&&sameCompanionPublication(archive?.identity,identity))bytes+=archive.transferBytes;
+  const trail=boundedArchiveLoader?.current;
+  if(archive&&sameCompanionPublication(trail?.identity,identity))bytes+=trail.transferBytes;
+  if(visible&&frame?.seq===sequence&&sameCompanionPublication(data,identity)){
+    const charged=current?data.currentTransferBytes:data.historyTransferBytes;
+    if(Number.isSafeInteger(charged))return bytes+charged;
+  }
   const listing=boundedReader?.listing;
   if(listing&&sameCompanionPublication(boundedReader.identity,identity)){
     const portion=listing.portions.find(entry=>entry.first<=sequence&&sequence<=entry.last);
@@ -2131,7 +2137,10 @@ function installBoundedNavigation(snapshot) {
       const companions=await prepareHistoryCompanions(identity,sequence);
       if(request!==generation)throw new Error("History visit cancelled");
       openedCompanions=companions;
-      return result;
+      const {projection,transferBytes,runGeneration}=result;
+      const moment={...projection,historyTransferBytes:transferBytes};
+      if(runGeneration)moment.history={run_generation:runGeneration,run_directory_version:1};
+      return {...result,projection:moment};
     }
   };
   boundedNavigation=new EmberhallHistoryNavigation.HistoryNavigation({reader,present,
@@ -2150,7 +2159,8 @@ function installBoundedNavigation(snapshot) {
       boundedSelectedCompanions=next.current?boundedPresentCompanions:openedCompanions;
       data={...next.projection,history:{current_only:true,total_frames:next.identity.total_frames,
         first_sequence:1,last_sequence:next.identity.last_sequence,
-        run_generation:next.projection.history?.run_generation}};
+        run_generation:next.projection.history?.run_generation,
+        run_directory_version:next.projection.history?.run_directory_version}};
       index=0;current=next.current;
       try {refreshView(true,false);}
       catch(error){data=previous.data;index=previous.index;
@@ -2457,8 +2467,8 @@ async function loadBoundedCatchup(button,status) {
       !Number.isSafeInteger(listing.compressed_bytes)||listing.compressed_bytes<1||listing.compressed_bytes>2000000||
       !Number.isSafeInteger(listing.decoded_bytes)||listing.decoded_bytes<1||listing.decoded_bytes>8000000)
       throw new Error("Catch-up listing belongs to another publication or exceeds its limits");
-    const portions=boundedReader?.listing,portion=portions?.portions.find(entry=>entry.first<=sequence&&entry.last>=sequence);
-    if(listingBytes.length+listing.compressed_bytes+(portions?boundedReader.listingBytes+portions.metadata.bytes+(portion?.bytes||0):0)+(boundedSelectedCompanions?.transferBytes||0)+(boundedArchiveLoader?.current?.transferBytes||0)>6000000)
+    const overhead=companionVisitBudget(identity,sequence,{catchup:false,visible:true})+(boundedSelectedCompanions?.transferBytes||0);
+    if(listingBytes.length+listing.compressed_bytes+overhead>6000000)
       throw new Error("Catch-up and this moment exceed the combined visit budget");
     const compressed=await request(listing.path,listing.compressed_bytes);
     const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",compressed)),n=>n.toString(16).padStart(2,"0")).join("");
@@ -6860,9 +6870,16 @@ function renderResidentPulse() {
     : current
       ? `Recorded receipts in the public snapshot at ${clock(ref)}. This is a dated record, not a live process check; a missing claim does not prove idle or waiting.`
       : `Recorded receipts at this remembered moment, ${clock(ref)}. Later arrivals and endings are not shown; a missing claim does not prove idle or waiting.`;
-  const earliest=Array.isArray(data.frames)&&data.frames.length&&validTime(data.frames[0].at)?data.frames[0].at:ref;
   const windowEnd=validTime(ref)?ref:null;
-  const windowStart=windowEnd===null?null:Math.max(validTime(earliest)?earliest:windowEnd,windowEnd-3600);
+  // A downloaded moment is not the first event of the retained record.
+  const partial=data.history?.current_only&&data.history.total_frames>1;
+  const first=data.frames?.[0]?.at;
+  const earliest=validTime(first)?first:windowEnd;
+  let windowStart=null;
+  if(windowEnd!==null){
+    windowStart=windowEnd-3600;
+    if(!partial)windowStart=Math.max(earliest,windowStart);
+  }
   const residentOf=id=>residents.find(person=>person.id===id);
   const claimFor=id=>{
     const claimed=tasks.filter(item=>item&&item.owner===id&&item.status==="claimed");
@@ -7246,12 +7263,19 @@ function releaseHistory() {
   data.history=history;
   index=0;
 }
+function latestHistoryVersion() {
+  const reader=globalThis.EmberhallHistoryReader;
+  return reader?.historyContractVersion??reader?.runReceiptVersion??1;
+}
+const HISTORY_RELOAD="Reload this page to open the newer house record.";
 async function readBoundedCurrentSnapshot(response,retryMissing=true,prior=0) {
   const decode=raw=>JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));
   const listing=await boundedBytes(response.body,8000000);
   const wire=decode(listing);
   const transfer=prior+listing.length;
   if(!wire?.gzip)return {...wire,currentTransferBytes:transfer};
+  if(Number.isSafeInteger(wire.payload_version)&&wire.payload_version>latestHistoryVersion())
+    throw new Error(HISTORY_RELOAD);
   if(wire.version!==1||typeof wire.gzip!=="string"||!/^current\/[0-9a-f]{16}\.json\.gz$/.test(wire.gzip))
     throw new Error("Invalid current snapshot path");
   const compressed=await fetch(wire.gzip,{redirect:"error",signal:AbortSignal.timeout(15000)});
@@ -7266,7 +7290,8 @@ async function readBoundedCurrentSnapshot(response,retryMissing=true,prior=0) {
   const snapshot=decode(await boundedBytes(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip")),32000000));
   if(snapshot.journal_head!==wire.journal_head||snapshot.source_head!==wire.source_head||
      snapshot.history?.total_frames!==wire.history?.total_frames||
-     snapshot.history?.run_generation!==wire.history?.run_generation)throw new Error("Current snapshot does not match its listing");
+     snapshot.history?.run_generation!==wire.history?.run_generation||
+     (wire.payload_version!==undefined&&wire.payload_version!==snapshot.version))throw new Error("Current snapshot does not match its listing");
   return {...snapshot,currentTransferBytes:transfer+raw.length};
 }
 async function readCurrentSnapshot(response,retryMissing=true) {
@@ -7333,8 +7358,8 @@ async function loadRecord(useHistory) {
     const next=useHistory?await readHistory(response,notice):
       boundedHistoryEnabled||boundedNavigation?await readBoundedCurrentSnapshot(response):await readCurrentSnapshot(response);
     const reader=globalThis.EmberhallHistoryReader;
-    if(next?.version===3&&reader?.historyContractVersion!==3)
-      throw new Error("Reload this page to open the newer house record");
+    if(Number.isSafeInteger(next?.version)&&next.version>latestHistoryVersion())
+      throw new Error(HISTORY_RELOAD);
     const supported=next?.version===1||(!useHistory&&(boundedHistoryEnabled||boundedNavigation)&&
       ((next?.version===2&&reader?.runReceiptVersion===2)||(next?.version===3&&reader?.historyContractVersion===3)));
     if(!supported||!Array.isArray(next.frames)||!next.frames.length||(useHistory&&next.history?.current_only))
@@ -7404,7 +7429,8 @@ async function loadRecord(useHistory) {
   }catch(error){
     retryHistory=useHistory;
     recovery.hidden=false;notice.textContent="";
-    if(data&&useHistory)$("error").textContent="The house history could not be loaded. The last remembered snapshot is still here.";
+    if(error.message===HISTORY_RELOAD)$("error").textContent=HISTORY_RELOAD;
+    else if(data&&useHistory)$("error").textContent="The house history could not be loaded. The last remembered snapshot is still here.";
     else $("error").textContent=data?"A newer record could not be loaded. The last remembered snapshot is still here.":"The house record could not be loaded. You can try again now.";
     if(!data){
       $("presence-line").textContent="The record is unavailable; no activity is invented.";
@@ -7431,6 +7457,10 @@ async function watch() {
     const response=await fetch(`head.json?t=${Date.now()}`,{cache:"no-store",signal:AbortSignal.timeout(5000)});
     if(!response.ok)return;
     const head=await response.json();
+    if(Number.isSafeInteger(head?.history_portions_version)&&head.history_portions_version>latestHistoryVersion()){
+      if($("error").textContent!==HISTORY_RELOAD)$("error").textContent=HISTORY_RELOAD;
+      return;
+    }
     if(head&&typeof head.journal_head==="string"&&
        (head.journal_head!==(boundedNavigation?.present.identity.journal_head??data.journal_head)||
         head.source_head!==(boundedNavigation?.present.identity.source_head??data.source_head)||

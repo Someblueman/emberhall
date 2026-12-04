@@ -67,16 +67,21 @@ bytes and pages to 500,000 compressed and 4,000,000 decoded bytes. The publisher
 reuses checked run revisions and reseals only pages affected by a run or a
 reviewed target change. Unchanged summaries share storage in the private run
 checkpoint, which is capped at 64,000,000 compressed bytes and 256,000,000
-decoded bytes. A directory is rechecked before each visit. The reader
-charges the current snapshot transfer when opening earlier runs from Latest.
-Kept compressed current snapshots have priority when retaining run directories
-within the retention budget. If an older compact publication's optional run
-directory has expired, check for a newer publication and open Latest.
+decoded bytes. A current snapshot or portion listing names its run generation.
+The reader checks that generation against its immutable directory before opening
+a page and charges the transfer for the snapshot or portion still on screen.
+Kept compressed current snapshots have priority when retaining run directories.
+An older compact snapshot or listing and its run files expire together if they
+cannot fit the retention budget. Readers can still open older heads-only
+directories for retained publications with different heads. A cached heads-only
+reader needs a reload to open run records from a generation-bound publication.
 
 When the committed renderer advertises version 3, the current payload and
 portion listing use that version and can carry larger Catch-up and Archive
 listings. Older renderers keep their existing view
-or show the unavailable message until reload. New readers also open versions 1
+or show the unavailable message until reload. A renderer with the version
+preflight can refuse an unsupported record directly from the poll or gzip manifest.
+New readers also open versions 1
 and 2. Earlier compact version 1
 publications lack the restored presence, full family totals and cross-page
 review details.
@@ -86,8 +91,13 @@ Other public collections, such as the Shelf and Council, remain in the frame.
 The ranged publisher validates the legacy source by immutable part and inline
 tail. The writer and reader enforce 16,000,000 bytes, 200,000 nodes and
 2,000,000 slots per part or tail. The ranged source also has aggregate caps of
-1,500,000,000 bytes, 6,000,000 nodes and 84,000,000 slots. On upgrade the writer
-recuts its private parts to the new limits without replaying the journal.
+320,000,000 bytes, 1,500,000 nodes and 20,000,000 slots, the same as the
+legacy whole-source limits. The publisher still decodes the whole source on
+every build, so its memory grows with history (about 3 GB peak at 121 MB of
+source); these caps stop a build before it outgrows that envelope.
+On upgrade the writer recuts its private parts without replaying the journal.
+If the temporary tail forces an extra part, that part is published for the
+current view only. It cannot set the cuts for later publications.
 
 The publisher verifies raw part seals and the ordered frame prefix, with at most
 1,000,000 traversal steps to discover the entire frame list. It reuses checked

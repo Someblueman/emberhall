@@ -60,6 +60,19 @@ class PortionCacheTests(unittest.TestCase):
         actual = read_portion(listing, 1, listing["identity"], files.__getitem__)
         self.assertEqual(actual["frames"], changed["frames"][:256])
 
+    def test_reordered_fields_do_not_reuse_different_portion_bytes(self):
+        original = projection()
+        original["frames"][0]["tasks"] = [{"id": "a", "wording": "first"}]
+        self.build(original)
+        changed = copy.deepcopy(original)
+        changed["frames"][0]["tasks"] = [{"wording": "first", "id": "a"}]
+        warm, stats = self.build(changed)
+        with tempfile.TemporaryDirectory() as cold_dir:
+            cold, _ = portion_files(json_bytes(encode(changed, chunked=True)), {}, Path(cold_dir),
+                                    codec_identity="codec one")
+        self.assertEqual(stats["cache_hits"], 1)
+        self.assertEqual(warm, cold)
+
     def test_corrupt_missing_oversized_and_misbound_cache_are_repaired(self):
         cold, _ = self.build()
         entry_path = next(self.cache.glob("*.entry.json"))

@@ -450,9 +450,12 @@ class CommittedHistoryActivationTests(HouseCase):
             import gzip
             current = json.loads(gzip.decompress(blob(current['gzip'])))
         self.assertEqual(current['version'], 3)
+        self.assertEqual(current['history']['run_generation'], listing['run_generation'])
+        self.assertEqual(current['history']['run_directory_version'], 1)
         identity = listing['identity']
-        run_directory = history_runs.directory_path(identity)
-        history_runs.validate_directory(blob(run_directory), identity)
+        run_directory = history_runs.directory_path(identity, listing['run_generation'])
+        actual = history_runs.validate_directory(blob(run_directory), identity)
+        self.assertEqual(actual['generation'], listing['run_generation'])
         self.assertEqual(identity['journal_head'], head['journal_head'])
         self.assertEqual(identity['source_head'], head['source_head'])
         directory = json.loads(blob(ranges.LISTING))

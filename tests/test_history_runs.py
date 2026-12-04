@@ -72,6 +72,67 @@ class RunHistoryTests(unittest.TestCase):
         self.assertEqual(current[path], current_directory)
         self.assertTrue(old_only <= set(current))
 
+    def test_mailbox_revision_is_byte_identical_after_resuming(self):
+        def history(count):
+            frames, details = [], []
+            for seq in range(1, count+1):
+                if seq <= 33:
+                    run = {"id": str(seq), "status": "launched", "sequence": seq, "agent": "codex"}
+                    if seq <= 3:
+                        run["waiting"] = {"measured_requests": 1, "mailbox_seconds": (.1, .1, .2)[seq-1]}
+                    details.append(run)
+                if seq == 34:
+                    details[0] = {**details[0], "waiting": {"measured_requests": 1, "mailbox_seconds": .6}}
+                if seq == 35:
+                    details[-1] = {**details[-1], "status": "ended", "outcome": "failed"}
+                frames.append({"seq": seq, "runs": list(details)})
+            return encode({**IDENTITY, "version": 1, "frames": frames}, chunked=True)
+
+        with tempfile.TemporaryDirectory() as temp:
+            private = Path(temp)
+            runs.prepare(history(34), private / "warm", "test")
+            warm = runs.prepare(history(35), private / "warm", "test")
+            cold = runs.prepare(history(35), private / "cold", "test")
+        self.assertEqual(warm, cold)
+        self.assertEqual(decode(warm[0])["frames"][-1]["run_totals"]["families"]["codex"]["mailbox"], .9)
+
+    def test_same_head_portion_listing_and_generation_are_retained_or_expire_together(self):
+        with tempfile.TemporaryDirectory() as temp:
+            private = Path(temp)
+            _, previous = runs.prepare(fixture(33), private, "test")
+            _, current = runs.prepare(fixture(34), private, "test")
+        alias = runs.directory_path(IDENTITY)
+        old_directory, old = runs.bind_directory(previous, alias)
+        new_directory, new = runs.bind_directory(current, alias)
+        self.assertNotEqual(old, new)
+        self.assertNotIn(alias, current)
+        retained = "history-portion-listings/previous.json"
+        unbound = "history-portion-listings/unbound.json"
+        part = "history/previous.json.gz"
+        old_listing = {"identity": IDENTITY, "version": 3, "run_generation": old, "portions": [{"path": part}]}
+        previous[alias] = b"heads-only predecessor"
+        initial = {**current, RETAINED_INDEX: json.dumps([retained, unbound]).encode(),
+                   "history-portions.json": json.dumps({**old_listing, "run_generation": new, "portions": []}).encode(),
+                   unbound: json.dumps({"identity": IDENTITY, "version": 2}).encode(),
+                   retained: json.dumps(old_listing).encode(), part: b"old portion"}
+
+        files = dict(initial)
+        runs.retain(files, lambda name, limit: previous.get(name))
+        self.assertIn(retained, files)
+        self.assertNotIn(unbound, files)
+        self.assertNotIn(alias, files)
+        self.assertIn(part, files)
+        self.assertEqual(files[old_directory], previous[old_directory])
+        self.assertEqual(files[new_directory], current[new_directory])
+
+        files = dict(initial)
+        with patch.object(runs, "RETAINED_BYTES", 1):
+            runs.retain(files, lambda name, limit: previous.get(name))
+        self.assertEqual(json.loads(files[RETAINED_INDEX]), [])
+        self.assertNotIn(retained, files)
+        self.assertNotIn(part, files)
+        self.assertNotIn(old_directory, files)
+
     def test_a_cross_page_review_carries_its_target_and_historical_task_receipts(self):
         def linked(count):
             full = decode(fixture(count))
@@ -136,7 +197,7 @@ class RunHistoryTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node runs the browser history reader")
     def test_browser_reads_the_selected_page_and_run_revision(self):
         script = r'''
-const [site,root]=process.argv.slice(1);
+const [site,root,oldGeneration,newGeneration]=process.argv.slice(1);
 const assert=require("node:assert/strict"),fs=require("node:fs"),crypto=require("node:crypto");
 const {RunHistory}=require(site+"/history-reader.js");
 const identity={house_id:"house",journal_head:"a".repeat(40),source_head:"b".repeat(40)};
@@ -178,6 +239,16 @@ const reader=new RunHistory({cryptoImpl:crypto.webcrypto,fetchImpl:async (name,o
   const start=calls.length;
   await assert.rejects(reader.load(identity,34,1,{overhead:5940000}),/complete visit budget/);
   assert.equal(calls.length,start+1);
+  large=false;damage=false;
+  assert.equal((await reader.load(identity,34,0,{generation:oldGeneration})).runs[0].status,"launched");
+  assert.equal((await reader.load(identity,34,0,{generation:newGeneration})).runs[0].status,"ended");
+  const sealedCalls=[];
+  const wrong=new RunHistory({cryptoImpl:crypto.webcrypto,fetchImpl:async name=>{
+    sealedCalls.push(name);
+    return new Response(fs.readFileSync(root+"/"+name.replace(oldGeneration,newGeneration)));
+  }});
+  await assert.rejects(wrong.load(identity,34,0,{generation:oldGeneration}),/another revision/);
+  assert.equal(sealedCalls.length,1);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 '''
         site = Path(__file__).resolve().parents[1] / "site"
@@ -187,11 +258,16 @@ const reader=new RunHistory({cryptoImpl:crypto.webcrypto,fetchImpl:async (name,o
             _, files = runs.prepare(fixture(34), root, "test")
             directory = runs.directory_path(IDENTITY)
             (root / ("old-" + directory.replace("/", "-"))).write_bytes(old_files[directory])
+            old_alias, new_alias = old_files[directory], files[directory]
+            _, old_generation = runs.bind_directory(old_files, directory)
+            _, new_generation = runs.bind_directory(files, directory)
+            old_files[directory], files[directory] = old_alias, new_alias
             for name, body in {**old_files, **files}.items():
                 target = root / name
                 target.parent.mkdir(exist_ok=True)
                 target.write_bytes(body)
-            result = subprocess.run(["node", "-e", script, str(site), temp], capture_output=True, text=True)
+            result = subprocess.run(["node", "-e", script, str(site), temp, old_generation, new_generation],
+                                    capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node runs the actual run controls")
@@ -220,6 +296,20 @@ vm.runInContext(source.slice(0,source.lastIndexOf(startup)),ctx);
   fetch=async()=>new Response(gz);
   const snap=await readBoundedCurrentSnapshot(new Response(manifest));
   assert.equal(snap.currentTransferBytes,manifest.length+gz.length);
+  globalThis.EmberhallHistoryReader={runReceiptVersion:2};
+  let downloads=0;
+  fetch=async name=>{
+    if(!name.startsWith("head.json"))downloads++;
+    return new Response(JSON.stringify({journal_head:"new",history_portions_version:3}));
+  };
+  await assert.rejects(readBoundedCurrentSnapshot(new Response(JSON.stringify({
+    ...JSON.parse(manifest),payload_version:3}))),/Reload this page/);
+  const status=node();
+  globalThis.document={getElementById:()=>status};
+  data={journal_head:"old"};
+  await watch();await watch();
+  assert.match(status.textContent,/Reload this page/);
+  assert.equal(downloads,0);
   data={house_id:"h",journal_head:sample.journal_head,source_head:sample.source_head,currentTransferBytes:5700000,
         history:{total_frames:64,last_sequence:64,run_generation:"stamp"}};
   frame={seq:64,runs:[{resident:"other"}],run_totals:{runs:64,residents:{bryn:[20,10]}}};
@@ -238,6 +328,16 @@ vm.runInContext(source.slice(0,source.lastIndexOf(startup)),ctx);
   assert(signal.aborted);
   resolve({first:0,page:0,runs:[]});await pending;
   assert.equal(runHistorySelection,null);
+
+  current=false;nodes.length=0;
+  data.historyTransferBytes=3400000;
+  boundedReader={identity:null,listing:null};
+  boundedSelectedCompanions={transferBytes:2500000};
+  renderRunPages(node(),"counting",{first:32,page:1,runs:[]});
+  const historical=nodes.find(n=>n.id==="run-history-older").click();
+  assert.equal(received,5900000);
+  nodes.find(n=>n.id==="run-history-recent").click();
+  resolve({first:0,page:0,runs:[]});await historical;
 
   nodes.length=0;selected="bedroom";
   renderBedsRuns(node(),{id:"bryn",name:"Bryn"},"bryn");

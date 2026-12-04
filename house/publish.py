@@ -62,7 +62,7 @@ ARCHIVE_RETAINED_COUNT = 2
 ARCHIVE_LISTING = re.compile(r"history-archive-listings/[0-9a-f]{64}\.json\Z")
 # A sealed part of the node table is closed once its JSON reaches this size and never changes again.
 PART_TARGET = 8 * 1024 * 1024
-PARTS_LAYOUT = 2
+PARTS_LAYOUT = 3
 # A rebuild replays this many events at a time and saves its place this often (see history()).
 REPLAY_BATCH = 100
 CHECKPOINT_SECONDS = 120
@@ -466,13 +466,17 @@ def seal_history_parts(private, cache, nodes, persistent, root):
     slots, size = 0, 1   # Size includes the closing bracket via the delimiter charge below.
     changed = resegment
 
-    def seal():
-        nonlocal slots, size, changed
+    def pending_part():
         data = ("[" + ",".join(pending) + "]").encode()
         digest = hashlib.sha256(data).hexdigest()
         name = f"history/part-{len(cache['parts']):04d}-{digest[:16]}.json"
-        write_private(private / PARTS_DIR / name.rsplit("/", 1)[-1], data)
-        cache["parts"].append({"path": name, "nodes": len(pending), "sha256": digest})
+        return {"path": name, "nodes": len(pending), "sha256": digest}, data
+
+    def seal():
+        nonlocal slots, size, changed
+        entry, data = pending_part()
+        write_private(private / PARTS_DIR / entry["path"].rsplit("/", 1)[-1], data)
+        cache["parts"].append(entry)
         cache["part_slots"].append(slots)
         pending.clear()
         slots, size, changed = 0, 1, True
@@ -511,15 +515,19 @@ def seal_history_parts(private, cache, nodes, persistent, root):
     if total_slots+tail_slots > MAX_RANGED_SOURCE_SLOTS:
         raise ValueError("Public archive total slot ceiling")
 
-    def prefix():
-        return ('{"version":4,"parts":' + json.dumps(cache["parts"], separators=(",", ":")) +
+    def prefix(entries):
+        return ('{"version":4,"parts":' + json.dumps(entries, separators=(",", ":")) +
                 ',"root":' + json.dumps(root, separators=(",", ":")) + ',"nodes":[')
 
-    header = prefix()
+    spill = None
+    header = prefix(cache["parts"])
     if pending and (len(header)+size+tail_bytes+1 > MAX_PART_BYTES or
                     len(pending)+len(tail) > MAX_PART_NODES or slots+tail_slots > MAX_PART_SLOTS):
-        seal()
-        header = prefix()
+        # Observation-time nodes can spill the last persistent chunk for this
+        # publication. Only permanent thresholds determine the cached cuts.
+        spill_entry, spill = pending_part()
+        header = prefix([*cache["parts"], spill_entry])
+        pending.clear()
     body = (header + ",".join(pending + tail) + "]}").encode()
     if len(body) > MAX_PART_BYTES:
         raise ValueError("Public inline tail byte ceiling")
@@ -531,6 +539,10 @@ def seal_history_parts(private, cache, nodes, persistent, root):
         if used > MAX_RANGED_SOURCE_BYTES:
             raise ValueError("Public archive total byte ceiling")
         parts[entry["path"]] = data
+    if spill is not None:
+        if used+len(spill) > MAX_RANGED_SOURCE_BYTES:
+            raise ValueError("Public archive total byte ceiling")
+        parts[spill_entry["path"]] = spill
     return body, parts, changed
 
 
@@ -601,6 +613,7 @@ def _history_with_cache(
         "observed_at": observed_at,
         "frames": cache["frames"],
         "nodes": cache["nodes"],
+        "stable_parts": cache["parts"],
         "scars": context["scars"],
     }
     return body, {"journal_head": head, "source_head": source_head, "seq": last_seq,
@@ -639,6 +652,8 @@ def _current_projection(snapshot: dict, *, bounded_runs=False, history_contract=
             from .history_portions import HISTORY_CONTRACT_VERSION
             projection["version"] = HISTORY_CONTRACT_VERSION if history_contract else 2
             projection["history"]["run_generation"] = snapshot.get("run_generation")
+            if history_contract and snapshot.get("run_generation"):
+                projection["history"]["run_directory_version"] = 1
         return projection
     except (KeyError, IndexError, TypeError, RecursionError) as error:
         raise ValueError("Malformed current snapshot cache") from error
@@ -657,6 +672,7 @@ def current_snapshot_files(snapshot: dict, *, bounded_runs=False, history_contra
     manifest = json.dumps({
         "version": 1, "gzip": path, "journal_head": projection["journal_head"],
         "source_head": projection["source_head"], "history": projection["history"],
+        "payload_version": projection["version"],
     }, separators=(",", ":")).encode()
     size = len(manifest) + len(compressed)
     if size > CURRENT_SNAPSHOT_MAX_BYTES:
@@ -987,7 +1003,7 @@ def _advance(record: Record, deadline: float) -> dict:
 
 
 def prepare_history_fragments(history_body, parts, public_nodes, identity, count, private, *,
-                              ranged, archive_requested, bounded_runs=False, history_contract=True):
+                              ranged, archive_requested, bounded_runs=False, history_contract=True, run_generation=None):
     """Prepare and verify one publication's history before updating its public ref."""
     from .history_portion_publish import portion_files, portion_files_from_wire
     from . import history_companion_ranges as ranges
@@ -1029,11 +1045,13 @@ def prepare_history_fragments(history_body, parts, public_nodes, identity, count
         verified_wire = views.wire
         del views  # Release source fingerprints before the portion codec builds its own table.
         files, stats = portion_files_from_wire(verified_wire, None, cache, codec_identity=portion_identity(),
-                                       overhead=reserve, bounded_runs=bounded_runs, history_contract=history_contract)
+                                       overhead=reserve, bounded_runs=bounded_runs, history_contract=history_contract,
+                                       run_generation=run_generation)
     else:
         files, stats = portion_files(history_body, parts, cache, codec_identity=portion_identity(),
                                      public_nodes=public_nodes, overhead=reserve,
-                                     bounded_runs=bounded_runs, history_contract=history_contract)
+                                     bounded_runs=bounded_runs, history_contract=history_contract,
+                                     run_generation=run_generation)
     portion_body = files["history-portions.json"]
     if ranged:
         cold = ranges.verify_visit(portion_body, index, costs, archive_transfer + stats.get("run_transfer", 0))
@@ -1114,7 +1132,7 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
         history_contract = bounded_runs and b"historyContractVersion===3" in contents["house.js"]
         if bounded_runs:
             from . import history_runs
-            snapshot["run_generation"] = history_runs.source_generation(history_body, snapshot["nodes"])
+            snapshot["run_generation"] = history_runs.source_generation(snapshot["stable_parts"], snapshot["nodes"])
             contents.update(current_snapshot_files(snapshot, bounded_runs=True, history_contract=history_contract))
         else:
             contents.update(current_snapshot_files(snapshot))
@@ -1144,7 +1162,9 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
         if bounded_runs:
             summary["history_runs_version"] = history_runs.VERSION
             summary["history_run_generation"] = snapshot["run_generation"]
-            run_directory = history_runs.directory_path({"journal_head": summary["journal_head"], "source_head": head})
+            run_directory = history_runs.directory_path(
+                {"journal_head": summary["journal_head"], "source_head": head},
+                snapshot["run_generation"] if history_contract else None)
         # External components are copied only when the captured committed client
         # requests them. Inline copies need no separate publisher assets.
         for asset in ("history-companions.js", "history-companion-loader.js", "history-archive.js"):
@@ -1214,7 +1234,7 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
             portion_contents, next_companion_checkpoint, _ = prepare_history_fragments(
                 history_body, parts, snapshot["nodes"], identity, summary["seq"], private,
                 ranged=ranged, archive_requested=archive_requested, bounded_runs=bounded_runs,
-                history_contract=history_contract)
+                history_contract=history_contract, run_generation=snapshot.get("run_generation"))
             def previous_portion(path, limit):
                 if not previous:
                     return None
@@ -1227,11 +1247,11 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
                 return committed_blob(record, previous, path, optional=True)
             previous_portion.prefetch = lambda requests: archive_previous_blobs(record, previous, requests)
             retain_listings(portion_contents, previous_portion)
+            if bounded_runs:
+                history_runs.retain(portion_contents, previous_portion, current=contents)
             retain_history_companions(portion_contents, previous_portion)
             if archive_requested:
                 retain_archive_history(portion_contents, previous_portion)
-            if bounded_runs:
-                history_runs.retain(portion_contents, previous_portion, current=contents)
             contents.update(portion_contents)
         with tempfile.TemporaryDirectory(prefix="house-public-index-") as temp:
             env = dict(os.environ, GIT_INDEX_FILE=str(Path(temp) / "index"),

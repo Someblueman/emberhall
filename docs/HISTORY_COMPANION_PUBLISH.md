@@ -59,8 +59,8 @@ changes speed, never index bytes. Borrowed views are internal and read-only.
 | Entire serialized source, legacy adapter | 320,000,000 bytes |
 | Source nodes / source slots, legacy adapter | 1,500,000 / 20,000,000 |
 | Nodes / slots per sealed part or tail, ranged publisher | 200,000 / 2,000,000 |
-| Entire serialized source, ranged publisher | 1,500,000,000 bytes |
-| Entire source nodes / slots, ranged publisher | 6,000,000 / 84,000,000 |
+| Entire serialized source, ranged publisher | 320,000,000 bytes |
+| Entire source nodes / slots, ranged publisher | 1,500,000 / 20,000,000 |
 | Frame ordinals, legacy adapter | 225,000 |
 | Frames per core range, ranged publisher | 4,096 |
 | Projected frame slots / JSON bytes | 100,000 / 4,000,000 |
@@ -73,7 +73,8 @@ changes speed, never index bytes. Borrowed views are internal and read-only.
 The ranged publisher still checks raw seals and frame order. Its private source
 cache reuses structural validation and order-sensitive content fingerprints for
 an unchanged chain of sealed parts, then prunes receipts for superseded seals.
-The tail and any new part are validated on every relevant publication. The
+The tail and any new part are validated on every relevant publication. A tail
+using the publisher's in-memory nodes must match the ordered wire bytes. The
 legacy room and summary adapter keeps its original aggregate bounds.
 
 The two index modules enforce their own additional text/record/inflation limits.

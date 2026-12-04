@@ -220,8 +220,26 @@ class PublishInPartsTests(HouseCase):
         with patch.object(source, "MAX_PART_SLOTS", 12):
             body, parts, _ = publisher.seal_history_parts(
                 self.record.common / "house-home", cache, encoder.nodes, persistent, root)
-            self.assertEqual(cache["part_slots"], [11])
+            self.assertEqual(cache["part_slots"], [])
+            self.assertEqual(len(parts), 1)
             self.assertEqual(source.PublicViews(body, parts, segmented=True).frame_count, 1)
+
+    def test_a_temporary_inline_tail_does_not_change_future_seals(self):
+        from house import history_companion_publish as source
+
+        private = self.record.common / "house-home"
+        cache = {}
+        first = [[0] * 3 for _ in range(2)] + [[0] * 5]
+        final = [[0] * 3 for _ in range(3)] + [[0] * 5]
+        with patch.object(source, "MAX_PART_SLOTS", 10):
+            body, parts, _ = publisher.seal_history_parts(private / "warm", cache, first, 2, {"ref": 2})
+            self.assertEqual(json.loads(body)["parts"][0]["nodes"], 2)
+            self.assertEqual(len(parts), 1)
+            self.assertFalse(cache["parts"])
+            warm = publisher.seal_history_parts(private / "warm", cache, final, 3, {"ref": 3})
+            cold = publisher.seal_history_parts(private / "cold", {}, final, 3, {"ref": 3})
+        self.assertEqual(warm[:2], cold[:2])
+        self.assertEqual(json.loads(warm[0])["parts"][0]["nodes"], 3)
 
     def test_a_previous_version_two_or_three_publication_is_replaced_and_decodes_without_parts(self):
         self.speak(3)

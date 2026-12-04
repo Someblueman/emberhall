@@ -144,12 +144,19 @@ class ArchiveIndexTests(unittest.TestCase):
         changed = copy.deepcopy(full)
         item = changed['frames'][1]['archive'][0]
         changed['frames'][1]['archive'][0] = dict(reversed(list(item.items())))
-        initial = api.packed(encode(before, chunked=True))
-        body = api.packed(encode(changed, chunked=True))
+        original = encode(before, chunked=True)
+        updated = encode(changed, chunked=True)
+        initial = api.packed(original)
+        body = api.packed(updated)
         with tempfile.TemporaryDirectory() as folder:
             checkpoint = Path(folder) / 'archive.cache'
             api.prepare(initial, {}, checkpoint=checkpoint)
+            with self.assertRaisesRegex(ValueError, 'tail'):
+                api.prepare(body, {}, public_nodes=original['nodes'], checkpoint=checkpoint)
             warm, stats = api.prepare(body, {}, checkpoint=checkpoint)
+        from house.history_portion_publish import with_public_nodes
+        with self.assertRaisesRegex(ValueError, 'tail'):
+            with_public_nodes(json.loads(body), original['nodes'])
         self.assertEqual(stats['projected_frames'], len(changed['frames']))
         self.assertEqual(warm, api.prepare(body, {})[0])
 

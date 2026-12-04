@@ -25,6 +25,8 @@ function validateListing(listing,identity,listingBytes=bytes(listing)){
   if(!object(listing)||![1,2,HISTORY_CONTRACT_VERSION].includes(listing.version)||!identityEqual(listing.identity,identity)||
      !integer(listingBytes)||listingBytes<1||listingBytes>LIMITS.listing||bytes(listing)>LIMITS.listing||
      !Array.isArray(listing.portions)||!listing.portions.length)fail("Wrong or oversized history listing");
+  if(Object.hasOwn(listing,"run_generation")&&(listing.version!==HISTORY_CONTRACT_VERSION||
+     typeof listing.run_generation!=="string"||!/^[0-9a-f]{64}$/.test(listing.run_generation)))fail("Invalid history run generation");
   validateFile(listing.metadata);
   let next=1,maxBytes=0,maxDecoded=0,maxSlots=0;
   for(const entry of listing.portions){
@@ -148,7 +150,7 @@ class HistoryReader{
     if(!this.listing||!integer(sequence)||sequence<1||sequence>this.identity.total_frames)
       fail("Moment is outside this publication");
     this.cancel();const generation=this.generation,controller=new AbortController();this.controller=controller;
-    const listing=this.listing,identity={...this.identity};
+    const listing=this.listing,identity={...this.identity},listingBytes=this.listingBytes;
     let first=0,last=listing.portions.length;
     while(first<last){const middle=(first+last)>>1;if(listing.portions[middle].last<sequence)first=middle+1;else last=middle;}
     const entry=listing.portions[first],hit=this.cache?.path===entry.path?this.cache:null;
@@ -165,7 +167,8 @@ class HistoryReader{
          portion.frames.some((frame,i)=>!object(frame)||frame.seq!==entry.first+i))fail("Wrong historical moments");
       checkSignal(controller.signal);if(generation!==this.generation)throw aborted();
       const selected=portion.frames[sequence-entry.first];
-      const next={identity,projection:{...metadata,frames:[selected]}};
+      const next={identity,projection:{...metadata,frames:[selected]},runGeneration:listing.run_generation,
+        transferBytes:listingBytes+listing.metadata.bytes+entry.bytes};
       this.metadata=metadata;this.cache={path:entry.path,value:portion};this.current=next;
       return next;
     }finally{clearTimeout(timer);if(this.controller===controller)this.controller=null;}
@@ -180,25 +183,29 @@ class RunHistory{
     if(typeof fetchImpl!=="function"||!cryptoImpl?.subtle)fail("Missing run history reader capability");
     this.fetchImpl=fetchImpl;this.crypto=cryptoImpl;
   }
-  async load(identity,sequence,page,{prefix="history-runs/",overhead=0,signal=AbortSignal.timeout(15000)}={}){
+  async load(identity,sequence,page,{prefix="history-runs/",generation=null,overhead=0,signal=AbortSignal.timeout(15000)}={}){
     const {house_id,journal_head,source_head}=identity;
     if(prefix!=="history-runs/"||!/^[0-9a-f]{40}$/.test(journal_head)||!/^[0-9a-f]{40}$/.test(source_head)||
-       !integer(sequence)||sequence<1||!integer(page)||page<0||!integer(overhead)||overhead<0)
+       !integer(sequence)||sequence<1||!integer(page)||page<0||!integer(overhead)||overhead<0||
+       (generation!==null&&(typeof generation!=="string"||!/^[0-9a-f]{64}$/.test(generation))))
       fail("Invalid run history request");
     if(overhead>=LIMITS.visit)fail("Run history exceeds the complete visit budget");
-    const path=`${prefix}${journal_head}-${source_head}.json`;
+    const suffix=generation===null?"":`-${generation}`;
+    const path=`${prefix}${journal_head}-${source_head}${suffix}.json`;
     const request=async(name,limit)=>{
       const response=await this.fetchImpl(name,{signal,redirect:"error",cache:name===path?"no-cache":"default"});
       if(!response.ok)fail(`Run history returned ${response.status}`);
       return readBounded(response.body,limit,signal);
     };
-    // The directory URL describes a publication, and can be replaced after a rebuild.
-    // Only the verified page URLs are immutable.
+    // Older publications have only the heads-only alias. A bound moment
+    // requests its immutable directory and validates the generation before reading pages.
     const rawDirectory=await request(path,Math.min(RUN_DIRECTORY_BYTES,LIMITS.visit-overhead));
     const directory=JSON.parse(decoder.decode(rawDirectory));
     if(![1,2].includes(directory?.version)||directory.house_id!==house_id||directory.journal_head!==journal_head||
        directory.source_head!==source_head||!Array.isArray(directory.pages))
       fail("Run history belongs to another publication");
+    if((directory.generation??null)!==generation)
+      fail("Run history belongs to another revision. Check for a newer publication and reopen the event.");
     for(const [index,entry] of directory.pages.entries()){
       if(!Array.isArray(entry)||entry.length!==5||entry[0]!==index*RUN_PAGE||
          typeof entry[1]!=="string"||!/^[0-9a-f]{64}$/.test(entry[1])||

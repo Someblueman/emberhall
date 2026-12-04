@@ -18,7 +18,7 @@ import time
 
 from . import history_room_index as rooms, history_summary_index as summaries, history_changes as changes
 from .history_portions import MAX_VISIT, validate_listing
-from .public_history import join_parts
+from .public_history import join_parts, sealed_node_bytes
 
 MAX_SOURCE_BYTES = 320_000_000
 MAX_PART_BYTES = 16_000_000
@@ -27,9 +27,11 @@ MAX_PART_SLOTS = 2_000_000
 MAX_SEQUENCE = 2**53 - 1
 MAX_SOURCE_NODES = 1_500_000
 MAX_SOURCE_SLOTS = 20_000_000
-MAX_RANGED_SOURCE_BYTES = 1_500_000_000
-MAX_RANGED_SOURCE_NODES = 6_000_000
-MAX_RANGED_SOURCE_SLOTS = 84_000_000
+# Keep the materialized source and derived run/portion tables within the
+# published worker's measured memory envelope.
+MAX_RANGED_SOURCE_BYTES = 320_000_000
+MAX_RANGED_SOURCE_NODES = 1_500_000
+MAX_RANGED_SOURCE_SLOTS = 20_000_000
 MAX_FRAME_SLOTS = 100_000
 MAX_FRAME_BYTES = 4_000_000
 MAX_VIEW_NODES = 20_000
@@ -124,13 +126,13 @@ class PublicViews:
                 count = entry['nodes']
                 if offset+count > len(public_nodes):
                     raise ValueError('Cached public part is incomplete')
-                body = part_size(json.dumps(
-                    public_nodes[offset:offset+count], separators=(',', ':'), allow_nan=False).encode())
+                body = part_size(sealed_node_bytes(public_nodes[offset:offset+count]))
                 if hashlib.sha256(body).hexdigest() != entry['sha256']:
                     raise ValueError('Cached nodes differ from public seal')
                 offset += count
             overlap = len(public_nodes)-offset
-            if overlap > len(wire['nodes']) or public_nodes[offset:] != wire['nodes'][:overlap]:
+            if (overlap > len(wire['nodes'])
+                    or sealed_node_bytes(public_nodes[offset:]) != sealed_node_bytes(wire['nodes'][:overlap])):
                 raise ValueError('Cached public tail differs')
             joined = {'nodes': [*public_nodes, *wire['nodes'][overlap:]], 'root': wire['root']}
         self.nodes = joined['nodes']

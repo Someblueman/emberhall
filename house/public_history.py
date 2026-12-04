@@ -73,6 +73,11 @@ def encode(projection: dict, chunked: bool = False) -> dict:
     return {"version": 2, "root": root, "nodes": encoder.nodes}
 
 
+def sealed_node_bytes(nodes):
+    """Match the writer's ASCII JSON, including object key order."""
+    return json.dumps(nodes, separators=(",", ":"), allow_nan=False).encode()
+
+
 def join_parts(wire: dict, parts) -> dict:
     """Version 3 as version 2 (4 as 4): the sealed parts' nodes, then the file's own, with global indexes."""
     listing = wire.get("parts")

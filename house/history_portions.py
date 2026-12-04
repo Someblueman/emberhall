@@ -204,7 +204,7 @@ class Archive:
         nodes.append(root)
         return {"version": 4, "parts": [], "nodes": nodes, "root": {"ref": len(nodes) - 1}}
 
-    def export(self, write, *, overhead=0, version=1):
+    def export(self, write, *, overhead=0, version=1, run_generation=None):
         """Stream portions to write(path, bytes); fail rather than omit a field.
 
         The optional overhead reserves cold-visit bytes that a first visit also
@@ -248,6 +248,8 @@ class Archive:
             emit(first, min(first + MAX_FRAMES, len(self.frames)))
         write(metadata["path"], metadata_body)
         listing = {"version": version, "identity": self.identity, "metadata": metadata, "portions": entries}
+        if run_generation is not None:
+            listing["run_generation"] = run_generation
         if len(json_bytes(listing)) > MAX_LISTING:
             raise ValueError("Seek listing exceeds byte budget")
         validate_listing(listing, self.identity)
@@ -273,6 +275,11 @@ def validate_listing(listing, identity):
         raise ValueError("Invalid expected publication identity")
     if len(json_bytes(listing)) > MAX_LISTING or listing.get("version") not in (1, 2, HISTORY_CONTRACT_VERSION) or listing.get("identity") != identity:
         raise ValueError("Wrong or oversized history listing")
+    if "run_generation" in listing:
+        generation = listing["run_generation"]
+        if (listing["version"] != HISTORY_CONTRACT_VERSION or not isinstance(generation, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", generation)):
+            raise ValueError("Invalid history run generation")
     entries = listing.get("portions")
     if not isinstance(entries, list) or not entries:
         raise ValueError("Missing history portions")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from bisect import bisect_left, insort
+from fractions import Fraction
 import gzip
 import hashlib
 import json
@@ -28,11 +29,16 @@ HEX = re.compile(r"[a-f0-9]{64}\Z")
 GIT = re.compile(r"[a-f0-9]{40}\Z")
 
 
-def directory_path(identity):
+def directory_path(identity, generation=None):
     journal, source = (identity[key] for key in IDENTITY[1:])
     if not GIT.fullmatch(journal) or not GIT.fullmatch(source):
         raise ValueError("Invalid run history publication identity")
-    return f"history-runs/{journal}-{source}.json"
+    suffix = ""
+    if generation is not None:
+        if not isinstance(generation, str) or not HEX.fullmatch(generation):
+            raise ValueError("Invalid run history generation")
+        suffix = "-" + generation
+    return f"history-runs/{journal}-{source}{suffix}.json"
 
 
 def page_path(digest):
@@ -43,7 +49,9 @@ def validate_directory(raw, identity):
     if len(raw) > DIRECTORY_BYTES:
         raise ValueError("Run history directory byte ceiling")
     value = json.loads(raw)
-    if (not isinstance(value, dict) or set(value) != {*IDENTITY, "version", "pages"}
+    required = {*IDENTITY, "version", "pages"}
+    if (not isinstance(value, dict) or set(value)-{"generation"} != required
+            or ("generation" in value and (not isinstance(value["generation"], str) or not HEX.fullmatch(value["generation"])))
             or type(value["version"]) is not int or value["version"] not in (1, VERSION)
             or any(value[key] != identity[key] for key in IDENTITY)
             or not isinstance(value["pages"], list)):
@@ -56,6 +64,20 @@ def validate_directory(raw, identity):
                 or type(row[4]) is not int or not 0 < row[4] <= 2_000_000):
             raise ValueError("Invalid run history page seal")
     return value
+
+
+def bind_directory(files, path, generation=None):
+    """Replace the heads-only URL with a directory bound to a run generation."""
+    raw = files.pop(path)
+    if generation is None:
+        generation = hashlib.sha256(raw).hexdigest()
+    directory = json.loads(raw)
+    directory["generation"] = generation
+    bound_path = directory_path(directory, generation)
+    bound = json_bytes(directory)
+    validate_directory(bound, directory)
+    files[bound_path] = bound
+    return bound_path, generation
 
 
 def _recent(values, size):
@@ -88,13 +110,22 @@ def _target_view(run):
     return {key: run[key] for key in ("resident", "agent", "finished_tasks") if key in run}
 
 
-def _adjust(counts, key, change):
+def _adjust(counts, key, change, *, direction=1):
     if change:
-        value = counts.get(key, 0) + change
+        # Add and remove the recorded decimal amount exactly, in any order.
+        if isinstance(change, float):
+            change = Fraction(str(change))
+        value = counts.get(key, 0) + direction * change
         if value:
             counts[key] = value
         else:
             counts.pop(key, None)
+
+
+def _wire_count(value):
+    if isinstance(value, Fraction):
+        return value.numerator if value.denominator == 1 else float(value)
+    return value
 
 
 def unchanged(value, previous):
@@ -153,6 +184,8 @@ class RunFacts:
                 del self.models[family][model]
         elapsed = run.get("elapsed_seconds")
         if type(elapsed) in (int, float) and math.isfinite(elapsed) and elapsed >= 0:
+            if isinstance(elapsed, float) and elapsed.is_integer():
+                elapsed = int(elapsed)
             _adjust(self.durations.setdefault(family, {}), elapsed, delta)
 
         lane = (run.get("assignment") or {}).get("lane")
@@ -175,14 +208,14 @@ class RunFacts:
                            ("mailbox", (waiting.get("mailbox_seconds") or 0) if measured else 0),
                            ("voluntary", (waiting.get("voluntary_seconds") or 0) if measured else 0),
                            ("unmeasured", waiting.get("unmeasured_requests") or 0)):
-            _adjust(stats, key, value * delta)
+            _adjust(stats, key, value, direction=delta)
         if run.get("outcome") in ("success", "failed", "interrupted", "quota"):
             _adjust(stats, run["outcome"], delta)
         for key in ("input_tokens", "cached_input_tokens", "output_tokens", "total_tokens"):
             amount = (run.get("usage") or {}).get(key)
             if type(amount) in (int, float) and math.isfinite(amount):
                 _adjust(stats, f"{key}_reports", delta)
-                _adjust(stats, key, amount * delta)
+                _adjust(stats, key, amount, direction=delta)
 
     def update(self, old, new):
         affected = set(old) | set(new)
@@ -251,7 +284,7 @@ class RunFacts:
         for family, stats in sorted(self.families.items()):
             if not stats:
                 continue
-            value = dict(sorted(stats.items()))
+            value = {key: _wire_count(amount) for key, amount in sorted(stats.items())}
             durations = self.durations.get(family, {})
             total = sum(durations.values())
             if total:
@@ -333,12 +366,13 @@ def _finished(reader, ordinal):
     return None
 
 
-def source_generation(history_body, nodes):
+def source_generation(parts, nodes):
     """Detect frame rebuilds under unchanged publication heads, apart from observation time."""
-    parts = json.loads(history_body)["parts"]
+    from .publish import portion_identity
+
     sealed = sum(part["nodes"] for part in parts)
     stable_tail = json.dumps(nodes[sealed:], separators=(",", ":"), allow_nan=False).encode()
-    digest = hashlib.sha256(stable_tail)
+    digest = hashlib.sha256(portion_identity().encode() + b"\0" + stable_tail)
     for part in parts:
         digest.update(bytes.fromhex(part["sha256"]))
     return digest.hexdigest()
@@ -598,16 +632,29 @@ def retain(files, read_previous, *, current=None):
     from .publish import CURRENT_RETENTION_INDEX
 
     remaining = RETAINED_BYTES
+    current_listing = json.loads(files.get("history-portions.json", b"{}"))
 
-    def keep(identity):
+    def keep(identity, generation=None):
         nonlocal remaining
-        directory = directory_path(identity)
-        raw = read_previous(directory, DIRECTORY_BYTES)
+        if generation is None and "run_generation" in current_listing:
+            latest = current_listing["identity"]
+            if all(identity[key] == latest[key] for key in IDENTITY):
+                # A cached heads-only reader cannot distinguish these two revisions.
+                return False
+        directory = directory_path(identity, generation)
         active = files.get(directory)
-        if raw is None or raw == active:
-            return active is not None
         try:
+            if active is not None:
+                if validate_directory(active, identity).get("generation") != generation:
+                    return False
+                if generation is not None:
+                    return True
+            raw = read_previous(directory, DIRECTORY_BYTES)
+            if raw is None or raw == active:
+                return active is not None
             value = validate_directory(raw, identity)
+            if value.get("generation") != generation:
+                return active is not None
             additions = {}
             if active is None:
                 additions[directory] = raw
@@ -642,16 +689,18 @@ def retain(files, read_previous, *, current=None):
         paths = json.loads(current[CURRENT_RETENTION_INDEX])
         manifest = json.loads(current["current.json"])
         latest = manifest.get("gzip")
-        current_identity = json.loads(files["history-portions.json"])["identity"]
+        current_identity = current_listing["identity"]
         kept_paths, kept_directories = [], {}
         for path in paths:
             if path == latest:
                 identity = {key: current_identity[key] for key in IDENTITY}
+                if "run_generation" in current_listing:
+                    identity["run_generation"] = current_listing["run_generation"]
             else:
                 identity = previous.get(path)
             if identity is not None:
                 try:
-                    alive = keep(identity)
+                    alive = keep(identity, identity.get("run_generation"))
                 except (KeyError, TypeError, ValueError):
                     alive = False
                 if not alive and path != latest:
@@ -662,5 +711,27 @@ def retain(files, read_previous, *, current=None):
         current[CURRENT_RETENTION_INDEX] = json_bytes(kept_paths)
         current[CURRENT_RUNS] = json_bytes(kept_directories)
 
+    def portion_paths(listing):
+        paths = {entry["path"] for entry in listing.get("portions", ())}
+        if "metadata" in listing:
+            paths.add(listing["metadata"]["path"])
+        return paths
+
+    used = portion_paths(current_listing)
+    retained, dropped = [], set()
     for path in json.loads(files[RETAINED_INDEX]):
-        keep(json.loads(files[path])["identity"])
+        listing = json.loads(files[path])
+        identity = listing["identity"]
+        generation = listing.get("run_generation")
+        if listing.get("version", VERSION) == 1 or keep(identity, generation):
+            retained.append(path)
+            used.update(portion_paths(listing))
+        else:
+            if listing == current_listing:
+                raise ValueError("Current portion listing has no matching run history")
+            del files[path]
+            dropped.update(portion_paths(listing))
+
+    for path in dropped-used:
+        files.pop(path, None)
+    files[RETAINED_INDEX] = json_bytes(retained)
