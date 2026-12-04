@@ -123,7 +123,9 @@ function taskReviewers(moment) {
 }
 function workshopTasks(value,ordinal,moment,at){
   end(value,ordinal);if(moment.seq!==value.sequences[ordinal])fail("Selected moment sequence mismatch");
-  bounded({tasks:moment.tasks||[],runs:moment.runs||[],residents:moment.residents||[]},LIMITS.result,"Workshop context");
+  // The frame reader already bounds runs. Workshop takes reviewer names from
+  // them, and the answer limit still bounds the names actually returned.
+  bounded({tasks:moment.tasks||[],residents:moment.residents||[]},LIMITS.result,"Workshop context");
   const visible=new Map((moment.tasks||[]).map(t=>[t.id,t])),records=new Map(),reviewers=taskReviewers(moment);
   for(const id of value.task_order){
     const entry=value.tasks[id],state=floor(entry.states,ordinal);if(state<0)continue;

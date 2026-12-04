@@ -337,10 +337,9 @@ def workshop_tasks(value, end, moment, at):
     _end(value, end)
     if moment.get('seq') != value['sequences'][end]:
         raise ValueError('Moment/index sequence mismatch')
-    # Unrelated room bodies/scars can exceed the result budget. Charge only
-    # the selected-frame fields this reducer actually consumes. The transport
-    # separately bounds the complete selected portion.
-    context = {key: moment.get(key, []) for key in ('tasks', 'runs', 'residents')}
+    # The transport bounds run bodies. Charge reviewer names in the answer
+    # instead of charging the entire run history against the Workshop budget.
+    context = {key: moment.get(key, []) for key in ('tasks', 'residents')}
     _bounded(context, MAX_RESULT_BYTES, 'Selected workshop context')
     visible = {t['id']: t for t in moment.get('tasks', [])}
     reviewers = _reviewers(moment)

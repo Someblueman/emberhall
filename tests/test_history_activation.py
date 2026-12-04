@@ -349,7 +349,7 @@ class CommittedHistoryActivationTests(HouseCase):
     def test_actual_page_publishes_complete_matching_history(self):
         import json
         from house import publish as publisher
-        from house import history_room_index as rooms, history_summary_index as summaries
+        from house import history_companion_ranges as ranges
         from house import history_archive_index as archive, history_changes as changes
         from house.home_work import git
         target = self.repo / 'site'
@@ -360,30 +360,52 @@ class CommittedHistoryActivationTests(HouseCase):
                   'history-companion-loader.js', 'history-archive.js', 'dom-patch.js')
         for asset in [*(source / name for name in assets), *source.glob('*-room.js')]:
             shutil.copyfile(asset, target / asset.name)
+        renderer = target / 'house.js'
+        renderer.write_bytes(renderer.read_bytes().replace(ranges.LISTING.encode(), b'legacy-companion-client'))
         git(self.repo, 'add', 'site')
+        git(self.repo, '-c', 'commit.gpgsign=false', '-c', 'user.name=Test',
+            '-c', 'user.email=test@local', 'commit', '-m', 'Legacy bounded page')
+        previous = publisher.publish(self.record)
+        old_files = {}
+        for kind in ranges.KINDS:
+            seal = json.loads(self.record.git('show', previous['commit'] + ':' + kind + '.json'))
+            old_files[seal['path']] = self.record.git('show', previous['commit'] + ':' + seal['path'])
+        shutil.copyfile(source / 'house.js', renderer)
+        git(self.repo, 'add', 'site/house.js')
         git(self.repo, '-c', 'commit.gpgsign=false', '-c', 'user.name=Test',
             '-c', 'user.email=test@local', 'commit', '-m', 'Actual bounded page')
         result = publisher.publish(self.record)
         blob = lambda path: self.record.git('show', result['commit'] + ':' + path)
         head = json.loads(blob('head.json'))
-        for key in ('history_portions_version', 'history_companions_version', 'history_archive_version'):
+        for key in ('history_portions_version', 'history_archive_version'):
             self.assertEqual(head.get(key), 1, key)
+        self.assertEqual(head['history_companions_version'], ranges.VERSION)
         listing = json.loads(blob('history-portions.json'))
         identity = listing['identity']
         self.assertEqual(identity['journal_head'], head['journal_head'])
         self.assertEqual(identity['source_head'], head['source_head'])
-        for kind, module in [('rooms', rooms), ('summary', summaries)]:
-            seal = json.loads(blob(kind + '.json'))
-            if kind == 'rooms':
-                module.open_index(seal, blob(seal['path']), identity['journal_head'],
-                                  identity['source_head'], identity['house_id'])
-            else:
-                module.open_index(seal, blob(seal['path']), identity)
+        directory = json.loads(blob(ranges.LISTING))
+        first = 1
+        for last, *seals in ranges.validate_index(directory, identity):
+            for kind, descriptor in zip(ranges.KINDS, seals):
+                seal = ranges.seal_listing(kind, descriptor, identity)
+                ranges.open_range(kind, seal, blob(seal['path']), identity, first, last)
+            first = last + 1
+        for path, expected in old_files.items():
+            self.assertEqual(blob(path), expected)
         seal = json.loads(blob('changes.json'))
         changes.open_index(seal, blob(seal['path']), identity['journal_head'], identity['source_head'])
         archive.validate_listing(json.loads(blob('archive.json')), identity)
         self.assertEqual(blob('house.js'), (ROOT / 'site/house.js').read_bytes())
         self.assertEqual(blob('index.html'), (ROOT / 'site/index.html').read_bytes())
+        self.assertFalse(publisher.publish(self.record)['changed'])
+        self.task()
+        appended = publisher.publish(self.record)
+        retained = json.loads(self.record.git('show', appended['commit'] + ':' + publisher.HISTORY_COMPANION_MANIFEST))
+        self.assertIn(directory, [entry.get('ranges') for entry in retained])
+        for kind, descriptor in zip(ranges.KINDS, directory['ranges'][0][1:]):
+            path = ranges.seal_listing(kind, descriptor, identity)['path']
+            self.assertEqual(self.record.git('show', appended['commit'] + ':' + path), blob(path))
 
 
 def prepare_native_fixture(portions, changes, destination, missing_middle=False, companions=None, archive=None, memory_only=False):
