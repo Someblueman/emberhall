@@ -7139,7 +7139,9 @@ function render(focusedHearthVisit=null,liveRefresh=false) {
   const actor=frame.residents.find(r=>r.id===frame.event.actor)?.name||frame.event.actor;
   $("event-label").textContent=`${frame.seq} / ${historyLength()} · ${actor} · ${frame.event.op.replaceAll("-"," ")}`;
   $("previous").disabled=data.history?.current_only?frame.seq===1:index===0;
-  $("overview").hidden=!selected;if($("room-overview"))$("room-overview").hidden=!selected;
+  const showOverviewControl=Boolean(selected)||roomLink!==null;
+  $("overview").hidden=!showOverviewControl;
+  if($("room-overview"))$("room-overview").hidden=!showOverviewControl;
   const navigation=$("room-nav");navigation.replaceChildren();
   floorRooms(frame,selectedFloor).forEach(room=>{const button=html("button",`room-${roomStatus(room)}`,room.name+(roomStatus(room)==="construction"?" · building":roomStatus(room)==="closed"?" · closed":""),navigation);button.id=`room-link-${encodeURIComponent(room.id)}`;button.dataset.room=room.id;button.setAttribute("aria-pressed",String(selected===room.id));button.addEventListener("click",()=>choose(room.id));});
   drawHouse();roomPanel(focusedHearthVisit,liveRefresh);dormControls();renderAuxiliaryViews(liveRefresh);renderResidentPulse();renderRecentGrowth();renderLately();lighting();

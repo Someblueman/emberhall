@@ -81,6 +81,18 @@ assert.equal(run('selected'),null);
 assert.match(text(get('room-content')),/not recorded at this moment/);
 assert.doesNotMatch(text(get('room-content')),/Link to Sun room/);
 run("$('present').listeners.click();");assert.equal(run('selected'),'sun room');
+for(const button of ['overview','room-overview']) {
+ window.location.hash='#room/sun%20room';listeners.hashchange();
+ run("$('previous').listeners.click();");
+ assert.equal(get(button).hidden,false,'Whole house remains available for the unrecorded room');
+ get(button).listeners.click();
+ assert.equal(window.location.hash,'#house-view');
+ assert.equal(run('frame.seq'),1,'Returning to the overview preserves the historical moment');
+ assert.equal(run('selected'),null);
+ assert.doesNotMatch(text(get('room-content')),/not recorded at this moment/);
+ run("$('present').listeners.click();");
+ assert.equal(run('selected'),null,'Latest stays on the overview after leaving the bookmark');
+}
 window.location.hash='#room/hearth';listeners.hashchange();
 run("$('previous').listeners.click();");
 const bookmark=all(get('room-content')).find(n=>n.href==='#room/hearth');
