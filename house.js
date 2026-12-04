@@ -105,7 +105,7 @@ async function loadBoundedArchive(id,button,status,hadFocus=document.activeEleme
   button.disabled=true;status.textContent="Loading earlier lesson changes…";
   try {
     // Count the chosen archive separately; do not double-charge a retained trail.
-    const other=companionVisitBudget(false)+(boundedSelectedCompanions?.transferBytes||0);
+    const other=companionVisitBudget(identity,sequence,false)+(boundedSelectedCompanions?.transferBytes||0);
     await boundedArchiveLoader.load(identity,id,{otherTransferBytes:other});
     if(frame.seq!==sequence||selected!==room||archiveState.trailId!==id||
        !["house_id","journal_head","source_head"].every(key=>data[key]===identity[key]))return false;
@@ -135,24 +135,41 @@ function companionContext(kind) {
   const value=result.values[kind];
   return [value,EmberhallHistoryCompanions.ordinalForSequence(value,frame.seq)];
 }
-function companionVisitBudget(includeArchive=true) {
-  const listing=boundedReader?.listing;
-  return listing?boundedReader.listingBytes+listing.metadata.bytes+
-    Math.max(...listing.portions.map(entry=>entry.bytes))+(boundedCatchup?.transferBytes||0)+(includeArchive?(boundedArchiveLoader?.current?.transferBytes||0):0):
-    (boundedCatchup?.transferBytes||0)+(includeArchive?(boundedArchiveLoader?.current?.transferBytes||0):0);
+function sameCompanionPublication(value,identity) {
+  return ["house_id","journal_head","source_head"].every(key=>value?.[key]===identity[key]);
 }
-async function prepareHistoryCompanions(identity) {
+function companionVisitBudget(identity,sequence,includeArchive=true) {
+  let bytes=0;
+  if(boundedCatchup?.journal_head===identity.journal_head&&boundedCatchup.source_head===identity.source_head)
+    bytes+=boundedCatchup.transferBytes;
+  const archive=boundedArchiveLoader?.current;
+  if(includeArchive&&sameCompanionPublication(archive?.identity,identity))bytes+=archive.transferBytes;
+  const listing=boundedReader?.listing;
+  if(listing&&sameCompanionPublication(boundedReader.identity,identity)){
+    const portion=listing.portions.find(entry=>entry.first<=sequence&&sequence<=entry.last);
+    bytes+=boundedReader.listingBytes+listing.metadata.bytes+(portion?.bytes||0);
+  }
+  return bytes;
+}
+async function prepareHistoryCompanions(identity,sequence=identity.last_sequence) {
   if(!boundedCompanionLoader) {
     if(!globalThis.EmberhallHistoryCompanions||!globalThis.EmberhallHistoryCompanionLoader)
       throw new Error("The room history reader is unavailable");
     boundedCompanionLoader=new EmberhallHistoryCompanionLoader.CompanionLoader();
   }
-  const otherTransferBytes=companionVisitBudget(),saved=boundedCompanionLoader.current;
-  if(saved&&["house_id","journal_head","source_head"].every(key=>saved.identity[key]===identity[key])) {
+  const otherTransferBytes=companionVisitBudget(identity,sequence);
+  for(const saved of [boundedPresentCompanions,boundedCompanionLoader.current]){
+    if(!sameCompanionPublication(saved?.identity,identity))continue;
+    // Keep a working latest view after a directory miss, but retry the
+    // directory when opening history in case the miss was temporary.
+    if(!saved.range&&sequence!==identity.last_sequence)continue;
+    if(saved.range&&(sequence<saved.range.first||sequence>saved.range.last))continue;
     if(saved.transferBytes+otherTransferBytes>6000000)throw new Error("Complete history visit exceeds transfer budget");
     return saved;
   }
-  return boundedCompanionLoader.load(identity,{otherTransferBytes});
+  return boundedCompanionLoader.load(identity,{
+    sequence,otherTransferBytes,rangePath:"history-companion-ranges.json"
+  });
 }
 // Publisher opt-in: history-portions.json, with matching room, summary and Archive seals.
 // The page enables this only after the bounded reader components are available.
@@ -1415,6 +1432,11 @@ function renderWorkshopTasks(content) {
   const unfinished=tasks.filter(t=>t.state!=="done"),done=tasks.length-unfinished.length;
   const box=html("div","workshop-explorer",undefined,content);
   html("p","small",`${unfinished.length} unfinished · ${done} finished`,box);
+  const range=boundedSelectedCompanions?.range;
+  if(range?.first>1){
+    html("p","small","Search covers work and handoffs in this history range.",box);
+    workshopButton(box,"Browse earlier work",()=>jumpToSequence(range.first-1,()=>workshopFocus("workshop-detail",true)));
+  }
   if(!tasks.length&&!workshopState.selectedId) {
     html("p","empty-note","No tasks are exposed at this moment. The house history controls remain available.",box);return;
   }
@@ -1993,8 +2015,9 @@ function installBoundedNavigation(snapshot) {
   boundedReader=new EmberhallHistoryReader.HistoryReader();
   if($("history-publication-refresh"))$("history-publication-refresh").hidden=false;
   let generation=0;
+  let openedCompanions=null;
   const reader={
-    cancel(){generation++;boundedReader.cancel();},
+    cancel(){generation++;boundedReader.cancel();boundedCompanionLoader?.cancel();openedCompanions=null;},
     async visit(sequence){
       const request=++generation,identity=boundedNavigation.present.identity;
       if(!boundedReader.identity||JSON.stringify(boundedReader.identity)!==JSON.stringify(identity)) {
@@ -2002,8 +2025,9 @@ function installBoundedNavigation(snapshot) {
         if(request!==generation)throw new Error("History visit cancelled");
       }
       const result=await boundedReader.visit(sequence);
-      await prepareHistoryCompanions(identity);
+      const companions=await prepareHistoryCompanions(identity,sequence);
       if(request!==generation)throw new Error("History visit cancelled");
+      openedCompanions=companions;
       return result;
     }
   };
@@ -2020,7 +2044,7 @@ function installBoundedNavigation(snapshot) {
       if(boundedCatchup&&(boundedCatchup.journal_head!==next.identity.journal_head||boundedCatchup.source_head!==next.identity.source_head))boundedCatchup=null;
       // Renderer annotations belong to this shallow wrapper, never the reader cache.
       const previous={data,index,current,frame,selected,selectedFloor,companions:boundedSelectedCompanions,focus:document.activeElement?.id};
-      boundedSelectedCompanions=boundedPresentCompanions;
+      boundedSelectedCompanions=next.current?boundedPresentCompanions:openedCompanions;
       data={...next.projection,history:{current_only:true,total_frames:next.identity.total_frames,
         first_sequence:1,last_sequence:next.identity.last_sequence}};
       index=0;current=next.current;
@@ -2972,17 +2996,24 @@ function renderCountingRoom(content) {
             button.id=id;button.setAttribute("aria-label",`Open handoff: ${title} · event ${receipt.sequence}`);
           } else html("span","small",`Event ${receipt.sequence} · outside retained history`,item);
           const task=tasks.find(task=>task.id===receipt.task);
-          if(task&&workshop) {
+          const earlierRange=!task&&receipt.sequence<boundedSelectedCompanions?.range?.first&&hasPublishedSequence(receipt.sequence);
+          if((task||earlierRange)&&workshop) {
             const follow=workshopButton(item,"Follow this work →",()=>{
               countingHandoffsOpen.add(run.id);
-              countingWorkTrail={task:task.id,sequence:frame.seq,identity:boundedNavigation?publicationIdentity(data):null,current,target:follow.id,
+              countingWorkTrail={task:receipt.task,sequence:frame.seq,identity:boundedNavigation?publicationIdentity(data):null,current,target:follow.id,
                 state:{...countingState},opened:new Set(countingHandoffsOpen)};
               chronicleWorkTrail=null;
-              workshopState.selectedId=task.id;
-              selectedFloor=workshop.floor??0;choose("workshop");workshopFocus("workshop-detail",true);
+              const openWorkshop=()=>{
+                const room=frame.rooms.find(room=>room.id==="workshop"&&roomStatus(room)==="open");
+                if(!room)return;
+                workshopState.selectedId=receipt.task;
+                selectedFloor=room.floor??0;choose("workshop");workshopFocus("workshop-detail",true);
+              };
+              if(earlierRange)jumpToSequence(receipt.sequence,openWorkshop);
+              else openWorkshop();
             });
             follow.id=`counting-work-${encodeURIComponent(run.id)}-${receipt.sequence}`;
-            follow.setAttribute("aria-label",`Follow work: ${task.title||"Untitled task"}`);
+            follow.setAttribute("aria-label",`Follow work: ${task?.title||title}`);
           } else html("span","small",task?"The Workshop is not open at this moment.":"This task's history is absent from this publication.",item);
         }
       }
@@ -7159,6 +7190,10 @@ async function loadRecord(useHistory) {
     if((next.history?.total_frames??next.frames.length)<previousCount)throw new Error("An older publication arrived");
     // Verify both history answers before replacing either the present or visible selection.
     if(boundedNavigation||boundedHistoryEnabled) {
+      if(boundedNavigation?.snapshot().pendingSequence!=null) {
+        recovery.hidden=true;
+        return false;
+      }
       const companions=await prepareHistoryCompanions(publicationIdentity(next));
       // Installing a publication cancels the reader for the previous one.
       // Let the visitor's pending event open before the next publication check.
