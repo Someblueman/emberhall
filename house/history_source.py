@@ -8,6 +8,8 @@ import marshal
 import re
 import sys
 
+from .history_cache import cache_key
+
 from . import history_companion_publish as source
 from . import history_summary_index as summaries
 from .public_history import sealed_node_bytes
@@ -28,7 +30,7 @@ def stamp(previous, node):
 
 
 class SealedNodes:
-    def __init__(self, inline, entries, load, receipt_dir):
+    def __init__(self, inline, entries, load, receipt_dir, key):
         self.inline = inline
         self.entries = entries
         self.load = load
@@ -67,7 +69,7 @@ class SealedNodes:
             if self.source_bytes > source.MAX_STREAMED_SOURCE_BYTES:
                 raise ValueError("Public archive total byte ceiling")
             path = receipt_dir / entry["sha256"]
-            cached = source.read_private_state(path, RECEIPT_BYTES)
+            cached = source.read_private_state(path, RECEIPT_BYTES, key=key)
             receipt = None
             if cached is not None and cached.startswith(chain):
                 try:
@@ -87,7 +89,7 @@ class SealedNodes:
                 receipt = (*self._index(first, nodes, end), positions)
                 payload = chain + marshal.dumps(receipt)
                 if len(payload) <= RECEIPT_BYTES:
-                    source.save_private_state(path, payload)
+                    source.save_private_state(path, payload, key=key)
             else:
                 self.reused += 1
             self.offsets.append(array("I"))
@@ -265,7 +267,8 @@ class SegmentedViews(source.PublicViews):
         if len(inline) + sum(entry["nodes"] for entry in entries) > source.MAX_STREAMED_SOURCE_NODES:
             raise ValueError("Public node allocation ceiling")
         load = parts if callable(parts) else (parts or {}).__getitem__
-        nodes = self.nodes = SealedNodes(inline, entries, load, receipt_dir)
+        self.key = cache_key(receipt_dir.parent)
+        nodes = self.nodes = SealedNodes(inline, entries, load, receipt_dir, self.key)
         if len(body) + nodes.source_bytes > source.MAX_STREAMED_SOURCE_BYTES:
             raise ValueError("Public archive total byte ceiling")
         self.root = nodes[source.reference(wire.get("root"), len(nodes))]

@@ -73,8 +73,8 @@ class RunBlocks:
                 raise ValueError("Run fact block exceeds its byte ceiling")
             key = self._key(first, first+MAX_FRAMES, payload)
             path = self.folder / key
-            if read_private_state(path, BLOCK_BYTES) != payload:
-                save_private_state(path, payload)
+            if read_private_state(path, BLOCK_BYTES, key=self.view.key) != payload:
+                save_private_state(path, payload, key=self.view.key)
             if not path.is_file():
                 raise OSError("Could not save run fact block")
             self.closed.append(key)
@@ -94,7 +94,7 @@ class RunBlocks:
             rows = self.loaded[1]
         else:
             key = self.closed[block]
-            payload = read_private_state(self.folder/key, BLOCK_BYTES)
+            payload = read_private_state(self.folder/key, BLOCK_BYTES, key=self.view.key)
             start = block*MAX_FRAMES
             if payload is None or self._key(start, start+MAX_FRAMES, payload) != key:
                 raise InvalidRunBlock("Missing or invalid run fact block")

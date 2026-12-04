@@ -391,12 +391,14 @@ def _prefix(source, count):
     return digest.digest()
 
 
-def _restore(source, path, revision):
+def _restore(source, path, revision, key=None):
+    from .history_cache import seal
+
     try:
         if path.is_symlink() or path.stat().st_size > CACHE_BYTES:
             return None
         digest, raw = path.read_bytes().split(b"\n", 1)
-        if digest != hashlib.sha256(raw).hexdigest().encode():
+        if digest != seal(raw, key, b"run-state").hex().encode():
             return None
         if raw.startswith(b"z"):
             inflater = zlib.decompressobj()
@@ -481,21 +483,36 @@ def _page(source, encoder, first, timelines, targets=None):
         encoder.forget()
 
 
+class FrameReferences:
+    def __init__(self, ordinals):
+        self.ordinals = ordinals
+
+    def __len__(self):
+        return len(self.ordinals)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [{"ref": ref} for ref in self.ordinals[index]]
+        return {"ref": self.ordinals[index]}
+
+
 class RunSource(Archive):
     """The run reducer needs frame references and a temporary encoding tail."""
     def __init__(self, view):
         from .history_run_blocks import Overlay
 
         self.nodes = Overlay(view.nodes)
-        self.frames = [{"ref": ref} for ref in view.frame_refs]
+        self.frames = FrameReferences(view.frame_refs)
         self.identity = view.identity
         self.prefix_digest = view.prefix_digest
 
 
 def prepare(wire, private, revision, *, view=None, rebuild=False):
     """Reuse prior run timelines and page bytes after checking the raw public prefix."""
+    from .history_cache import cache_key, seal
     from .history_portion_publish import atomic_write
 
+    integrity_key = cache_key(private)
     blocks = None
     if view is None:
         source = Archive(wire)
@@ -507,7 +524,7 @@ def prepare(wire, private, revision, *, view=None, rebuild=False):
         cache = private / "history-run-state.cache"
         blocks = RunBlocks(private / "history-run-blocks", view)
     revision = f"run-facts-v2:{revision}"
-    state = None if rebuild else _restore(source, cache, revision)
+    state = None if rebuild else _restore(source, cache, revision, integrity_key)
     if blocks is not None and state is not None:
         try:
             blocks.restore(state)
@@ -657,7 +674,7 @@ def prepare(wire, private, revision, *, view=None, rebuild=False):
         payload = b"z" + zlib.compress(payload, level=1)
         if len(payload) + 65 <= CACHE_BYTES:
             private.mkdir(exist_ok=True, parents=True)
-            atomic_write(cache, hashlib.sha256(payload).hexdigest().encode() + b"\n" + payload)
+            atomic_write(cache, seal(payload, integrity_key, b"run-state").hex().encode() + b"\n" + payload)
 
     if blocks is not None:
         return blocks, files

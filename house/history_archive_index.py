@@ -44,7 +44,7 @@ def identity(value, expected=None):
     if not isinstance(value, dict):
         raise ValueError('Invalid archive publication identity')
     result = {key: value.get(key) for key in IDENTITY}
-    if any(not isinstance(v, str) or not v or len(v) > 512 or len(v.encode('utf-8')) > 512 for v in result.values()):
+    if any(not isinstance(v, str) or not v or len(v) > 512 or len(v.encode('utf-8', 'surrogatepass')) > 512 for v in result.values()):
         raise ValueError('Invalid archive publication identity')
     if expected is not None and any(result[key] != expected.get(key) for key in IDENTITY):
         raise ValueError('Archive publication mismatch')
@@ -62,7 +62,7 @@ def lesson(value, lesson_id=None):
         raise ValueError('Invalid public lesson identity')
     if not integer(value['reviews'], 0, 1_000_000):
         raise ValueError('Invalid public review count')
-    if any(not isinstance(value[key], str) or len(value[key]) > 16_384 or len(value[key].encode('utf-8')) > 16_384 for key in FIELDS[1:-1]):
+    if any(not isinstance(value[key], str) or len(value[key]) > 16_384 or len(value[key].encode('utf-8', 'surrogatepass')) > 16_384 for key in FIELDS[1:-1]):
         raise ValueError('Invalid public lesson text')
     return value
 
@@ -261,8 +261,11 @@ def prepare(history_body, parts, *, public_nodes=None, views=None, checkpoint=No
     prefix = None
     start = 0
     if checkpoint is not None:
+        from .history_cache import cache_key
+
+        integrity_key = cache_key(checkpoint.parent)
         revision = hashlib.sha256(producer_revision().encode()+__loader__.get_data(__file__)).digest()
-        saved = read_private_state(checkpoint, MAX_INDEX+2048)
+        saved = read_private_state(checkpoint, MAX_INDEX+2048, key=integrity_key)
         if saved is not None and saved.startswith(revision):
             try:
                 fingerprint, candidate = marshal.loads(saved[len(revision):])
@@ -305,7 +308,7 @@ def prepare(history_body, parts, *, public_nodes=None, views=None, checkpoint=No
         _, fingerprint = prefix_fingerprints(views, start)
         saved = revision + marshal.dumps((fingerprint, index))
         if len(saved) <= MAX_INDEX+2048:
-            save_private_state(checkpoint, saved)
+            save_private_state(checkpoint, saved, key=integrity_key)
     stats = {**views.stats, 'frames': index['total_frames'], 'projected_frames': views.frame_count-start,
              'lessons': len(index['histories']),
              'revisions': sum(map(len, index['histories'].values())), 'bytes': sum(map(len, files.values())),

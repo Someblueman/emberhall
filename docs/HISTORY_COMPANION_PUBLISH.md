@@ -70,13 +70,15 @@ changes speed, never index bytes. Borrowed views are internal and read-only.
 | Room and summary companions and listings, legacy adapter | 3,000,000 bytes |
 | Complete cold visit, when supplied | 6,000,000 bytes |
 
-The disk-backed publisher checks source seals and frame order. Per-part receipts
-hold the verified node offsets and ordered prefix fingerprints for the same
-chain of seals. New parts and the tail are validated afresh. Closed room and
-summary ranges keep a compressed prefix in the private checkpoint, so a new
-publication only adds its identity as the last block of the same gzip member.
-The browser still checks the ordinary gzip seal and the full identity. The
-whole-source adapters keep their original aggregate bounds.
+The disk-backed publisher checks source seals and frame order. Authenticated
+per-part receipts hold the verified node offsets and ordered prefix fingerprints
+for the same chain of seals. New parts and the tail are validated afresh.
+Closed room and summary ranges keep a checked compressed prefix in the
+private checkpoint. Each publication adds its identity as the last block of
+the same gzip member and computes a new seal. Retention checks exact seals
+and reuses validation of previously checked ranges without inflating them again.
+The browser still checks the ordinary gzip seal and the full identity.
+The whole-source adapters keep their original aggregate bounds.
 
 The two index modules enforce their own additional text/record/inflation limits.
 The frame-list scan has one traversal allowance for the entire list. A tiny

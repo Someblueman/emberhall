@@ -9,6 +9,8 @@ import re
 import struct
 import zlib
 
+from .history_cache import seal as cache_seal
+
 from . import history_changes as changes, history_room_index as rooms, history_summary_index as summaries
 from .history_companion_publish import MAX_REUSE_BYTES, PublicViews, prefix_fingerprints, producer_revision
 from .history_portions import MAX_VISIT, validate_listing as validate_portions
@@ -117,12 +119,13 @@ def cache_revision():
     return digest.hexdigest()
 
 
-def read_checkpoint(checkpoint, revision, archive):
+def read_checkpoint(checkpoint, revision, archive, *, key=None):
     # This is a bounded, private publisher checkpoint, never a public file.
     if not checkpoint or len(checkpoint) > MAX_REUSE_BYTES + 65:
         return None
     header, separator, payload = checkpoint.partition(b"\n")
-    if not separator or not payload.startswith(CHECKPOINT_TAG) or header != hashlib.sha256(payload).hexdigest().encode():
+    if (not separator or not payload.startswith(CHECKPOINT_TAG)
+            or header != cache_seal(payload, key, b"companion-range-checkpoint").hex().encode()):
         return None
     try:
         saved = marshal.loads(payload[len(CHECKPOINT_TAG):])
@@ -168,7 +171,18 @@ def range_segment(value):
     return deflate(raw, zlib.Z_FULL_FLUSH), len(raw), zlib.crc32(raw)
 
 
-def emit_range(segments, index, files, first, last, *, verify=False):
+def range_proof(kind, listing, first, last):
+    return hashlib.sha256(rooms.packed([kind, listing, first, last])).hexdigest()
+
+
+class CheckedRange(bytes):
+    def __new__(cls, body, proof):
+        value = super().__new__(cls, body)
+        value.proof = proof
+        return value
+
+
+def emit_range(segments, index, files, first, last, *, verify=False, authenticated=False):
     # Full flush resets the dictionary and reaches a byte boundary. Append
     # the small identity as the final block of the same ordinary gzip member.
     tail = b"," + rooms.packed({key: index[key] for key in summaries.IDENTITY})[1:]
@@ -181,10 +195,12 @@ def emit_range(segments, index, files, first, last, *, verify=False):
         if len(body) > module.MAX_COMPRESSED_BYTES or decoded > module.MAX_INDEX_BYTES:
             raise ValueError("Companion index exceeds its byte ceiling")
         descriptor = [hashlib.sha256(body).hexdigest(), len(body), decoded]
-        seal = seal_listing(kind, descriptor, index)
+        listing = seal_listing(kind, descriptor, index)
         if verify:
-            open_range(kind, seal, body, index, first, last)
-        files[seal["path"]] = body
+            open_range(kind, listing, body, index, first, last)
+        if verify or authenticated:
+            body = CheckedRange(body, range_proof(kind, listing, first, last))
+        files[listing["path"]] = body
         entry.append(descriptor)
     index["ranges"].append(entry)
 
@@ -197,7 +213,8 @@ def prepare_incremental(history_body, parts, *, public_nodes, expected_identity,
     if archive.frame_count != expected_identity.get("last_sequence", archive.frame_count):
         raise ValueError("Expected publication frame count differs")
     revision = cache_revision()
-    saved = read_checkpoint(checkpoint, revision, archive)
+    key = getattr(archive, "key", None)
+    saved = read_checkpoint(checkpoint, revision, archive, key=key)
     count = saved["count"] if saved else 0
     boundary, fingerprint = prefix_fingerprints(archive, count)
     if saved and boundary.hex() != saved["prefix"]:
@@ -212,9 +229,13 @@ def prepare_incremental(history_body, parts, *, public_nodes, expected_identity,
         catchup.__dict__.update(saved["catchup"])
         old_growth, old_completions = saved["growth"], saved["completions"]
         segments = saved["segments"]
-        for (last, *_), pair in zip(saved["index"]["ranges"], segments):
-            emit_range(pair, index, files, first, last)
-            first = last + 1
+        try:
+            for (last, *_), pair in zip(saved["index"]["ranges"], segments):
+                emit_range(pair, index, files, first, last, verify=key is None, authenticated=key is not None)
+                first = last + 1
+        except (AttributeError, KeyError, TypeError, ValueError, zlib.error):
+            return prepare_incremental(history_body, parts, public_nodes=public_nodes,
+                                       expected_identity=expected_identity, views=archive)
         context = min(first - 1, LOOKBACK + 1)
         lookback, partial = saved["tail"][:context], saved["tail"][context:]
 
@@ -267,7 +288,7 @@ def prepare_incremental(history_body, parts, *, public_nodes, expected_identity,
     })
     checkpoint = None
     if len(payload) <= MAX_REUSE_BYTES:
-        checkpoint = hashlib.sha256(payload).hexdigest().encode() + b"\n" + payload
+        checkpoint = cache_seal(payload, key, b"companion-range-checkpoint").hex().encode() + b"\n" + payload
     return files, index, checkpoint
 
 

@@ -8,13 +8,13 @@ import gzip
 import json
 import os
 import re
-import stat
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
 import subprocess
 import tempfile
 import time
+import zlib
 from urllib.parse import urlsplit
 
 import hashlib
@@ -316,17 +316,10 @@ def write_private(path: Path, data: bytes) -> None:
 
 def read_companion_checkpoint(private):
     """Only the publisher's bounded private derived cache may seed reuse."""
-    from .history_companion_publish import MAX_REUSE_BYTES
-    try:
-        descriptor = os.open(private / HISTORY_COMPANION_CACHE,
-                             os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(descriptor, 'rb') as cached:
-            info = os.fstat(cached.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_REUSE_BYTES+65:
-                raise ValueError('Invalid private companion checkpoint')
-            return cached.read(MAX_REUSE_BYTES+66)
-    except (OSError, ValueError):
-        return None
+    from .history_cache import cache_key
+    from .history_companion_publish import MAX_REUSE_BYTES, read_private_state
+
+    return read_private_state(private / HISTORY_COMPANION_CACHE, MAX_REUSE_BYTES+65, key=cache_key(private))
 
 
 def companion_producer(private):
@@ -339,10 +332,14 @@ def companion_producer(private):
 
 def save_companion_checkpoint(private, body):
     if body is not None:
+        from .history_cache import cache_key, seal
+
+        path = private / HISTORY_COMPANION_CACHE
+        scope = f"file:{path.parent.name}/{path.name}".encode()
         try:
-            write_private(private / HISTORY_COMPANION_CACHE, body)
+            write_private(path, seal(body, cache_key(private), scope)+body)
         except OSError:
-            pass  # An optional derived cache must not undo a public ref update.
+            pass
 
 
 def history(record: Record, private: Path, observed_at: float | None = None) -> tuple[bytes, dict, dict[str, bytes]]:
@@ -565,17 +562,22 @@ def seal_history_parts(private, cache, nodes, persistent, root, *, disk=False):
     part_stats = {}
     for number, entry in enumerate(cache["parts"]):
         if disk:
+            from .history_cache import git_blob_oid
             from .history_portion_publish import FileBlob, file_stamp
 
             sealed_path = private / PARTS_DIR / entry["path"].rsplit("/", 1)[-1]
-            stamp = cache.get("part_stats", {}).get(entry["sha256"])
-            if stamp is not None and FileBlob(sealed_path, stamp[2], entry["sha256"], stamp).unchanged():
-                data = FileBlob(sealed_path, stamp[2], entry["sha256"], stamp)
+            known = cache.get("part_stats", {}).get(entry["sha256"])
+            previous = None
+            if isinstance(known, tuple) and len(known) == 2:
+                stamp, oid = known
+                previous = FileBlob(sealed_path, stamp[2], entry["sha256"], stamp, oid)
+            if previous is not None and previous.unchanged():
+                data = previous
             else:
                 raw = part_bytes(private, cache, number)
                 stamp = file_stamp(sealed_path)
-                data = FileBlob(sealed_path, len(raw), entry["sha256"], stamp)
-            part_stats[entry["sha256"]] = stamp
+                data = FileBlob(sealed_path, len(raw), entry["sha256"], stamp, git_blob_oid(raw))
+            part_stats[entry["sha256"]] = (data.check, data.oid)
         else:
             data = part_bytes(private, cache, number)
         used += len(data)
@@ -732,7 +734,7 @@ def _current_projection(snapshot: dict, *, bounded_runs=False, history_contract=
 def current_snapshot_files(snapshot: dict, *, bounded_runs=False, history_contract=True) -> dict[str, bytes]:
     """Build the present view by resolving only nodes reachable from the latest frame."""
     projection = _current_projection(snapshot, bounded_runs=bounded_runs, history_contract=history_contract)
-    body = json.dumps(projection, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
+    body = json.dumps(projection, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8", "backslashreplace")
     if len(body) <= min(CURRENT_SNAPSHOT_TARGET_BYTES, CURRENT_SNAPSHOT_MAX_BYTES):
         return {"current.json": body}
     # GitHub Pages serves these as static files. Keep the complete projection
@@ -825,7 +827,7 @@ def chronicle_body(record: Record, contents: dict[str, bytes], snapshot=None) ->
                                       catalog=json.loads(contents.get("projects.json", b"null"))).encode()
 
 
-def retain_history_companions(contents, read_previous):
+def retain_history_companions(contents, read_previous, *, range_checks=None):
     """Keep distinct verified companion sets for the retained portion identities.
 
     Mutable listing names always describe the new head. Cached old listings
@@ -864,6 +866,8 @@ def retain_history_companions(contents, read_previous):
         except ValueError:
             pass
     retained, seen, charged = [], set(), 0
+    checked = set()
+    known = range_checks if range_checks is not None else set()
     for candidate in candidates:
         try:
             root = candidate["ranges"] if "ranges" in candidate else candidate["rooms"]
@@ -876,7 +880,26 @@ def retain_history_companions(contents, read_previous):
             bundle = json.dumps(candidate, sort_keys=True, separators=(",", ":"))
             if bundle in seen:
                 continue
-            additions = {}
+            additions, proofs, requests = {}, set(), []
+            if "ranges" in candidate:
+                first = 1
+                for last, *seals in ranges.validate_index(root, {**identity, "last_sequence": identities[key]}):
+                    for kind, descriptor in zip(ranges.KINDS, seals):
+                        requests.append((kind, ranges.seal_listing(kind, descriptor, identity), first, last))
+                    first = last + 1
+            else:
+                requests.extend((kind, candidate[kind], None, None) for kind in kinds[:2])
+            requests.append(("changes", candidate["changes"], None, None))
+            missing = {listing["path"]: listing["compressed_bytes" if kind == "changes" else "bytes"]
+                       for kind, listing, _, _ in requests if listing["path"] not in contents}
+            if any(type(size) is not int or not 0 < size <= 2_000_000 for size in missing.values()):
+                raise ValueError("Unsafe retained companion size")
+            if charged + sum(missing.values()) > HISTORY_COMPANION_RETAINED_BYTES:
+                continue
+            prefetched = None
+            if missing and "ranges" in candidate and hasattr(read_previous, "companion_batch"):
+                prefetched = read_previous.companion_batch(missing)
+
             def verify(kind, listing, first=None, last=None):
                 path, digest = listing["path"], listing["sha256"]
                 size = listing["compressed_bytes" if kind == "changes" else "bytes"]
@@ -886,7 +909,7 @@ def retain_history_companions(contents, read_previous):
                     raise ValueError("Unsafe retained companion")
                 body = contents.get(path)
                 if body is None:
-                    body = read_previous(path, size)
+                    body = prefetched.get(path) if prefetched is not None else read_previous(path, size)
                 if body is None:
                     raise ValueError("Missing retained companion")
                 if path not in contents:
@@ -900,17 +923,18 @@ def retain_history_companions(contents, read_previous):
                     else:
                         module.open_index(listing, body, identity)
                 else:
-                    ranges.open_range(kind, listing, body, identity, first, last)
-            if "ranges" in candidate:
-                first = 1
-                for last, *seals in ranges.validate_index(root, {**identity, "last_sequence": identities[key]}):
-                    for kind, seal in zip(ranges.KINDS, seals):
-                        verify(kind, ranges.seal_listing(kind, seal, identity), first, last)
-                    first = last + 1
-            else:
-                for kind in kinds[:2]:
-                    verify(kind, candidate[kind])
-            verify("changes", candidate["changes"])
+                    proof = ranges.range_proof(kind, listing, first, last)
+                    if isinstance(body, ranges.CheckedRange) and body.proof == proof:
+                        pass
+                    elif proof in known or proof in checked:
+                        if len(body) != size or hashlib.sha256(body).hexdigest() != digest:
+                            raise ValueError("Previously checked range differs from its seal")
+                    else:
+                        ranges.open_range(kind, listing, body, identity, first, last)
+                    proofs.add(proof)
+
+            for item in requests:
+                verify(*item)
             cost = sum(map(len, additions.values()))
             if charged + cost > HISTORY_COMPANION_RETAINED_BYTES or len(changes.packed([*retained, candidate])) > 131072:
                 continue
@@ -922,7 +946,11 @@ def retain_history_companions(contents, read_previous):
         charged += cost
         seen.add(bundle)
         retained.append(candidate)
+        checked.update(proofs)
     contents[manifest] = changes.packed(retained)
+    if range_checks is not None:
+        range_checks.clear()
+        range_checks.update(checked)
 
 
 def archive_previous_blobs(record, previous, requests):
@@ -931,13 +959,18 @@ def archive_previous_blobs(record, previous, requests):
     Tree sizes are checked before requesting any body. Returned bytes still go
     through the complete Archive seal validator; Git identity is not that seal.
     """
+    return previous_blobs(record, previous, requests, r"history/archive-[0-9a-f]{64}\.json\.gz",
+                          256_000, ARCHIVE_RETAINED_BYTES)
+
+
+def previous_blobs(record, previous, requests, pattern, file_limit, total_limit):
     requests = dict(requests)
     if (len(requests) > 8000
-            or any(not re.fullmatch(r"history/archive-[0-9a-f]{64}\.json\.gz", name)
-                   or type(limit) is not int or not 0 < limit <= 256_000
+            or any(not re.fullmatch(pattern, name)
+                   or type(limit) is not int or not 0 < limit <= file_limit
                    for name, limit in requests.items())
-            or sum(requests.values()) > ARCHIVE_RETAINED_BYTES):
-        raise ValueError("Invalid retained Archive read budget")
+            or sum(requests.values()) > total_limit):
+        raise ValueError("Invalid retained history read budget")
     result = dict.fromkeys(requests)
     names = list(requests)
     for start in range(0, len(names), 128):
@@ -1046,6 +1079,38 @@ def retain_archive_history(contents, read_previous):
     contents[ARCHIVE_RETAINED_INDEX] = json.dumps(retained, separators=(",", ":")).encode()
 
 
+class RetryHistoryCache(ValueError):
+    """A prepared publication failed validation before the public ref changed."""
+
+
+CACHE_DIRS = ("history-segment-cache", "history-source-cache", "history-portion-cache", "history-run-blocks")
+RANGE_CHECKS = "history-range-checks"
+
+
+def maintain_private_history(private, *, discard=False):
+    from .history_cache import clean_temps
+
+    for folder in (private, private / PARTS_DIR, *(private / name for name in CACHE_DIRS)):
+        clean_temps(folder)
+    for name in (HISTORY_CACHE, REBUILD_CACHE, HISTORY_COMPANION_CACHE):
+        (private / (name+".tmp")).unlink(missing_ok=True)
+    for path in (private / PARTS_DIR).glob("part-*.json.tmp"):
+        if re.fullmatch(r"part-[0-9]{4,}-[0-9a-f]{16}\.json\.tmp", path.name):
+            path.unlink(missing_ok=True)
+    # The old receipt is no longer a source of object IDs.
+    (private / "history-git-blobs").unlink(missing_ok=True)
+    if discard:
+        for name in (RANGE_CHECKS, "history-archive-checkpoint.cache",
+                     "history-run-state.cache", "history-runs.cache"):
+            (private / name).unlink(missing_ok=True)
+        for name in CACHE_DIRS:
+            folder = private / name
+            if folder.is_dir():
+                for path in folder.iterdir():
+                    if re.fullmatch(r"[0-9a-f]{64}(?:\.entry\.json|\.json\.gz)?", path.name):
+                        path.unlink(missing_ok=True)
+
+
 def publish(record: Record, *, push=False, rebuild_budget: float = REBUILD_BUDGET_SECONDS) -> dict:
     """Publish the house; if its history cache came from older code, then advance the fresh rebuild."""
     from sqlite3 import DatabaseError
@@ -1057,7 +1122,9 @@ def publish(record: Record, *, push=False, rebuild_budget: float = REBUILD_BUDGE
         try:
             result = _publish(record, push=push, notes=notes)
         except (DatabaseError, InvalidWriterCache):
-            result = _publish(record, push=push, notes=notes, reset_writer=True)
+            result = _publish(record, push=push, notes=notes, reset_writer=True, reset_derivatives=True)
+        except RetryHistoryCache:
+            result = _publish(record, push=push, notes=notes, reset_derivatives=True)
     except Exception as error:
         # Old frames the current code cannot extend or publish: keep the rebuild moving so that it
         # replaces them, rather than failing the same way at every attempt with nothing advancing.
@@ -1076,16 +1143,24 @@ def publish(record: Record, *, push=False, rebuild_budget: float = REBUILD_BUDGE
 
 def _advance(record: Record, deadline: float) -> dict:
     import gc
+    from sqlite3 import DatabaseError
     from .history_journal import VerifiedJournal
-    from .history_writer_store import WriterStore
+    from .history_writer_store import InvalidWriterCache, WriterStore
 
     gc.collect()  # the served cache is no longer referenced; keep only one in memory at a time
     private = record.common / "house-home"
     with (private / "publisher.lock").open("a+b") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with (WriterStore(private, private / HISTORY_CACHE, name=WriterStore.REBUILD_NAME) as writer,
-              VerifiedJournal(private / "history-verified.sqlite3", record, full_code_identity()) as journal):
-            result = advance_rebuild(record, private, deadline, writer=writer, journal=journal)
+        journal_path = private / "history-verified.sqlite3"
+        with WriterStore(private, private / HISTORY_CACHE, name=WriterStore.REBUILD_NAME) as writer:
+            try:
+                with VerifiedJournal(journal_path, record, full_code_identity()) as journal:
+                    result = advance_rebuild(record, private, deadline, writer=writer, journal=journal)
+            except (DatabaseError, InvalidWriterCache):
+                journal_path.unlink(missing_ok=True)
+                writer.reset()
+                with VerifiedJournal(journal_path, record, full_code_identity()) as journal:
+                    result = advance_rebuild(record, private, deadline, writer=writer, journal=journal)
         if result["promoted"]:
             os.replace(writer.path, private / WriterStore.NAME)
         return result
@@ -1093,11 +1168,11 @@ def _advance(record: Record, deadline: float) -> dict:
 
 def prepare_history_fragments(history_body, parts, public_nodes, identity, count, private, *,
                               ranged, archive_requested, bounded_runs=False, history_contract=True,
-                              run_generation=None, disk=False):
+                              run_generation=None, disk=False, cold=False):
     """Prepare and verify one publication's history before updating its public ref."""
     from .history_portion_publish import portion_files, portion_files_from_wire, segmented_portion_files
     from . import history_companion_ranges as ranges
-    from .history_companion_publish import MAX_BUNDLE_BYTES, PublicViews
+    from .history_companion_publish import MAX_BUNDLE_BYTES, IncrementalProducer, PublicViews
     views = None
     extended_listings = bounded_runs and history_contract
     if ranged and extended_listings:
@@ -1127,7 +1202,7 @@ def prepare_history_fragments(history_body, parts, public_nodes, identity, count
     if ranged:
         companion_files, index, checkpoint = ranges.prepare_incremental(
             history_body, parts, public_nodes=public_nodes, expected_identity={**identity, "last_sequence": count},
-            checkpoint=read_companion_checkpoint(private), views=views)
+            checkpoint=None if cold else read_companion_checkpoint(private), views=views)
         costs = ranges.transfers(companion_files, index)
 
         def reserve(first, stop):
@@ -1154,7 +1229,7 @@ def prepare_history_fragments(history_body, parts, public_nodes, identity, count
         cold = ranges.verify_visit(portion_body, index, costs, archive_transfer + stats.get("run_transfer", 0))
         ranges.legacy_listings(companion_files, index)
     else:
-        producer = companion_producer(private)
+        producer = companion_producer(private) if not cold else IncrementalProducer()
         companion_files, stats = producer.prepare(
             history_body, parts, portion_listing=json.loads(portion_body), extra_transfer_bytes=archive_transfer,
             public_nodes=public_nodes, expected_identity=identity)
@@ -1173,16 +1248,84 @@ def prepare_history_fragments(history_body, parts, public_nodes, identity, count
     return files, checkpoint, cold
 
 
-def _publish(record: Record, *, push=False, notes: dict | None = None, reset_writer=False) -> dict:
+def verified_previous_blobs(record, previous, contents):
+    """Use only existing Git blobs at their verified path and expected content hash."""
+    from .history_portion_publish import FileBlob
+
+    if not previous:
+        return {}
+    candidates = {}
+    for name, body in contents.items():
+        if isinstance(body, FileBlob) and re.fullmatch(r"[0-9a-f]{40}", body.oid or "") and body.unchanged():
+            candidates[name.encode()] = (body.oid, len(body))
+    if not candidates:
+        return {}
+    try:
+        existing = {}
+        for entry in record.git("ls-tree", "-r", "-z", "--full-tree", previous).split(b"\0"):
+            if not entry:
+                continue
+            metadata, name = entry.split(b"\t", 1)
+            mode, kind, oid = metadata.split()
+            if name in candidates and mode == b"100644" and kind == b"blob" and oid.decode() == candidates[name][0]:
+                existing[name] = oid.decode()
+        expected = {oid: candidates[name][1] for name, oid in existing.items()}
+        if not expected:
+            return {}
+        queries = ("\n".join(expected)+"\n").encode()
+        response = record.git("cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)",
+                              data=queries).decode().splitlines()
+        verified = {oid for oid, line in zip(expected, response, strict=True)
+                    if line == f"{oid} blob {expected[oid]}"}
+        return {name.decode(): oid for name, oid in existing.items() if oid in verified}
+    except (ValueError, subprocess.CalledProcessError):
+        return {}
+
+
+def publication_tree(git, contents, temp, reused):
+    from .history_portion_publish import FileBlob
+
+    git("read-tree", "--empty")
+    names, paths = [], []
+    for number, (name, body) in enumerate(contents.items()):
+        if name in reused:
+            continue
+        path = Path(temp) / f"blob-{number}"
+        if isinstance(body, FileBlob):
+            if body.unchanged():
+                path = body.path
+            else:
+                path.write_bytes(body.read())
+        else:
+            path.write_bytes(body)
+        paths.append(str(path))
+        names.append(name)
+    hashed = []
+    for start in range(0, len(paths), 128):
+        hashed.extend(git("hash-object", "-w", "--no-filters", "--", *paths[start:start+128]).splitlines())
+    blobs = dict(reused)
+    for name, oid in zip(names, hashed, strict=True):
+        body = contents[name]
+        if isinstance(body, FileBlob) and body.oid is not None and oid != body.oid:
+            raise ValueError("A prepared public file changed before Git indexed it")
+        blobs[name] = oid
+    entries = b"".join(f"100644 {blobs[name]}\t{name}".encode() + b"\0" for name in contents)
+    git("update-index", "-z", "--index-info", data=entries)
+    return git("write-tree")
+
+
+def _publish(record: Record, *, push=False, notes: dict | None = None, reset_writer=False,
+             reset_derivatives=False) -> dict:
     from .history_companion_publish import read_private_state, save_private_state
     from .history_portion_publish import FileBlob
-    from .history_writer_store import WriterStore
+    from .history_writer_store import InvalidWriterCache, WriterStore
     from .history_journal import VerifiedJournal
 
     private = record.common / "house-home"
     private.mkdir(mode=0o700, exist_ok=True)
     with (private / "publisher.lock").open("a+b") as lock, ExitStack() as stack:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        maintain_private_history(private, discard=reset_derivatives)
         writer = stack.enter_context(WriterStore(private, private / HISTORY_CACHE))
         journal_path = private / "history-verified.sqlite3"
         if reset_writer:
@@ -1217,6 +1360,8 @@ def _publish(record: Record, *, push=False, notes: dict | None = None, reset_wri
         if chronicle is not None:
             try:
                 chronicle = chronicle_body(record, contents, snapshot)
+            except InvalidWriterCache:
+                raise
             except (OSError, ValueError, KeyError, TypeError):
                 pass
             contents["chronicle/index.html"] = chronicle
@@ -1334,38 +1479,56 @@ def _publish(record: Record, *, push=False, notes: dict | None = None, reset_wri
                     if record.git("ls-remote", "origin", ref).decode().split()[0] != previous:
                         raise ValueError("remote Pages commit not verified")
                 return {"changed": False, "commit": previous, "pushed": push}
-        if portion_requested:
-            from .history_portion_publish import retain_listings
-            # Prepare and verify all fragments before creating a Git tree.
-            identity = {"house_id": snapshot["final"]["house_id"],
-                        "journal_head": summary["journal_head"], "source_head": head}
-            inputs = parts
-            if not (ranged and history_contract):
-                def inputs(name):
-                    value = parts[name]
-                    return value.read() if isinstance(value, FileBlob) else value
-            portion_contents, next_companion_checkpoint, _ = prepare_history_fragments(
-                history_body, inputs, None, identity, summary["seq"], private,
-                ranged=ranged, archive_requested=archive_requested, bounded_runs=bounded_runs,
-                history_contract=history_contract, run_generation=snapshot.get("run_generation"), disk=True)
-            def previous_portion(path, limit):
-                if not previous:
-                    return None
+        try:
+            if portion_requested:
+                from .history_portion_publish import retain_listings
+                # Prepare and verify all fragments before creating a Git tree.
+                identity = {"house_id": snapshot["final"]["house_id"],
+                            "journal_head": summary["journal_head"], "source_head": head}
+                inputs = parts
+                if not (ranged and history_contract):
+                    def inputs(name):
+                        value = parts[name]
+                        return value.read() if isinstance(value, FileBlob) else value
+                portion_contents, next_companion_checkpoint, _ = prepare_history_fragments(
+                    history_body, inputs, None, identity, summary["seq"], private,
+                    ranged=ranged, archive_requested=archive_requested, bounded_runs=bounded_runs,
+                    history_contract=history_contract, run_generation=snapshot.get("run_generation"), disk=True,
+                    cold=reset_derivatives)
+                def previous_portion(path, limit):
+                    if not previous:
+                        return None
+                    try:
+                        size = int(record.git("cat-file", "-s", previous + ":" + path))
+                    except (ValueError, subprocess.CalledProcessError):
+                        return None
+                    if size > limit:
+                        return None
+                    return committed_blob(record, previous, path, optional=True)
+                previous_portion.prefetch = lambda requests: archive_previous_blobs(record, previous, requests)
+                if previous:
+                    previous_portion.companion_batch = lambda requests: previous_blobs(
+                        record, previous, requests, r"history/(?:rooms|summary|changes)-[0-9a-f]{64}\.json\.gz",
+                        2_000_000, HISTORY_COMPANION_RETAINED_BYTES)
+                retain_listings(portion_contents, previous_portion)
+                if bounded_runs:
+                    history_runs.retain(portion_contents, previous_portion, current=contents)
+                checks_path = private / RANGE_CHECKS
+                checks_raw = read_private_state(checks_path, 256_000, key=writer.key)
                 try:
-                    size = int(record.git("cat-file", "-s", previous + ":" + path))
-                except (ValueError, subprocess.CalledProcessError):
-                    return None
-                if size > limit:
-                    return None
-                return committed_blob(record, previous, path, optional=True)
-            previous_portion.prefetch = lambda requests: archive_previous_blobs(record, previous, requests)
-            retain_listings(portion_contents, previous_portion)
-            if bounded_runs:
-                history_runs.retain(portion_contents, previous_portion, current=contents)
-            retain_history_companions(portion_contents, previous_portion)
-            if archive_requested:
-                retain_archive_history(portion_contents, previous_portion)
-            contents.update(portion_contents)
+                    parsed = json.loads(checks_raw) if checks_raw is not None else []
+                    checks = {item for item in parsed if isinstance(item, str) and re.fullmatch(r"[0-9a-f]{64}", item)}
+                except (ValueError, TypeError):
+                    checks = set()
+                retain_history_companions(portion_contents, previous_portion, range_checks=checks)
+                save_private_state(checks_path, json.dumps(sorted(checks)).encode(), key=writer.key)
+                if archive_requested:
+                    retain_archive_history(portion_contents, previous_portion)
+                contents.update(portion_contents)
+        except (ValueError, OSError, KeyError, IndexError, TypeError, EOFError, RecursionError, zlib.error) as error:
+            if reset_derivatives or isinstance(error, InvalidWriterCache):
+                raise
+            raise RetryHistoryCache(str(error)) from error
         with tempfile.TemporaryDirectory(prefix="house-public-index-") as temp:
             env = dict(os.environ, GIT_INDEX_FILE=str(Path(temp) / "index"),
                        GIT_AUTHOR_NAME="Emberhall", GIT_AUTHOR_EMAIL="house@local",
@@ -1373,54 +1536,21 @@ def _publish(record: Record, *, push=False, notes: dict | None = None, reset_wri
             def git(*args, data=None):
                 return subprocess.run(["git", "-C", str(record.root), *args], env=env,
                                       input=data, capture_output=True, check=True).stdout.decode().strip()
-            git("read-tree", "--empty")
-            # Hundreds of independently sealed lesson trails must not spawn
-            # two Git processes each. Batch exact blobs and one NUL-safe index
-            # update; this still uses only the separate publication index.
-            receipt_path = private / "history-git-blobs"
-            receipt = read_private_state(receipt_path, 4_000_000)
-            known = {}
-            if receipt is not None:
+            reused = verified_previous_blobs(record, previous, contents)
+            try:
                 try:
-                    previous_head, candidates = json.loads(receipt)
-                    if previous_head == previous and isinstance(candidates, dict):
-                        known = candidates
-                except (TypeError, ValueError):
-                    pass
-            names, paths, blobs = [], [], {}
-            for number, name in enumerate(contents):
-                body = contents[name]
-                if isinstance(body, FileBlob):
-                    saved = known.get(name)
-                    if (body.unchanged() and isinstance(saved, list) and len(saved) == 2
-                            and saved[0] == body.digest and re.fullmatch(r"[0-9a-f]{40}", str(saved[1]))):
-                        blobs[name] = saved[1]
-                        continue
-                    if body.unchanged():
-                        path = body.path
-                    else:
-                        path = Path(temp) / f"blob-{number}"
-                        path.write_bytes(body.read())
-                else:
-                    path = Path(temp) / f"blob-{number}"
-                    path.write_bytes(body)
-                paths.append(str(path))
-                names.append(name)
-            hashed = []
-            for start in range(0, len(paths), 128):
-                hashed.extend(git("hash-object", "-w", "--no-filters", "--", *paths[start:start+128]).splitlines())
-            if len(hashed) != len(names):
-                raise ValueError("Incomplete public blob batch")
-            blobs.update(zip(names, hashed))
-            if len(blobs) != len(contents):
-                raise ValueError("Incomplete public Git tree")
-            entries = b"".join(f"100644 {blobs[name]}\t{name}".encode() + b"\0" for name in contents)
-            git("update-index", "-z", "--index-info", data=entries)
-            tree = git("write-tree")
-            sealed = {name: (body.digest, blobs[name]) for name, body in contents.items()
-                      if isinstance(body, FileBlob)}
+                    tree = publication_tree(git, contents, temp, reused)
+                except subprocess.CalledProcessError:
+                    if not reused:
+                        raise
+                    # If an object disappeared after preflight, write it again
+                    # from the checked publisher file before updating the ref.
+                    tree = publication_tree(git, contents, temp, {})
+            except (ValueError, OSError) as error:
+                if reset_derivatives:
+                    raise
+                raise RetryHistoryCache(str(error)) from error
             if not recovering and previous and git("rev-parse", previous + "^{tree}") == tree:
-                save_private_state(receipt_path, json.dumps([previous, sealed]).encode())
                 save_companion_checkpoint(private, next_companion_checkpoint)
                 return {"changed": False, "commit": previous}
             args = ["commit-tree", tree]
@@ -1428,7 +1558,6 @@ def _publish(record: Record, *, push=False, notes: dict | None = None, reset_wri
                 args.extend(["-p", parent])
             commit = git(*args, data=f"Emberhall journal view through {summary['seq']}\n".encode())
             git("update-ref", ref, commit, previous or "0" * 40)
-            save_private_state(receipt_path, json.dumps([commit, sealed]).encode())
             save_companion_checkpoint(private, next_companion_checkpoint)
             if push:
                 git("push", "origin", ref + ":" + ref)

@@ -95,10 +95,16 @@ The writer and reader enforce 16,000,000 bytes, 200,000 nodes and
 1,200,000,000 source bytes, 5,000,000 nodes, 75,000,000 slots and 512 sealed parts.
 The whole-source adapters keep their original 320,000,000-byte,
 1,500,000-node and 20,000,000-slot limits.
-The writer imports an existing private frame cache into a disk-backed node
-table once. Its private journal spool is bound to the verified foundation,
-head and runtime revision. It uses the existing journal verifier in batches
-and replays only an extending suffix after restart.
+The Git journal remains authoritative. The publisher walks its anchored
+first-parent chain, checks that previously verified trees and event blobs
+still exist, and verifies new objects with the journal verifier. The spool
+commits progress after each bounded batch. It periodically saves reducer state
+and replays the short authenticated tail after a stop. An append between
+snapshots writes only new spool rows.
+The writer imports its existing private frame cache on upgrade, under the
+same local permissions as before. New receipts use a separate mode-0600 key.
+Recomputing a file checksum cannot authenticate an edit. The publisher
+account and its private directory remain trusted.
 If the temporary tail forces an extra part, that part is published for the
 current view only. It cannot set the cuts for later publications.
 
@@ -106,8 +112,11 @@ Per-part receipts carry the ordered source fingerprint, frame-list entries and
 node offsets. The publisher rechecks the inline tail, uses those offsets for
 lookups into sealed parts, and verifies the old frame prefix before restoring
 derived state. Companion, Archive and portion preparation share that source.
-Sealed files stay on disk and unchanged Git blobs are reused from the preceding
-published tree. The public formats and reader scripts are unchanged.
+Sealed files stay on disk. A file can reuse a Git blob when the preceding
+tree has the same path and expected content ID, and the object still exists
+with the expected size. Failed cache validation can retry from the verified
+source before changing the public ref. The public formats and reader scripts
+are unchanged.
 
 ## Reproduce offline
 

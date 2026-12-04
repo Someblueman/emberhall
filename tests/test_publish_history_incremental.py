@@ -65,8 +65,9 @@ class IncrementalPublicationTests(HouseCase):
             self.assertEqual(self.record.ref('HEAD'), before_source)
             self.assertEqual((self.record.gitdir/'index').read_bytes(), before_index)
         # Every publication constructs a new producer from the private bytes.
-        restored = IncrementalProducer(self.cache.read_bytes())
-        self.assertEqual(restored.checkpoint(), self.cache.read_bytes())
+        saved = publisher.read_companion_checkpoint(self.cache.parent)
+        restored = IncrementalProducer(saved)
+        self.assertEqual(restored.checkpoint(), saved)
         self.assertFalse(self.record.git('ls-tree', publisher.BRANCH, '--', publisher.HISTORY_COMPANION_CACHE))
 
     def test_corrupt_oversized_and_obsolete_cache_rebuild_without_refusal(self):
@@ -80,10 +81,10 @@ class IncrementalPublicationTests(HouseCase):
                         output.truncate(28_000_066)
                 else:
                     import hashlib
-                    body = json.loads(self.cache.read_bytes()[65:])
+                    body = json.loads(publisher.read_companion_checkpoint(self.cache.parent)[65:])
                     body['revision'] = 'old source revision'
                     body = json.dumps(body, separators=(',', ':')).encode()
-                    self.cache.write_bytes(hashlib.sha256(body).hexdigest().encode()+b'\n'+body)
+                    publisher.save_companion_checkpoint(self.cache.parent, hashlib.sha256(body).hexdigest().encode()+b'\n'+body)
                 self.record.append('say', 'alice', {'text': damage})
                 calls = []
                 with self.measured(calls):
@@ -224,7 +225,7 @@ class IncrementalPublicationTests(HouseCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 publisher.publish(self.record, push=True)
             saved = self.cache.read_bytes()
-            state = json.loads(saved[65:])
+            state = json.loads(publisher.read_companion_checkpoint(self.cache.parent)[65:])
             self.assertEqual(state['builders'][0]['result']['journal_head'], self.record.read()[2])
             hook.unlink()
             self.assertFalse(publisher.publish(self.record, push=True)['changed'])

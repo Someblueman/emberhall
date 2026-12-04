@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 
+from .history_cache import cache_key, git_blob_oid, seal
 from .history_portions import Archive, HISTORY_CONTRACT_VERSION, MAX_COMPRESSED, MAX_FRAMES, MAX_LISTING, MAX_NODES, _validate_file, json_bytes, validate_listing
 from .public_history import join_parts, sealed_node_bytes
 
@@ -32,9 +33,9 @@ RETAINED_LISTINGS = 16
 
 class FileBlob:
     """An already checked publisher-owned blob, kept on disk until Git reads it."""
-    def __init__(self, path, size, digest, check=None):
+    def __init__(self, path, size, digest, check=None, oid=None):
         self.path, self.size, self.digest = path, size, digest
-        self.check = check
+        self.check, self.oid = check, oid
 
     def __len__(self):
         return self.size
@@ -107,6 +108,7 @@ class CachedArchive(Archive):
             raise ValueError("Missing codec identity")
         self.cache = Path(cache)
         self.cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.key = cache_key(self.cache.parent)
         self.codec_identity = codec_identity
         self.paths = {}
         self.stats = {"encoded": 0, "cache_hits": 0, "cache_repairs": 0}
@@ -141,20 +143,21 @@ class CachedArchive(Archive):
                 envelope = {"version": saved["version"], "key": saved["key"], "entry": entry}
                 if "blob_stat" in saved:
                     envelope["blob_stat"] = saved["blob_stat"]
-                if hashlib.sha256(json_bytes(envelope)).hexdigest() != saved.get("checksum"):
+                    envelope["blob_oid"] = saved["blob_oid"]
+                if seal(json_bytes(envelope), self.key, b"portion-descriptor").hex() != saved.get("checksum"):
                     raise ValueError("Corrupt cache descriptor")
                 _validate_file(entry)
                 if (saved["key"] != key or saved["version"] != CACHE_VERSION or
                         type(entry.get("first")) is not int or type(entry.get("last")) is not int or
                         (entry["first"], entry["last"]) != (first + 1, stop)):
                     raise ValueError("Wrong cache binding")
-                checked = FileBlob(body_path, entry["bytes"], entry["sha256"], saved.get("blob_stat"))
+                checked = FileBlob(body_path, entry["bytes"], entry["sha256"], saved.get("blob_stat"), saved.get("blob_oid"))
                 if disk and checked.unchanged():
                     body = checked
                 else:
                     body = checked.read()
                     if disk:
-                        body = FileBlob(body_path, len(body), entry["sha256"], file_stamp(body_path))
+                        body = FileBlob(body_path, len(body), entry["sha256"], file_stamp(body_path), git_blob_oid(body))
                 self.paths[(first + 1, stop)] = (entry_path.name, body_path.name)
                 self.stats["cache_hits"] += 1
                 return entry, body
@@ -166,10 +169,12 @@ class CachedArchive(Archive):
         envelope = {"version": CACHE_VERSION, "key": key, "entry": entry}
         if disk:
             envelope["blob_stat"] = file_stamp(body_path)
-        atomic_write(entry_path, json_bytes({**envelope, "checksum": hashlib.sha256(json_bytes(envelope)).hexdigest()}))
+            envelope["blob_oid"] = git_blob_oid(body)
+        atomic_write(entry_path, json_bytes({**envelope, "checksum": seal(
+            json_bytes(envelope), self.key, b"portion-descriptor").hex()}))
         self.paths[(first + 1, stop)] = (entry_path.name, body_path.name)
         if disk:
-            body = FileBlob(body_path, entry["bytes"], entry["sha256"], envelope["blob_stat"])
+            body = FileBlob(body_path, entry["bytes"], entry["sha256"], envelope["blob_stat"], envelope["blob_oid"])
         return entry, body
 
     def prune(self, listing):

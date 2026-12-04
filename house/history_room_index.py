@@ -34,7 +34,7 @@ OPS = {'task': 'Created', 'claim': 'Claimed', 'renew': 'Lease renewed',
 
 
 def packed(value):
-    return json.dumps(value, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode()
+    return json.dumps(value, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode("utf-8", "backslashreplace")
 
 
 def _bounded(value, limit, what):
@@ -52,7 +52,7 @@ def _truth(value):
 def _scalar(value):
     if type(value) not in (str, bool, int, float, type(None)):
         raise ValueError('Expected scalar public task field')
-    if isinstance(value, str) and len(value.encode()) > MAX_TEXT_BYTES:
+    if isinstance(value, str) and len(value.encode("utf-8", "surrogatepass")) > MAX_TEXT_BYTES:
         raise ValueError('Text allocation ceiling')
     if type(value) is float and not math.isfinite(value):
         raise ValueError('Nonfinite public task field')
@@ -191,7 +191,7 @@ def allocation_slots(value):
             pending.pop()
             continue
         if isinstance(child, str):
-            if len(child.encode()) > MAX_TEXT_BYTES:
+            if len(child.encode("utf-8", "surrogatepass")) > MAX_TEXT_BYTES:
                 raise ValueError('Text allocation ceiling')
         elif isinstance(child, (list, dict)):
             slots += len(child)

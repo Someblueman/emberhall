@@ -349,7 +349,7 @@ def state_slots(value):
     return slots
 
 
-def read_private_state(path, limit):
+def read_private_state(path, limit, *, key=None):
     """Return a checksummed payload from a bounded, publisher-owned file."""
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -358,18 +358,23 @@ def read_private_state(path, limit):
             if not stat.S_ISREG(info.st_mode) or info.st_size > limit+32:
                 return None
             data = cached.read(limit+33)
-        if len(data) <= limit+32 and hashlib.sha256(data[32:]).digest() == data[:32]:
+        from .history_cache import valid
+
+        scope = f"file:{path.parent.name}/{path.name}".encode()
+        if len(data) <= limit+32 and valid(data[32:], data[:32], key, scope):
             return data[32:]
     except OSError:
         pass
     return None
 
 
-def save_private_state(path, body):
+def save_private_state(path, body, *, key=None):
+    from .history_cache import seal
     from .history_portion_publish import atomic_write
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        atomic_write(path, hashlib.sha256(body).digest()+body)
+        scope = f"file:{path.parent.name}/{path.name}".encode()
+        atomic_write(path, seal(body, key, scope)+body)
     except OSError:
         pass  # A missing or unwritable derived cache is safe to rebuild.
 
