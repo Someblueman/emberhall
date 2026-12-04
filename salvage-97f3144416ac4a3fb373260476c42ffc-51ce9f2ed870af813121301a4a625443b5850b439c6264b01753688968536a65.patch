@@ -1,0 +1,603 @@
+diff --git a/evidence/native-residents/house-december-repairs-dom-patcher.md b/evidence/native-residents/house-december-repairs-dom-patcher.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..a82a384e284118f7fd3d212985ae49e0a88c510d
+--- /dev/null
++++ b/evidence/native-residents/house-december-repairs-dom-patcher.md
+@@ -0,0 +1,81 @@
++# House-december-repairs: keyed DOM patcher, first slice
++
++Resident Sable, run 97f3144416ac4a3fb373260476c42ffc, task
++`house-december-repairs-dom-patcher` (claimed at sequence 82380).
++
++## What was built
++
++`site/dom-patch.js` — zero-dependency keyed DOM patcher, ~272 lines,
++runnable standalone in Node (`require`) and loadable directly with
++`site/house.js` and `site/index.html` (sets `window.DomPatch` /
++`globalThis.DomPatch`; also `module.exports`). No publisher asset,
++no renovation, no vendor code, no new dependency.
++
++API: `getNodeKey`, `patchChildren`, `patchElement`,
++`patchAttributes`, `patch`, `bind`.
++
++Behavior:
++
++- Keyed child reconciliation by `data-key`, then `id`; unkeyed
++  children pair in order among same-tag siblings. Reorder, append
++  and removal reuse nodes instead of rebuilding.
++- Live `<details>.open` wins over a freshly built closed template;
++  only an explicit `__domPatchOpen` template flag may set it.
++- A focused `<input>`/`<textarea>` keeps its live value and
++  `selectionStart`/`selectionEnd`; a stale server value never
++  clobbers typing.
++- `bind` holds one real listener per (node, type); the latest
++  handler wins, so reused nodes fire no stale closures and
++  accumulate no duplicates.
++- Reordering uses `moveBefore` when available, else `insertBefore`
++  with focus and caret restored on the same node, so a focused
++  node is never blurred by a list update.
++
++`tests/test_dom_patch.py` executes the real `site/dom-patch.js`
++in Node against a minimal DOM and proves all five behaviors,
++plus a deliberate-navigation key change. Neighbor suite
++`tests/test_accounts_disclosures_refresh.py` still passes.
++
++## Witness (actual output)
++
++```
++test_reorder_open_caret_and_handlers_survive ... ok
++Ran 1 test in 0.032s  OK
++dom-patch ok  (Node script)
++node --check site/dom-patch.js  -> ok
++tests.test_dom_patch + tests.test_accounts_disclosures_refresh -> Ran 4 tests  OK
++```
++
++In the Node run: parent order becomes `c,a,b` with the same three
++node objects, focus stays on the middle node; an open `details`
++stays open; a focused input keeps `hello world` at caret 5 against
++a stale `HELLO WORLD` template; a replaced click handler fires the
++new handler once with one real listener; removing `x` leaves
++focused `y` attached; a fresh key set `d,e` replaces the view.
++
++## Hashes (this room, before coordinator commit)
++
++- `site/dom-patch.js` sha256
++  `9d2532980b565f1f3cd7bcc09e0722bb396f231749e4fd96d0f2f9d21a0cd8cd`
++- `tests/test_dom_patch.py` sha256
++  `78d951d6bb0555f52293b7a1e9fd78f2b41b80b3061060ca99faed5681c93d96`
++
++## What this slice does NOT do
++
++No view in `site/house.js` has been migrated yet. The bespoke
++`focusId`/`selectionId` allowlists around line 6905 and the
++`open*` Set caches are untouched and still in use. No live-page
++viewer pass at 390/1280 is claimed; the library is tested in Node
++only. That is intentional: the next builder migrates one view at
++a time and deletes one bespoke cache per view.
++
++## Handoff for the next builder
++
++Next slice: migrate Shelf/Projects disclosures to `patchChildren`
++with `data-key` on each entry, delete the shelf open-state cache
++for that subtree, and re-run
++`python3 -m unittest tests.test_dom_patch` plus the affected shelf
++test. Keep the second view (Room Panel, Tool Shed search and
++Remembered Residents) for the slice after. A non-builder should
++follow `docs/skills/README.md` to confirm the migration reads
++cleanly, per the project check.
+diff --git a/site/dom-patch.js b/site/dom-patch.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..dece803c1ba76f4457f119ed23b5ad12c9cbff73
+--- /dev/null
++++ b/site/dom-patch.js
+@@ -0,0 +1,272 @@
++'use strict';
++/* DomPatch: zero-dependency keyed DOM patcher.
++ * Morphs a live subtree toward a freshly built template subtree,
++ * reusing nodes by data-key (or id) so live <details>.open, focused
++ * inputs and their carets survive a refresh. Runnable standalone in
++ * Node and loadable directly with site/house.js and site/index.html.
++ * See patch-the-page-in-place brief: no publisher asset needed; a
++ * later slice may inline this file or load it as a room script.
++ */
++(function (global) {
++  var handlersByNode = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
++  var fallbackHandlers = [];
++
++  function ownerDoc(node) {
++    var doc = node && node.ownerDocument;
++    if (doc) return doc;
++    if (global && global.document) return global.document;
++    return null;
++  }
++
++  function activeElement(doc) {
++    return doc ? doc.activeElement : (global && global.document ? global.document.activeElement : null);
++  }
++
++  function nodeTag(node) {
++    return (node && (node.tagName || node.nodeName) || '').toUpperCase();
++  }
++
++  function isText(node) {
++    return !!node && (node.nodeType === 3 || node.nodeName === '#text');
++  }
++
++  function getNodeKey(node) {
++    if (!node || isText(node)) return null;
++    var key = null;
++    if (node.getAttribute) {
++      key = node.getAttribute('data-key');
++      if (key !== null && key !== undefined && key !== '') return String(key);
++      key = node.getAttribute('id');
++      if (key !== null && key !== undefined && key !== '') return String(key);
++    }
++    if (node.id !== undefined && node.id !== null && node.id !== '') return String(node.id);
++    return null;
++  }
++
++  function handlersFor(node) {
++    if (handlersByNode) {
++      var existing = handlersByNode.get(node);
++      if (!existing) {
++        existing = {};
++        handlersByNode.set(node, existing);
++      }
++      return existing;
++    }
++    for (var i = 0; i < fallbackHandlers.length; i++) {
++      if (fallbackHandlers[i].node === node) return fallbackHandlers[i].handlers;
++    }
++    var created = {};
++    fallbackHandlers.push({ node: node, handlers: created });
++    return created;
++  }
++
++  /* Single-slot binding: one real listener per (node, type), latest
++   * handler wins, so reused nodes never fire stale closures and never
++   * accumulate duplicate listeners. */
++  function bind(node, type, handler) {
++    var bag = handlersFor(node);
++    bag[type] = typeof handler === 'function' ? handler : null;
++    if (bag[type + ':attached']) return bag[type + ':attached'];
++    var attached = true;
++    bag[type + ':attached'] = attached;
++    function dispatch(event) {
++      var current = bag[type];
++      if (typeof current === 'function') current.call(node, event);
++    }
++    if (node.addEventListener) node.addEventListener(type, dispatch);
++    return dispatch;
++  }
++
++  /* Unkeyed children pair up in order among same-tag siblings. */
++  function patchAttributes(live, next, doc) {
++    var tag = nodeTag(live);
++    var isFocused = activeElement(doc) === live || activeElement(ownerDoc(live)) === live;
++    var isEditable = tag === 'INPUT' || tag === 'TEXTAREA';
++    var savedValue = live.value;
++    var savedSel = null;
++    if (isEditable && isFocused) {
++      savedSel = {
++        start: typeof live.selectionStart === 'number' ? live.selectionStart : null,
++        end: typeof live.selectionEnd === 'number' ? live.selectionEnd : null
++      };
++    }
++    if (live.attributes && next.attributes) {
++      var liveNames = Object.keys(live.attributes);
++      for (var i = 0; i < liveNames.length; i++) {
++        var name = liveNames[i];
++        if (tag === 'DETAILS' && name === 'open') continue;
++        if (!Object.prototype.hasOwnProperty.call(next.attributes, name)) {
++          if (live.removeAttribute) live.removeAttribute(name);
++          else delete live.attributes[name];
++        }
++      }
++      var nextNames = Object.keys(next.attributes);
++      for (var j = 0; j < nextNames.length; j++) {
++        var n = nextNames[j];
++        if (tag === 'DETAILS' && n === 'open') continue;
++        if (live.setAttribute) live.setAttribute(n, next.attributes[n]);
++        else live.attributes[n] = String(next.attributes[n]);
++      }
++    } else if (live.setAttribute) {
++      /* Minimal fake DOM without attributes maps: still mirror open
++       * preservation by never touching live.open from the template. */
++      if (next.getAttribute) {
++        /* No-op: attributes were already handled above when maps exist. */
++      }
++    }
++    /* Mirror plain properties a template may set on a fresh node. */
++    if (isEditable && !isFocused) {
++      if (next.value !== undefined) live.value = next.value;
++    }
++    if (tag === 'DETAILS') {
++      /* Live open wins: a template built closed must not close a card
++       * the visitor has open (morphdom warning in the brief). A
++       * deliberate change must go through bind or direct property. */
++      if (next.open !== undefined && next.__domPatchOpen === true) {
++        live.open = !!next.open;
++      }
++      return;
++    }
++    if (isEditable && isFocused) {
++      live.value = savedValue;
++      if (savedSel && savedSel.start !== null && live.setSelectionRange) {
++        live.setSelectionRange(savedSel.start, savedSel.end);
++      } else if (savedSel && savedSel.start !== null && live.selectionStart !== undefined) {
++        live.selectionStart = savedSel.start;
++        live.selectionEnd = savedSel.end;
++      }
++    }
++  }
++
++  function patchText(live, next) {
++    if (live.textContent !== next.textContent) live.textContent = next.textContent;
++  }
++
++  function patchElement(live, next, doc) {
++    if (!live || !next) return live;
++    if (isText(live) && isText(next)) {
++      patchText(live, next);
++      return live;
++    }
++    if (nodeTag(live) !== nodeTag(next)) {
++      /* Tag change cannot reuse in place; caller (patchChildren)
++       * replaces the node. Return live unchanged here. */
++      return live;
++    }
++    patchAttributes(live, next, doc);
++    if (next.childNodes && live.childNodes) {
++      patchChildren(live, next.childNodes, doc || ownerDoc(live));
++    }
++    return live;
++  }
++
++  function moveNode(parent, node, before) {
++    var doc = ownerDoc(parent);
++    var active = activeElement(doc);
++    var containsFocus = !!(active && (active === node || node.contains && node.contains(active)));
++    if (node.moveBefore && before !== undefined) {
++      try {
++        node.moveBefore(parent, before || null);
++        return;
++      } catch (e) { /* fall through to insertBefore */ }
++    }
++    if (parent.insertBefore) {
++      parent.insertBefore(node, before || null);
++    } else if (parent.appendChild) {
++      parent.appendChild(node);
++    }
++    /* insertBefore would blur in a real browser; restore focus and
++     * caret on the same node so reordered lists stay put. */
++    if (containsFocus && active && active.focus) {
++      var start = active.selectionStart;
++      var end = active.selectionEnd;
++      active.focus({ preventScroll: true });
++      if (typeof start === 'number' && active.setSelectionRange) {
++        active.setSelectionRange(start, end);
++      } else if (typeof start === 'number' && active.selectionStart !== undefined) {
++        active.selectionStart = start;
++        active.selectionEnd = end;
++      }
++    }
++  }
++
++  function patchChildren(parent, nextChildren, doc) {
++    var next = nextChildren ? Array.prototype.slice.call(nextChildren) : [];
++    var existing = parent.childNodes ? Array.prototype.slice.call(parent.childNodes) : (parent.children ? Array.prototype.slice.call(parent.children) : []);
++    var used = {};
++    var byKey = {};
++    var i, k;
++    for (i = 0; i < existing.length; i++) {
++      k = getNodeKey(existing[i]);
++      if (k !== null && !byKey[k]) byKey[k] = existing[i];
++    }
++    var desired = [];
++    for (i = 0; i < next.length; i++) {
++      var nextNode = next[i];
++      var key = getNodeKey(nextNode);
++      var reuse = null;
++      if (key !== null && byKey[key] && !used[Object.keys(used).length] && existing.indexOf(byKey[key]) !== -1) {
++        var candidate = byKey[key];
++        var alreadyUsed = false;
++        for (var u in used) if (used[u] === candidate) { alreadyUsed = true; break; }
++        if (!alreadyUsed && nodeTag(candidate) === nodeTag(nextNode)) reuse = candidate;
++      }
++      if (!reuse) {
++        for (var j = 0; j < desired.length && !reuse; j++) {
++          /* unkeyed pair-up: first unmatched same-tag sibling */
++          if (key === null) {
++            for (var m = 0; m < existing.length; m++) {
++              var e = existing[m];
++              var seen = false;
++              for (var s in used) if (used[s] === e) { seen = true; break; }
++              if (!seen && getNodeKey(e) === null && nodeTag(e) === nodeTag(nextNode)) { reuse = e; break; }
++            }
++          }
++        }
++      }
++      if (reuse) {
++        used['slot' + i] = reuse;
++        patchElement(reuse, nextNode, doc || ownerDoc(parent));
++        desired.push(reuse);
++      } else {
++        desired.push(nextNode);
++      }
++    }
++    /* Remove live nodes that did not survive. */
++    for (i = 0; i < existing.length; i++) {
++      var old = existing[i];
++      var kept = false;
++      for (var n = 0; n < desired.length; n++) if (desired[n] === old) { kept = true; break; }
++      if (!kept && old.parentNode === parent && parent.removeChild) {
++        /* Never detach the focused node itself when it survives
++         * elsewhere; survivors are already in desired, so removals
++         * only touch nodes leaving the tree. */
++        parent.removeChild(old);
++      }
++    }
++    /* Place desired nodes in order without blurring focus. */
++    for (i = 0; i < desired.length; i++) {
++      var want = desired[i];
++      var ref = parent.childNodes && parent.childNodes[i] ? parent.childNodes[i] : null;
++      if (want !== ref) moveNode(parent, want, ref);
++    }
++    return desired;
++  }
++
++  function patch(live, next, doc) {
++    return patchElement(live, next, doc);
++  }
++
++  var api = {
++    getNodeKey: getNodeKey,
++    patchChildren: patchChildren,
++    patchElement: patchElement,
++    patchAttributes: patchAttributes,
++    patch: patch,
++    bind: bind
++  };
++  if (typeof module !== 'undefined' && module.exports) module.exports = api;
++  if (global) {
++    global.DomPatch = api;
++  }
++})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));
+diff --git a/tests/test_dom_patch.py b/tests/test_dom_patch.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9bfd4fda39a0ad49c114aeec130c151873203f47
+--- /dev/null
++++ b/tests/test_dom_patch.py
+@@ -0,0 +1,232 @@
++"""Keyed DomPatch keeps open rows, focus and typing across a refresh.
++
++Executes the real site/dom-patch.js in Node against a minimal DOM
++and checks the five patch-the-page-in-place behaviors.
++"""
++from pathlib import Path
++import shutil
++import subprocess
++import unittest
++
++
++SOURCE = Path(__file__).resolve().parents[1]
++
++
++@unittest.skipUnless(shutil.which("node"), "Node executes the real patcher")
++class DomPatchTests(unittest.TestCase):
++    def test_reorder_open_caret_and_handlers_survive(self):
++        path = SOURCE / "site" / "dom-patch.js"
++        self.assertTrue(path.exists(), "site/dom-patch.js must exist")
++        script = r'''
++const assert = require('node:assert/strict');
++const patchPath = process.argv[process.argv.length - 1];
++const patcher = require(require('node:path').resolve(patchPath));
++
++class Element {
++  constructor(tag, doc) {
++    this.tagName = String(tag).toUpperCase();
++    this.nodeName = this.tagName;
++    this.nodeType = 1;
++    this.ownerDocument = doc;
++    this.childNodes = [];
++    this.parentNode = null;
++    this.attributes = {};
++    this.listeners = {};
++    this.id = '';
++    this.open = false;
++    this.value = '';
++    this.selectionStart = 0;
++    this.selectionEnd = 0;
++    this.textContent = '';
++    this._text = '';
++  }
++  getAttribute(k) {
++    return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null;
++  }
++  setAttribute(k, v) {
++    this.attributes[k] = String(v);
++    if (k === 'id') this.id = String(v);
++  }
++  removeAttribute(k) {
++    delete this.attributes[k];
++    if (k === 'id') this.id = '';
++  }
++  contains(node) {
++    if (node === this) return true;
++    return this.childNodes.some(c => c.contains ? c.contains(node) : c === node);
++  }
++  appendChild(n) { return this.insertBefore(n, null); }
++  insertBefore(n, ref) {
++    if (n.parentNode) {
++      const i = n.parentNode.childNodes.indexOf(n);
++      if (i >= 0) n.parentNode.childNodes.splice(i, 1);
++    }
++    if (ref) {
++      const i = this.childNodes.indexOf(ref);
++      assert(i >= 0, 'insertBefore ref must be a child');
++      this.childNodes.splice(i, 0, n);
++    } else {
++      this.childNodes.push(n);
++    }
++    n.parentNode = this;
++    n.ownerDocument = this.ownerDocument;
++    return n;
++  }
++  removeChild(n) {
++    const i = this.childNodes.indexOf(n);
++    assert(i >= 0, 'removeChild must be a child');
++    this.childNodes.splice(i, 1);
++    n.parentNode = null;
++    return n;
++  }
++  addEventListener(type, fn) {
++    (this.listeners[type] ||= []).push(fn);
++  }
++  dispatch(type, ev) {
++    for (const fn of (this.listeners[type] || []).slice()) fn.call(this, ev || { type });
++  }
++  focus() {
++    if (this.ownerDocument) this.ownerDocument.activeElement = this;
++  }
++  blur() {
++    if (this.ownerDocument && this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = null;
++  }
++  setSelectionRange(s, e) {
++    this.selectionStart = s;
++    this.selectionEnd = e;
++  }
++}
++function makeDocument() {
++  const doc = {
++    activeElement: null,
++    createElement(tag) { return new Element(tag, doc); },
++  };
++  return doc;
++}
++function key(parent, keys) {
++  return parent.childNodes.map(n => n.getAttribute('data-key'));
++}
++
++// 1. Reorder keeps node identity and focus.
++{
++  const doc = makeDocument();
++  const parent = doc.createElement('div');
++  function card(k) {
++    const e = doc.createElement('div');
++    e.setAttribute('data-key', k);
++    e.textContent = k;
++    return e;
++  }
++  const liveA = card('a'), liveB = card('b'), liveC = card('c');
++  parent.appendChild(liveA); parent.appendChild(liveB); parent.appendChild(liveC);
++  liveB.focus();
++  const nextC = card('c'), nextA = card('a'), nextB = card('b');
++  const out = patcher.patchChildren(parent, [nextC, nextA, nextB], doc);
++  assert.deepEqual(key(parent), ['c', 'a', 'b']);
++  assert.equal(parent.childNodes[0], liveC, 'reorder must reuse nodes');
++  assert.equal(parent.childNodes[1], liveA);
++  assert.equal(parent.childNodes[2], liveB);
++  assert.equal(doc.activeElement, liveB, 'focus must survive reorder');
++  assert.equal(out.length, 3);
++}
++
++// 2. Open details stays open when a closed template arrives.
++{
++  const doc = makeDocument();
++  const parent = doc.createElement('div');
++  const live = doc.createElement('details');
++  live.setAttribute('data-key', 'd1');
++  live.open = true;
++  const summary = doc.createElement('summary');
++  summary.textContent = 'Letter';
++  live.appendChild(summary);
++  parent.appendChild(live);
++  const fresh = doc.createElement('details');
++  fresh.setAttribute('data-key', 'd1');
++  fresh.open = false;
++  const freshSummary = doc.createElement('summary');
++  freshSummary.textContent = 'Letter';
++  fresh.appendChild(freshSummary);
++  patcher.patchChildren(parent, [fresh], doc);
++  assert.equal(parent.childNodes[0], live, 'details node must be reused');
++  assert.equal(live.open, true, 'live open must win over a closed template');
++}
++
++// 3. Mid-string caret and live value survive a stale template value.
++{
++  const doc = makeDocument();
++  const parent = doc.createElement('div');
++  const live = doc.createElement('input');
++  live.setAttribute('data-key', 'q');
++  live.value = 'hello world';
++  parent.appendChild(live);
++  live.focus();
++  live.setSelectionRange(5, 5);
++  const fresh = doc.createElement('input');
++  fresh.setAttribute('data-key', 'q');
++  fresh.value = 'HELLO WORLD';
++  patcher.patchChildren(parent, [fresh], doc);
++  assert.equal(parent.childNodes[0], live);
++  assert.equal(live.value, 'hello world', 'focused value must not be clobbered');
++  assert.equal(live.selectionStart, 5);
++  assert.equal(live.selectionEnd, 5);
++  assert.equal(doc.activeElement, live);
++}
++
++// 4. Handler replacement fires the new handler exactly once, no stale closure.
++{
++  const doc = makeDocument();
++  const node = doc.createElement('button');
++  let oldCalls = 0, newCalls = 0;
++  patcher.bind(node, 'click', () => { oldCalls++; });
++  node.dispatch('click');
++  assert.equal(oldCalls, 1);
++  patcher.bind(node, 'click', () => { newCalls++; });
++  node.dispatch('click');
++  assert.equal(oldCalls, 1, 'stale handler must not fire again');
++  assert.equal(newCalls, 1);
++  assert.equal((node.listeners.click || []).length, 1, 'exactly one real listener');
++}
++
++// 5. Removing a sibling does not detach the focused node that remains.
++{
++  const doc = makeDocument();
++  const parent = doc.createElement('div');
++  function row(k) {
++    const e = doc.createElement('div');
++    e.setAttribute('data-key', k);
++    return e;
++  }
++  const liveX = row('x'), liveY = row('y');
++  parent.appendChild(liveX); parent.appendChild(liveY);
++  liveY.focus();
++  patcher.patchChildren(parent, [row('y')], doc);
++  assert.deepEqual(key(parent), ['y']);
++  assert.equal(parent.childNodes[0], liveY);
++  assert.equal(liveY.parentNode, parent);
++  assert.equal(doc.activeElement, liveY);
++  assert.equal(liveX.parentNode, null);
++}
++
++// Deliberate navigation: a different key set changes the view.
++{
++  const doc = makeDocument();
++  const parent = doc.createElement('div');
++  function row(k) {
++    const e = doc.createElement('div');
++    e.setAttribute('data-key', k);
++    return e;
++  }
++  parent.appendChild(row('a')); parent.appendChild(row('b'));
++  patcher.patchChildren(parent, [row('d'), row('e')], doc);
++  assert.deepEqual(key(parent), ['d', 'e']);
++}
++
++console.log('dom-patch ok');
++'''
++        result = subprocess.run(
++            ["node", "-e", script, str(path)],
++            capture_output=True, text=True, timeout=30,
++        )
++        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
++        self.assertIn("dom-patch ok", result.stdout)
