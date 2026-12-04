@@ -114,6 +114,7 @@ INSTALL_AFTER_REVIEW = "upgrade-20261204-install-after-review"
 # own ~1.5 GB process) pushed the machine into swap; inspections went from about one minute to seven and reviews
 # stalled. From this upgrade on, three of each again.
 REVIEW_LOAD = "upgrade-20261204-review-load"
+REVIEW_LOOP = "upgrade-20261204-review-loop"
 
 
 def housekeeping_changed(state: dict) -> bool:
@@ -126,6 +127,10 @@ def review_queue_changed(state: dict) -> bool:
 
 def review_load_changed(state: dict) -> bool:
     return REVIEW_LOAD in state.get("maintenance", {}).get("migrations", {})
+
+
+def review_loop_changed(state: dict) -> bool:
+    return REVIEW_LOOP in state.get("maintenance", {}).get("migrations", {})
 
 
 def install_after_review(state: dict) -> bool:

@@ -146,6 +146,23 @@ def _git_bytes(workspace: Path, *args: str) -> bytes:
                           capture_output=True).stdout
 
 
+PRIVATE_REVIEW_NOTE = "private-review-note"
+
+
+def review_note_changes(workspace: Path, base: str, head: str) -> bool:
+    """Recognize a nonempty diff consisting entirely of new review note files."""
+    changes = _git_bytes(workspace, "diff", "--raw", "--no-renames", "--no-ext-diff", "-z", base, head).split(b"\0")
+    if changes == [b""]:
+        return False
+    for entry, name in zip(changes[0:-1:2], changes[1:-1:2]):
+        _, mode, _, _, status = entry.split()
+        if (status != b"A" or mode not in {b"100644", b"100755"}
+                or not name.startswith((b"evidence/", b"research/"))
+                or not name.endswith((b".md", b".json"))):
+            return False
+    return True
+
+
 def check_finish_docs(workspace: Path, base: str, artifacts: list[str]) -> None:
     """Refuse report additions at the top level of docs while the resident can move them."""
     try:
@@ -347,7 +364,7 @@ def retain_source(workspace: Path, base: str, head: str, destination: Path) -> N
 
 def contribution(workspace: Path, base: str, destination: Path, *,
                  journal_artifacts: dict[str, dict], message: str = FALLBACK_MESSAGE,
-                 wide_reports: bool = False) -> dict:
+                 wide_reports: bool = False, private_review_notes: bool = False) -> dict:
     """Capture a standalone candidate commit without changing source or losing work.
 
     Safe finished bytes are queued even when unrelated worktree state is
@@ -388,6 +405,8 @@ def contribution(workspace: Path, base: str, destination: Path, *,
     recorded = recorded_report_changes(workspace, base, head, journal_artifacts, wide_reports)
     if recorded:
         report.update(status="journal-recorded", journal_artifacts=recorded)
+    if private_review_notes and paths and review_note_changes(workspace, base, head):
+        report["status"] = PRIVATE_REVIEW_NOTE
     if head != base:
         try:
             retain_source(workspace, base, head, destination)

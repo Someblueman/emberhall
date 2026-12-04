@@ -21,6 +21,45 @@ def active_project(state: dict, project: str, at: float) -> dict | None:
     return None
 
 
+def planning_route(state: dict, project: str, at: float) -> tuple[str, str] | None:
+    """A taskless project's owner can plan on their existing supervised route."""
+    from . import providers, staffing
+    from .life import latest_run, lived, model_available, provider_available, return_eligible
+    if not providers.review_loop_changed(state):
+        return None
+    item = active_project(state, project, at)
+    if item is None or any(task.get("project") == project and task["status"] != "withdrawn"
+                           for task in state["tasks"].values()):
+        return None
+    owner = item["owner"]
+    previous = latest_run(state, owner)
+    if previous is None or staffing.helper(previous):
+        return None
+    agent = previous["agent"]
+    model = lived(state, agent, previous["model"])
+    if (not return_eligible(state, owner, agent, model, at) or not provider_available(state, agent, at)
+            or not model_available(state, agent, model, at) or (agent == "codex" and not staffing.codex_room(state))):
+        return None
+    return agent, model
+
+
+def review_turn_exhausted(state: dict) -> bool:
+    from . import providers
+    if not providers.review_loop_changed(state):
+        return False
+    migration = state["maintenance"]["migrations"][providers.REVIEW_LOOP]
+    reviews = 0
+    # The reducer inserts runs in admission order. Unrelated work doesn't reset the count.
+    for run in reversed(state["life"]["runs"].values()):
+        if run["started_sequence"] <= migration["sequence"] or "building_project" in run:
+            break
+        if run["mode"] == "review":
+            reviews += 1
+            if reviews == 2:
+                return True
+    return False
+
+
 def association(state: dict, data: dict, at: float) -> str:
     require(enabled(state), "project work runtime not enabled")
     project = string(data, "project", 100)
@@ -85,7 +124,7 @@ def help_projects(state: dict, request: dict, at: float, *, help_id: str) -> set
             and active_project(state, tasks[key]["project"], at) is not None}
 
 
-def first(state: dict, at: float, ready: list[str], pending: list[str]) -> dict | None:
+def first(state: dict, at: float, ready: list[str], pending: list[str], *, planning=()) -> dict | None:
     """Least-staffed project first, then deadline, project ID and task/request ID.
 
     Counting the runs already pointed at each project spreads builders across
@@ -96,7 +135,9 @@ def first(state: dict, at: float, ready: list[str], pending: list[str]) -> dict 
     busy: dict[str, int] = {}
     for run in state.get("life", {}).get("runs", {}).values():
         task = state["tasks"].get(run.get("task"), {})
-        staffed = task.get("project") if run["status"] == "active" and task.get("status") != "withdrawn" else None
+        staffed = None
+        if run["status"] == "active" and task.get("status") != "withdrawn":
+            staffed = task.get("project", run.get("planning_project"))
         if staffed:
             busy[staffed] = busy.get(staffed, 0) + 1
     choices = []
@@ -114,6 +155,9 @@ def first(state: dict, at: float, ready: list[str], pending: list[str]) -> dict 
             item = active_project(state, project, at)
             choices.append(((busy.get(project, 0), item["deadline"], project, request.get("task", ""), key),
                             {"help_request": key}))
+    for project in planning:
+        item = state["shelf"]["projects"][project]
+        choices.append(((busy.get(project, 0), item["deadline"], project, "", ""), {"planning_project": project}))
     return min(choices, key=lambda pair: pair[0])[1] if choices else None
 
 

@@ -187,8 +187,37 @@ def review_demand(state: dict, demand: dict, private: Path, busy: bool) -> dict:
     capacity = staffing.capacity(state)
     demand["wanted_starts"] = min(demand["wanted_starts"], max(
         capacity["baseline"] - capacity["regular"], len(demand["pending_help"])
-        + demand["uncovered_tasks"] + (demand["explore_generation"] is not None)))
+        + demand["uncovered_tasks"] + len(demand.get("planning_projects", ()))
+        + (demand["explore_generation"] is not None)))
     return demand
+
+
+def building_turn(state: dict, at: float, demand: dict) -> dict | None:
+    """Find eligible project work for the turn reserved after two review admissions."""
+    from . import ballot_work
+    tasks = state["tasks"]
+    requests = state["life"]["requests"]
+
+    def can_build(task: dict, request: dict) -> bool:
+        if "project" not in task or "review_run" in task or task.get("helper") == "review":
+            return False
+        if "target_resident" in request:
+            return request["agent"] != "codex" or staffing.codex_room(state)
+        if ballot_work.enabled(state) and "ballot_choice" in task:
+            return choose_provider(state, at, ballot_task=task) is not None
+        return True
+
+    uncovered = set(demand["uncovered_task_ids"])
+    ready = [key for key in demand["ready_tasks"] if can_build(tasks[key], {})
+             and (not ballot_work.enabled(state) or "ballot_choice" not in tasks[key] or key in uncovered)]
+    pending = [key for key in demand["pending_help"] if "review_run" not in requests[key]
+               and can_build(tasks.get(requests[key].get("task"), {}), requests[key])]
+    regular = [key for key in pending if not staffing.helper(requests[key])]
+    selected = project_work.first(state, at, ready, regular, planning=demand["planning_projects"])
+    if selected or not pending:
+        return selected
+    return staffing.select(state, at, {**demand, "pending_help": pending, "ready_tasks": [],
+                                       "uncovered_task_ids": [], "uncovered_tasks": 0})
 
 
 HOME_FOCUS = ("improve", "room", "tend", "research")
@@ -1429,6 +1458,8 @@ class Coordinator:
                                            self.private / run / "contribution.json",
                                            journal_artifacts=home_work.finished_reports(events, item),
                                            wide_reports=providers.routes_changed(state),
+                                           private_review_notes=(providers.review_loop_changed(state)
+                                                                 and item["mode"] == "review"),
                                            message=home_work.contribution_message(
                                                home_work.finished_titles(state, events, item)))
                 except (OSError, ValueError, subprocess.SubprocessError) as contribution_error:
@@ -1689,6 +1720,14 @@ class Coordinator:
                 "This finite admission hint is not ownership. Read current state and claim the current generation "
                 "with a fresh token before editing; if blocked, claimed or changed, do not overwrite another resident. "
                 "Build this assigned project work before unrelated contribution reviews.\n")
+        if "planning_project" in assigned:
+            key = assigned["planning_project"]
+            project = state["shelf"]["projects"][key]
+            assignment += (f"Your project {key} has no tasks. Plan its first building slice for the current "
+                           f"milestone: {project['milestone']}\n"
+                           f"Read the project brief, then create one bounded task with --project {key} and --ready. "
+                           "Name the files it owns and leave a handoff a builder can use. Check the current task list "
+                           "before creating it. Work on this assignment before unrelated reviews.\n")
         notes = waiting_notes(state, resident)
         if notes:
             residents = state.get("residents", {})
@@ -1804,7 +1843,7 @@ class Coordinator:
                 assignment += closing_line(state, resident)
             if assigned.get("mode") != "review" and "explore_generation" not in assigned:
                 assignment += parked_line(state, resident)
-            if (self.focus is None and "explore_generation" not in assigned and not help_request
+            if (self.focus is None and not {"explore_generation", "planning_project"} & assigned.keys() and not help_request
                     and assigned.get("mode") != "review"):
                 assignment += self.gallery_offer(state, run)
             from . import checks
@@ -1838,7 +1877,7 @@ class Coordinator:
                            json.dumps(candidates[:12], ensure_ascii=False) + "\n" +
                            "Use the trusted integration command documented in the house; inspect the contribution and "
                            "its tests before publication. Preserve conflicting candidates.\n")
-            if project_work.enabled(state) and ("task" in assigned or help_request):
+            if project_work.enabled(state) and ({"task", "planning_project"} & assigned.keys() or help_request):
                 assignment += ("These queued contributions do not replace your suggested project task or shared request. "
                     "Review only the assigned source contribution or one that directly unblocks the assigned work; "
                     "leave unrelated reviews queued.\n")
@@ -1854,6 +1893,7 @@ class Coordinator:
               explore_generation: int | None = None, scheduled: bool = False,
               task_id: str | None = None, task_generation: int | None = None,
               helper_model: str | None = None, focus: str | None = None,
+              planning_project: str | None = None,
               task_parity: TaskParity | None = None) -> str | None:
         self.focus = focus
         self.refresh_runtime()
@@ -1862,6 +1902,10 @@ class Coordinator:
         request = state.get("life", {}).get("requests", {}).get(help_id, {})
         if help_id is not None and request.get("status") == "resolved":
             return None
+        if planning_project is not None:
+            route = project_work.planning_route(state, planning_project, max(time.time(), state["at"]))
+            if route is None or route[0] != kind:
+                return None
         from . import shelf as shelf_model
         repairing = shelf_model.house_only(state)
         if repairing and not shelf_model.house_research(state):
@@ -1919,7 +1963,10 @@ class Coordinator:
             first = min(returning, key=lambda key: (latest_run(state, key)["ended_sequence"], key))
             model, rotating = lived(state, kind, latest_run(state, first)["model"]), False
         # Targeted help must use its exact resident/route; never substitute an older eligible or new identity.
-        if "target_resident" in request:
+        if planning_project is not None:
+            resident = state["shelf"]["projects"][planning_project]["owner"]
+            model = route[1]
+        elif "target_resident" in request:
             target = request["target_resident"]
             if kind != request.get("agent") or model != requested(state, kind, request.get("model")):
                 return None
@@ -1962,6 +2009,8 @@ class Coordinator:
             extra.update(task=task_id, task_generation=task_generation)
             if ballot_work.enabled(state) and "ballot_choice" in bound_task:
                 extra["ballot_open"] = state["shelf"]["choices"][bound_task["ballot_choice"]]["status"] == "open"
+        if planning_project is not None:
+            extra["planning_project"] = planning_project
         if project_work.enabled(state) or providers.review_queue_changed(state):
             mode = "review" if "review_run" in request else "work"
         else:
@@ -1973,9 +2022,12 @@ class Coordinator:
             if review_task.get("helper") == "review":
                 mode = "review"
             self.focus = None
-            if (mode != "review" and not staffing.helper({"agent": kind, "model": model})
+            if (mode != "review" and planning_project is None
+                    and not staffing.helper({"agent": kind, "model": model})
                     and explore_generation is None):
                 self.focus = self.home_focus(state)
+        if planning_project is not None:
+            mode = "work"
         try:
             admission = self.life("run-start", run, resident=resident, agent=kind, model=model,
                                   source_head=base, workspace="residents/" + run, policy_revision=policy["revision"],
@@ -1985,7 +2037,8 @@ class Coordinator:
             clean = message in {"owner paused admissions", "Explorer demand changed", "resident capacity reached",
                                 "three residents are already home", "provider is cooling down", "help already taken",
                                 "project task demand changed", "project task generation changed",
-                                "project help demand changed", "ballot task generation changed", "ballot task demand changed",
+                                "project help demand changed", "project planning demand changed",
+                                "ballot task generation changed", "ballot task demand changed",
                                 "ballot choice state changed", "ballot resident eligibility changed",
                                 "ballot task coverage changed", "ballot task binding changed"} or (backlog and message == "ready backlog demand changed")
             if model in staffing.HELPER_MODELS and message in {
@@ -1996,7 +2049,7 @@ class Coordinator:
                 clean = True
             # A lost targeted admission race (concurrent assignment, now-active/awake/claimed
             # or cooling-down target, or forged payload) is a clean non-start with no room leak.
-            if "target_resident" in request and message in {"help already taken",
+            if ("target_resident" in request or planning_project is not None) and message in {"help already taken",
                     "targeted admission resident mismatch", "targeted admission route mismatch",
                     "targeted resident is not eligible",
                     "run resident already exists and is not eligible to return",
@@ -2330,11 +2383,11 @@ class Coordinator:
         return bool(result["installed"] or not live_install)
 
     def reclassify_recorded(self) -> dict | None:
-        """Once, after the Steward's migration of 30 November: contributions already waiting for review that
-        only add reports this run recorded in the journal are recorded instead (home_work.RECORDED_REPORT).
-        A contribution with a review open is left alone."""
+        """Apply current report rules to retained contributions with no open review."""
         state, events, _ = self.record.read()
-        if not providers.routes_changed(state):
+        wide_reports = providers.routes_changed(state)
+        review_loop = providers.review_loop_changed(state)
+        if not wide_reports and not review_loop:
             return None    # not yet: checked again next round, until the migration is recorded
         from .source_delivery import review_result
         requests, runs = state["life"]["requests"], state["life"]["runs"]
@@ -2351,6 +2404,14 @@ class Coordinator:
                     continue    # a review is open, under whichever request id
                 source = path.parent / ("source-" + item["commit"] + ".git")
                 if not source.is_dir():
+                    continue
+                if (review_loop and runs[run].get("mode") == "review"
+                        and home_work.review_note_changes(source, item["base"], item["commit"])):
+                    write_private(path, item | {"status": home_work.PRIVATE_REVIEW_NOTE,
+                                                "reclassified_at": time.time()})
+                    recorded.append(run)
+                    continue
+                if not wide_reports:
                     continue
                 found = home_work.recorded_report_changes(source, item["base"], item["commit"],
                                                           home_work.finished_reports(events, runs[run]), True)
@@ -2471,11 +2532,22 @@ class Coordinator:
                     if not demand["wanted_starts"]:
                         break
                     at = max(time.time(), state["at"])
-                    helper_plan = staffing.select(state, at, demand)
+                    planning = demand.get("planning_projects", {})
+                    requests = state["life"]["requests"]
+                    planning_due = planning and not any("review_run" in requests[key] for key in demand["pending_help"])
+                    building = None
+                    if planning_due or project_work.review_turn_exhausted(state):
+                        building = building_turn(state, at, demand)
+                    if building:
+                        helper_plan = building if "helper_model" in building else None
+                    else:
+                        helper_plan = staffing.select(state, at, demand)
                     room, limits = staffing.review_room(state), staffing.capacity(state)
                     if helper_plan and room and limits["total"] >= limits["total_limit"] - room and (
                             "review_run" not in (review := state["life"]["requests"].get(
                                 helper_plan.get("help_request"), {})) or review.get("resident") != CONTROLLER):
+                        if building:
+                            break    # Wait for a building place before admitting another review.
                         helper_plan = None    # a review's extra place is not for other helper work
                     if helper_plan:
                         help_id = helper_plan.get("help_request")
@@ -2501,6 +2573,8 @@ class Coordinator:
                     # take them and a review that finds no reviewer holds only its own place.
                     room = staffing.review_room(state)
                     if room and limits["regular"] >= limits["regular_limit"] - room:
+                        if building:
+                            break
                         reviews = sorted((item.get("at", 0), key) for key, item in pending
                                          if "review_run" in item and item.get("resident") == CONTROLLER)
                         if not reviews:
@@ -2508,25 +2582,31 @@ class Coordinator:
                         pending = [(reviews[0][1], state["life"]["requests"][reviews[0][1]])]
                         demand = {**demand, "uncovered_tasks": 0, "uncovered_task_ids": [], "ready_tasks": [],
                                   "explore_generation": None}
-                    if (limits["regular"] >= limits["baseline"] and not pending
+                    if (limits["regular"] >= limits["baseline"] and not pending and not building
                             and not demand["uncovered_tasks"] and demand["explore_generation"] is None):
                         break
                     from . import ballot_work
                     candidates = (demand["uncovered_task_ids"] if ballot_work.enabled(state) and
                                   any("ballot_choice" in state["tasks"][k] for k in demand["ready_tasks"])
                                   else demand["ready_tasks"])
-                    selected = project_work.first(state, max(time.time(), state["at"]),
-                                                  candidates if demand["uncovered_tasks"] else [],
-                                                  [key for key, _ in pending])
+                    selected = building
+                    if selected is None:
+                        selected = project_work.first(state, max(time.time(), state["at"]),
+                            candidates if demand["uncovered_tasks"] else [],
+                            [key for key, _ in pending])
                     task_args = {}
                     # During repairs, starts add their own focus, including ordinary help runs.
                     focus = None
-                    if (not repairing and not pending and demand["explore_generation"] is None
+                    if (not building and not repairing and not pending and demand["explore_generation"] is None
                             and (not selected or "task" in selected)
                             and not any("ballot_choice" in state["tasks"][key] for key in demand["ready_tasks"])):
                         focus = self.home_focus(state, idle=not selected)
                     selected_task = state["tasks"].get((selected or {}).get("task"), {})
-                    if focus or (repairing and not pending and selected_task.get("helper") != "review"):
+                    planning_project = (selected or {}).get("planning_project")
+                    if planning_project:
+                        request, backlog, explore = (None, {}), False, None
+                        task_args["planning_project"] = planning_project
+                    elif focus or (not building and repairing and not pending and selected_task.get("helper") != "review"):
                         request, backlog, explore = (None, {}), False, None
                         if repairing and not focus and shelf_model.house_research(state):
                             # House research: one Explorer round at a time, before another repair start.
@@ -2554,9 +2634,12 @@ class Coordinator:
                                and {"agent", "model", "target_resident", "review_run"}.isdisjoint(request[1])
                                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", task))
                     tied = [] if observe else None
-                    kind = choose_provider(state, time.time(), request[1].get("agent"), exploring=explore is not None,
-                                           reviewing="review_run" in request[1], ballot_task=ballot_task,
-                                           tied_families=tied)
+                    if planning_project:
+                        kind = planning[planning_project][0]
+                    else:
+                        kind = choose_provider(state, time.time(), request[1].get("agent"), exploring=explore is not None,
+                                               reviewing="review_run" in request[1], ballot_task=ballot_task,
+                                               tied_families=tied)
                     if kind is None:
                         break
                     if tied is not None:
