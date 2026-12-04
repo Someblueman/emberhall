@@ -67,5 +67,28 @@ renderChronicleRoom(root);
 assert.match(text(root),/2 rooms · 1 room open · 1 room under construction · 0 rooms closed/);
 ''')
 
+    def test_opening_evidence_is_distinct_and_searchable(self):
+        self.run_js(r'''
+data={timezone:'UTC',frames:[]};
+frame={seq:3,rooms:[{id:'study',name:'Study',history:[
+ {kind:'room-plan',sequence:1,reason:'A place to compare ideas'},
+ {kind:'room-open',sequence:2,reason:'Built a reading index'},
+ {kind:'room-open',sequence:3},
+ {kind:'room-open',sequence:4,reason:'An unpublished exhibit'}
+]}],tasks:[],residents:[]};
+renderChronicleRoom(root);
+assert.equal(nodes['chronicle-reason-study-1'].textContent,'Read the recorded reason');
+assert.equal(nodes['chronicle-reason-study-2'].textContent,'Read what was built');
+assert.match(text(nodes['chronicle-reason-study-2'].parentElement),/Built a reading index/);
+assert.equal(nodes['chronicle-reason-study-3'],undefined);
+assert.equal(nodes['chronicle-reason-study-4'],undefined);
+const search=nodes['chronicle-search'];
+search.value='reading index';
+search.listeners.input();
+const visible=text(nodes['chronicle-entries']);
+assert.match(visible,/Read what was built.*Built a reading index/);
+assert.doesNotMatch(visible,/A place to compare ideas|An unpublished exhibit/);
+''')
+
 if __name__ == "__main__":
     unittest.main()
