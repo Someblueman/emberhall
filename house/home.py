@@ -224,7 +224,8 @@ def building_turn(state: dict, at: float, demand: dict, *, ordinary: bool, helpe
                and (staffing.helper(requests[key]) or ("model" not in requests[key]
                     and requests[key].get("agent", "codex") == "codex"))]
     return staffing.select(state, at, {**demand, "pending_help": pending, "ready_tasks": ready,
-                                       "uncovered_task_ids": [key for key in ready if key in uncovered]})
+                                       "uncovered_task_ids": [key for key in ready if key in uncovered]},
+                           skip_unavailable=True)
 
 
 HOME_FOCUS = ("improve", "room", "tend", "research")
@@ -2550,9 +2551,11 @@ class Coordinator:
                     room, limits = staffing.review_room(state), staffing.capacity(state)
                     building = None
                     if planning_due or review_due:
+                        # A due project helper can use any place the journal admits. An active review
+                        # already counts against the total and must not reserve another place here.
                         building = building_turn(state, at, demand,
                             ordinary=limits["regular"] < limits["regular_limit"] - room,
-                            helpers=(limits["helpers"] < limits["helper_limit"] - room
+                            helpers=review_due or (limits["helpers"] < limits["helper_limit"] - room
                                      and limits["total"] < limits["total_limit"] - room))
                     if building:
                         helper_plan = building if "helper_model" in building else None
@@ -2562,9 +2565,10 @@ class Coordinator:
                             "ready_tasks": [], "uncovered_task_ids": [], "uncovered_tasks": 0})
                     else:
                         helper_plan = staffing.select(state, at, demand)
-                    if helper_plan and room and limits["total"] >= limits["total_limit"] - room and (
+                    if (helper_plan and not (building and review_due) and room
+                            and limits["total"] >= limits["total_limit"] - room and (
                             "review_run" not in (review := state["life"]["requests"].get(
-                                helper_plan.get("help_request"), {})) or review.get("resident") != CONTROLLER):
+                                helper_plan.get("help_request"), {})) or review.get("resident") != CONTROLLER)):
                         helper_plan = None    # a review's extra place is not for other helper work
                     if helper_plan:
                         help_id = helper_plan.get("help_request")

@@ -53,9 +53,9 @@ class ReviewLoopTests(HouseCase):
         self.record.append("life", life.CONTROLLER, {"kind": "run-finish", "run": run,
             "outcome": "interrupted", "exit_code": None, "usage": {}, "elapsed_seconds": 1})
 
-    def task(self, key, project, *, ready=True):
+    def task(self, key, project, *, ready=True, **metadata):
         self.record.append("task", "alice", {"task": key, "title": key, "description": "A bounded fixture",
-            "ready": ready, "project": project})
+            "ready": ready, "project": project, **metadata})
 
     def capture(self, run, mode, *, edit=False, delete=False, mixed=False):
         self.start(run, mode=mode)
@@ -186,12 +186,10 @@ class ReviewLoopTests(HouseCase):
         self.record.append("ready", "alice", {"task": "build", "expect": 0, "ready": False})
         self.assertEqual(["review"] * 4, [turn(i)["mode"] for i in range(9, 13)])
 
-    def test_full_ordinary_roster_uses_a_project_helper_or_continues_reviews(self):
+    def fill_ordinary_roster(self):
         migrate(self.record, maintenance.HELPER_SCOPE)
         self.upgrade(providers.REVIEW_LOAD)
         self.upgrade()
-        self.task("build", "earlier")
-        self.task("parked", "later", ready=False)
         for index in (1, 2):
             self.start(f"prior-review-{index}", mode="review")
             self.finish(f"prior-review-{index}")
@@ -202,6 +200,11 @@ class ReviewLoopTests(HouseCase):
         self.record.append("life", life.CONTROLLER, {"kind": "help", "request": "queued-review",
             "review_run": "prior-review-1", "reason": "Review the stopped contribution"})
 
+    def test_full_ordinary_roster_uses_a_project_helper_or_continues_reviews(self):
+        self.fill_ordinary_roster()
+        self.task("build", "earlier")
+        self.task("parked", "later", ready=False)
+
         review = self.tick_one(1)
         self.assertEqual(("review", "queued-review"), (review["mode"], review["help_request"]))
         self.finish("turn-1")
@@ -211,6 +214,37 @@ class ReviewLoopTests(HouseCase):
         self.assertEqual(("work", "build", "earlier"),
                          (builder["mode"], builder["task"], builder["building_project"]))
         self.assertIn(builder["model"], home.staffing.HELPER_MODELS)
+
+    def test_due_project_helper_starts_while_a_reviewer_occupies_capacity(self):
+        self.fill_ordinary_roster()
+        self.task("build", "earlier", helper="build")
+        self.start("active-review", mode="review", help_request="queued-review")
+        self.record.append("life", life.CONTROLLER, {"kind": "help", "request": "next-review",
+            "review_run": "prior-review-2", "reason": "Review another stopped contribution"})
+
+        builder = self.tick_one(1)
+        self.assertEqual(("work", "build"), (builder["mode"], builder.get("task")))
+        self.assertIn(builder["model"], home.staffing.HELPER_MODELS)
+        state = self.record.read_state()["life"]
+        self.assertEqual("active", state["runs"]["active-review"]["status"])
+        self.assertEqual("pending", state["requests"]["next-review"]["status"])
+
+    def test_due_project_helper_skips_a_request_with_a_cooling_model(self):
+        self.upgrade(life.QUOTA_REST)
+        self.fill_ordinary_roster()
+        self.task("named-task", "earlier", helper="build")
+        self.task("ready-task", "later", helper="build")
+        self.record.append("life", life.CONTROLLER, {"kind": "help", "request": "named-helper",
+            "task": "named-task", "agent": "codex", "model": "gpt-6-luna", "reason": "Use this specific model"})
+        self.record.append("life", life.CONTROLLER, {"kind": "budget", "agent": "codex", "model": "gpt-6-luna",
+            "until": self.record.read_state()["at"] + 3600, "reason": "Fixture model cooldown"})
+
+        builder = self.tick_one(1)
+        self.assertEqual(("work", "ready-task", "gpt-6.1-terra"),
+                         (builder["mode"], builder.get("task"), builder["model"]))
+        requests = self.record.read_state()["life"]["requests"]
+        self.assertEqual("pending", requests["named-helper"]["status"])
+        self.assertEqual("pending", requests["queued-review"]["status"])
 
     def test_taskless_project_wakes_its_owner_once_and_stops_after_first_task(self):
         self.task("parked", "later", ready=False)

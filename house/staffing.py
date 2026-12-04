@@ -169,10 +169,10 @@ def validate_admission(state: dict, data: dict, at: float) -> None:
         require(workload(state, at)["uncovered_tasks"] > 0, "helper task coverage changed")
 
 
-def select(state: dict, at: float, demand: dict) -> dict | None:
+def select(state: dict, at: float, demand: dict, *, skip_unavailable: bool = False) -> dict | None:
     """Select real eligible demand; keep project-first ordering among candidates."""
-    from . import project_work
-    from .life import provider_available
+    from . import ballot_work, project_work
+    from .life import model_available, provider_available, return_eligible
     c = capacity(state)
     if (not enabled(state) or c["regular"] < 2 or c["helpers"] >= c["helper_limit"]
             or c["total"] >= c["total_limit"] or not provider_available(state, "codex", at)
@@ -182,14 +182,33 @@ def select(state: dict, at: float, demand: dict) -> dict | None:
     pending = [k for k in demand["pending_help"] if help_eligible(state, requests[k], at, help_id=k)
                and (helper(requests[k]) or
                     ("model" not in requests[k] and requests[k].get("agent", "codex") == "codex"))]
-    from . import ballot_work
     candidates = (demand["uncovered_task_ids"] if ballot_work.enabled(state) and
                   any("ballot_choice" in state["tasks"][k] for k in demand["ready_tasks"])
                   else demand["ready_tasks"])
     ready = [k for k in candidates if task_eligible(state["tasks"][k])] if demand["uncovered_tasks"] else []
+    available_models = [model for model in HELPER_MODELS if model_available(state, "codex", model, at)]
+
+    def eligible_models(task_id: str | None, request: dict) -> list[str]:
+        models = [model for model in available_models if request.get("model", model) == model]
+        task = state["tasks"].get(task_id, {})
+        if (ballot_work.enabled(state) and "ballot_choice" in task
+                and state["shelf"]["choices"][task["ballot_choice"]]["status"] == "open"):
+            targets = [request["target_resident"]] if "target_resident" in request else state["residents"]
+            models = [model for model in models if any(
+                ballot_work.eligible(state, task, resident) and return_eligible(state, resident, "codex", model, at)
+                for resident in targets)]
+        return models
+
+    pending_demand = demand["pending_help"]
+    if skip_unavailable:
+        # The caller has already limited demand to project work. Rank only tasks and requests
+        # that a helper can actually take, without substituting a model for an explicit request.
+        ready = [key for key in ready if eligible_models(key, {})]
+        pending = [key for key in pending if eligible_models(requests[key].get("task"), requests[key])]
+        candidates, pending_demand = ready, pending
     # Eligibility cannot let unrelated helpers jump ahead of selected-project work.
     selected = project_work.first(state, at,
-        candidates if demand["uncovered_tasks"] else [], demand["pending_help"])
+        candidates if demand["uncovered_tasks"] else [], pending_demand)
     if selected and not (selected.get("task") in ready or selected.get("help_request") in pending):
         return None
     if selected is None:
@@ -200,28 +219,13 @@ def select(state: dict, at: float, demand: dict) -> dict | None:
     request = requests.get(selected.get("help_request"), {})
     if "task" in request and "review_run" not in request:
         selected.update(task=request["task"], task_generation=state["tasks"][request["task"]]["generation"])
-    previous = [r for r in state.get("life", {}).get("runs", {}).values() if helper(r)]
-    last = max(previous, key=lambda r: r["started_sequence"], default={}).get("model")
-    selected["helper_model"] = request.get("model", HELPER_MODELS[1] if last == HELPER_MODELS[0] else HELPER_MODELS[0])
-    from . import ballot_work
-    from .life import model_available, return_eligible
-    if not model_available(state, "codex", selected["helper_model"], at):
-        # A helper route resting on its quota never holds the queue: take the other, or leave it to residents.
-        other = next(model for model in HELPER_MODELS if model != selected["helper_model"])
-        if "model" in request or not model_available(state, "codex", other, at):
-            return None
-        selected["helper_model"] = other
-    task = state["tasks"].get(selected.get("task"), {})
-    if (ballot_work.enabled(state) and "ballot_choice" in task
-            and state["shelf"]["choices"][task["ballot_choice"]]["status"] == "open"):
-        targets = [request["target_resident"]] if "target_resident" in request else state["residents"]
-        models = [selected["helper_model"]] if "model" in request else [selected["helper_model"],
-                  next(model for model in HELPER_MODELS if model != selected["helper_model"])]
-        eligible_models = [model for model in models if any(
-            ballot_work.eligible(state, task, resident) and
-            return_eligible(state, resident, "codex", model, at) for resident in targets)
-            and model_available(state, "codex", model, at)]
-        if not eligible_models:
-            return None
-        selected["helper_model"] = eligible_models[0]
+    models = eligible_models(selected.get("task"), request)
+    if not models:
+        return None
+    if len(models) > 1:
+        previous = (r for r in state.get("life", {}).get("runs", {}).values() if helper(r))
+        last = max(previous, key=lambda r: r["started_sequence"], default={}).get("model")
+        if last == models[0]:
+            models.reverse()
+    selected["helper_model"] = models[0]
     return selected
