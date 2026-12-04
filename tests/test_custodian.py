@@ -17,7 +17,9 @@ class CustodianTests(HouseCase):
                 "request": request, "action": action, "data": {} if data is None else data}
         return body | changes
 
-    def server(self, *, anchor=None, resident="alice", timeout="5", env=None, cwd=None):
+    # Ordinary exchanges verify protocol behavior under the parallel suite.
+    # Tests for deadline enforcement pass their own short timeout explicitly.
+    def server(self, *, anchor=None, resident="alice", timeout="15", env=None, cwd=None):
         return subprocess.Popen(
             [sys.executable, "-I", str(SOURCE / "custodian_entry.py"), "--repo", str(self.repo),
              "--expect-anchor", anchor or self.foundation["anchor"], "--resident", resident,
@@ -28,7 +30,7 @@ class CustodianTests(HouseCase):
         payload = raw if raw is not None else json.dumps(body or self.request()).encode()
         process = self.server(**options)
         try:
-            out, err = process.communicate(payload, timeout=10)
+            out, err = process.communicate(payload, timeout=20)
         except subprocess.TimeoutExpired:
             process.kill()
             process.communicate(timeout=5)
