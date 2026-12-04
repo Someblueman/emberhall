@@ -38,6 +38,7 @@ PHASE_FILE_RE = re.compile(r"coordinator-phases-(?:[0-9]|1[0-5])\.json\Z")
 
 COUNTERS = ("read_calls", "ref_checks", "replay_apply_attempts", "append_apply_attempts")
 COUNTER_SET = frozenset(COUNTERS)
+READ_PAGE_NUMBERS = ("after", "limit", "events", "through", "latest")
 OBSERVATION_FIELDS = frozenset(
     ("format", "job", "pid", "started_at", "runtime_sha256", "runtime_verified", "action_ok", "record_work")
 )
@@ -539,14 +540,15 @@ def sanitize_raw_receipt(raw: object, *, run: str) -> dict:
         require(isinstance(result, dict), "invalid read result")
         events = result.get("events")
         require(isinstance(events, list), "invalid read events list")
-        # Extract scalar protocol flags from argv without retaining argv text.
-        after_val = _flag_int(argv, "--after")
-        limit_val = _flag_int(argv, "--limit")
+        # The response resolves the saved cursor when --after is omitted.
+        through = result.get("through")
+        require(type(through) is int and through >= len(events), "invalid read result cursor")
+        limit = _flag_int(argv, "--limit")
         out.update(
-            after=after_val if after_val is not None else 0,
-            limit=limit_val if limit_val is not None else 1,
+            after=through - len(events),
+            limit=limit if limit is not None else 50,
             events=len(events),
-            through=result.get("through"),
+            through=through,
             latest=result.get("latest"),
             has_more=result.get("has_more"),
         )
@@ -554,15 +556,18 @@ def sanitize_raw_receipt(raw: object, *, run: str) -> dict:
 
 
 def _flag_int(argv: list[str], flag: str) -> int | None:
-    if flag not in argv:
-        return None
-    idx = argv.index(flag)
-    if idx + 1 >= len(argv):
-        return None
-    try:
-        return int(argv[idx + 1])
-    except ValueError:
-        return None
+    value = None
+    for index, arg in enumerate(argv):
+        name, equals, inline_value = arg.partition("=")
+        if name.startswith("--") and len(name) > 2 and flag.startswith(name):
+            if equals:
+                value = inline_value
+            else:
+                require(index + 1 < len(argv), "missing read limit")
+                value = argv[index + 1]
+    if value is not None:
+        return int(value)
+    return None
 
 
 def _worker_observation_reason(obs: object, job: dict, result: dict, runtime_sha256: str) -> tuple[str | None, bool]:
@@ -794,6 +799,7 @@ def analyze_bundle(data: object) -> dict:
     seen_keys: set[str] = set()
     command_counts: dict[str, int] = {}
     read_limits: set[int] = set()
+    read_workload: list[tuple[float, dict]] = []
     action_request_keys: set[str] = set()
 
     for receipt in receipts:
@@ -822,20 +828,23 @@ def analyze_bundle(data: object) -> dict:
 
         unchanged_read = None
         if command == "read":
-            require(
-                all(type(receipt.get(k)) is int for k in ("after", "limit", "events", "through", "latest"))
-                and type(receipt.get("has_more")) is bool,
-                "invalid read receipt metadata",
-            )
-            read_limits.add(receipt["limit"])
-            unchanged_read = (
-                ok is True
-                and receipt["after"] == after
-                and receipt["events"] == 0
-                and receipt["through"] == after
-                and receipt["latest"] == after
-                and receipt["has_more"] is False
-            )
+            read = {"ok": ok}
+            if ok:
+                require(
+                    all(type(receipt.get(field)) is int for field in READ_PAGE_NUMBERS)
+                    and type(receipt.get("has_more")) is bool,
+                    "invalid read receipt metadata",
+                )
+                read.update({field: receipt[field] for field in (*READ_PAGE_NUMBERS, "has_more")})
+                read_limits.add(read["limit"])
+                unchanged_read = (
+                    read["after"] == after
+                    and read["events"] == 0
+                    and read["through"] == after
+                    and read["latest"] == after
+                    and read["has_more"] is False
+                )
+            read_workload.append((q, read))
 
         matches = [
             (pid, tick, span, is_failed)
@@ -1021,6 +1030,7 @@ def analyze_bundle(data: object) -> dict:
         "request_count": len(requests_out),
         "command_counts": dict(sorted(command_counts.items())),
         "read_limits": sorted(read_limits),
+        "reads": [read for _, read in sorted(read_workload, key=lambda entry: entry[0])],
         "worker_count": len(worker_rows),
         "worker_command_counts": dict(sorted(worker_command_counts.items())),
         "pending_at_tick_offsets": pending_at_tick_offsets,
@@ -1129,10 +1139,20 @@ def compare_captures(baseline: dict, current: dict) -> dict:
     b_sig = baseline.get("workload_signature", {})
     c_sig = current.get("workload_signature", {})
     matched_workload = True
-    for field in ("after", "request_count", "command_counts", "read_limits", "worker_count", "worker_command_counts", "pending_at_tick_offsets"):
+    for field in ("after", "request_count", "command_counts", "read_limits", "reads",
+                  "worker_count", "worker_command_counts", "pending_at_tick_offsets"):
         if b_sig.get(field) != c_sig.get(field):
             matched_workload = False
             reasons.append(f"workload_signature.{field} differs")
+
+    for label, signature in (("baseline", b_sig), ("current", c_sig)):
+        reads = signature.get("reads")
+        if not isinstance(reads, list) or len(reads) != signature.get("command_counts", {}).get("read", 0):
+            matched_workload = False
+            reasons.append(f"{label} missing per-read workload")
+        elif any(read.get("ok") is not True for read in reads):
+            matched_workload = False
+            reasons.append(f"{label} contains a failed read")
 
     comparable = matched_workload and not reasons
 

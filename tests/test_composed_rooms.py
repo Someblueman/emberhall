@@ -136,9 +136,10 @@ frame.shelf.projects=[];openRoomCreation(entry,attempt());assert.equal(roomCreat
 frame.shelf.projects=frame.shelf.projects.map(project=>({...project,
  completed:project.idea==='bench-for-two'?[{sequence:89}]:[]}));
 show();assert.equal(galleryRoomChoice,'bench-for-two'); // Keep the chronological display.
-get('gallery-room-invite-tessera-loom').listeners.click();
+const invitation=get('gallery-room-invite-tessera-loom');
+invitation.listeners.click();
 assert.equal(galleryRoomChoice,'tessera-loom');assert(get('room-creation').open);
-get('room-creation-close').listeners.click();assert.equal(document.activeElement,attempt());
+get('room-creation-close').listeners.click();assert.equal(document.activeElement,invitation);
 const signalWork=completedCatalog().find(entry=>entry.id==='signal-garden');
 assert.equal(roomCreationUrl(signalWork),'projects/signal-garden/gallery.html');
 openRoomCreation(signalWork,{id:'opener'});

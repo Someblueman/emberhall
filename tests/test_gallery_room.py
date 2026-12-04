@@ -141,6 +141,34 @@ assert.equal(get('room-creation'),null,'the old exhibit no longer blocks the des
 assert.equal(document.activeElement,accountsView);
 ''')
 
+    def test_closing_an_exhibit_restores_the_opener_after_redraw(self):
+        self.run_renderer(r'''
+selected='gallery';show();
+document.body=new Element('body');
+globalThis.window={scrollY:0,scrollTo(){}};
+Element.prototype.showModal=function(){this.open=true;};
+Element.prototype.close=function(){this.open=false;this.listeners.close();};
+Element.prototype.remove=function(){
+ document.body.children=document.body.children.filter(node=>node!==this);
+};
+
+for(const openerId of ['gallery-room-invite-tessera-loom','gallery-room-try-tessera-loom']){
+ const opener=get(openerId);
+ assert(opener);
+ opener.focus();
+ opener.listeners.click();
+ const dialog=document.body.children[0];
+ assert(dialog.open);
+ show();
+ reconcileRoomCreation();
+ assert(dialog.open);
+ const replacement=get(openerId);
+ assert.notEqual(replacement,opener);
+ dialog.close();
+ assert.equal(document.activeElement,replacement,openerId);
+}
+''')
+
     def test_room_asset_failures_are_local_and_discard_partial_output(self):
         self.run_renderer(r'''
 const asset=globalThis.EmberhallGalleryRoom;
