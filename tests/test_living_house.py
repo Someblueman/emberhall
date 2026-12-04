@@ -54,6 +54,10 @@ assert.deepEqual(run(`[roomFact('door'),roomFact('salvage')]`),['','6 recovery d
 // Every open room has a fallback description for moments without a recorded purpose.
 assert.deepEqual(run(`['door','hearth','workshop','archive','council','bedroom','study','parlor','gallery','chronicle','counting','assay','salvage'].map(id=>typeof descriptions[id])`),
   ['string','string','string','string','string','string','string','string','string','string','string','string','string']);
+// Every room but the newest two names where a resident stands on the drawing,
+// so a tag under a name never falls back to "here" for a room with a known place.
+assert.deepEqual(run(`['door','hearth','workshop','archive','council','bedroom','study','parlor','gallery','chronicle','counting','assay','salvage','steward','longtable','toolshed','bench'].map(id=>TAG_PLACES[id])`),
+  ['just in, reading the record','by the hearth','in the workshop','in the archive','at the council table','by the Beds','in the study','in the parlor','in the gallery','in the chronicle','in the counting room','in the assay room','in the Salvage Room','at the Steward’s Desk','at the Long Table','in the Tool Shed','at the Repair Bench']);
 '''
 
 

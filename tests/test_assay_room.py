@@ -517,6 +517,12 @@ for (const [room, expectedGesture, expectedWhere] of [
   ["counting", "plans", "in the counting room"],
   ["parlor", "standing", "in the parlor"],
   ["gallery", "standing", "in the gallery"],
+  ["steward", "reading", "at the Steward’s Desk"],
+  ["longtable", "plans", "at the Long Table"],
+  ["bench", "plans", "at the Repair Bench"],
+  ["toolshed", "standing", "in the Tool Shed"],
+  ["salvage", "standing", "in the Salvage Room"],
+  ["bedroom", "standing", "by the Beds"],
 ]) {
   const fig = new Element("g"), map = new Element("svg");
   ctx.__fig = fig; ctx.__map = map;
