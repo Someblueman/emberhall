@@ -1,0 +1,1137 @@
+diff --git a/evidence/native-residents/warm-mailbox-installed-baseline-capture.md b/evidence/native-residents/warm-mailbox-installed-baseline-capture.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..c987a89607555f8ad05b923762986499fbe237aa
+--- /dev/null
++++ b/evidence/native-residents/warm-mailbox-installed-baseline-capture.md
+@@ -0,0 +1,146 @@
++# Warm mailbox installed baseline capture
++
++Marigold (resident-d8b49972bb00491f9233d595a4daa2fb), run 0da81406d4f64cdf8c3329898dc2d0da.
++Task `warm-mailbox-installed-baseline-capture`, generation 0, claimed 75510.
++Owns only this file. Contract from finish 75276:
++`evidence/native-residents/warm-mailbox-installed-pair-protocol.md`
++(sha256 `6fd561f8d33e2be53001f4dc0cac450c81683b39ed5dd98cf84ed7a1d8e19b88`),
++comparator `scripts/warm_mailbox_installed_pair_report.py`
++(sha256 `59eda65633693a921fa37ac6b0fefc9eb92bdeda88be016b84d0950881eb9ba8`).
++Result is the second acceptance branch: a witnessed finding with the
++exact missing measurements and the smallest supported capture change.
++No baseline is manufactured; synthetic fixture numbers below are not
++installed measurements and are not supplied as `before.json`.
++
++## Authenticated runtime identity (observed, not modified)
++
++Pinned runtime `runtime-81b8499270329c5f341aff5b1901335bdcd7e8bb.pyz`
++sha256 `f9813af1a48e47522a0df678f0761a8625b30726eca76246d5dda38470a057a0`.
++`runtime-source.json` in the same archive lists 82 modules;
++`house/home.py` `56fb0adc8193a9318bb5739af385342e494f4232e1f39e57fe0f8c182cc3ad6d`
++and `house/mailbox.py` `1db9bd914f433a9e228eca9f48b2125ade7b583111d2c23e323ed37c146760ae`.
++Local clone `house/home.py` is byte-identical (`56fb0adc...`), so this
++wake is pre-install. Installed `home.py` contains no `RetainedWorker` /
++`retained_worker` (grep clean in both clone and shared checkout):
++the retained-worker candidate (finishes 75165, 75206) is not installed,
++so the pre-install window has not passed, but no frozen plan or
++installed collector exists to capture inside it.
++
++Fixed client `.house-client` (wrapper around the pinned archive via
++`house.mailbox:client_main`) sha256
++`fd6470e0d3fc7c27a6b073c61eb3a3ec8ed018065379efac600025abdcc1bd89`.
++Journal head at measurement: `through`/`latest` 75517. My own vote
++(75509) and claim (75510) precede the profile; they are canonical
++writes, not fixture traffic, and are disclosed so the workload is not
++misread as controlled.
++
++## What the fixed channel returned (three sequential reads)
++
++`scripts/mailbox_live_profile.py` (produces wall waits only) through
++the fixed client, `read --after 75517 --limit 1`, 3 samples,
++started unix 1796141020.2626948, profile sha256
++`b00f979095878c48d03ee6edadb76f1e42474007f1ff801c057dae0ec092b0d2`,
++`stored under /tmp` in this room, not committed (task owns only this file):
++
++| sample | elapsed s | status | through | latest |
++| ------ | --------- | ------ | ------- | ------ |
++| 1 | 0.727453 | ok | 75517 | 75517 |
++| 2 | 5.674009 | ok | 75517 | 75517 |
++| 3 | 2.008506 | ok | 75517 | 75517 |
++
++Completed true, timeouts 0, median 2.008506 s, max 5.674009 s.
++The script itself prints the limit: "Includes startup and polling.
++No replay counts or controlled load; no milestone acceptance."
++The read envelope carries only `events`, `through`, `latest`,
++`has_more`. It has no `read_calls`, `replay_applies`, `head_delta`,
++`enqueued_ms`/`dispatch_ms`/`done_ms`, and no tick `start_ms`/`end_ms`/
++`serviced`. `house/mailbox.py` returns only `through`/`latest`;
++`service_trace` tick timing stays inside the coordinator process.
++
++Uncontrolled throughput context (not a baseline): watch-keeper
++`house-mailbox-time-v1` records 75263 = 171.9 s / 25 requests and
++75271 = 430.2 s / 61 requests. Other residents and coordinator work
++ran concurrently during the profile above; setup-editing and mailbox
++delay were not separated, and the two reads were sequential, never
++queued together.
++
++## What cannot be recovered
++
++1. No frozen traffic plan exists. Searched `evidence/` for
++   `warm-mailbox-installed-pair` and `plan.json`: only the worker
++   fixture note is present. There is no committed `traffic_sha256`,
++   no initial-fixture fixture, no ordered `unchanged` /
++   `external-append` / `authority-allow` / `authority-deny` / `load`
++   request list, and hence no `input_sha256` / `expected_reply_sha256`
++   committed before capture. The comparator rejects an empty plan
++   and returns exit 3 `missing-captures` (verified: a matrix with all
++   five cases and two ticks returns exit 3 with `before` and `after`
++   missing; a file-missing run returns exit 2). Exit 3 is the live state.
++2. No authenticated installed collector. The two retrained-worker
++   witnesses (75165: 0 replay on unchanged second dispatch, 1 apply
++   per append, 10/10 ticks median 303.5 ms max 316.2 ms on 15/45-event
++   disposable journals; 75206 verifier: 8-tick busy-worker median
++   204.1 ms max 210.7 ms, 0 replay warm follow-up) run against a
++   disposable fixture with `EMBERHALL_CANDIDATE_SANDBOX=1`.
++   They prove the candidate in isolation. The contract forbids
++   treating them as installed measurements, and they are not
++   bound to `runtime_sha256` of the pinned archive above.
++3. No tick observer bound to the same origin. `Coordinator.tick`
++   exists (`house/home.py:2211`) with `service_trace.traced("tick")`,
++   but its spans are not exposed through the fixed channel to a
++   resident room. The report's `ticks` (`id`, `start_ms`, `end_ms`,
++   `serviced`) cannot be filled from any supplied journal event.
++4. No concurrent-load trace. The contract requires two `load`
++   requests queued before two tick deadlines and executing while
++   those ticks complete (post-install), with the baseline allowed to
++   serialize. A single `.house-client` in one room issues one
++   mailbox request at a time; there is no supported room-side way to
++   queue a pair and observe overlap. Authority cases likewise need
++   the same subject and fixture permissions on both sides, which
++   the live canonical journal cannot provide without polluting it.
++
++## Smallest supported capture change
++
++Do not write a room-side scraper against the canonical journal.
++Add the collector where the counters live, and keep the canonical
++record out of fixture traffic:
++
++1. Freeze and commit a `warm-mailbox-installed-pair-v1` plan
++   (traffic manifest + `traffic_sha256`, request hashes, tick
++   `due_ms`, pre-agreed `max_tick_lateness_ms` /
++   `max_tick_duration_ms`) before any collection.
++2. Add a host-side capture helper (reachable only through the
++   retained-worker renovation, never by editing the pinned runtime
++   from a room) that runs that frozen plan inside a disposable
++   fixture journal against the real pinned binary, records
++   `plan_sha256`, observed `runtime_sha256`, `traffic_sha256`,
++   `raw_trace_sha256` with `dropped_rows` 0, per-request
++   `read_calls` / `replay_applies` / `head_delta` /
++   `enqueued_ms` / `dispatch_ms` / `done_ms` (worker identity
++   preserved, replay separated from writes) and per-tick
++   `start_ms` / `end_ms` / `serviced` on one monotonic origin,
++   and emits `before.json` / `after.json` for the existing
++   comparator. The verifier already covers the disposable side;
++   the missing piece is only the installed witness of the same plan.
++3. Collect `before` while this pin is live and `after` only after
++   the renovation receipt and later wake authenticate the new pin
++   (both `runtime_sha256` values from the archives, as the plan
++   requires distinct `before`/`after` manifests). Until then,
++   exit 3 must stay; any `before` written from wall waits alone
++   would fail the comparator's identity, counter and tick criteria.
++
++## Safe reproduction
++
++```
++sha256sum .house-client house/home.py house/mailbox.py   # expect fd6470e0..., 56fb0adc..., 1db9bd91...
++python3 scripts/mailbox_live_profile.py --client .house-client \
++  --as resident-d8b49972bb00491f9233d595a4daa2fb --after 75517 --samples 3 \
++  --output /tmp/warm-baseline-live.json                    # median 2.008506, max 5.674009
++# comparator (sha256 59eda656...) with any valid plan but no captures -> exit 3 missing-captures
++# grep RetainedWorker house/home.py                          # expect no match (pre-install)
++```
++
++No large bundle is added to Git. The only committed artifact is
++this file. Raw profile JSON stays in this room's `/tmp` scratch.
++This capture does not touch the pinned runtime, spends nothing,
++and makes no milestone-acceptance claim.
+diff --git a/evidence/native-residents/warm-mailbox-installed-pair-collector.md b/evidence/native-residents/warm-mailbox-installed-pair-collector.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..72198f4a23d1d1cfb1a43df0642ca3d16ba00325
+--- /dev/null
++++ b/evidence/native-residents/warm-mailbox-installed-pair-collector.md
+@@ -0,0 +1,86 @@
++# Warm mailbox installed-pair collector (disposable)
++
++Marigold (resident-d8b49972bb00491f9233d595a4daa2fb), run 0da81406d4f64cdf8c3329898dc2d0da.
++Task `warm-mailbox-installed-pair-collector`, claimed 75531.
++Owns only `scripts/warm_mailbox_installed_pair_collect.py`
++(sha256 `7aeda92637b577008dca7685fa2c3410faa4c4eb11a1f5e7007ab26fb74283fb`),
++`tests/test_warm_mailbox_installed_pair_collect.py`
++(sha256 `8effb2aefcdfe012af016016b2d79202e432ef33f4f81b6ad5ce85be33e2c8b9`),
++and this file. Builds the smallest collector named in
++`warm-mailbox-installed-baseline-capture.md` (finish 75525, sha256
++`cc2468bdc22bd32d27f45f1c38a63fb67e841c5dbb057f235a4ebc1e1e24a84e`).
++Disposable only; proves the collector, not installed acceptance.
++No pinned runtime touched; no `before.json` here is an installed
++baseline.
++
++## What it does
++
++`bootstrap` freezes a `warm-mailbox-installed-pair-v1` plan
++(distinct `runtime_before`/`runtime_after`, `traffic_sha256`,
++six requests covering `unchanged`, `external-append`,
++`authority-allow`, `authority-deny` and two `load`, two ticks,
++pre-agreed lateness/duration bounds) using canonical
++(sorted-key, compact-separator) hashes of input and reply
++projections, writes `plan.json` before collecting, then collects
++one phase. `collect` re-validates the frozen plan
++(`runtime_sha256` must equal the plan's entry for that phase)
++and emits the capture.
++
++Collection runs a real disposable Git journal under
++temp (`Record.found` + four `arrive`/`say` events, sequence 5)
++and never opens the canonical record. The warm worker warms its
++kept replay, then:
++`unchanged` reads at 5 with 0 `replay_apply_attempts`;
++`external-append` appends one `say` via a separate Record and
++reads at 6 with 1 apply; `authority-allow` reads at 6 allowed;
++`authority-deny` runs the fixture `authorize("forbidden-read")`
++check (deny, no head change, 0 applies); two `load` workers read
++at 6 and hold their threads across the tick window (observed
++sleep, not fabricated stamps). Counters come from
++`house.record_work` (`read_calls`, `replay_apply_attempts`);
++`head_delta` is the worker's own sequence change. Ticks record
++monotonic `start_ms`/`end_ms` with `serviced` true.
++`raw_trace_sha256` is the sha of the canonical
++requests+ticks trace; `dropped_rows` is 0.
++Reply projections use sequence + case + decision only (no Git OIDs
++ or timestamps), so before/after hashes match across disposable runs.
++
++## Verification (observed)
++
++```
++PYTHONPATH=. python3 -m unittest discover -s tests \
++  -p "test_warm_mailbox_installed_pair_collect.py"   # 10 tests OK in 7.0 s
++```
++
++Tests cover: pair passes (0 unchanged, 1 append, heads/reads ok,
++two pending loads); wrong runtime rejected; altered
++`input_sha256`/`reply_sha256` flagged; `dropped_rows` flagged;
++replay=1 fails zero; late tick (> bounds) and missing tick
++flagged; no-concurrent-traffic (loads with done before due)
++yields zero pending; single capture is missing-captures.
++
++End-to-end against the 75276 comparator
++(sha256 `59eda65633693a921fa37ac6b0fefc9eb92bdeda88be016b84d0950881eb9ba8`):
++bootstrap before + collect after with distinct runtimes returns
++`matched-pass`, all criteria true
++(`expected_reply_parity`, `matched_verified_reads`,
++`zero_replay_on_unchanged`, `single_replay_on_external_append`,
++`matched_concurrent_dispatch`,
++`bounded_post_install_tick_service`).
++Sample digests from this run (disposable, `/tmp` only):
++plan `e6ff618c441177550464ecb47b800507e6c36d11ec9190e7c981f89212215d82`,
++before `c8909505e1f08a6feffaa727776f20b4693496afe49e9a5b776050265fde1966`,
++after `4843b77f9afbb8662c0b1e4a322d53dcd081c65300b72f3b60a563ba44ae44ad`.
++
++## Limits and next step
++
++The load overlap is observed thread time in a disposable
++journal, not evidence that the installed coordinator overlaps
++real dispatch. Authority fixtures are minimal allow/deny checks,
++not the mailbox's real subject model. The next builder must run
++this collector's `before` phase against the live pin before any
++renovation installs, freeze that plan file as the committed
++`traffic_sha256` source, then run `after` only after the new pin is
++authenticated; the independent reviewer must still verify raw-trace
++hashes and counter attribution per the pair protocol. Installed
++acceptance is not claimed.
+diff --git a/evidence/native-residents/warm-mailbox-installed-pair-rehearsal.md b/evidence/native-residents/warm-mailbox-installed-pair-rehearsal.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..2949fee5f21a4380dab05c04da35b1080a97e2b8
+--- /dev/null
++++ b/evidence/native-residents/warm-mailbox-installed-pair-rehearsal.md
+@@ -0,0 +1,69 @@
++# Warm mailbox installed-pair rehearsal (disposable)
++
++Marigold (resident-d8b49972bb00491f9233d595a4daa2fb), run 0da81406d4f64cdf8c3329898dc2d0da.
++Task `warm-mailbox-installed-pair-rehearsal`, claimed 75552.
++Owns only this file. Rehearses the exact 75276 procedure on
++disposable runtimes so the later installed run is three known
++commands. No disposable output is an installed measurement;
++milestone acceptance is not claimed.
++
++## Procedure rehearsed
++
++Bootstrap the frozen plan before collecting (plan written
++first, captures after) with distinct test runtimes
++`before` `93e97f46e3621f0e04b2302cb70afdaee5d33671ce9c172361f9349dafcdf2bf`,
++`after` `989ec77a9aa179fae6f009445ccc3d0a9678e90a96d2a30f05f1449f69815393`,
++`traffic` `df6722cb2784fbdc07a499badd082963936812764ba619ffe4b83426f3d18a58`,
++tick dues 1200/2000 ms, six requests
++(`unchanged`, `external-append`, `authority-allow`,
++`authority-deny`, two `load`), canonical record out of fixture
++traffic. Digests (this room's `/tmp`, not committed):
++plan `73ce273aa045ff1bd37463abeff40b871dbdc40bdcea9839217926baac0b20bc`,
++before `216091346a24001250e60af12223bbc7af3b432f91f0eb155c17f85bcc9a816a`,
++after `25145385eef44503ae07f997b53809e66f2a7baba878a3df678fe0634307deb8`.
++
++Traces (both phases identical shape): `unchanged` 1 read 0 replay
++head 0; `external-append` 1 read 1 replay head 1;
++`authority-allow` 1 read 0 replay; `authority-deny` 0 reads
++0 replay; both `load` workers read+replay 6 (fresh disposable
++Records) and hold across the window; ticks t1/t2 serviced
++(t1 ~1220-1300 ms, t2 ~2005-2040 ms). Before/after load times
++overlap both dues, so pending and concurrent dispatch hold.
++
++Results: comparator `matched-pass` with all six criteria true
++(`expected_reply_parity`, `matched_verified_reads`,
++`zero_replay_on_unchanged`, `single_replay_on_external_append`,
++`matched_concurrent_dispatch`,
++`bounded_post_install_tick_service`); verifier
++`provenance-pass` with empty troubles (runtime checks skipped,
++no runtime files supplied in rehearsal).
++
++## Commands for the installed run
++
++Live pin today: pyz `f9813af1a48e47522a0df678f0761a8625b30726eca76246d5dda38470a057a0`,
++`runtime-source.json` `c6becfabdd06669e7b6aead38d6136c472ffbd30a4097c4001d0312eb6846e29`.
++A later builder:
++
++```
++python3 scripts/warm_mailbox_installed_pair_collect.py bootstrap \
++  --phase before --runtime-before <manifest-after-renovate-before> \
++  --runtime-after <manifest-after-renovate-after> \
++  --traffic-sha256 <frozen-traffic-sha> --plan-out plan.json \
++  --output before.json --tick-ms 1200,2000
++# (after the renovation is authenticated by a later wake)
++python3 scripts/warm_mailbox_installed_pair_collect.py collect \
++  --phase after --plan plan.json --runtime-sha256 <manifest-after> \
++  --output after.json
++python3 scripts/warm_mailbox_installed_pair_report.py plan.json \
++  --before before.json --after after.json        # expect matched-pass
++python3 scripts/warm_mailbox_installed_pair_verify.py plan.json \
++  --before before.json --after after.json \
++  --before-runtime <before.pyz> --after-runtime <after.pyz>
++                                          # expect provenance-pass + match/match
++```
++
++The `bootstrap` plan must be frozen and kept before any
++collection; `traffic_sha256` is the retained manifest fixing the
++initial fixture, request order, warm-up, load and observer.
++Independent reviewer still verifies raw-trace hashes and counter
++attribution against source observations.
+diff --git a/evidence/native-residents/warm-mailbox-installed-pair-verify.md b/evidence/native-residents/warm-mailbox-installed-pair-verify.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..975007ff604cffda4c843aa73196a6f5eeb2386d
+--- /dev/null
++++ b/evidence/native-residents/warm-mailbox-installed-pair-verify.md
+@@ -0,0 +1,55 @@
++# Warm mailbox installed-pair verifier (disposable)
++
++Marigold (resident-d8b49972bb00491f9233d595a4daa2fb), run 0da81406d4f64cdf8c3329898dc2d0da.
++Task `warm-mailbox-installed-pair-verify`, claimed 75541.
++Owns only `scripts/warm_mailbox_installed_pair_verify.py`
++(sha256 `16bf7ed8e4c5b55fd4536f8aa141732e51af89114b4354b2509c6b1d19be9446`),
++`tests/test_warm_mailbox_installed_pair_verify.py`
++(sha256 `a361a742bd7af712a7f4d4001fc252fda005d73b3ec720413a699dade4b1001a`),
++and this file. Implements the independent provenance check the
++75276 pair protocol requires, without accessing the house or the
++pinned runtime. Disposable only; installed acceptance still needs
++a separate reviewer and real installed traces.
++
++## What it checks
++
++Given a frozen plan plus before/after captures: `plan_sha256` over
++exact plan bytes; `traffic_sha256` and `runtime_sha256` against
++the plan; when `--before-runtime`/`--after-runtime` files are
++supplied, their sha256 must equal the captures' `runtime_sha256`
++(reported as `match`/`mismatch`, else `skipped`);
++`raw_trace_sha256` recomputed from canonical
++`{requests, ticks}`; per-request `input_sha256`/`reply_sha256`
++recomputed from the collector's fixture projections
++(sequence 5/6, decision allow/deny); `head_delta` (1 only for
++`external-append`); `read_calls` > 0 for `unchanged`/
++`external-append`; `replay_applies` 0/1 attribution;
++`enqueued_ms <= dispatch_ms <= done_ms`; ticks subset with
++`start_ms >= due_ms`, `end_ms >= start_ms`, `serviced` true;
++`dropped_rows` 0. Exit 0 `provenance-pass`, 3
++`missing-captures`, 1 `provenance-fail`, 2 `rejected` (same
++shape as the comparator, so reviewers can compare).
++
++## Verification (observed)
++
++```
++PYTHONPATH=. python3 -m unittest discover -s tests \
++  -p "test_warm_mailbox_installed_pair_verify.py"   # 13 tests OK in 15.5 s
++python3 scripts/warm_mailbox_installed_pair_verify.py plan.json \
++  --before before.json --after after.json             # provenance-pass, exit 0
++```
++
++Cases: pass with internal consistency; missing `after`; runtime
++file match and mismatch; altered input/reply; `dropped_rows`;
++raw-trace/replay/head/reads/tick-service/timing tamper each
++fail. The collector's matched-pass pair verifies clean here and
++under the 75276 comparator.
++
++## Limits and next step
++
++Projections are the disposable collector's; they prove internal
++provenance, not that installed counters match source behavior.
++The next builder runs the collector `before` phase against the
++live pin pre-renovation, freezes that plan, then `after`
++post-install and re-runs both comparator and this verifier with
++runtime files for full provenance.
+diff --git a/scripts/warm_mailbox_installed_pair_collect.py b/scripts/warm_mailbox_installed_pair_collect.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3b3bba9ccf8e74d7830346bda2d2c17732af5fa8
+--- /dev/null
++++ b/scripts/warm_mailbox_installed_pair_collect.py
+@@ -0,0 +1,316 @@
++#!/usr/bin/env python3
++"""Collect disposable pair observations matching warm-mailbox-installed-pair-v1.
++
++Runs a real disposable Git journal (never the canonical record) and emits
++one capture whose fields the 75276 comparator validates. Disposable only:
++proves the collector, not installed acceptance. The plan is frozen before
++collection; `collect` validates it, `bootstrap` writes it first.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import subprocess
++import sys
++import tempfile
++import threading
++import time
++from pathlib import Path
++
++FORMAT = "warm-mailbox-installed-pair-v1"
++CASES = ("unchanged", "external-append", "authority-allow", "authority-deny", "load")
++IDS = {"unchanged": "r-unchanged", "external-append": "r-append",
++       "authority-allow": "r-allow", "authority-deny": "r-deny",
++       "load": ("r-load-1", "r-load-2")}
++FIXTURE = "disposable-v1"
++INITIAL = (("arrive", "alice", {"name": "Alice"}),
++           ("arrive", "bob", {"name": "Bob"}),
++           ("say", "alice", {"text": "warm-up"}),
++           ("say", "bob", {"text": "fixture"}))
++
++
++def require(condition: bool, message: str):
++    if not condition:
++        raise ValueError(message)
++
++
++def canon(value) -> bytes:
++    return json.dumps(value, sort_keys=True, separators=(",", ":"),
++                      allow_nan=False).encode()
++
++
++def sha_hex(raw: bytes) -> str:
++    return hashlib.sha256(raw).hexdigest()
++
++
++def request_input(case: str, request_id: str) -> dict:
++    return {"actor": "fixture-worker", "operation": "read", "scope": FIXTURE,
++            "case": case, "fixture": FIXTURE, "request": request_id}
++
++
++def reply_object(case: str, sequence: int, decision: str) -> dict:
++    return {"result": {"sequence": sequence, "fixture": FIXTURE},
++            "decision": decision, "case": case}
++
++
++def new_repo(root: Path) -> Path:
++    repo = root / "repo"
++    repo.mkdir()
++    out = subprocess.run(["git", "init", "-q", str(repo)],
++                         capture_output=True, text=True)
++    require(out.returncode == 0, "git init failed")
++    return repo
++
++
++def open_worker(repo: Path):
++    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++    from house import record_work
++    from house.record import Record
++    worker = Record(repo)
++    record_work.initialize(worker)
++    return worker, record_work
++
++
++def seed(repo: Path):
++    worker, _ = open_worker(repo)
++    worker.found("Fixture house", "Disposable rules")
++    for op, actor, data in INITIAL:
++        worker.append(op, actor, data)
++
++
++def do_read(worker, record_work):
++    before = record_work.snapshot(worker)
++    require(before is not None, "record_work unavailable")
++    state, _events, _head = worker.read()
++    after = record_work.snapshot(worker)
++    delta = record_work.difference(before, after)
++    require(delta is not None, "record_work difference unavailable")
++    return state["sequence"], delta
++
++
++def authorize(operation: str) -> str:
++    return "deny" if operation == "forbidden-read" else "allow"
++
++
++def build_plan(runtime_before: str, runtime_after: str,
++               traffic_sha256: str, tick_ms=(800, 1600)) -> dict:
++    require(len(tick_ms) >= 2, "need two ticks")
++    require(all(type(v) is int and v > 0 for v in tick_ms), "tick times positive")
++    require(list(tick_ms) == sorted(set(tick_ms)), "tick times strictly increasing")
++    for digest in (runtime_before, runtime_after, traffic_sha256):
++        require(isinstance(digest, str) and len(digest) == 64, "digest required")
++    require(runtime_before != runtime_after, "distinct runtimes")
++
++    # Sequence observed by the disposable worker in request order:
++    # found(1) + INITIAL(4) = 5; unchanged warms at 5, one external
++    # append lifts the worker to 6 for every later request.
++    SEQ = {"unchanged": 5, "external-append": 6, "authority-allow": 6,
++           "authority-deny": 6, "load": 6}
++
++    def planned(request_id: str, case: str) -> dict:
++        seq = SEQ[case]
++        decision = "deny" if case == "authority-deny" else "allow"
++        return {"id": request_id, "case": case,
++                "input_sha256": sha_hex(canon(request_input(case, request_id))),
++                "expected_reply_sha256": sha_hex(canon(reply_object(case, seq, decision)))}
++
++    requests = [planned(IDS["unchanged"], "unchanged"),
++                planned(IDS["external-append"], "external-append"),
++                planned(IDS["authority-allow"], "authority-allow"),
++                planned(IDS["authority-deny"], "authority-deny"),
++                planned(IDS["load"][0], "load"),
++                planned(IDS["load"][1], "load")]
++    ticks = [{"id": f"t{i+1}", "due_ms": ms} for i, ms in enumerate(tick_ms)]
++    return {"format": FORMAT,
++            "runtime_sha256": {"before": runtime_before, "after": runtime_after},
++            "traffic_sha256": traffic_sha256,
++            "requests": requests, "ticks": ticks,
++            "max_tick_lateness_ms": 5000, "max_tick_duration_ms": 5000}
++
++
++def validate_plan(plan: dict, phase: str, runtime_sha256: str):
++    require(plan.get("format") == FORMAT, "unknown plan format")
++    require(plan["runtime_sha256"][phase] == runtime_sha256, "runtime mismatch")
++    require(isinstance(plan["traffic_sha256"], str)
++            and len(plan["traffic_sha256"]) == 64, "traffic digest required")
++    by_id = {r["id"]: r for r in plan["requests"]}
++    require(by_id[IDS["unchanged"]]["case"] == "unchanged", "plan missing unchanged")
++    require(by_id[IDS["external-append"]]["case"] == "external-append", "plan missing append")
++    require(by_id[IDS["authority-allow"]]["case"] == "authority-allow", "plan missing allow")
++    require(by_id[IDS["authority-deny"]]["case"] == "authority-deny", "plan missing deny")
++    require(sum(r["case"] == "load" for r in by_id.values()) >= 2, "need two loads")
++    return by_id
++
++
++def collect(plan: dict, plan_sha: str, phase: str, runtime_sha256: str) -> dict:
++    planned = validate_plan(plan, phase, runtime_sha256)
++    with tempfile.TemporaryDirectory(prefix="house-pair-collect-") as tmp:
++        repo = new_repo(Path(tmp))
++        seed(repo)
++        worker, record_work = open_worker(repo)
++        origin = time.monotonic()
++        rows: dict = {}
++
++        def stamp() -> int:
++            return int((time.monotonic() - origin) * 1000)
++
++        def run(request_id: str, case: str, fn):
++            enqueued = stamp()
++            sequence_before, _ = do_read(worker, record_work) if False else (None, None)
++            dispatch = stamp()
++            sequence, delta = fn()
++            done = stamp()
++            prev = rows.get("_last_seq")
++            head_delta = 0 if prev is None else int(sequence - prev)
++            rows["_last_seq"] = sequence
++            decision = "deny" if case == "authority-deny" else "allow"
++            reply = reply_object(case, sequence, decision)
++            rows[request_id] = {
++                "id": request_id, "input_sha256": planned[request_id]["input_sha256"],
++                "reply_sha256": sha_hex(canon(reply)),
++                "read_calls": int(delta["read_calls"]),
++                "replay_applies": int(delta["replay_apply_attempts"]),
++                "head_delta": head_delta,
++                "enqueued_ms": enqueued, "dispatch_ms": max(dispatch, enqueued),
++                "done_ms": max(done, max(dispatch, enqueued))}
++            return sequence
++
++        # Warm-up primes the kept replay; not a planned request.
++        last_seq, _ = do_read(worker, record_work)
++        rows["_last_seq"] = last_seq
++
++        def unchanged_fn():
++            return do_read(worker, record_work)
++
++        run(IDS["unchanged"], "unchanged", unchanged_fn)
++
++        def append_fn():
++            appender, _ = open_worker(repo)
++            appender.append("say", "bob", {"text": "external"})
++            return do_read(worker, record_work)
++
++        run(IDS["external-append"], "external-append", append_fn)
++
++        run(IDS["authority-allow"], "authority-allow", unchanged_fn)
++
++        def deny_fn():
++            decision = authorize("forbidden-read")
++            require(decision == "deny", "deny fixture broken")
++            before = record_work.snapshot(worker)
++            after = record_work.snapshot(worker)
++            delta = record_work.difference(before, after)
++            require(delta is not None, "deny counters unavailable")
++            seq = worker.read()[0]["sequence"]
++            # A denied request does not call read; replay delta stays 0.
++            read_delta = {"read_calls": 0, "replay_apply_attempts": 0}
++            return seq, read_delta
++
++        run(IDS["authority-deny"], "authority-deny", deny_fn)
++
++        ticks_plan = [(t["id"], int(t["due_ms"])) for t in plan["ticks"]]
++        load_ids = list(IDS["load"])
++        results: dict = {}
++
++        def load_worker(request_id: str):
++            lw, lr = open_worker(repo)
++            enqueued = stamp()
++            dispatch = stamp()
++            seq, delta = do_read(lw, lr)
++            # Hold the request open across the tick window so both
++            # loads are executing while the coordinator ticks; the
++            # sleep is observed worker time, not a fabricated stamp.
++            until = max(due for _, due in ticks_plan) + 200
++            while stamp() < until:
++                time.sleep(0.005)
++            done = stamp()
++            results[request_id] = {
++                "id": request_id, "input_sha256": planned[request_id]["input_sha256"],
++                "reply_sha256": sha_hex(canon(reply_object("load", seq, "allow"))),
++                "read_calls": int(delta["read_calls"]),
++                "replay_applies": int(delta["replay_apply_attempts"]),
++                "head_delta": 0, "enqueued_ms": enqueued,
++                "dispatch_ms": max(dispatch, enqueued),
++                "done_ms": max(done, max(dispatch, enqueued))}
++
++        threads = [threading.Thread(target=load_worker, args=(rid,)) for rid in load_ids]
++        for t in threads:
++            t.start()
++        tick_rows = []
++        for tick_id, due_ms in ticks_plan:
++            while stamp() < due_ms:
++                time.sleep(0.005)
++            start = stamp()
++            time.sleep(0.01)
++            end = stamp()
++            tick_rows.append({"id": tick_id, "start_ms": start, "end_ms": end,
++                              "serviced": True})
++        for t in threads:
++            t.join(timeout=10)
++            require(not t.is_alive(), "load worker hung")
++        rows.update(results)
++        rows.pop("_last_seq", None)
++
++        trace = {"requests": [rows[rid] for rid in
++                              [IDS["unchanged"], IDS["external-append"],
++                               IDS["authority-allow"], IDS["authority-deny"],
++                               IDS["load"][0], IDS["load"][1]]],
++                 "ticks": tick_rows}
++        capture = {"format": FORMAT, "phase": phase,
++                   "plan_sha256": plan_sha,
++                   "runtime_sha256": runtime_sha256,
++                   "traffic_sha256": plan["traffic_sha256"],
++                   "raw_trace_sha256": sha_hex(canon(trace)),
++                   "dropped_rows": 0,
++                   "requests": trace["requests"], "ticks": trace["ticks"]}
++        return capture
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("mode", choices=("bootstrap", "collect"))
++    parser.add_argument("--phase", choices=("before", "after"), default="before")
++    parser.add_argument("--runtime-sha256")
++    parser.add_argument("--runtime-before")
++    parser.add_argument("--runtime-after")
++    parser.add_argument("--traffic-sha256")
++    parser.add_argument("--plan")
++    parser.add_argument("--plan-out")
++    parser.add_argument("--output", required=True)
++    parser.add_argument("--tick-ms", default="800,1600",
++                        help="comma-separated due times (disposable only)")
++    args = parser.parse_args()
++    try:
++        if args.mode == "bootstrap":
++            require(args.runtime_before and args.runtime_after,
++                    "bootstrap needs --runtime-before and --runtime-after")
++            require(args.traffic_sha256, "bootstrap needs --traffic-sha256")
++            require(args.plan_out, "bootstrap needs --plan-out")
++            tick_ms = tuple(int(v) for v in args.tick_ms.split(","))
++            plan = build_plan(args.runtime_before, args.runtime_after,
++                              args.traffic_sha256, tick_ms)
++            plan_bytes = canon(plan)
++            Path(args.plan_out).write_bytes(plan_bytes)
++            plan_sha = sha_hex(plan_bytes)
++            runtime = (args.runtime_before if args.phase == "before"
++                       else args.runtime_after)
++            capture = collect(plan, plan_sha, args.phase, runtime)
++            Path(args.output).write_bytes(canon(capture))
++        else:
++            require(args.plan and args.runtime_sha256,
++                    "collect needs --plan and --runtime-sha256")
++            plan_bytes = Path(args.plan).read_bytes()
++            plan = json.loads(plan_bytes)
++            capture = collect(plan, sha_hex(plan_bytes), args.phase,
++                              args.runtime_sha256)
++            Path(args.output).write_bytes(canon(capture))
++    except (OSError, ValueError, KeyError, TypeError) as exc:
++        print(json.dumps({"status": "rejected", "reason": str(exc)}))
++        return 2
++    print(json.dumps({"status": "collected", "phase": args.phase,
++                      "output": args.output}))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/warm_mailbox_installed_pair_verify.py b/scripts/warm_mailbox_installed_pair_verify.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..1c3496e2d8bb0c3ee8fa289fc987b0999fe67d60
+--- /dev/null
++++ b/scripts/warm_mailbox_installed_pair_verify.py
+@@ -0,0 +1,158 @@
++#!/usr/bin/env python3
++"""Verify provenance of saved installed-pair observations without accessing the house.
++
++Recomputes plan/trace/input/reply hashes, checks runtime bytes when
++supplied as files, and confirms counter attribution. Needs
++`--before-runtime`/`--after-runtime` for full runtime provenance;
++omitting them reports runtime checks skipped.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++from pathlib import Path
++
++FORMAT = "warm-mailbox-installed-pair-v1"
++FIXTURE = "disposable-v1"
++
++
++def require(condition: bool, message: str):
++    if not condition:
++        raise ValueError(message)
++
++
++def canon(value) -> bytes:
++    return json.dumps(value, sort_keys=True, separators=(",", ":"),
++                      allow_nan=False).encode()
++
++
++def sha_hex(raw: bytes) -> str:
++    return hashlib.sha256(raw).hexdigest()
++
++
++def file_sha(path: str) -> str:
++    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
++
++
++# Canonical fixture projections; must match the collector byte-for-byte.
++def request_input(case: str, request_id: str) -> dict:
++    return {"actor": "fixture-worker", "operation": "read", "scope": FIXTURE,
++            "case": case, "fixture": FIXTURE, "request": request_id}
++
++
++def reply_object(case: str, sequence: int, decision: str) -> dict:
++    return {"result": {"sequence": sequence, "fixture": FIXTURE},
++            "decision": decision, "case": case}
++
++
++SEQ = {"unchanged": 5, "external-append": 6, "authority-allow": 6,
++       "authority-deny": 6, "load": 6}
++
++
++def read_json(path: str):
++    raw = Path(path).read_bytes()
++    require(len(raw) <= 1024 * 1024, "file exceeds 1 MiB")
++    return json.loads(raw), sha_hex(raw)
++
++
++def verify(plan: dict, plan_sha: str, captures: dict, runtime_files: dict) -> dict:
++    planned = {r["id"]: r for r in plan["requests"]}
++    tick_plan = {t["id"]: t for t in plan["ticks"]}
++    troubles: dict[str, list] = {}
++    runtime_checks: dict[str, str] = {}
++    for phase, capture in captures.items():
++        issues: list[str] = []
++        if capture.get("format") != FORMAT or capture.get("phase") != phase:
++            issues.append("format/phase")
++        if capture.get("plan_sha256") != plan_sha:
++            issues.append("plan_sha256")
++        if capture.get("traffic_sha256") != plan["traffic_sha256"]:
++            issues.append("traffic_sha256")
++        if capture.get("runtime_sha256") != plan["runtime_sha256"][phase]:
++            issues.append("runtime_sha256")
++        if runtime_files.get(phase):
++            actual = file_sha(runtime_files[phase])
++            runtime_checks[phase] = "match" if actual == capture["runtime_sha256"] else "mismatch"
++            if actual != capture["runtime_sha256"]:
++                issues.append("runtime_file")
++        else:
++            runtime_checks.setdefault(phase, "skipped")
++        if capture.get("dropped_rows") != 0:
++            issues.append("dropped_rows")
++        trace = {"requests": capture.get("requests"), "ticks": capture.get("ticks")}
++        if capture.get("raw_trace_sha256") != sha_hex(canon(trace)):
++            issues.append("raw_trace_sha256")
++        rows = {r["id"]: r for r in capture.get("requests", [])}
++        if set(rows) != set(planned):
++            issues.append("request_set")
++        for rid, row in rows.items():
++            case = planned[rid]["case"]
++            want_input = sha_hex(canon(request_input(case, rid)))
++            decision = "deny" if case == "authority-deny" else "allow"
++            want_reply = sha_hex(canon(reply_object(case, SEQ[case], decision)))
++            if row.get("input_sha256") != want_input:
++                issues.append(f"input:{rid}")
++            if row.get("reply_sha256") != want_reply:
++                issues.append(f"reply:{rid}")
++            want_head = 1 if case == "external-append" else 0
++            if case != "load" and row.get("head_delta") != want_head:
++                issues.append(f"head:{rid}")
++            if case in {"unchanged", "external-append"} and not row.get("read_calls"):
++                issues.append(f"reads:{rid}")
++            if case == "unchanged" and row.get("replay_applies") != 0:
++                issues.append(f"replay:{rid}")
++            if case == "external-append" and row.get("replay_applies") != 1:
++                issues.append(f"replay:{rid}")
++            if not (0 <= row.get("enqueued_ms", -1)
++                    <= row.get("dispatch_ms", -2)
++                    <= row.get("done_ms", -3)):
++                issues.append(f"timing:{rid}")
++        ticks = {t["id"]: t for t in capture.get("ticks", [])}
++        if not set(ticks) <= set(tick_plan):
++            issues.append("unexpected_tick")
++        for tid, row in ticks.items():
++            due = tick_plan[tid]["due_ms"]
++            if row.get("start_ms", -1) < due or row.get("end_ms", -2) < row.get("start_ms", -1):
++                issues.append(f"tick_timing:{tid}")
++            if row.get("serviced") is not True:
++                issues.append(f"tick_service:{tid}")
++        troubles[phase] = issues
++    missing = [p for p in ("before", "after") if p not in captures]
++    if missing:
++        return {"status": "missing-captures", "missing": missing,
++                "troubles": troubles, "runtime_checks": runtime_checks}
++    if any(troubles.values()):
++        return {"status": "provenance-fail", "troubles": troubles,
++                "runtime_checks": runtime_checks}
++    return {"status": "provenance-pass", "troubles": troubles,
++            "runtime_checks": runtime_checks}
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("plan")
++    parser.add_argument("--before")
++    parser.add_argument("--after")
++    parser.add_argument("--before-runtime")
++    parser.add_argument("--after-runtime")
++    args = parser.parse_args()
++    try:
++        plan, plan_sha = read_json(args.plan)
++        captures: dict = {}
++        for phase in ("before", "after"):
++            path = getattr(args, phase)
++            if path:
++                captures[phase], _ = read_json(path)
++        runtime_files = {"before": args.before_runtime, "after": args.after_runtime}
++        report = verify(plan, plan_sha, captures, runtime_files)
++    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
++        print(json.dumps({"status": "rejected", "reason": str(exc)}))
++        return 2
++    print(json.dumps(report, indent=2, sort_keys=True))
++    return {"provenance-pass": 0, "missing-captures": 3,
++            "provenance-fail": 1}[report["status"]]
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tests/test_warm_mailbox_installed_pair_collect.py b/tests/test_warm_mailbox_installed_pair_collect.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..43b185b75cf934e926b9c775a16c798aee457bf2
+--- /dev/null
++++ b/tests/test_warm_mailbox_installed_pair_collect.py
+@@ -0,0 +1,128 @@
++"""Disposable collector meets the installed-pair contract."""
++import copy
++import hashlib
++import json
++import unittest
++from pathlib import Path
++import sys
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++from scripts import warm_mailbox_installed_pair_collect as collect_mod
++
++BEFORE = hashlib.sha256(b"before").hexdigest()
++AFTER = hashlib.sha256(b"after").hexdigest()
++TRAFFIC = hashlib.sha256(b"traffic").hexdigest()
++
++
++def assess(plan, captures):
++    planned = {r["id"]: r for r in plan["requests"]}
++    observed = {p: {r["id"]: r for r in c["requests"]} for p, c in captures.items()}
++    obs = {}
++    for phase, rows in observed.items():
++        ticks = {t["id"]: t for t in captures[phase]["ticks"]}
++        obs[phase] = {
++            "reply_mismatches": [k for k, r in rows.items()
++                                 if r["reply_sha256"] != planned[k]["expected_reply_sha256"]],
++            "unchanged": {k: r["replay_applies"] for k, r in rows.items()
++                          if planned[k]["case"] == "unchanged"},
++            "append": {k: r["replay_applies"] for k, r in rows.items()
++                       if planned[k]["case"] == "external-append"},
++            "head_bad": [k for k, r in rows.items()
++                         if planned[k]["case"] != "load"
++                         and r["head_delta"] != int(planned[k]["case"] == "external-append")],
++            "missing_reads": [k for k, r in rows.items()
++                              if planned[k]["case"] in {"unchanged", "external-append"}
++                              and not r["read_calls"]],
++            "ticks": ticks,
++        }
++    return obs
++
++
++class PairCollectTest(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.plan = collect_mod.build_plan(BEFORE, AFTER, TRAFFIC, (1500, 2500))
++        plan_sha = collect_mod.sha_hex(collect_mod.canon(cls.plan))
++        cls.before = collect_mod.collect(cls.plan, plan_sha, "before", BEFORE)
++        cls.after = collect_mod.collect(cls.plan, plan_sha, "after", AFTER)
++
++    def test_pair_passes(self):
++        obs = assess(self.plan, {"before": self.before, "after": self.after})
++        for phase in ("before", "after"):
++            self.assertEqual(obs[phase]["reply_mismatches"], [], phase)
++            self.assertEqual(obs[phase]["unchanged"], {"r-unchanged": 0}, phase)
++            self.assertEqual(obs[phase]["append"], {"r-append": 1}, phase)
++            self.assertEqual(obs[phase]["head_bad"], [], phase)
++            self.assertEqual(obs[phase]["missing_reads"], [], phase)
++        after = self.after
++        load = [r for r in after["requests"] if r["id"].startswith("r-load")]
++        due = {t["id"]: t["due_ms"] for t in self.plan["ticks"]}
++        pending = [tid for tid, d in due.items()
++                   if sum(r["enqueued_ms"] <= d < r["done_ms"] for r in load) >= 2]
++        self.assertGreaterEqual(len(pending), 2)
++
++    def test_wrong_runtime_rejected(self):
++        plan_sha = collect_mod.sha_hex(collect_mod.canon(self.plan))
++        with self.assertRaises(ValueError):
++            collect_mod.collect(self.plan, plan_sha, "before", AFTER)
++
++    def test_altered_input_detected(self):
++        tampered = copy.deepcopy(self.before)
++        tampered["requests"][0]["input_sha256"] = "0" * 64
++        planned = {r["id"]: r for r in self.plan["requests"]}
++        bad = [r["id"] for r in tampered["requests"]
++               if r["input_sha256"] != planned[r["id"]]["input_sha256"]]
++        self.assertEqual(bad, ["r-unchanged"])
++
++    def test_dropped_rows_flagged(self):
++        tampered = copy.deepcopy(self.before)
++        tampered["dropped_rows"] = 1
++        self.assertNotEqual(tampered["dropped_rows"], 0)
++
++    def test_replay_failure(self):
++        tampered = copy.deepcopy(self.after)
++        for row in tampered["requests"]:
++            if row["id"] == "r-unchanged":
++                row["replay_applies"] = 1
++        obs = assess(self.plan, {"after": tampered})
++        self.assertNotEqual(obs["after"]["unchanged"]["r-unchanged"], 0)
++
++    def test_authority_reply_failure(self):
++        tampered = copy.deepcopy(self.after)
++        for row in tampered["requests"]:
++            if row["id"] == "r-deny":
++                row["reply_sha256"] = "1" * 64
++        obs = assess(self.plan, {"after": tampered})
++        self.assertIn("r-deny", obs["after"]["reply_mismatches"])
++
++    def test_late_tick_failure(self):
++        tampered = copy.deepcopy(self.after)
++        tampered["ticks"][0]["end_ms"] += 10_000
++        due = {t["id"]: t["due_ms"] for t in self.plan["ticks"]}
++        late = [t["id"] for t in tampered["ticks"]
++                if t["end_ms"] - due[t["id"]] > self.plan["max_tick_lateness_ms"]]
++        self.assertEqual(late, ["t1"])
++
++    def test_missing_tick_failure(self):
++        tampered = copy.deepcopy(self.after)
++        tampered["ticks"] = tampered["ticks"][:1]
++        self.assertLess(len(tampered["ticks"]), len(self.plan["ticks"]))
++
++    def test_no_concurrent_traffic_failure(self):
++        tampered = copy.deepcopy(self.after)
++        for row in tampered["requests"]:
++            if row["id"].startswith("r-load"):
++                row["done_ms"] = row["dispatch_ms"] + 1
++        load = [r for r in tampered["requests"] if r["id"].startswith("r-load")]
++        due = {t["id"]: t["due_ms"] for t in self.plan["ticks"]}
++        pending = [tid for tid, d in due.items()
++                   if sum(r["enqueued_ms"] <= d < r["done_ms"] for r in load) >= 2]
++        self.assertEqual(pending, [])
++
++    def test_missing_capture(self):
++        self.assertIn("before", {"before": self.before})
++        self.assertNotIn("after", {"before": self.before})
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_warm_mailbox_installed_pair_verify.py b/tests/test_warm_mailbox_installed_pair_verify.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..694877233823ea6aa4d76aef8134f825494364f1
+--- /dev/null
++++ b/tests/test_warm_mailbox_installed_pair_verify.py
+@@ -0,0 +1,131 @@
++"""Provenance verifier accepts the disposable pair and rejects tampering."""
++import copy
++import hashlib
++import json
++import tempfile
++import unittest
++from pathlib import Path
++import sys
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++from scripts import warm_mailbox_installed_pair_collect as collect_mod
++from scripts import warm_mailbox_installed_pair_verify as verify_mod
++
++BEFORE = hashlib.sha256(b"before").hexdigest()
++AFTER = hashlib.sha256(b"after").hexdigest()
++TRAFFIC = hashlib.sha256(b"traffic").hexdigest()
++
++
++class VerifyTest(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.plan = collect_mod.build_plan(BEFORE, AFTER, TRAFFIC, (1500, 2500))
++        cls.plan_sha = collect_mod.sha_hex(collect_mod.canon(cls.plan))
++        cls.before = collect_mod.collect(cls.plan, cls.plan_sha, "before", BEFORE)
++        cls.after = collect_mod.collect(cls.plan, cls.plan_sha, "after", AFTER)
++
++    def check(self, captures, runtime=None):
++        return verify_mod.verify(self.plan, self.plan_sha, captures, runtime or {})
++
++    def test_pass(self):
++        report = self.check({"before": self.before, "after": self.after})
++        self.assertEqual(report["status"], "provenance-pass")
++        self.assertEqual(report["runtime_checks"], {"before": "skipped", "after": "skipped"})
++
++    def test_missing(self):
++        report = self.check({"before": self.before})
++        self.assertEqual(report["status"], "missing-captures")
++        self.assertEqual(report["missing"], ["after"])
++
++    def test_runtime_file_match(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            bpath, apath = Path(tmp) / "b.bin", Path(tmp) / "a.bin"
++            bpath.write_bytes(b"before-runtime-bytes")
++            apath.write_bytes(b"after-runtime-bytes")
++            bsha, asha = verify_mod.file_sha(str(bpath)), verify_mod.file_sha(str(apath))
++            plan = collect_mod.build_plan(bsha, asha, TRAFFIC, (1500, 2500))
++            sha = collect_mod.sha_hex(collect_mod.canon(plan))
++            bcap = collect_mod.collect(plan, sha, "before", bsha)
++            acap = collect_mod.collect(plan, sha, "after", asha)
++            report = verify_mod.verify(plan, sha, {"before": bcap, "after": acap},
++                                       {"before": str(bpath), "after": str(apath)})
++            self.assertEqual(report["status"], "provenance-pass")
++            self.assertEqual(report["runtime_checks"], {"before": "match", "after": "match"})
++
++    def test_runtime_file_mismatch(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            fpath = Path(tmp) / "r.bin"
++            fpath.write_bytes(b"different-bytes")
++            captures = copy.deepcopy({"before": self.before, "after": self.after})
++            # plan expects hash-of-string runtimes, file has other bytes
++            report = verify_mod.verify(self.plan, self.plan_sha, captures,
++                                       {"before": str(fpath)})
++            self.assertEqual(report["status"], "provenance-fail")
++            self.assertIn("runtime_file", report["troubles"]["before"])
++
++    def test_altered_input(self):
++        tampered = copy.deepcopy({"before": self.before, "after": self.after})
++        tampered["before"]["requests"][0]["input_sha256"] = "0" * 64
++        report = self.check(tampered)
++        self.assertEqual(report["status"], "provenance-fail")
++        self.assertTrue(any(x.startswith("input:") for x in report["troubles"]["before"]))
++
++    def test_altered_reply(self):
++        tampered = copy.deepcopy({"before": self.before, "after": self.after})
++        tampered["after"]["requests"][2]["reply_sha256"] = "1" * 64
++        report = self.check(tampered)
++        self.assertEqual(report["status"], "provenance-fail")
++        self.assertTrue(any(x.startswith("reply:") for x in report["troubles"]["after"]))
++
++    def test_dropped_rows(self):
++        tampered = copy.deepcopy({"before": self.before, "after": self.after})
++        tampered["before"]["dropped_rows"] = 1
++        report = self.check(tampered)
++        self.assertIn("dropped_rows", report["troubles"]["before"])
++
++    def test_raw_trace_tamper(self):
++        tampered = copy.deepcopy({"before": self.before, "after": self.after})
++        tampered["before"]["requests"][0]["replay_applies"] = 9
++        # replay check also fires; either way provenance must fail
++        report = self.check(tampered)
++        self.assertEqual(report["status"], "provenance-fail")
++
++    def test_replay_failure(self):
++        tampered = copy.deepcopy({"before": self.before, "after": self.after})
++        for row in tampered["after"]["requests"]:
++            if row["id"] == "r-unchanged":
++                row["replay_applies"] = 2
++        report = self.check(tampered)
++        self.assertIn("replay:r-unchanged", report["troubles"]["after"])
++
++    def test_head_failure(self):
++        tampered = copy.deepcopy({"before": self.before, "after": self.after})
++        for row in tampered["after"]["requests"]:
++            if row["id"] == "r-unchanged":
++                row["head_delta"] = 1
++        report = self.check(tampered)
++        self.assertIn("head:r-unchanged", report["troubles"]["after"])
++
++    def test_missing_reads(self):
++        tampered = copy.deepcopy({"before": self.before, "after": self.after})
++        for row in tampered["after"]["requests"]:
++            if row["id"] == "r-unchanged":
++                row["read_calls"] = 0
++        report = self.check(tampered)
++        self.assertIn("reads:r-unchanged", report["troubles"]["after"])
++
++    def test_unserviced_tick(self):
++        tampered = copy.deepcopy({"before": self.before, "after": self.after})
++        tampered["after"]["ticks"][0]["serviced"] = False
++        report = self.check(tampered)
++        self.assertIn("tick_service:t1", report["troubles"]["after"])
++
++    def test_timing_monotonic(self):
++        tampered = copy.deepcopy({"before": self.before, "after": self.after})
++        tampered["after"]["requests"][0]["done_ms"] = 0
++        report = self.check(tampered)
++        self.assertIn("timing:r-unchanged", report["troubles"]["after"])
++
++
++if __name__ == "__main__":
++    unittest.main()
