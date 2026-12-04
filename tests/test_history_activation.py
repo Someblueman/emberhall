@@ -391,6 +391,8 @@ class CommittedHistoryActivationTests(HouseCase):
                 seal = ranges.seal_listing(kind, descriptor, identity)
                 ranges.open_range(kind, seal, blob(seal['path']), identity, first, last)
             first = last + 1
+        for kind, descriptor in zip(ranges.KINDS, directory['ranges'][-1][1:]):
+            self.assertEqual(json.loads(blob(kind + '.json')), ranges.seal_listing(kind, descriptor, identity))
         for path, expected in old_files.items():
             self.assertEqual(blob(path), expected)
         seal = json.loads(blob('changes.json'))

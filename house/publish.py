@@ -306,9 +306,9 @@ def write_private(path: Path, data: bytes) -> None:
     os.replace(temporary, path)
 
 
-def companion_producer(private):
+def read_companion_checkpoint(private):
     """Only the publisher's bounded private derived cache may seed reuse."""
-    from .history_companion_publish import IncrementalProducer, MAX_REUSE_BYTES
+    from .history_companion_publish import MAX_REUSE_BYTES
     try:
         descriptor = os.open(private / HISTORY_COMPANION_CACHE,
                              os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -316,8 +316,15 @@ def companion_producer(private):
             info = os.fstat(cached.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_REUSE_BYTES+65:
                 raise ValueError('Invalid private companion checkpoint')
-            body = cached.read(MAX_REUSE_BYTES+66)
-        return IncrementalProducer(body)
+            return cached.read(MAX_REUSE_BYTES+66)
+    except (OSError, ValueError):
+        return None
+
+
+def companion_producer(private):
+    from .history_companion_publish import IncrementalProducer
+    try:
+        return IncrementalProducer(read_companion_checkpoint(private))
     except (OSError, ValueError, RecursionError):
         return IncrementalProducer()
 
@@ -661,11 +668,14 @@ def retain_history_companions(contents, read_previous):
     candidates = [current]
     # Support migration from a publication without the recovery manifest.
     old = [read_previous(kind + ".json", 2048) for kind in kinds]
-    if all(old):
-        try:
+    old_ranges = read_previous(ranges.LISTING, ranges.MAX_LISTING)
+    try:
+        if old_ranges is not None and old[2] is not None:
+            candidates.append({"ranges": json.loads(old_ranges), "changes": json.loads(old[2])})
+        elif all(old):
             candidates.append(dict(zip(kinds, map(json.loads, old))))
-        except ValueError:
-            pass
+    except ValueError:
+        pass
     old_manifest = read_previous(manifest, 131072)
     if old_manifest is not None:
         try:
@@ -900,18 +910,22 @@ def prepare_history_fragments(history_body, parts, public_nodes, identity, count
             (entry[2] for entry in archive_listing["lessons"]), default=0)
     checkpoint = None
     if ranged:
-        companion_files, index = ranges.prepare(history_body, parts, public_nodes=public_nodes,
-                                                 expected_identity={**identity, "last_sequence": count})
+        companion_files, index, checkpoint = ranges.prepare_incremental(
+            history_body, parts, public_nodes=public_nodes, expected_identity={**identity, "last_sequence": count},
+            checkpoint=read_companion_checkpoint(private))
         costs = ranges.transfers(companion_files, index)
-        reserve = max(costs)
+
+        def reserve(first, stop):
+            return ranges.range_reserve(costs, first, stop) + archive_transfer
     else:
-        reserve = MAX_BUNDLE_BYTES
+        reserve = MAX_BUNDLE_BYTES + archive_transfer
     files, _ = portion_files(history_body, parts, private / "history-portion-cache",
                              codec_identity=portion_identity(), public_nodes=public_nodes,
-                             overhead=reserve + archive_transfer)
+                             overhead=reserve)
     portion_body = files["history-portions.json"]
     if ranged:
         cold = ranges.verify_visit(portion_body, index, costs, archive_transfer)
+        ranges.legacy_listings(companion_files, index)
     else:
         producer = companion_producer(private)
         companion_files, stats = producer.prepare(
@@ -988,7 +1002,9 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
         from .history_companion_ranges import LISTING as COMPANION_RANGES, VERSION as RANGE_VERSION
         ranged = portion_requested and COMPANION_RANGES.encode() in contents["house.js"]
         companion_version = RANGE_VERSION if ranged else 1
-        companion_listings = (COMPANION_RANGES,) if ranged else ("rooms.json", "summary.json")
+        companion_listings = ("rooms.json", "summary.json")
+        if ranged:
+            companion_listings += (COMPANION_RANGES,)
         if portion_requested:
             summary["history_portions_version"] = 1
             summary["history_companions_version"] = companion_version

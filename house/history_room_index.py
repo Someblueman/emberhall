@@ -24,6 +24,7 @@ MAX_RESULT_BYTES = 4_000_000
 MAX_FRAMES = 225_000
 MAX_TASKS = 8_000
 MAX_RECORDS = 100_000
+MAX_REVIEW_WORK = 250_000
 MAX_SLOTS = 1_000_000
 MAX_TEXT_BYTES = 16_384
 MAX_LISTING_BYTES = 2048
@@ -304,11 +305,13 @@ def task_title_at(value, task_id, ordinal, fallback_moment):
     return task_id.replace('-', ' ')
 
 
-def _reviewers(moment):
+def _reviewers(moment, task_ids):
     # This reducer intentionally uses names at the selected moment; event actors
     # above use the names at their events. No run bodies enter the companion.
     def integer(v):
         return type(v) in (int, float) and math.isfinite(v) and v == int(v)
+    if not task_ids:
+        return {}
     runs = [r for r in moment.get('runs', []) if not integer(r.get('sequence')) or r['sequence'] <= moment['seq']]
     names = {r.get('id'): r.get('name') for r in moment.get('residents', [])}
     by_run = {}
@@ -318,13 +321,27 @@ def _reviewers(moment):
         if match and assignment.get('lane') == 'review' and run.get('outcome') == 'success':
             by_run.setdefault(match[1], []).append(run)
     result = {}
+    work = 0
+    answer_bytes = 0
     for run in runs:
+        matches = by_run.get(run.get('id'), [])
+        receipts = run.get('finished_tasks', [])
+        if not matches or not receipts:
+            continue
+        work += len(matches) + len(receipts)
+        if work > MAX_REVIEW_WORK:
+            raise ValueError('Workshop reviewer work exceeds budget')
         reviewers = list(dict.fromkeys(names.get(r.get('resident')) or r.get('resident')
-                         for r in by_run.get(run.get('id'), []) if r.get('resident') != run.get('resident')))
+                         for r in matches if r.get('resident') != run.get('resident')))
         if reviewers:
-            for done in run.get('finished_tasks', []):
-                if not integer(done.get('sequence')) or done['sequence'] <= moment['seq']:
-                    result[done.get('task')] = reviewers
+            size = sum(len(packed(name)) + 1 for name in reviewers) + 2
+            for done in receipts:
+                task = done.get('task')
+                if task in task_ids and (not integer(done.get('sequence')) or done['sequence'] <= moment['seq']):
+                    answer_bytes += size
+                    if answer_bytes > MAX_RESULT_BYTES:
+                        raise ValueError('Workshop reviewer answer exceeds byte budget')
+                    result[task] = reviewers
     return result
 
 
@@ -337,12 +354,10 @@ def workshop_tasks(value, end, moment, at):
     _end(value, end)
     if moment.get('seq') != value['sequences'][end]:
         raise ValueError('Moment/index sequence mismatch')
-    # The transport bounds run bodies. Charge reviewer names in the answer
-    # instead of charging the entire run history against the Workshop budget.
+    # The transport bounds run bodies, and _reviewers bounds the join work.
     context = {key: moment.get(key, []) for key in ('tasks', 'residents')}
     _bounded(context, MAX_RESULT_BYTES, 'Selected workshop context')
     visible = {t['id']: t for t in moment.get('tasks', [])}
-    reviewers = _reviewers(moment)
     records = {}
     for task_id in value['task_order']:
         entry = value['tasks'][task_id]
@@ -367,6 +382,7 @@ def workshop_tasks(value, end, moment, at):
     for task_id, task in visible.items():
         if task_id not in records:
             records[task_id] = {**_metadata(task), 'events': []}
+    reviewers = _reviewers(moment, records)
     answer = []
     for task_id, row in records.items():
         status = row.get('status')

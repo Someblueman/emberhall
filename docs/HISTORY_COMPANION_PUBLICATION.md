@@ -15,8 +15,8 @@ and binds the files to the captured house, journal and source identities.
 The six-million-byte cold-visit limit includes companion transfers, the
 portion listing, metadata, the selected portion and Archive transfer.
 Version 1 reserves the whole bundle ceiling when sizing portions.
-Version 2 reserves the largest actual companion pair plus directory and
-catch-up transfers.
+Version 2 reserves the companion pair for each portion's sequence range,
+plus directory and catch-up transfers.
 
 Clients that request `history-companion-ranges.json` use companion version 2.
 The directory covers the publication in contiguous ranges of 4,096 frames.
@@ -30,9 +30,17 @@ ledger can open an older task at its handoff event.
 The reader downloads only the two sealed indexes for its requested sequence
 and keeps the directory for subsequent selections in the same publication.
 An absent directory falls back to the version 1 room and summary listings.
+For cached version 1 pages, `rooms.json` and `summary.json` still open the
+current publication using its latest range. Reload the page to browse
+earlier ranges.
 Catch-up changes and Archive trails retain their existing formats. Publication
 checks the largest transfer across intersecting portion and companion ranges,
 including the optional catch-up index and largest Archive trail.
+
+The private checkpoint binds completed ranges and the active range's bounded
+frame context to the verified public prefix. Appends project only new frames
+and rebuild only the affected range. Completed views are resealed for the
+new publication identity.
 
 Only after all fragments verify does the existing separate Git index construct
 one public tree. The compare-and-swap ref update installs all listings and

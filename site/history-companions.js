@@ -2,6 +2,7 @@
 (function(root){
 "use strict";
 const LIMITS=Object.freeze({index:20000000,result:4000000,frames:225000,tasks:8000,rows:100000,slots:1000000,text:16384});
+const MAX_REVIEW_WORK=250000;
 const encoder=new TextEncoder(), bytes=value=>encoder.encode(JSON.stringify(value)).length;
 const object=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
 const own=(value,key)=>Object.hasOwn(value,key);
@@ -102,7 +103,8 @@ function taskTitleAt(value,id,ordinal,fallback){
   if(own(value.tasks,id))for(const at of [ordinal,ordinal-1]){const row=snapshot(value.tasks[id],at);if(row!==null)return row.title;}
   const row=(fallback.tasks||[]).find(t=>t.id===id);return row?row.plain||row.title:id.replaceAll("-"," ");
 }
-function taskReviewers(moment) {
+function taskReviewers(moment,records) {
+  if(!records.size)return new Map();
   const runs=(moment.runs||[]).filter(r=>!Number.isInteger(r.sequence)||r.sequence<=moment.seq);
   const names=new Map((moment.residents||[]).map(r=>[r.id,r.name]));
   const byRun=new Map();
@@ -112,21 +114,30 @@ function taskReviewers(moment) {
     const list=byRun.get(match[1])||[];list.push(run);byRun.set(match[1],list);
   }
   const result=new Map();
+  let work=0,answerBytes=0;
   for(const run of runs) {
-    const reviewers=[...new Set((byRun.get(run.id)||[]).filter(r=>r.resident!==run.resident).map(r=>names.get(r.resident)||r.resident))];
+    const matches=byRun.get(run.id),receipts=run.finished_tasks;
+    if(!matches?.length||!receipts?.length)continue;
+    work+=matches.length+receipts.length;
+    if(work>MAX_REVIEW_WORK)fail("Workshop reviewer work exceeds budget");
+    const reviewers=[...new Set(matches.filter(r=>r.resident!==run.resident).map(r=>names.get(r.resident)||r.resident))];
     if(!reviewers.length)continue;
-    for(const done of run.finished_tasks||[]) {
-      if(!Number.isInteger(done.sequence)||done.sequence<=moment.seq)result.set(done.task,reviewers);
+    const size=reviewers.reduce((size,name)=>size+bytes(name)+1,2);
+    for(const done of receipts) {
+      if(records.has(done.task)&&(!Number.isInteger(done.sequence)||done.sequence<=moment.seq)){
+        answerBytes+=size;
+        if(answerBytes>LIMITS.result)fail("Workshop reviewer answer exceeds byte budget");
+        result.set(done.task,reviewers);
+      }
     }
   }
   return result;
 }
 function workshopTasks(value,ordinal,moment,at){
   end(value,ordinal);if(moment.seq!==value.sequences[ordinal])fail("Selected moment sequence mismatch");
-  // The frame reader already bounds runs. Workshop takes reviewer names from
-  // them, and the answer limit still bounds the names actually returned.
+  // The frame reader bounds runs, while taskReviewers bounds the join work.
   bounded({tasks:moment.tasks||[],residents:moment.residents||[]},LIMITS.result,"Workshop context");
-  const visible=new Map((moment.tasks||[]).map(t=>[t.id,t])),records=new Map(),reviewers=taskReviewers(moment);
+  const visible=new Map((moment.tasks||[]).map(t=>[t.id,t])),records=new Map();
   for(const id of value.task_order){
     const entry=value.tasks[id],state=floor(entry.states,ordinal);if(state<0)continue;
     let row=clone(entry.states[state][1]);const presence=entry.presence[floor(entry.presence,ordinal)],lastSeen=Math.min(ordinal,presence[1]);
@@ -136,6 +147,7 @@ function workshopTasks(value,ordinal,moment,at){
     if(visible.has(id)||row.status==="done"){row.events=clone(events.map(e=>e[1]));records.set(id,row);}
   }
   for(const [id,task] of visible)if(!records.has(id))records.set(id,{...metadata(task),events:[]});
+  const reviewers=taskReviewers(moment,records);
   const result=[...records.values()].map(row=>({...row,state:row.status==="done"?"done":row.status==="claimed"&&Number.isFinite(row.until)&&row.until<=at?"expired":row.status==="claimed"?"claimed":row.status==="open"?"unassigned":"unknown",reviewers:clone(reviewers.get(row.id)||[])}));
   bounded(result,LIMITS.result,"Workshop answer");return result;
 }

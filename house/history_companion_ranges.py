@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from itertools import islice
+import hashlib
 import json
+import marshal
 import re
 
 from . import history_changes as changes, history_room_index as rooms, history_summary_index as summaries
-from .history_companion_publish import PublicViews
+from .history_companion_publish import MAX_REUSE_BYTES, PublicViews, prefix_fingerprints, producer_revision
 from .history_portions import MAX_VISIT, validate_listing as validate_portions
 
 LISTING = "history-companion-ranges.json"
@@ -14,6 +16,7 @@ VERSION = 2
 RANGE_FRAMES = 4096
 LOOKBACK = 601
 MAX_LISTING = 128_000
+CHECKPOINT_TAG = b"ranges\0"
 KINDS = ("rooms", "summary")
 MODULES = (rooms, summaries)
 
@@ -101,24 +104,113 @@ def carry_summary(summary, room, old_growth, old_completions, core):
 
 def prepare(history_body, parts, *, public_nodes, expected_identity):
     """Build bounded room/summary indexes and the existing optional catch-up index."""
+    files, index, _ = prepare_incremental(history_body, parts, public_nodes=public_nodes,
+                                          expected_identity=expected_identity)
+    return files, index
+
+
+def cache_revision():
+    digest = hashlib.sha256(producer_revision().encode())
+    digest.update(__loader__.get_data(__file__))
+    return digest.hexdigest()
+
+
+def read_checkpoint(checkpoint, revision, archive):
+    # This is a bounded, private publisher checkpoint, never a public file.
+    if not checkpoint or len(checkpoint) > MAX_REUSE_BYTES + 65:
+        return None
+    header, separator, payload = checkpoint.partition(b"\n")
+    if not separator or not payload.startswith(CHECKPOINT_TAG) or header != hashlib.sha256(payload).hexdigest().encode():
+        return None
+    try:
+        saved = marshal.loads(payload[len(CHECKPOINT_TAG):])
+        count = saved["count"]
+        if (saved["revision"] != revision or type(count) is not int or not 1 <= count <= archive.frame_count
+                or saved["index"]["house_id"] != archive.identity["house_id"]
+                or not re.fullmatch(r"[0-9a-f]{64}", saved["prefix"])):
+            return None
+        completed = count // RANGE_FRAMES * RANGE_FRAMES
+        context = max(0, completed - LOOKBACK - 1)
+        if [frame["seq"] for frame in saved["tail"]] != list(range(context + 1, count + 1)):
+            return None
+        if len(saved["index"]["ranges"]) != completed // RANGE_FRAMES:
+            return None
+        if completed:
+            validate_index(saved["index"], {**saved["index"], "last_sequence": completed})
+        elif saved["bodies"]:
+            return None
+        if not isinstance(saved["catchup"], dict) or len(saved["catchup"]["result"]["sequences"]) != count:
+            return None
+        for last, *seals in saved["index"]["ranges"]:
+            for kind, descriptor in zip(KINDS, seals):
+                listing = seal_listing(kind, descriptor, saved["index"])
+                body = saved["bodies"][listing["path"]]
+                if len(body) != listing["bytes"] or hashlib.sha256(body).hexdigest() != listing["sha256"]:
+                    return None
+        return saved
+    except (AttributeError, EOFError, KeyError, TypeError, ValueError, RecursionError):
+        return None
+
+
+def emit_range(values, index, files, first, last):
+    entry = [last]
+    for kind, module, value in zip(KINDS, MODULES, values):
+        seal, body = module.seal(value)
+        open_range(kind, seal, body, index, first, last)
+        files[seal["path"]] = body
+        entry.append([seal["sha256"], seal["bytes"], seal["decoded_bytes"]])
+    index["ranges"].append(entry)
+
+
+def prepare_incremental(history_body, parts, *, public_nodes, expected_identity, checkpoint=None):
+    """Projection is append-only after a verified prefix; only the active range is rebuilt."""
     archive = PublicViews(history_body, parts, public_nodes)
     if any(archive.identity[key] != expected_identity.get(key) for key in summaries.IDENTITY):
         raise ValueError("Expected publication identity differs")
+    if archive.frame_count != expected_identity.get("last_sequence", archive.frame_count):
+        raise ValueError("Expected publication frame count differs")
+    revision = cache_revision()
+    saved = read_checkpoint(checkpoint, revision, archive)
+    count = saved["count"] if saved else 0
+    boundary, fingerprint = prefix_fingerprints(archive, count)
+    if saved and boundary.hex() != saved["prefix"]:
+        saved = None
+        count = 0
     index = {**archive.identity, "version": VERSION, "last_sequence": archive.frame_count, "ranges": []}
-    moments = iter(archive.frames())
     catchup = changes.Builder(archive.identity)
-    lookback, old_growth, old_completions = [], [], []
+    lookback, partial, old_growth, old_completions = [], [], [], []
     files = {}
     first = 1
-    while core := list(islice(moments, RANGE_FRAMES)):
-        window = lookback + core
+    if saved:
+        catchup.__dict__.update(saved["catchup"])
+        old_growth, old_completions = saved["growth"], saved["completions"]
+        for last, *descriptors in saved["index"]["ranges"]:
+            values = []
+            for kind, descriptor in zip(KINDS, descriptors):
+                seal = seal_listing(kind, descriptor, saved["index"])
+                value = open_range(kind, seal, saved["bodies"][seal["path"]], saved["index"], first, last)
+                values.append({**value, **archive.identity})
+            emit_range(values, index, files, first, last)
+            first = last + 1
+        context = min(first - 1, LOOKBACK + 1)
+        lookback, partial = saved["tail"][:context], saved["tail"][context:]
+
+    moments = iter(archive.frames(count))
+    while first <= archive.frame_count:
+        added = list(islice(moments, RANGE_FRAMES - len(partial)))
+        core = partial + added
+        if not core:
+            raise ValueError("Incomplete history companion source")
+        window = lookback[-LOOKBACK:] + core
         last = first + len(core) - 1
         room_builder = rooms.Builder(archive.identity)
         summary_builder = summaries.Builder(archive.identity)
+        if len(lookback) > LOOKBACK:
+            room_builder.previous = {task["id"] for task in lookback[0].get("tasks", [])}
         for moment in window:
             room_builder.add(moment)
             summary_builder.add(moment)
-        for moment in core:
+        for moment in added:
             catchup.add(moment)
         room = room_builder.finish(archive.identity)
         summary = summary_builder.finish(archive.identity)
@@ -126,16 +218,14 @@ def prepare(history_body, parts, *, public_nodes, expected_identity):
         growth = [(sequences[i], row) for i, row in summary["growth"] if sequences[i] >= first]
         completions = [(sequences[i], idea) for i, idea in summary["completions"] if sequences[i] >= first]
         carry_summary(summary, room, old_growth, old_completions, core)
+        emit_range((room, summary), index, files, first, last)
+        if len(core) < RANGE_FRAMES:
+            partial = core
+            break
         old_growth.extend(growth)
         old_completions.extend(completions)
-        entry = [last]
-        for kind, module, value in zip(KINDS, MODULES, (room, summary)):
-            seal, body = module.seal(value)
-            open_range(kind, seal, body, archive.identity, first, last)
-            files[seal["path"]] = body
-            entry.append([seal["sha256"], seal["bytes"], seal["decoded_bytes"]])
-        index["ranges"].append(entry)
-        lookback = window[-LOOKBACK:]
+        lookback = (lookback + core)[-(LOOKBACK + 1):]
+        partial = []
         first = last + 1
     validate_index(index, {**expected_identity, "last_sequence": archive.frame_count})
     files[LISTING] = rooms.packed(index)
@@ -143,7 +233,28 @@ def prepare(history_body, parts, *, public_nodes, expected_identity):
     changes.open_index(seal, body, archive.identity["journal_head"], archive.identity["source_head"])
     files["changes.json"] = changes.packed(seal)
     files[seal["path"]] = body
-    return files, index
+    completed = archive.frame_count // RANGE_FRAMES
+    cache_index = {**index, "last_sequence": completed * RANGE_FRAMES, "ranges": index["ranges"][:completed]}
+    bodies = {}
+    for _, *descriptors in cache_index["ranges"]:
+        for kind, descriptor in zip(KINDS, descriptors):
+            path = seal_listing(kind, descriptor, index)["path"]
+            bodies[path] = files[path]
+    payload = CHECKPOINT_TAG + marshal.dumps({
+        "revision": revision, "count": archive.frame_count, "prefix": fingerprint.hex(),
+        "index": cache_index, "bodies": bodies, "tail": lookback + partial,
+        "growth": old_growth, "completions": old_completions, "catchup": vars(catchup),
+    })
+    checkpoint = None
+    if len(payload) <= MAX_REUSE_BYTES:
+        checkpoint = hashlib.sha256(payload).hexdigest().encode() + b"\n" + payload
+    return files, index, checkpoint
+
+
+def legacy_listings(files, index):
+    """Keep cached version 1 pages able to open the present snapshot."""
+    for kind, descriptor in zip(KINDS, index["ranges"][-1][1:]):
+        files[kind + ".json"] = rooms.packed(seal_listing(kind, descriptor, index))
 
 
 def transfers(files, index):
@@ -153,6 +264,10 @@ def transfers(files, index):
     return [common + room[1] + summary[1] for _, room, summary in index["ranges"]]
 
 
+def range_reserve(costs, first, stop):
+    return max(costs[first // RANGE_FRAMES:(stop - 1) // RANGE_FRAMES + 1])
+
+
 def verify_visit(portion_body, index, costs, archive_transfer):
     listing = json.loads(portion_body)
     count = index["last_sequence"]
@@ -160,8 +275,7 @@ def verify_visit(portion_body, index, costs, archive_transfer):
     identity.update(first_sequence=1, last_sequence=count, total_frames=count)
     entries = validate_portions(listing, identity)
     base = len(portion_body) + listing["metadata"]["bytes"] + archive_transfer
-    worst = max(base + entry["bytes"] + max(costs[(entry["first"] - 1) // RANGE_FRAMES:
-                                                (entry["last"] - 1) // RANGE_FRAMES + 1])
+    worst = max(base + entry["bytes"] + range_reserve(costs, entry["first"] - 1, entry["last"])
                 for entry in entries)
     if worst > MAX_VISIT:
         raise ValueError("Complete ranged cold visit byte ceiling")

@@ -208,21 +208,28 @@ class Archive:
 
         The optional overhead reserves cold-visit bytes that a first visit also
         downloads alongside this listing: the companion bundle and any extra
-        transfer. Portions split finer so the complete visit fits MAX_VISIT.
+        transfer. A callable can reserve bytes for a zero-based frame interval
+        when that transfer varies with the selected moment.
         """
-        if type(overhead) is not int or overhead < 0:
-            raise ValueError("Invalid transfer reserve")
-        if overhead + MAX_LISTING >= MAX_VISIT:
+        def budget(first, stop):
+            reserve = overhead(first, stop) if callable(overhead) else overhead
+            if type(reserve) is not int or reserve < 0:
+                raise ValueError("Invalid transfer reserve")
+            return MAX_VISIT - MAX_LISTING - reserve
+
+        if not callable(overhead) and budget(0, len(self.frames)) <= 0:
             raise ValueError("Transfer reserve exceeds cold-visit budget")
-        budget = MAX_VISIT - MAX_LISTING - overhead
         entries = []
         metadata, metadata_body = self.metadata()
 
         def emit(first, stop):
+            available = budget(first, stop)
             try:
+                if available <= metadata["bytes"]:
+                    raise ValueError("Portion exceeds byte budget")
                 entry, body = self.portion(first, stop)
                 # Reserve the listing allowance and caller overhead before choosing sizes.
-                if (entry["bytes"] + metadata["bytes"] > budget or
+                if (entry["bytes"] + metadata["bytes"] > available or
                         entry["decoded_bytes"] + metadata["decoded_bytes"] > MAX_DECODED or
                         entry["slots"] + metadata["slots"] > MAX_SLOTS):
                     raise ValueError("Portion exceeds byte budget")
