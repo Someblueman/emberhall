@@ -25,6 +25,8 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("--rules", required=True)
     init.add_argument("--owner-public-key")
     status = sub.add_parser("status")
+    status.add_argument("--snapshot", nargs="?", const="", metavar="CONTINUATION",
+                        help="read full status in bounded pages at one journal head")
     status.add_argument("--tasks", action="store_true",
                         help="page through queued open and claimed tasks, without finished history")
     status.add_argument("--queue", action="store_true",
@@ -172,13 +174,14 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
-def briefing(state: dict) -> dict:
+def briefing(state: dict, *, observed_at: float | None = None) -> dict:
     from .shelf_gate import briefing as shelf_briefing
     tasks = {key: {k: v for k, v in task.items() if k not in ("artifacts", "used_tokens")}
              for key, task in state["tasks"].items()}
     for task in tasks.values():
         task["available"] = task["status"] == "open" or (
-            task["status"] == "claimed" and task["until"] <= time.time())
+            task["status"] == "claimed" and
+            task["until"] <= (time.time() if observed_at is None else observed_at))
     lessons = {}
     for key, lesson in state["lessons"].items():
         lessons[key] = {k: v for k, v in lesson.items() if k != "artifacts"}
@@ -240,6 +243,14 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         return {"changed": state["sequence"] > args.after, "through": state["sequence"],
                 "head": head, "note": "Resident process waited; no model call was required."}
     if command == "status":
+        snapshot = getattr(args, "snapshot", None)
+        if snapshot is not None:
+            if (args.tasks or args.queue or args.shelf or args.idea is not None
+                    or hasattr(args, "actor") or any(value is not None for value in
+                        (args.limit, args.offset, args.after, args.scale, args.standing))):
+                raise ValueError("status --snapshot cannot be combined with other status options")
+            from .status_snapshot import snapshot_page
+            return snapshot_page(head, snapshot, lambda at: briefing(state, observed_at=at))
         if args.idea is not None:
             if args.tasks or args.queue or args.shelf or args.limit is not None or args.offset is not None:
                 raise ValueError("status --idea cannot be combined with paging options")
