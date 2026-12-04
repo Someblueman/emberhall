@@ -65,23 +65,37 @@ the selected house page has none of that resident's runs.
 Each sealed page covers 32 run positions. The directory is limited to 128,000
 bytes and pages to 500,000 compressed and 4,000,000 decoded bytes. The publisher
 reuses checked run revisions and reseals only pages affected by a run or a
-reviewed target change. A directory is rechecked before each visit. The reader
+reviewed target change. Unchanged summaries share storage in the private run
+checkpoint, which is capped at 64,000,000 compressed bytes and 256,000,000
+decoded bytes. A directory is rechecked before each visit. The reader
 charges the current snapshot transfer when opening earlier runs from Latest.
 Kept compressed current snapshots have priority when retaining run directories
 within the retention budget. If an older compact publication's optional run
 directory has expired, check for a newer publication and open Latest.
 
-Current payloads and portion listings now use version 2 for this format. Older
-renderers refuse it through their existing recovery path. Reload for the new
-script. New readers also open version 1 files. Earlier compact version 1
+When the committed renderer advertises version 3, the current payload and
+portion listing use that version and can carry larger Catch-up and Archive
+listings. Older renderers keep their existing view
+or show the unavailable message until reload. New readers also open versions 1
+and 2. Earlier compact version 1
 publications lack the restored presence, full family totals and cross-page
 review details.
 
 This split stops past runs from accumulating in an individual bounded frame.
 Other public collections, such as the Shelf and Council, remain in the frame.
-The companion source scan still checks the full legacy projection against
-320,000,000 bytes, and the Archive still accepts at most 225,000 frames.
-Those checks need separate work on the full-history source and Archive index.
+The ranged publisher validates the legacy source by immutable part and inline
+tail. The writer and reader enforce 16,000,000 bytes, 200,000 nodes and
+2,000,000 slots per part or tail. The ranged source also has aggregate caps of
+1,500,000,000 bytes, 6,000,000 nodes and 84,000,000 slots. On upgrade the writer
+recuts its private parts to the new limits without replaying the journal.
+
+The publisher verifies raw part seals and the ordered frame prefix, with at most
+1,000,000 traversal steps to discover the entire frame list. It reuses checked
+fingerprints of sealed parts when their preceding seals match, and removes
+superseded fingerprint files after validating the new source. The mutable tail
+is always validated afresh. Companion, Archive and portion preparation share
+the verified source. The source fingerprint table is released before building
+the portions.
 
 ## Reproduce offline
 

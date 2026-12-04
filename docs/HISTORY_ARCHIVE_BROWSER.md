@@ -44,7 +44,7 @@ from another publication never answers the new one.
 
 500,000 listing bytes; 256,000 compressed / 1,000,000 decoded bytes per lesson;
 8,000 lessons; 100,000 revision rows; 1,000,000 structural slots; bounded depth
-and text. The four-million-byte navigation budget includes room/summary indexes,
+and text. The six-million-byte navigation budget includes room/summary indexes,
 catch-up when loaded, seek listing/metadata/largest portion, and the chosen
 Archive listing/body. Catch-up now counts these retained companions even when
 no moment listing is installed. As in the preceding reader, this is content
@@ -53,17 +53,25 @@ memory guarantee. Native gzip does not expose consumed member offsets; listings
 must come from the canonical hash-bound producer. The Python producer additionally
 refuses trailing members. No full-archive fallback exists.
 
+The publisher keeps a private checkpoint of the sparse lesson revisions. It
+validates the exact old frame prefix before decoding Archive fields from newly
+appended frames. Frame counts and revision sequences now accept JavaScript-safe
+integers. The byte, row, lesson and slot limits still bound each response.
+Archive listings above 225,000 frames require the version 3 reader. Older
+cached renderers keep their last valid view or show the unavailable message
+when they encounter the newer publication. Reload to open it.
+
 ```
 python3 -m unittest tests.test_history_archive_browser \
   tests.test_history_archive_index tests.test_history_activation -q
 ```
 
-Five browser tests execute actual producer seals through native Node streams,
+Browser tests execute actual producer seals through native Node streams,
 crypto and gzip, comparing queries with the shipped Archive reducer. They cover
 lazy caching and eviction, copied answers, selected replacement, absent lessons,
 identity/count mismatch, hash corruption, a hash-bound broken gzip checksum,
 actual byte overrun, combined budget refusal, timeout, supersession, input
-mutation, malformed Unicode/order/review counts and recovery.
+mutation, malformed Unicode/order/review counts, sequence numbers above 225,000 and recovery.
 A native-blur regression also verifies recovery of the disabled initiating button
 and preservation of a visitor’s moved focus. The broader 55-test run also covers publication, room history, Workshop, growth,
 Gallery, event entry and Archive returns. Subsequent validation-only changes

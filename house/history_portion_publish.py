@@ -18,7 +18,7 @@ import sys
 import tempfile
 import time
 
-from .history_portions import Archive, MAX_COMPRESSED, MAX_FRAMES, MAX_LISTING, _validate_file, json_bytes, validate_listing
+from .history_portions import Archive, HISTORY_CONTRACT_VERSION, MAX_COMPRESSED, MAX_FRAMES, MAX_LISTING, _validate_file, json_bytes, validate_listing
 from .public_history import join_parts
 
 CACHE_VERSION = 2
@@ -153,7 +153,8 @@ def with_public_nodes(wire, nodes):
     return {"version": 4, "parts": [], "nodes": [*nodes, *wire["nodes"][overlap:]], "root": wire["root"]}
 
 
-def portion_files(history_body, parts, cache, *, codec_identity, public_nodes=None, overhead=0, bounded_runs=False):
+def portion_files(history_body, parts, cache, *, codec_identity, public_nodes=None, overhead=0,
+                  bounded_runs=False, history_contract=True):
     """Prepare an entire public tree fragment; never publish a partial listing.
 
     Overhead reserves cold-visit bytes for the companion bundle and extra
@@ -162,6 +163,13 @@ def portion_files(history_body, parts, cache, *, codec_identity, public_nodes=No
     wire = json.loads(history_body)
     if public_nodes is not None:
         wire = with_public_nodes(wire, public_nodes)
+    return portion_files_from_wire(wire, parts, cache, codec_identity=codec_identity,
+                                   overhead=overhead, bounded_runs=bounded_runs, history_contract=history_contract)
+
+
+def portion_files_from_wire(wire, parts, cache, *, codec_identity, overhead=0,
+                             bounded_runs=False, history_contract=True):
+    """Use a normalized wire already verified by the ranged publisher."""
     files = {}
     run_transfer = 0
     if bounded_runs:
@@ -177,8 +185,10 @@ def portion_files(history_body, parts, cache, *, codec_identity, public_nodes=No
         return base + run_transfer
 
     archive = CachedArchive(wire, parts, cache, codec_identity)
-    listing = archive.export(files.__setitem__, overhead=reserve if run_transfer else overhead,
-                             version=2 if bounded_runs else 1)
+    version = 1
+    if bounded_runs:
+        version = HISTORY_CONTRACT_VERSION if history_contract else 2
+    listing = archive.export(files.__setitem__, overhead=reserve if run_transfer else overhead, version=version)
     files["history-portions.json"] = json_bytes(listing)
     archive.prune(listing)
     if bounded_runs:

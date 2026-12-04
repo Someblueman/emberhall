@@ -56,19 +56,30 @@ changes speed, never index bytes. Borrowed views are internal and read-only.
 | Bound | Ceiling |
 | --- | ---: |
 | Public listing / each sealed part | 16,000,000 bytes |
-| Entire serialized public source | 128,000,000 bytes |
-| Source nodes / source container slots | 1,000,000 / 10,000,000 |
-| Frames | 100,000 |
+| Entire serialized source, legacy adapter | 320,000,000 bytes |
+| Source nodes / source slots, legacy adapter | 1,500,000 / 20,000,000 |
+| Nodes / slots per sealed part or tail, ranged publisher | 200,000 / 2,000,000 |
+| Entire serialized source, ranged publisher | 1,500,000,000 bytes |
+| Entire source nodes / slots, ranged publisher | 6,000,000 / 84,000,000 |
+| Frame ordinals, legacy adapter | 225,000 |
+| Frames per core range, ranged publisher | 4,096 |
 | Projected frame slots / JSON bytes | 100,000 / 4,000,000 |
 | Per-frame memo nodes | 20,000 |
 | Traversal steps / concatenation depth | 1,000,000 / 64 |
 | Cached subtree slots / charged JSON bytes | 100,000 / 4,000,000 |
-| Both companions and listings together | 2,000,000 bytes |
-| Complete cold visit, when supplied | 4,000,000 bytes |
+| Room and summary companions and listings, legacy adapter | 3,000,000 bytes |
+| Complete cold visit, when supplied | 6,000,000 bytes |
+
+The ranged publisher still checks raw seals and frame order. Its private source
+cache reuses structural validation and order-sensitive content fingerprints for
+an unchanged chain of sealed parts, then prunes receipts for superseded seals.
+The tail and any new part are validated on every relevant publication. The
+legacy room and summary adapter keeps its original aggregate bounds.
 
 The two index modules enforce their own additional text/record/inflation limits.
-The empty-concatenation step bound matters: a tiny DAG can otherwise describe
-exponentially many visits to empty lists without producing a single frame.
+The frame-list scan has one traversal allowance for the entire list. A tiny
+DAG can otherwise describe exponentially many visits to empty lists between
+valid frames. Each projected view has its own work allowance.
 Allocation and byte ceilings are not Python process or browser heap guarantees.
 
 ## Reproduce and measured retained prefix

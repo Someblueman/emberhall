@@ -1,6 +1,7 @@
 /* Experimental bounded history reader. Not loaded by the house page yet. */
 (function(root){
 "use strict";
+const HISTORY_CONTRACT_VERSION=3;
 const LIMITS=Object.freeze({listing:500000,compressed:3500000,decoded:32000000,visit:6000000,slots:2000000,nodes:100000,frames:256});
 const encoder=new TextEncoder(), decoder=new TextDecoder("utf-8",{fatal:true});
 const bytes=value=>encoder.encode(JSON.stringify(value)).length;
@@ -21,7 +22,7 @@ function validateFile(entry){
      entry.path!==`history-portions/${entry.sha256}.json.gz`)fail("Invalid history companion bounds or path");
 }
 function validateListing(listing,identity,listingBytes=bytes(listing)){
-  if(!object(listing)||![1,2].includes(listing.version)||!identityEqual(listing.identity,identity)||
+  if(!object(listing)||![1,2,HISTORY_CONTRACT_VERSION].includes(listing.version)||!identityEqual(listing.identity,identity)||
      !integer(listingBytes)||listingBytes<1||listingBytes>LIMITS.listing||bytes(listing)>LIMITS.listing||
      !Array.isArray(listing.portions)||!listing.portions.length)fail("Wrong or oversized history listing");
   validateFile(listing.metadata);
@@ -247,7 +248,7 @@ class RunHistory{
     return {runs,targets,page,first,transferBytes};
   }
 }
-const api=Object.freeze({HistoryReader,RunHistory,RUN_PAGE,validateListing,decodeWire,LIMITS,runReceiptVersion:2});
+const api=Object.freeze({HistoryReader,RunHistory,RUN_PAGE,validateListing,decodeWire,LIMITS,runReceiptVersion:2,historyContractVersion:HISTORY_CONTRACT_VERSION});
 if(typeof module!=="undefined"&&module.exports)module.exports=api;
 else root.EmberhallHistoryReader=api;
 })(globalThis);

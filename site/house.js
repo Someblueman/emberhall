@@ -2454,8 +2454,8 @@ async function loadBoundedCatchup(button,status) {
     const listingBytes=await request("changes.json",2048),listing=JSON.parse(decoder.decode(listingBytes));
     if(!listing||listing.version!==1||listing.journal_head!==identity.journal_head||listing.source_head!==identity.source_head||
       !/^[0-9a-f]{64}$/.test(listing.sha256)||listing.path!==`history/changes-${listing.sha256}.json.gz`||
-      !Number.isSafeInteger(listing.compressed_bytes)||listing.compressed_bytes<1||listing.compressed_bytes>1000000||
-      !Number.isSafeInteger(listing.decoded_bytes)||listing.decoded_bytes<1||listing.decoded_bytes>4000000)
+      !Number.isSafeInteger(listing.compressed_bytes)||listing.compressed_bytes<1||listing.compressed_bytes>2000000||
+      !Number.isSafeInteger(listing.decoded_bytes)||listing.decoded_bytes<1||listing.decoded_bytes>8000000)
       throw new Error("Catch-up listing belongs to another publication or exceeds its limits");
     const portions=boundedReader?.listing,portion=portions?.portions.find(entry=>entry.first<=sequence&&entry.last>=sequence);
     if(listingBytes.length+listing.compressed_bytes+(portions?boundedReader.listingBytes+portions.metadata.bytes+(portion?.bytes||0):0)+(boundedSelectedCompanions?.transferBytes||0)+(boundedArchiveLoader?.current?.transferBytes||0)>6000000)
@@ -7332,8 +7332,11 @@ async function loadRecord(useHistory) {
     if(useHistory&&data&&!data.history?.current_only)releaseHistory();
     const next=useHistory?await readHistory(response,notice):
       boundedHistoryEnabled||boundedNavigation?await readBoundedCurrentSnapshot(response):await readCurrentSnapshot(response);
+    const reader=globalThis.EmberhallHistoryReader;
+    if(next?.version===3&&reader?.historyContractVersion!==3)
+      throw new Error("Reload this page to open the newer house record");
     const supported=next?.version===1||(!useHistory&&(boundedHistoryEnabled||boundedNavigation)&&
-      next?.version===2&&globalThis.EmberhallHistoryReader?.runReceiptVersion===2);
+      ((next?.version===2&&reader?.runReceiptVersion===2)||(next?.version===3&&reader?.historyContractVersion===3)));
     if(!supported||!Array.isArray(next.frames)||!next.frames.length||(useHistory&&next.history?.current_only))
       throw new Error("Unrecognized house record");
     if(!useHistory) {

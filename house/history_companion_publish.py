@@ -9,8 +9,10 @@ from collections import OrderedDict
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
+import stat
 import sys
 import time
 
@@ -20,8 +22,14 @@ from .public_history import join_parts
 
 MAX_SOURCE_BYTES = 320_000_000
 MAX_PART_BYTES = 16_000_000
+MAX_PART_NODES = 200_000
+MAX_PART_SLOTS = 2_000_000
+MAX_SEQUENCE = 2**53 - 1
 MAX_SOURCE_NODES = 1_500_000
 MAX_SOURCE_SLOTS = 20_000_000
+MAX_RANGED_SOURCE_BYTES = 1_500_000_000
+MAX_RANGED_SOURCE_NODES = 6_000_000
+MAX_RANGED_SOURCE_SLOTS = 84_000_000
 MAX_FRAME_SLOTS = 100_000
 MAX_FRAME_BYTES = 4_000_000
 MAX_VIEW_NODES = 20_000
@@ -30,6 +38,7 @@ MAX_CACHE_BYTES = 4_000_000
 MAX_STEPS = 1_000_000
 MAX_DEPTH = 64
 MAX_BUNDLE_BYTES = 3_000_000
+PART_SEAL = re.compile(r'[0-9a-f]{64}\Z')
 PART_PATH = re.compile(r'history/part-[0-9]{4,}-[0-9a-f]{16}\.json\Z')
 SCALAR = 'scalar'
 MISSING = object()
@@ -63,7 +72,7 @@ class PublicViews:
     No full historical frame list is materialized. At most the latest projected
     value of each frame field is reused between yields; each pass is independent.
     """
-    def __init__(self, history_body, parts, public_nodes=None):
+    def __init__(self, history_body, parts, public_nodes=None, *, segmented=False, source_cache=None):
         if not isinstance(history_body, bytes) or len(history_body) > MAX_PART_BYTES:
             raise ValueError('Public listing byte ceiling')
         wire = json.loads(history_body)
@@ -71,29 +80,42 @@ class PublicViews:
             raise ValueError('Companion adapter requires version-4 public history')
         if not isinstance(wire.get('parts'), list) or any(
                 not isinstance(entry, dict) or type(entry.get('nodes')) is not int or entry['nodes'] < 1 or
-                not re.fullmatch(r'[0-9a-f]{64}', str(entry.get('sha256'))) for entry in wire['parts']):
+                not isinstance(entry.get('sha256'), str) or not PART_SEAL.fullmatch(entry['sha256']) for entry in wire['parts']):
             raise ValueError('Invalid public sealed-part descriptor')
+        if not isinstance(wire.get('nodes'), list):
+            raise ValueError('Invalid public node table')
+        segmented = segmented or source_cache is not None
+        byte_limit = MAX_RANGED_SOURCE_BYTES if segmented else MAX_SOURCE_BYTES
+        node_limit = MAX_RANGED_SOURCE_NODES if segmented else MAX_SOURCE_NODES
         used_bytes = len(history_body)
-        if used_bytes > MAX_SOURCE_BYTES:
+        if used_bytes > byte_limit:
             raise ValueError('Public archive total byte ceiling')
-        def load(path):
+        if len(wire['nodes']) + sum(part['nodes'] for part in wire['parts']) > node_limit:
+            raise ValueError('Public node allocation ceiling')
+        if segmented and (len(wire['nodes']) > MAX_PART_NODES or
+                          any(entry['nodes'] > MAX_PART_NODES for entry in wire['parts'])):
+            raise ValueError('Public part node ceiling')
+
+        def part_size(body):
             nonlocal used_bytes
-            if not isinstance(path, str) or not PART_PATH.fullmatch(path):
-                raise ValueError('Unsafe public part path')
-            body = parts(path) if callable(parts) else parts[path]
             if not isinstance(body, bytes) or len(body) > MAX_PART_BYTES:
                 raise ValueError('Public part byte ceiling')
             used_bytes += len(body)
-            if used_bytes > MAX_SOURCE_BYTES:
+            if used_bytes > byte_limit:
                 raise ValueError('Public archive total byte ceiling')
             return body
+
+        def load(path):
+            if not isinstance(path, str) or not PART_PATH.fullmatch(path):
+                raise ValueError('Unsafe public part path')
+            return part_size(parts(path) if callable(parts) else parts[path])
+
         if public_nodes is None:
             joined = join_parts(wire, load)
         else:
-            # Reuse only nodes proven identical to the existing public seals,
-            # never arbitrary cached journal/state objects. The caller keeps
-            # its publisher lock and treats these borrowed nodes as immutable.
-            if not isinstance(public_nodes, list) or len(public_nodes) > MAX_SOURCE_NODES:
+            # The publisher lends immutable nodes. Prove their serialized
+            # bytes against the seals before reusing any derived state.
+            if not isinstance(public_nodes, list) or len(public_nodes) > node_limit:
                 raise ValueError('Invalid cached public node table')
             offset = 0
             for entry in wire['parts']:
@@ -102,10 +124,8 @@ class PublicViews:
                 count = entry['nodes']
                 if offset+count > len(public_nodes):
                     raise ValueError('Cached public part is incomplete')
-                body = json.dumps(public_nodes[offset:offset+count], separators=(',', ':'), allow_nan=False).encode()
-                used_bytes += len(body)
-                if len(body) > MAX_PART_BYTES or used_bytes > MAX_SOURCE_BYTES:
-                    raise ValueError('Cached public source byte ceiling')
+                body = part_size(json.dumps(
+                    public_nodes[offset:offset+count], separators=(',', ':'), allow_nan=False).encode())
                 if hashlib.sha256(body).hexdigest() != entry['sha256']:
                     raise ValueError('Cached nodes differ from public seal')
                 offset += count
@@ -114,29 +134,40 @@ class PublicViews:
                 raise ValueError('Cached public tail differs')
             joined = {'nodes': [*public_nodes, *wire['nodes'][overlap:]], 'root': wire['root']}
         self.nodes = joined['nodes']
-        if len(self.nodes) > MAX_SOURCE_NODES:
-            raise ValueError('Public node allocation ceiling')
-        slots = 0
-        for i, node in enumerate(self.nodes):
-            concat = isinstance(node, list) and len(node) == 1 and isinstance(node[0], list)
-            if concat:
-                children = node[0]
-                if not children or any(type(r) is not int or not 0 <= r < i or not isinstance(self.nodes[r], list) for r in children):
-                    raise ValueError('Invalid public concatenation')
-                slots += len(children)+1
-            elif isinstance(node, (list, dict)):
-                slots += len(node)
-                for value in (node.values() if isinstance(node, dict) else node):
-                    if isinstance(value, dict):
-                        reference(value, i)
-                    elif isinstance(value, list):
-                        raise ValueError('Inline public archive container')
-                    elif type(value) is float and not math.isfinite(value):
-                        raise ValueError('Nonfinite public archive scalar')
-            else:
-                raise ValueError('Invalid public archive node')
-            if slots > MAX_SOURCE_SLOTS:
-                raise ValueError('Public source slot ceiling')
+        self.wire = {**joined, 'version': 4, 'parts': []}
+        self.hashes = []
+        self.fingerprints = {}
+        slots = reused = max_nodes = max_slots = 0
+        if segmented:
+            offset = 0
+            chain = None
+            if source_cache is not None:
+                chain = hashlib.sha256(producer_revision().encode()).digest()
+            for entry in wire['parts']:
+                count = entry['nodes']
+                if source_cache is not None:
+                    # Part nodes may refer to earlier parts. Reuse their
+                    # fingerprints only in the same chain of raw seals.
+                    chain = hashlib.sha256(chain + bytes.fromhex(entry['sha256'])).digest()
+                    part_slots, hit = validate_sealed_part(
+                        self.nodes, offset, count, chain, source_cache / entry['sha256'], self.hashes)
+                    reused += hit
+                else:
+                    part_slots = validate_nodes(self.nodes, offset, offset+count, MAX_PART_SLOTS)
+                offset += count
+                slots += part_slots
+                if slots > MAX_RANGED_SOURCE_SLOTS:
+                    raise ValueError('Public archive total slot ceiling')
+                max_nodes, max_slots = max(max_nodes, count), max(max_slots, part_slots)
+            count = len(self.nodes) - offset
+            tail_hashes = self.hashes if source_cache is not None else None
+            tail_slots = validate_nodes(self.nodes, offset, len(self.nodes), MAX_PART_SLOTS, tail_hashes)
+            slots += tail_slots
+            if slots > MAX_RANGED_SOURCE_SLOTS:
+                raise ValueError('Public archive total slot ceiling')
+            max_nodes, max_slots = max(max_nodes, count), max(max_slots, tail_slots)
+        else:
+            slots = validate_nodes(self.nodes, 0, len(self.nodes), MAX_SOURCE_SLOTS)
         root = self.nodes[reference(joined['root'], len(self.nodes))]
         if not isinstance(root, dict) or type(root.get('version')) is not int or root['version'] != 1:
             raise ValueError('Invalid public projection root')
@@ -147,22 +178,27 @@ class PublicViews:
             raise ValueError('Missing public frame list')
         self.frame_reference = reference(root['frames'], len(self.nodes))
         self.stats = {'source_bytes': used_bytes, 'source_nodes': len(self.nodes), 'source_slots': slots,
+                      'reused_source_parts': reused, 'max_part_nodes': max_nodes, 'max_part_slots': max_slots,
                       'passes': 0, 'decoded_nodes': 0, 'reused_fields': 0, 'max_frame_slots': 0,
                       'max_frame_bytes': 0, 'max_view_nodes': 0}
         self.cache = OrderedDict()
         self.cache_slots = self.cache_bytes = 0
         self.stats.update(cache_hits=0, cache_evictions=0, max_cache_slots=0, max_cache_bytes=0)
-        self.frame_count = 0
+        self.frame_refs = []
         self.steps = 0
-        for value in self.elements(self.frame_reference):
+        ceiling = MAX_SEQUENCE if segmented else rooms.MAX_FRAMES
+        for seq, value in enumerate(self.elements(self.frame_reference), 1):
             ref = reference(value, len(self.nodes))
             frame = self.nodes[ref]
-            self.frame_count += 1
-            if (self.frame_count > rooms.MAX_FRAMES or not isinstance(frame, dict) or
-                    type(frame.get('seq')) is not int or frame['seq'] != self.frame_count):
+            if (seq > ceiling or not isinstance(frame, dict) or
+                    type(frame.get('seq')) is not int or frame['seq'] != seq):
                 raise ValueError('Expected a bounded complete contiguous public prefix')
+            self.frame_refs.append(ref)
+        self.frame_count = len(self.frame_refs)
         if not self.frame_count:
             raise ValueError('Empty public history')
+        if source_cache is not None:
+            prune_source_cache(source_cache, {entry['sha256'] for entry in wire['parts']})
 
     def step(self):
         self.steps += 1
@@ -249,14 +285,9 @@ class PublicViews:
         self.stats['passes'] += 1
         previous_encoded, previous_values, previous_metrics = {}, {}, {}
         self.steps = 0
-        # Root list traversal is separately fenced; per-frame decoding gets its
-        # own step budget so a growing valid prefix is not one enormous budget.
-        refs = self.elements(self.frame_reference)
-        for ordinal, encoded in enumerate(refs):
-            if ordinal < start:
-                continue
+        for ordinal in range(start, self.frame_count):
             self.steps = 0
-            frame = self.nodes[reference(encoded, len(self.nodes))]
+            frame = self.nodes[self.frame_refs[ordinal]]
             current, metrics, memo, allocation = {}, {}, {}, [0]
             for key, spec in FRAME.items():
                 if key not in frame:
@@ -310,46 +341,133 @@ def state_slots(value):
     return slots
 
 
-def prefix_fingerprints(archive, boundary):
-    """Hash exact public DAG content without expanding historical frames.
+def read_private_state(path, limit):
+    """Return a checksummed payload from a bounded, publisher-owned file."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, 'rb') as cached:
+            info = os.fstat(cached.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > limit+32:
+                return None
+            data = cached.read(limit+33)
+        if len(data) <= limit+32 and hashlib.sha256(data[32:]).digest() == data[:32]:
+            return data[32:]
+    except OSError:
+        pass
+    return None
 
-    Container hashes use child content, not node numbers or publication labels.
-    Concatenation shape is deliberately included: a harmless re-encoding may
-    rebuild, but changing any old frame cannot pass merely by reusing an identity.
-    All nodes have already passed PublicViews' backward-reference and seal checks.
-    """
-    hashes = []
+
+def save_private_state(path, body):
+    from .history_portion_publish import atomic_write
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        atomic_write(path, hashlib.sha256(body).digest()+body)
+    except OSError:
+        pass  # A missing or unwritable derived cache is safe to rebuild.
+
+
+def prune_source_cache(folder, seals):
+    # The publisher owns this private directory under its publication lock.
+    # Prune only the digest-named receipts, after validating the entire source.
+    try:
+        for path in folder.iterdir():
+            if PART_SEAL.fullmatch(path.name) and path.name not in seals:
+                path.unlink(missing_ok=True)
+    except OSError:
+        pass  # A cache maintenance failure must not block publication.
+
+
+def source_node_slots(node):
+    if isinstance(node, list) and len(node) == 1 and isinstance(node[0], list):
+        return len(node[0])+1
+    return len(node)
+
+
+def validate_sealed_part(nodes, offset, count, chain, path, hashes):
+    size = 40 + 32*count
+    state = read_private_state(path, size)
+    if state is not None and len(state) == size and state.startswith(chain):
+        slots = int.from_bytes(state[32:40], 'big')
+        if slots <= MAX_PART_SLOTS:
+            hashes.extend(state[i:i+32] for i in range(40, size, 32))
+            return slots, True
+    slots = validate_nodes(nodes, offset, offset+count, MAX_PART_SLOTS, hashes)
+    save_private_state(path, chain + slots.to_bytes(8, 'big') + b''.join(hashes[offset:]))
+    return slots, False
+
+
+def validate_nodes(nodes, first, stop, ceiling, hashes=None):
+    slots = 0
+    for i in range(first, stop):
+        node = nodes[i]
+        concat = isinstance(node, list) and len(node) == 1 and isinstance(node[0], list)
+        if concat:
+            children = node[0]
+            if not children or any(type(r) is not int or not 0 <= r < i or not isinstance(nodes[r], list) for r in children):
+                raise ValueError('Invalid public concatenation')
+        elif isinstance(node, (list, dict)):
+            for value in (node.values() if isinstance(node, dict) else node):
+                if isinstance(value, dict):
+                    reference(value, i)
+                elif isinstance(value, list):
+                    raise ValueError('Inline public archive container')
+                elif type(value) is float and not math.isfinite(value):
+                    raise ValueError('Nonfinite public archive scalar')
+        else:
+            raise ValueError('Invalid public archive node')
+        slots += source_node_slots(node)
+        if slots > ceiling:
+            raise ValueError('Public source slot ceiling')
+        if hashes is not None:
+            hashes.append(node_fingerprint(node, hashes))
+    return slots
+
+
+def node_fingerprint(node, hashes):
+    # Use referenced content and preserve key order. Projections keep that
+    # order when sealing JSON, so reordering input must invalidate reuse.
     def atom(value):
         if isinstance(value, dict):
-            return b'r'+hashes[reference(value, len(hashes))]
+            return b'r'+hashes[value['ref']]
         return b's'+rooms.packed(value)
-    for node in archive.nodes:
-        digest = hashlib.sha256()
-        if isinstance(node, dict):
-            digest.update(b'd')
-            for key in sorted(node):
-                key_body = rooms.packed(key)
-                value = atom(node[key])
-                digest.update(len(key_body).to_bytes(8, 'big')+key_body)
-                digest.update(len(value).to_bytes(8, 'big')+value)
-        elif len(node) == 1 and isinstance(node[0], list):
-            digest.update(b'c')
-            for ref in node[0]:
-                digest.update(hashes[ref])
-        else:
-            digest.update(b'l')
-            for child in node:
-                value = atom(child)
-                digest.update(len(value).to_bytes(8, 'big')+value)
-        hashes.append(digest.digest())
-    chain = hashlib.sha256(b'emberhall-public-prefix-v1'+rooms.packed(archive.identity['house_id'])).digest()
-    at_boundary = chain if boundary == 0 else None
-    archive.steps = 0
-    for count, value in enumerate(archive.elements(archive.frame_reference), 1):
-        chain = hashlib.sha256(chain+hashes[reference(value, len(hashes))]).digest()
-        if count == boundary:
-            at_boundary = chain
-    return at_boundary, chain
+
+    digest = hashlib.sha256()
+    if isinstance(node, dict):
+        digest.update(b'd')
+        for key, child in node.items():
+            key_body = rooms.packed(key)
+            value = atom(child)
+            digest.update(len(key_body).to_bytes(8, 'big')+key_body)
+            digest.update(len(value).to_bytes(8, 'big')+value)
+    elif len(node) == 1 and isinstance(node[0], list):
+        digest.update(b'c')
+        for ref in node[0]:
+            digest.update(hashes[ref])
+    else:
+        digest.update(b'l')
+        for child in node:
+            value = atom(child)
+            digest.update(len(value).to_bytes(8, 'big')+value)
+    return digest.digest()
+
+
+def prefix_fingerprints(archive, boundary):
+    """Hash public frame identities without expanding their views."""
+    hashes, marks = archive.hashes, archive.fingerprints
+    if not hashes:
+        for node in archive.nodes:
+            hashes.append(node_fingerprint(node, hashes))
+    if not marks:
+        marks[0] = hashlib.sha256(b'emberhall-public-prefix-v1'+rooms.packed(archive.identity['house_id'])).digest()
+    targets = (boundary, archive.frame_count) if boundary <= archive.frame_count else (archive.frame_count,)
+    for target in targets:
+        if target not in marks:
+            start = max(count for count in marks if count < target)
+            chain = marks[start]
+            for i in range(start, target):
+                chain = hashlib.sha256(chain+hashes[archive.frame_refs[i]]).digest()
+            marks[target] = chain
+    return marks.get(boundary), marks[archive.frame_count]
 
 
 def producer_revision():

@@ -19,7 +19,7 @@ PREVIEW_BYTES = 160_000
 PAGE_BYTES = 500_000
 PAGE_DECODED = 4_000_000
 DIRECTORY_BYTES = 128_000
-CACHE_BYTES = 48_000_000
+CACHE_BYTES = 64_000_000
 CACHE_DECODED = 256_000_000
 RETAINED_BYTES = 8_000_000
 VERSION = 2
@@ -95,6 +95,11 @@ def _adjust(counts, key, change):
             counts[key] = value
         else:
             counts.pop(key, None)
+
+
+def unchanged(value, previous):
+    # Marshal stores shared values once. These summaries have a fixed key order.
+    return previous if value == previous else value
 
 
 class RunFacts:
@@ -238,7 +243,10 @@ class RunFacts:
                     self.task_sources.setdefault(task, {})[key] = (pos, ids)
                 self.reviewed[key] = tasks
 
-    def totals(self):
+    def totals(self, previous=None):
+        previous = previous or {}
+        old_families = previous.get("families", {})
+        old_residents = previous.get("residents", {})
         families = {}
         for family, stats in sorted(self.families.items()):
             if not stats:
@@ -261,16 +269,20 @@ class RunFacts:
                         break
                 value.update(timed=total, seconds=sum(d*n for d, n in items),
                              median=sum(middle)/2, longest=items[-1][0])
-            value["models"] = {model: dict(sorted(row.items()))
+            old_family = old_families.get(family, {})
+            old_models = old_family.get("models", {})
+            value["models"] = {model: unchanged(dict(sorted(row.items())), old_models.get(model))
                                for model, row in sorted(self.models.get(family, {}).items())}
-            families[family] = value
+            families[family] = unchanged(value, old_family)
         outcomes = {key: self.review_outcomes[key] for key in sorted(self.review_outcomes)}
         pairs = {key: self.pair_totals.get(key, 0) for key in ("cross", "same", "unknown")}
         return {
             "runs": len(self.runs), "reviews": sum(outcomes.values()),
             "finishes": sum(group.get("finishes", 0) for group in families.values()),
-            "residents": {key: [len(positions), positions[-1]] for key, positions in sorted(self.residents.items())},
-            "families": families, "review_outcomes": outcomes, "review_pairs": pairs,
+            "residents": {key: unchanged([len(positions), positions[-1]], old_residents.get(key))
+                          for key, positions in sorted(self.residents.items())},
+            "families": families, "review_outcomes": unchanged(outcomes, previous.get("review_outcomes")),
+            "review_pairs": unchanged(pairs, previous.get("review_pairs")),
         }
 
     def context(self, recent, at, tasks):
@@ -515,7 +527,7 @@ def prepare(wire, private, revision):
             active = leaves
             selected = _recent([item for leaf in leaves[-2:] for item in leaf], lambda item: details(item)[1])
             previews[ref] = selected
-            totals = facts.totals() if len(selected) != len(facts.runs) else None
+            totals = facts.totals(totals) if len(selected) != len(facts.runs) else None
             last = ref
 
         task = _finished(reader, ordinal)
@@ -530,8 +542,13 @@ def prepare(wire, private, revision):
             ids = set(finish_tasks) | {task["id"] for task in reader.tasks(ordinal)}
             recent = [details(item)[0] for item in previews[ref]]
             context = facts.context(recent, node.get("at"), ids)
-            if facts_at and context == facts_at[-1][1]:
-                context = facts_at[-1][1]
+            previous = facts_at[-1][1] if facts_at else None
+            if previous is not None:
+                if context == previous:
+                    context = previous
+                else:
+                    for key in ("run_presence", "run_task_reviewers"):
+                        context[key] = unchanged(context[key], previous[key])
         facts_at.append((totals, context))
 
     encoder = Encoder(source.nodes, chunked=True)

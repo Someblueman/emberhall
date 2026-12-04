@@ -14,6 +14,7 @@ import zlib
 
 from .public_history import decode, join_parts
 
+HISTORY_CONTRACT_VERSION = 3
 MAX_COMPRESSED = 3_500_000
 MAX_DECODED = 32_000_000
 MAX_LISTING = 500_000
@@ -270,7 +271,7 @@ def validate_listing(listing, identity):
             any(not isinstance(identity.get(key), str) for key in ("house_id", "journal_head", "source_head")) or
             any(type(identity.get(key)) is not int for key in ("total_frames", "first_sequence", "last_sequence"))):
         raise ValueError("Invalid expected publication identity")
-    if len(json_bytes(listing)) > MAX_LISTING or listing.get("version") not in (1, 2) or listing.get("identity") != identity:
+    if len(json_bytes(listing)) > MAX_LISTING or listing.get("version") not in (1, 2, HISTORY_CONTRACT_VERSION) or listing.get("identity") != identity:
         raise ValueError("Wrong or oversized history listing")
     entries = listing.get("portions")
     if not isinstance(entries, list) or not entries:

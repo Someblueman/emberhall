@@ -32,7 +32,8 @@ changed or its previous observation predates the range baseline. Simply indexing
 adjacent-frame differences gives wrong answers here.
 
 `validate(index, expected_journal, expected_source)` must run before queries.
-The raw index and an individual query answer each have a 4,000,000-byte ceiling.
+The raw index has an 8,000,000-byte ceiling and each query answer has a
+4,000,000-byte ceiling.
 Failure is explicit; results are never truncated into misleading history.
 
 ## Sealed bundle and recovery boundary
@@ -40,10 +41,14 @@ Failure is explicit; results are never truncated into misleading history.
 `seal(index)` returns a deterministic gzip companion plus a listing with its
 full SHA256, safe content-addressed path, compressed/decoded byte counts and
 both publication identities. `open_index` verifies all of these before returning
-an index. Limits are 1,000,000 compressed bytes, 4,000,000 decoded bytes and a
+an index. Limits are 2,000,000 compressed bytes, 8,000,000 decoded bytes and a
 2,048-byte listing. Bounded decompression rejects extra gzip members and trailing
 bytes. Integrity here depends on receiving the listing from the selected
 publication; a content hash is not independent authentication.
+Larger indexes require the version 3 reader. The publisher keeps the previous
+1,000,000 compressed and 4,000,000 decoded ceilings for legacy publications.
+Older cached renderers keep their last valid view or show the unavailable
+message when they encounter the newer publication. Reload to open it.
 
 `write_bundle(index, new_directory)` writes the companion first and listing
 last, refusing to replace any existing directory. A failed write may leave an

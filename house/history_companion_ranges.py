@@ -162,9 +162,9 @@ def emit_range(values, index, files, first, last):
     index["ranges"].append(entry)
 
 
-def prepare_incremental(history_body, parts, *, public_nodes, expected_identity, checkpoint=None):
+def prepare_incremental(history_body, parts, *, public_nodes, expected_identity, checkpoint=None, views=None):
     """Projection is append-only after a verified prefix; only the active range is rebuilt."""
-    archive = PublicViews(history_body, parts, public_nodes)
+    archive = views if views is not None else PublicViews(history_body, parts, public_nodes)
     if any(archive.identity[key] != expected_identity.get(key) for key in summaries.IDENTITY):
         raise ValueError("Expected publication identity differs")
     if archive.frame_count != expected_identity.get("last_sequence", archive.frame_count):

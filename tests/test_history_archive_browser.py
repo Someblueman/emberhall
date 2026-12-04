@@ -122,6 +122,20 @@ other.dispose();await assert.rejects(other.load(input.identity,2),/Invalid/);
                                 capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
 
+    def test_accepts_archive_counts_and_revision_numbers_above_the_old_limit(self):
+        self.run_js(r'''
+const loader=make(),result=await loader.load(input.identity,2);
+const listing=JSON.parse(files['archive.json']);listing.total_frames=listing.last_sequence=225003;
+listing.lessons.at(-1)[0]=225001;
+assert.equal(api.validateListing(listing,{...input.identity,last_sequence:225003,total_frames:225003}),listing);
+const trail=structuredClone(result.trail);trail.lesson_id=225001;trail.last_sequence=225003;
+for(const row of trail.rows){row[0]+=225000;row[1].id=225001;}
+trail.last_sequence=trail.rows.at(-1)[0];
+assert.equal(api.validateTrail(trail,input.identity,225001,trail.last_sequence),trail);
+assert(api.query(trail,{seq:trail.last_sequence,archive:[]}).length>0);
+assert.throws(()=>api.validateListing({...listing,last_sequence:Number.MAX_SAFE_INTEGER+1},input.identity),/Invalid/);
+''')
+
     def test_validator_refuses_dense_shapes_and_bad_revisions(self):
         self.run_js(r'''
 const loader=make(),result=await loader.load(input.identity,2),before=JSON.stringify(result.trail);
