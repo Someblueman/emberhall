@@ -17,7 +17,7 @@ import time
 from .mailbox import directory, read_json, write_json, parse, MAX_RESPONSE, ERRORS, ID
 from .record import Record
 from . import record_work
-from .providers import install_after_review, review_queue_changed
+from .providers import install_after_review, review_load_changed, review_queue_changed
 from .resident_actions import ACTIONS, execute, known_result
 from .files import workspace_path
 from .watch import group_members, group_stopped, kill_group
@@ -340,7 +340,7 @@ LEGACY_INSPECTION_SLOTS = 3
 
 
 def lane_slots(name: str, state: dict) -> int:
-    if name == "inspection" and not review_queue_changed(state):
+    if name == "inspection" and (review_load_changed(state) or not review_queue_changed(state)):
         return LEGACY_INSPECTION_SLOTS
     return SLOTS[name]
 
@@ -356,7 +356,9 @@ def tick(record: Record, *, launch_new: bool = True) -> None:
         if occupied[name] > SLOTS[name]:
             raise ValueError("more trusted action workers recorded in a lane than it has slots")
     inspections = occupied.get("inspection", 0)
-    if inspections > LEGACY_INSPECTION_SLOTS and inspections > lane_slots("inspection", record.read_state()):
+    # More than three is only impossible before the review-queue upgrade; after the lighter-load upgrade, up to six
+    # started earlier simply finish while no new ones start.
+    if inspections > LEGACY_INSPECTION_SLOTS and not review_queue_changed(record.read_state()):
         raise ValueError("more trusted action workers recorded in a lane than it has slots")
     for item in running:
         child = processes.get(item["id"])

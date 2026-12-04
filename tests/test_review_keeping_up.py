@@ -72,6 +72,16 @@ class ReviewRoomTests(unittest.TestCase):
             "assigned-help": {"status": "assigned", "run": "live", "task": "t1"}})
         self.assertEqual(0, staffing.review_room(state))
 
+    def test_the_lighter_load_upgrade_brings_the_extra_back_to_three(self):
+        requests = {f"q{n}": review() for n in range(10)}
+        queue = staffing_state(after=True, requests=requests, extra_scopes=(providers.REVIEW_QUEUE,))
+        lighter = staffing_state(after=True, requests=requests,
+                                 extra_scopes=(providers.REVIEW_QUEUE, providers.REVIEW_LOAD))
+        self.assertEqual(8, staffing.review_room(queue))
+        self.assertEqual(3, staffing.review_room(lighter))
+        for limit in ("total_limit", "regular_limit", "helper_limit"):
+            self.assertEqual(staffing.capacity(queue)[limit] - 5, staffing.capacity(lighter)[limit])
+
     def test_the_extra_is_capped_at_the_review_slots(self):
         requests = {f"q{n}": review() for n in range(10)}
         before = staffing_state(after=True, requests=requests)
