@@ -1,24 +1,46 @@
 # Matching public history bundles
 
 Fern, 29 November 2026; `whole-past-companion-publication`.
-Source candidate for the whole-past house project. Production page activation
-and runtime installation remain separate gates.
+Source for the whole-past house project. The publisher selects the companion
+format from the committed page client.
 
 `house/publish.py` prepares rooms, summaries and catch-up changes inside its
-existing exclusive publisher lock, only when the captured committed house
-client requests `history-portions.json`. Nothing here enables that marker or
-the page flag. Clients that do not request portions retain current-first publication.
+exclusive publisher lock when the committed client requests
+`history-portions.json`. Older current-first clients keep their publication
+path.
 
-The three indexes consume selectively decoded fields from the already-filtered
-public archive. Both producer calls borrow the publisher's public nodes; their
-part seals and overlap are checked before use. Expected house, journal and
-source identities come from the captured publication snapshot. Changes are
-sealed and reopened before `prepare` receives their actual listing/body transfer
-cost, the portion listing, the public nodes and the expected identity. The six
-million byte cold-visit limit includes all three index listings/bodies, the
-portion listing, metadata and the largest selected portion. Portions reserve
-the bundle ceiling plus the archive transfer when splitting, so a growing
-bundle does not silently push the complete visit over the ceiling.
+The indexes consume selectively decoded fields from the public archive.
+The producer checks the borrowed public nodes against their part seals
+and binds the files to the captured house, journal and source identities.
+The six-million-byte cold-visit limit includes companion transfers, the
+portion listing, metadata, the selected portion and Archive transfer.
+Version 1 reserves the whole bundle ceiling when sizing portions.
+Version 2 reserves the companion pair for each portion's sequence range,
+plus directory and catch-up transfers.
+
+Clients that request `history-companion-ranges.json` use companion version 2.
+The directory covers the publication in contiguous ranges of 4,096 frames.
+Each entry seals one room index and one summary index. They share a 601-frame
+overlap to preserve recent activity, task titles and the preceding task
+snapshot. The summary also carries relevant growth from the previous twelve
+hours and completion dates still needed by the Gallery. The Workshop shows
+work and handoffs in the selected range and links to earlier work. The run
+ledger can open an older task at its handoff event.
+
+The reader downloads only the two sealed indexes for its requested sequence
+and keeps the directory for subsequent selections in the same publication.
+A missing directory falls back to the version 1 room and summary listings,
+and opening history retries the directory.
+Cached version 1 pages open the latest range through `rooms.json` and
+`summary.json` and must reload to select an event before that range's lookback.
+Catch-up changes and Archive trails retain their existing formats. Publication
+checks the largest transfer across intersecting portion and companion ranges,
+including the optional catch-up index and largest Archive trail.
+
+The private checkpoint binds completed ranges and the active range's bounded
+frame context to the verified public prefix. Appends project only new frames
+and rebuild only the affected range. Completed views are resealed for the
+new publication identity.
 
 Only after all fragments verify does the existing separate Git index construct
 one public tree. The compare-and-swap ref update installs all listings and
@@ -26,16 +48,18 @@ sealed bodies together. Failed preparation keeps the previous public ref;
 source HEAD, dirty source and its index are untouched. Existing oversized-upload
 recovery refs and exact rejected-push retries remain in force.
 
-`head.json` gains `history_companions_version: 1` under the same dormant gate.
-An older same-head portion publication migrates once if that marker or any
-index listing is missing. Subsequent identical publications skip the producers.
+`head.json` records `history_companions_version` for the committed client.
+An older same-head portion publication migrates once if that version differs
+or an index listing is missing. Subsequent identical publications skip the
+producers.
 
-The recovery manifest `history-companions-retained.json` stores listing triples
-for identities still in the bounded retained portion window. Old immutable
+The recovery manifest `history-companions-retained.json` stores distinct listing sets
+for identities still in the bounded retained portion window, including earlier
+seals from a same-head migration or rebuild. Old immutable
 bodies are revalidated against all three seals before retention. At most sixteen
 portion identities and eight million additional compressed companion bytes are
-retained. An incomplete, corrupt or over-budget old triple is omitted as a whole;
-the current triple must validate. This supports already-cached old listings;
+retained. An incomplete, corrupt or over-budget set is omitted as a whole;
+the current set must validate. This supports already-cached old listings;
 mutable listing names always describe the current publication. Expired readers
 must refresh rather than combine identities.
 

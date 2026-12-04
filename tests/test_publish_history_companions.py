@@ -158,6 +158,78 @@ class CompanionPublicationTests(HouseCase):
         retained = json.loads(self.shown('history-companions-retained.json'))
         self.assertEqual(len(retained), 4)
 
+    def test_same_head_migration_and_rebuild_retain_distinct_companion_bundles(self):
+        from house import history_companion_ranges as ranges
+        from house.history_portion_publish import RETAINED_INDEX
+
+        self.task()
+        self.record.append('say', 'alice', {'text': 'Keep the earlier companion seals'})
+        with self.requesting():
+            legacy = publisher.publish(self.record)['commit']
+        identity = json.loads(self.shown('history-portions.json', legacy))['identity']
+        legacy_bundle = self.bundle(legacy)
+        legacy_files = {seal['path']: self.shown(seal['path'], legacy) for seal in legacy_bundle.values()}
+        digest = hashlib.sha256(self.shown('history-portions.json', legacy)).hexdigest()
+        portion_path = f'history-portion-listings/{digest}.json'
+
+        real_blob = publisher.committed_blob
+
+        def ranged_client(record, head, path, **kwargs):
+            if path == 'site/house.js':
+                return b'fetch("history-portions.json");fetch("history-companion-ranges.json")'
+            return real_blob(record, head, path, **kwargs)
+
+        with (
+            patch.object(publisher, 'committed_blob', side_effect=ranged_client),
+            patch.object(ranges, 'RANGE_FRAMES', 2),
+            patch.object(ranges, 'LOOKBACK', 1),
+        ):
+            first = publisher.publish(self.record)['commit']
+            directory = json.loads(self.shown(ranges.LISTING, first))
+            first_bundle = {'ranges': directory, 'changes': json.loads(self.shown('changes.json', first))}
+            ranged_paths = {
+                ranges.seal_listing(kind, descriptor, identity)['path']
+                for _, *descriptors in directory['ranges'] for kind, descriptor in zip(ranges.KINDS, descriptors)
+            }
+            ranged_files = {path: self.shown(path, first) for path in ranged_paths}
+            self.assertTrue(set(legacy_files) - ranged_paths - {legacy_bundle['changes']['path']})
+            with self.subTest(publication='v1 to v2'):
+                self.assertEqual(json.loads(self.shown('history-portions.json', first))['identity'], identity)
+                self.assertIn(portion_path, json.loads(self.shown(RETAINED_INDEX, first)))
+                self.assertIn(legacy_bundle, json.loads(self.shown(publisher.HISTORY_COMPANION_MANIFEST, first)))
+                for path, body in legacy_files.items():
+                    self.assertEqual(self.shown(path, first), body)
+
+            real_git = self.record.git
+            real_emit = ranges.emit_range
+
+            def needs_rebuild(*args, **kwargs):
+                if args == ('ls-tree', first, '--', ranges.LISTING):
+                    return b''
+                return real_git(*args, **kwargs)
+
+            def revised_range(values, index, files, start, stop):
+                summary = values[1]
+                if summary['activity']:
+                    summary['activity'][0][1]['title'] = 'Rebuilt public activity'
+                real_emit(values, index, files, start, stop)
+
+            with (
+                patch.object(self.record, 'git', side_effect=needs_rebuild),
+                patch.object(ranges, 'emit_range', side_effect=revised_range),
+            ):
+                rebuilt = publisher.publish(self.record)['commit']
+
+        with self.subTest(publication='v2 rebuild'):
+            self.assertEqual(json.loads(self.shown('history-portions.json', rebuilt))['identity'], identity)
+            self.assertNotEqual(json.loads(self.shown(ranges.LISTING, rebuilt)), directory)
+            self.assertIn(portion_path, json.loads(self.shown(RETAINED_INDEX, rebuilt)))
+            retained = json.loads(self.shown(publisher.HISTORY_COMPANION_MANIFEST, rebuilt))
+            self.assertIn(first_bundle, retained)
+            self.assertIn(legacy_bundle, retained)
+            for path, body in {**legacy_files, **ranged_files}.items():
+                self.assertEqual(self.shown(path, rebuilt), body)
+
     def test_retention_drops_whole_old_bundle_on_budget_or_corrupt_body(self):
         with self.requesting():
             first = publisher.publish(self.record)['commit']

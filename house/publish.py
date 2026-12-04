@@ -306,9 +306,9 @@ def write_private(path: Path, data: bytes) -> None:
     os.replace(temporary, path)
 
 
-def companion_producer(private):
+def read_companion_checkpoint(private):
     """Only the publisher's bounded private derived cache may seed reuse."""
-    from .history_companion_publish import IncrementalProducer, MAX_REUSE_BYTES
+    from .history_companion_publish import MAX_REUSE_BYTES
     try:
         descriptor = os.open(private / HISTORY_COMPANION_CACHE,
                              os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -316,8 +316,15 @@ def companion_producer(private):
             info = os.fstat(cached.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_REUSE_BYTES+65:
                 raise ValueError('Invalid private companion checkpoint')
-            body = cached.read(MAX_REUSE_BYTES+66)
-        return IncrementalProducer(body)
+            return cached.read(MAX_REUSE_BYTES+66)
+    except (OSError, ValueError):
+        return None
+
+
+def companion_producer(private):
+    from .history_companion_publish import IncrementalProducer
+    try:
+        return IncrementalProducer(read_companion_checkpoint(private))
     except (OSError, ValueError, RecursionError):
         return IncrementalProducer()
 
@@ -640,47 +647,58 @@ def chronicle_body(record: Record, contents: dict[str, bytes]) -> bytes:
 
 
 def retain_history_companions(contents, read_previous):
-    """Keep verified sealed targets for the retained portion identities.
+    """Keep distinct verified companion sets for the retained portion identities.
 
     Mutable listing names always describe the new head. Cached old listings
     can still fetch their immutable bodies; expired identities must refresh.
     The recovery manifest is public derived data, never trusted without seals.
     """
-    from . import history_changes as changes, history_room_index as rooms, history_summary_index as summaries
+    from . import history_changes as changes, history_companion_ranges as ranges, history_summary_index as summaries
     from .history_portion_publish import RETAINED_INDEX
     manifest = HISTORY_COMPANION_MANIFEST
     kinds = ("rooms", "summary", "changes")
-    current = {kind: json.loads(contents[kind + ".json"]) for kind in kinds}
-    identities = set()
+    if ranges.LISTING in contents:
+        current = {"ranges": json.loads(contents[ranges.LISTING]), "changes": json.loads(contents["changes.json"])}
+    else:
+        current = {kind: json.loads(contents[kind + ".json"]) for kind in kinds}
+    identities = {}
     for path in json.loads(contents[RETAINED_INDEX]):
         identity = json.loads(contents[path])["identity"]
-        identities.add(tuple(identity[key] for key in summaries.IDENTITY))
+        identities[tuple(identity[key] for key in summaries.IDENTITY)] = identity["last_sequence"]
     candidates = [current]
     # Support migration from a publication without the recovery manifest.
     old = [read_previous(kind + ".json", 2048) for kind in kinds]
-    if all(old):
-        try:
+    old_ranges = read_previous(ranges.LISTING, ranges.MAX_LISTING)
+    try:
+        if old_ranges is not None and old[2] is not None:
+            candidates.append({"ranges": json.loads(old_ranges), "changes": json.loads(old[2])})
+        elif all(old):
             candidates.append(dict(zip(kinds, map(json.loads, old))))
-        except ValueError:
-            pass
+    except ValueError:
+        pass
     old_manifest = read_previous(manifest, 131072)
     if old_manifest is not None:
         try:
             entries = json.loads(old_manifest)
             if isinstance(entries, list):
-                candidates.extend(entries[:16])
+                candidates.extend(entries)
         except ValueError:
             pass
     retained, seen, charged = [], set(), 0
     for candidate in candidates:
         try:
-            identity = {key: candidate["rooms"][key] for key in summaries.IDENTITY}
+            root = candidate["ranges"] if "ranges" in candidate else candidate["rooms"]
+            identity = {key: root[key] for key in summaries.IDENTITY}
             key = tuple(identity.values())
-            if key in seen or key not in identities:
+            if key not in identities:
+                continue
+            # A migration or rebuild can replace seals without changing either
+            # head. Cached listings still refer to the earlier immutable set.
+            bundle = json.dumps(candidate, sort_keys=True, separators=(",", ":"))
+            if bundle in seen:
                 continue
             additions = {}
-            for kind in kinds:
-                listing = candidate[kind]
+            def verify(kind, listing, first=None, last=None):
                 path, digest = listing["path"], listing["sha256"]
                 size = listing["compressed_bytes" if kind == "changes" else "bytes"]
                 if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
@@ -690,17 +708,32 @@ def retain_history_companions(contents, read_previous):
                 body = contents.get(path)
                 if body is None:
                     body = read_previous(path, size)
-                    additions[path] = body
                 if body is None:
                     raise ValueError("Missing retained companion")
-                if kind == "rooms":
-                    rooms.open_index(listing, body, identity["journal_head"], identity["source_head"], identity["house_id"])
-                elif kind == "summary":
-                    summaries.open_index(listing, body, identity)
-                else:
+                if path not in contents:
+                    additions[path] = body
+                if kind == "changes":
                     changes.open_index(listing, body, identity["journal_head"], identity["source_head"])
+                elif first is None:
+                    module = ranges.MODULES[ranges.KINDS.index(kind)]
+                    if kind == "rooms":
+                        module.open_index(listing, body, identity["journal_head"], identity["source_head"], identity["house_id"])
+                    else:
+                        module.open_index(listing, body, identity)
+                else:
+                    ranges.open_range(kind, listing, body, identity, first, last)
+            if "ranges" in candidate:
+                first = 1
+                for last, *seals in ranges.validate_index(root, {**identity, "last_sequence": identities[key]}):
+                    for kind, seal in zip(ranges.KINDS, seals):
+                        verify(kind, ranges.seal_listing(kind, seal, identity), first, last)
+                    first = last + 1
+            else:
+                for kind in kinds[:2]:
+                    verify(kind, candidate[kind])
+            verify("changes", candidate["changes"])
             cost = sum(map(len, additions.values()))
-            if charged + cost > HISTORY_COMPANION_RETAINED_BYTES:
+            if charged + cost > HISTORY_COMPANION_RETAINED_BYTES or len(changes.packed([*retained, candidate])) > 131072:
                 continue
         except (ValueError, KeyError, TypeError, AttributeError):
             if candidate is current:
@@ -708,7 +741,7 @@ def retain_history_companions(contents, read_previous):
             continue
         contents.update(additions)
         charged += cost
-        seen.add(key)
+        seen.add(bundle)
         retained.append(candidate)
     contents[manifest] = changes.packed(retained)
 
@@ -865,6 +898,53 @@ def _advance(record: Record, deadline: float) -> dict:
         return advance_rebuild(record, private, deadline)
 
 
+def prepare_history_fragments(history_body, parts, public_nodes, identity, count, private, *, ranged, archive_requested):
+    """Prepare and verify one publication's history before updating its public ref."""
+    from .history_portion_publish import portion_files
+    from . import history_companion_ranges as ranges
+    from .history_companion_publish import MAX_BUNDLE_BYTES
+    archive_files, archive_transfer = {}, 0
+    if archive_requested:
+        from . import history_archive_index as archive
+        archive_files, _ = archive.prepare(history_body, parts, public_nodes=public_nodes)
+        archive_listing = json.loads(archive_files["archive.json"])
+        archive.validate_listing(archive_listing, identity)
+        if archive_listing["total_frames"] != count or archive_listing["last_sequence"] != count:
+            raise ValueError("Archive publication frame count differs")
+        archive_transfer = len(archive_files["archive.json"]) + max(
+            (entry[2] for entry in archive_listing["lessons"]), default=0)
+    checkpoint = None
+    if ranged:
+        companion_files, index, checkpoint = ranges.prepare_incremental(
+            history_body, parts, public_nodes=public_nodes, expected_identity={**identity, "last_sequence": count},
+            checkpoint=read_companion_checkpoint(private))
+        costs = ranges.transfers(companion_files, index)
+
+        def reserve(first, stop):
+            return ranges.range_reserve(costs, first, stop) + archive_transfer
+    else:
+        reserve = MAX_BUNDLE_BYTES + archive_transfer
+    files, _ = portion_files(history_body, parts, private / "history-portion-cache",
+                             codec_identity=portion_identity(), public_nodes=public_nodes,
+                             overhead=reserve)
+    portion_body = files["history-portions.json"]
+    if ranged:
+        cold = ranges.verify_visit(portion_body, index, costs, archive_transfer)
+        ranges.legacy_listings(companion_files, index)
+    else:
+        producer = companion_producer(private)
+        companion_files, stats = producer.prepare(
+            history_body, parts, portion_listing=json.loads(portion_body), extra_transfer_bytes=archive_transfer,
+            public_nodes=public_nodes, expected_identity=identity)
+        checkpoint = producer.checkpoint()
+        cold = stats["max_cold_visit_bytes"]
+    files.update(companion_files)
+    files.update(archive_files)
+    if any(len(body) > MAX_PUBLIC_BLOB for body in files.values()):
+        raise ValueError("History portion exceeds the publication size budget")
+    return files, checkpoint, cold
+
+
 def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
     private = record.common / "house-home"
     private.mkdir(mode=0o700, exist_ok=True)
@@ -924,9 +1004,15 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
         # Dormant until a committed client explicitly requests the new listing.
         # The old current-first reader continues to publish exactly as before.
         portion_requested = b"history-portions.json" in contents["house.js"]
+        from .history_companion_ranges import LISTING as COMPANION_RANGES, VERSION as RANGE_VERSION
+        ranged = portion_requested and COMPANION_RANGES.encode() in contents["house.js"]
+        companion_version = RANGE_VERSION if ranged else 1
+        companion_listings = ("rooms.json", "summary.json")
+        if ranged:
+            companion_listings += (COMPANION_RANGES,)
         if portion_requested:
             summary["history_portions_version"] = 1
-            summary["history_companions_version"] = 1
+            summary["history_companions_version"] = companion_version
         archive_requested = portion_requested and any(
             b"archive.json" in contents[name] for name in ("index.html", "house.js"))
         if archive_requested:
@@ -978,9 +1064,9 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
                     and (old["journal_head"], old["source_head"]) == (summary["journal_head"], summary["source_head"])
                     and record.git("ls-tree", previous, "--", "current.json")
                     and (not portion_requested or (old.get("history_portions_version") == 1
-                         and old.get("history_companions_version") == 1
+                         and old.get("history_companions_version") == companion_version
                          and all(record.git("ls-tree", previous, "--", path) for path in
-                                 ("history-portions.json", "rooms.json", "summary.json", "changes.json"))))
+                                 ("history-portions.json", "changes.json", *companion_listings))))
                     and (not archive_requested or (old.get("history_archive_version") == 1
                          and record.git("ls-tree", previous, "--", "archive.json")))):
                 if push:
@@ -989,41 +1075,14 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
                         raise ValueError("remote Pages commit not verified")
                 return {"changed": False, "commit": previous, "pushed": push}
         if portion_requested:
-            from .history_portion_publish import portion_files, retain_listings
-            from .history_companion_publish import MAX_BUNDLE_BYTES
+            from .history_portion_publish import retain_listings
             # All fragments are prepared and verified before creating a Git
             # tree. Borrow only the cache nodes already proven by public seals.
             identity = {"house_id": snapshot["final"]["house_id"],
                         "journal_head": summary["journal_head"], "source_head": head}
-            archive_files, archive_transfer = {}, 0
-            if archive_requested:
-                from . import history_archive_index as archive
-                archive_files, _ = archive.prepare(history_body, parts, public_nodes=snapshot["nodes"])
-                archive_listing = json.loads(archive_files["archive.json"])
-                archive.validate_listing(archive_listing, identity)
-                if (archive_listing["total_frames"] != summary["seq"]
-                        or archive_listing["last_sequence"] != summary["seq"]):
-                    raise ValueError("Archive publication frame count differs")
-                archive_transfer = len(archive_files["archive.json"]) + max(
-                    (entry[2] for entry in archive_listing["lessons"]), default=0)
-            # A first visit downloads the companion bundle and extra transfer
-            # beside the selected portion. Reserve the bundle ceiling so the
-            # portions split finer and a complete cold visit fits MAX_VISIT.
-            portion_contents, _ = portion_files(
-                history_body, parts, private / "history-portion-cache", codec_identity=portion_identity(),
-                public_nodes=snapshot["nodes"], overhead=MAX_BUNDLE_BYTES + archive_transfer,
-            )
-            producer = companion_producer(private)
-            companion_contents, _ = producer.prepare(
-                history_body, parts, portion_listing=json.loads(portion_contents["history-portions.json"]),
-                extra_transfer_bytes=archive_transfer,
-                public_nodes=snapshot["nodes"], expected_identity=identity,
-            )
-            next_companion_checkpoint = producer.checkpoint()
-            portion_contents.update(companion_contents)
-            portion_contents.update(archive_files)
-            if any(len(body) > MAX_PUBLIC_BLOB for body in portion_contents.values()):
-                raise ValueError("History portion exceeds the publication size budget")
+            portion_contents, next_companion_checkpoint, _ = prepare_history_fragments(
+                history_body, parts, snapshot["nodes"], identity, summary["seq"], private,
+                ranged=ranged, archive_requested=archive_requested)
             def previous_portion(path, limit):
                 if not previous:
                     return None
