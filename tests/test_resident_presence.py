@@ -91,6 +91,18 @@ assert.doesNotMatch(body,/Run open ·|Run open at this moment/);
 assert.doesNotMatch(body,/actively working|working now/i);
 ''')
 
+    def test_downloaded_historical_moment_keeps_prior_run_endings(self):
+        self.run_renderer(r'''
+data={frames:[{seq:40,at:4000}],history:{current_only:true,total_frames:80}};
+current=false;
+frame={seq:40,at:4000,residents:[],tasks:[],run_presence:[{start:3200,end:3700,sequence:33}]};
+renderResidentPulse();
+const body=pulseText();
+''', r'''
+assert.match(body,/1 recent run ending/);
+assert.match(body,/1 resident 8m 20s/);
+''')
+
     def test_recorded_end_is_collapsed_and_expired_claim_stays_honest(self):
         self.run_renderer(r'''
 data={timezone:'Europe/London',observed_at:4000,frames:[{seq:1,at:1000}]};current=true;

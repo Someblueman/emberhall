@@ -62,6 +62,7 @@ ARCHIVE_RETAINED_COUNT = 2
 ARCHIVE_LISTING = re.compile(r"history-archive-listings/[0-9a-f]{64}\.json\Z")
 # A sealed part of the node table is closed once its JSON reaches this size and never changes again.
 PART_TARGET = 8 * 1024 * 1024
+PARTS_LAYOUT = 3
 # A rebuild replays this many events at a time and saves its place this often (see history()).
 REPLAY_BATCH = 100
 CHECKPOINT_SECONDS = 120
@@ -212,7 +213,7 @@ def building_balance(record: Record, head: str, days: int = 7) -> dict:
 FRAME_MODULES = ("body.py", "council.py", "governance.py", "life.py", "maintenance.py", "providers.py",
                  "public_history.py", "shelf.py", "shelf_gate.py", "windows.py", "work_metrics.py")
 # The sealed portions are also cut and written by their own modules.
-PORTION_MODULES = ("history_portion_publish.py", "history_portions.py")
+PORTION_MODULES = ("history_portion_publish.py", "history_portions.py", "history_runs.py")
 # Whenever any house code changes, the first events are replayed afresh and compared byte for byte with the
 # cached frames (about ten seconds), so a frame change made outside FRAME_MODULES is still caught when it
 # shows from the start. Bump CACHE_FORMAT for one that would only show later.
@@ -282,16 +283,21 @@ def checked(cache: dict, events: list, full: str) -> bool:
 
 def part_bytes(private: Path, cache: dict, index: int) -> bytes:
     """A sealed part's exact bytes: from the private folder, else rebuilt from the cached nodes."""
+    from .history_companion_publish import MAX_PART_BYTES
+
     entry, folder = cache["parts"][index], private / PARTS_DIR
     file = folder / entry["path"].rsplit("/", 1)[-1]
     try:
-        data = file.read_bytes()
+        with file.open("rb") as stream:
+            data = stream.read(MAX_PART_BYTES + 1)
     except OSError:
         data = b""
-    if hashlib.sha256(data).hexdigest() != entry["sha256"]:
+    if len(data) > MAX_PART_BYTES or hashlib.sha256(data).hexdigest() != entry["sha256"]:
         start = sum(part["nodes"] for part in cache["parts"][:index])
         data = json.dumps(cache["nodes"][start:start + entry["nodes"]], separators=(",", ":"),
                           allow_nan=False).encode()
+        if len(data) > MAX_PART_BYTES:
+            raise ValueError("Sealed public history part exceeds byte ceiling")
         if hashlib.sha256(data).hexdigest() != entry["sha256"]:
             raise ValueError("History cache no longer matches its sealed part")
         write_private(file, data)
@@ -436,6 +442,110 @@ def advance_rebuild(record: Record, private: Path, deadline: float) -> dict:
     return {"replayed": replayed, "events": len(events), "promoted": done}
 
 
+def seal_history_parts(private, cache, nodes, persistent, root):
+    """Cut the persistent source at the same limits that the reader enforces."""
+    from .history_companion_publish import (
+        MAX_PART_BYTES, MAX_PART_NODES, MAX_PART_SLOTS, MAX_RANGED_SOURCE_BYTES,
+        MAX_RANGED_SOURCE_NODES, MAX_RANGED_SOURCE_SLOTS, source_node_slots,
+    )
+
+    if len(nodes) > MAX_RANGED_SOURCE_NODES:
+        raise ValueError("Public node allocation ceiling")
+    existing = cache.get("parts", ())
+    sealed = sum(part["nodes"] for part in existing)
+    part_slots = cache.get("part_slots")
+    resegment = (cache.get("parts_layout") != PARTS_LAYOUT or sealed > persistent
+                 or not isinstance(part_slots, list) or len(part_slots) != len(existing)
+                 or any(part["nodes"] > MAX_PART_NODES for part in existing)
+                 or any(type(cost) is not int or not 0 <= cost <= MAX_PART_SLOTS for cost in part_slots))
+    if resegment:
+        cache.update(parts=[], part_slots=[], parts_layout=PARTS_LAYOUT)
+        sealed = 0
+    total_slots = sum(cache["part_slots"])
+    pending = []
+    slots, size = 0, 1   # Size includes the closing bracket via the delimiter charge below.
+    changed = resegment
+
+    def pending_part():
+        data = ("[" + ",".join(pending) + "]").encode()
+        digest = hashlib.sha256(data).hexdigest()
+        name = f"history/part-{len(cache['parts']):04d}-{digest[:16]}.json"
+        return {"path": name, "nodes": len(pending), "sha256": digest}, data
+
+    def seal():
+        nonlocal slots, size, changed
+        entry, data = pending_part()
+        write_private(private / PARTS_DIR / entry["path"].rsplit("/", 1)[-1], data)
+        cache["parts"].append(entry)
+        cache["part_slots"].append(slots)
+        pending.clear()
+        slots, size, changed = 0, 1, True
+
+    generated_bytes = 0
+    for ordinal in range(sealed, persistent):
+        node = nodes[ordinal]
+        piece = json.dumps(node, separators=(",", ":"), allow_nan=False)
+        cost = source_node_slots(node)
+        if cost > MAX_PART_SLOTS or len(piece)+2 > MAX_PART_BYTES:
+            raise ValueError("A public node exceeds the sealed part ceiling")
+        if pending and (slots+cost > MAX_PART_SLOTS or size+len(piece)+1 > MAX_PART_BYTES):
+            seal()
+        pending.append(piece)
+        slots += cost
+        size += len(piece)+1
+        total_slots += cost
+        generated_bytes += len(piece)+1
+        if generated_bytes > MAX_RANGED_SOURCE_BYTES:
+            raise ValueError("Public archive total byte ceiling")
+        if total_slots > MAX_RANGED_SOURCE_SLOTS:
+            raise ValueError("Public archive total slot ceiling")
+        if size-1 >= PART_TARGET or len(pending) == MAX_PART_NODES:
+            seal()
+
+    tail = []
+    tail_slots = tail_bytes = 0
+    for ordinal in range(persistent, len(nodes)):
+        node = nodes[ordinal]
+        tail_slots += source_node_slots(node)
+        piece = json.dumps(node, separators=(",", ":"), allow_nan=False)
+        tail_bytes += len(piece)+1
+        if (tail_slots > MAX_PART_SLOTS or len(tail) >= MAX_PART_NODES or tail_bytes >= MAX_PART_BYTES):
+            raise ValueError("Public inline tail ceiling")
+        tail.append(piece)
+    if total_slots+tail_slots > MAX_RANGED_SOURCE_SLOTS:
+        raise ValueError("Public archive total slot ceiling")
+
+    def prefix(entries):
+        return ('{"version":4,"parts":' + json.dumps(entries, separators=(",", ":")) +
+                ',"root":' + json.dumps(root, separators=(",", ":")) + ',"nodes":[')
+
+    spill = None
+    header = prefix(cache["parts"])
+    if pending and (len(header)+size+tail_bytes+1 > MAX_PART_BYTES or
+                    len(pending)+len(tail) > MAX_PART_NODES or slots+tail_slots > MAX_PART_SLOTS):
+        # Observation-time nodes can spill the last persistent chunk for this
+        # publication. Only permanent thresholds determine the cached cuts.
+        spill_entry, spill = pending_part()
+        header = prefix([*cache["parts"], spill_entry])
+        pending.clear()
+    body = (header + ",".join(pending + tail) + "]}").encode()
+    if len(body) > MAX_PART_BYTES:
+        raise ValueError("Public inline tail byte ceiling")
+    parts = {}
+    used = len(body)
+    for number, entry in enumerate(cache["parts"]):
+        data = part_bytes(private, cache, number)
+        used += len(data)
+        if used > MAX_RANGED_SOURCE_BYTES:
+            raise ValueError("Public archive total byte ceiling")
+        parts[entry["path"]] = data
+    if spill is not None:
+        if used+len(spill) > MAX_RANGED_SOURCE_BYTES:
+            raise ValueError("Public archive total byte ceiling")
+        parts[spill_entry["path"]] = spill
+    return body, parts, changed
+
+
 def _history_with_cache(
     record: Record,
     private: Path,
@@ -485,32 +595,13 @@ def _history_with_cache(
     top = build_projection(final, head, source_head, observed_at, commits, [], context["scars"])
     root = encoder.intern({key: encoder.sequence(cache["frames"]) if key == "frames" else encoder.value(value)
                            for key, value in top.items()})
-    persistent, had_parts = encoder.mark, "parts" in cache
-    sealed = sum(part["nodes"] for part in cache.get("parts", ()))
-    if "parts" not in cache or sealed > persistent:
-        cache["parts"], sealed = [], 0
-    pieces = [json.dumps(node, separators=(",", ":"), allow_nan=False) for node in encoder.nodes[sealed:]]
-    first = size = 0
-    grown = False
-    for number in range(persistent - sealed):
-        size += len(pieces[number]) + 1
-        if size >= PART_TARGET:
-            data = ("[" + ",".join(pieces[first:number + 1]) + "]").encode()
-            digest = hashlib.sha256(data).hexdigest()
-            name = f"history/part-{len(cache['parts']):04d}-{digest[:16]}.json"
-            write_private(private / PARTS_DIR / name.rsplit("/", 1)[-1], data)
-            cache["parts"].append({"path": name, "nodes": number + 1 - first, "sha256": digest})
-            first, size, grown = number + 1, 0, True
-    parts = {entry["path"]: part_bytes(private, cache, number) for number, entry in enumerate(cache["parts"])}
-    body = ('{"version":4,"parts":' + json.dumps(cache["parts"], separators=(",", ":")) +
-            ',"root":' + json.dumps(root, separators=(",", ":")) +
-            ',"nodes":[' + ",".join(pieces[first:]) + "]}").encode()
+    body, parts, changed_parts = seal_history_parts(private, cache, encoder.nodes, encoder.mark, root)
     encoder.forget()
-    if grown or not had_parts:
+    if changed_parts:
         for stale in (private / PARTS_DIR).glob("part-*"):
             if "history/" + stale.name not in parts:
                 stale.unlink(missing_ok=True)
-    if new_frames or grown or not had_parts or cache.get("head") != head:
+    if new_frames or changed_parts or cache.get("head") != head:
         save()
     from .craft_outcomes import PUBLIC_WINDOW
     snapshot = {
@@ -522,13 +613,14 @@ def _history_with_cache(
         "observed_at": observed_at,
         "frames": cache["frames"],
         "nodes": cache["nodes"],
+        "stable_parts": cache["parts"],
         "scars": context["scars"],
     }
     return body, {"journal_head": head, "source_head": source_head, "seq": last_seq,
                   "at": final["at"], "history_version": 4}, parts, snapshot
 
 
-def _current_projection(snapshot: dict) -> dict:
+def _current_projection(snapshot: dict, *, bounded_runs=False, history_contract=True) -> dict:
     """The present view as a decoded public projection (latest frame only)."""
     try:
         frames, nodes = snapshot["frames"], snapshot["nodes"]
@@ -540,6 +632,11 @@ def _current_projection(snapshot: dict) -> dict:
         if not isinstance(raw, dict):
             raise ValueError("Invalid current frame")
         frame = {key: reader.field(last, key) for key in raw}
+        if bounded_runs:
+            from .history_runs import _finished, _workshop_start, preview
+            finish_tasks = [task for ordinal in range(_workshop_start(frame["seq"])-1, last+1)
+                            if (task := _finished(reader, ordinal))]
+            frame = preview(frame, observed_at=snapshot["observed_at"], finish_tasks=finish_tasks)
         if type(frame.get("seq")) is not int or frame["seq"] < 1:
             raise ValueError("Invalid current frame sequence")
         if not isinstance(frame.get("scars"), list):
@@ -551,14 +648,20 @@ def _current_projection(snapshot: dict) -> dict:
         )
         projection["history"] = {"current_only": True, "total_frames": len(frames),
                                  "last_sequence": frame["seq"]}
+        if bounded_runs:
+            from .history_portions import HISTORY_CONTRACT_VERSION
+            projection["version"] = HISTORY_CONTRACT_VERSION if history_contract else 2
+            projection["history"]["run_generation"] = snapshot.get("run_generation")
+            if history_contract and snapshot.get("run_generation"):
+                projection["history"]["run_directory_version"] = 1
         return projection
     except (KeyError, IndexError, TypeError, RecursionError) as error:
         raise ValueError("Malformed current snapshot cache") from error
 
 
-def current_snapshot_files(snapshot: dict) -> dict[str, bytes]:
+def current_snapshot_files(snapshot: dict, *, bounded_runs=False, history_contract=True) -> dict[str, bytes]:
     """Build the present view by resolving only nodes reachable from the latest frame."""
-    projection = _current_projection(snapshot)
+    projection = _current_projection(snapshot, bounded_runs=bounded_runs, history_contract=history_contract)
     body = json.dumps(projection, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
     if len(body) <= min(CURRENT_SNAPSHOT_TARGET_BYTES, CURRENT_SNAPSHOT_MAX_BYTES):
         return {"current.json": body}
@@ -569,6 +672,7 @@ def current_snapshot_files(snapshot: dict) -> dict[str, bytes]:
     manifest = json.dumps({
         "version": 1, "gzip": path, "journal_head": projection["journal_head"],
         "source_head": projection["source_head"], "history": projection["history"],
+        "payload_version": projection["version"],
     }, separators=(",", ":")).encode()
     size = len(manifest) + len(compressed)
     if size > CURRENT_SNAPSHOT_MAX_BYTES:
@@ -898,15 +1002,27 @@ def _advance(record: Record, deadline: float) -> dict:
         return advance_rebuild(record, private, deadline)
 
 
-def prepare_history_fragments(history_body, parts, public_nodes, identity, count, private, *, ranged, archive_requested):
+def prepare_history_fragments(history_body, parts, public_nodes, identity, count, private, *,
+                              ranged, archive_requested, bounded_runs=False, history_contract=True, run_generation=None):
     """Prepare and verify one publication's history before updating its public ref."""
-    from .history_portion_publish import portion_files
+    from .history_portion_publish import portion_files, portion_files_from_wire
     from . import history_companion_ranges as ranges
-    from .history_companion_publish import MAX_BUNDLE_BYTES
+    from .history_companion_publish import MAX_BUNDLE_BYTES, PublicViews
+    views = None
+    if ranged:
+        views = PublicViews(history_body, parts, public_nodes, source_cache=private / "history-source-cache")
+    extended_listings = bounded_runs and history_contract
     archive_files, archive_transfer = {}, 0
     if archive_requested:
         from . import history_archive_index as archive
-        archive_files, _ = archive.prepare(history_body, parts, public_nodes=public_nodes)
+        if not extended_listings and count > archive.LEGACY_MAX_SEQUENCE:
+            raise ValueError("Archive frame count requires the newer history reader")
+        if views is not None:
+            archive_files, _ = archive.prepare(
+                history_body, parts, public_nodes=public_nodes, views=views,
+                checkpoint=private / "history-archive-checkpoint.cache")
+        else:
+            archive_files, _ = archive.prepare(history_body, parts, public_nodes=public_nodes)
         archive_listing = json.loads(archive_files["archive.json"])
         archive.validate_listing(archive_listing, identity)
         if archive_listing["total_frames"] != count or archive_listing["last_sequence"] != count:
@@ -917,19 +1033,28 @@ def prepare_history_fragments(history_body, parts, public_nodes, identity, count
     if ranged:
         companion_files, index, checkpoint = ranges.prepare_incremental(
             history_body, parts, public_nodes=public_nodes, expected_identity={**identity, "last_sequence": count},
-            checkpoint=read_companion_checkpoint(private))
+            checkpoint=read_companion_checkpoint(private), views=views)
         costs = ranges.transfers(companion_files, index)
 
         def reserve(first, stop):
             return ranges.range_reserve(costs, first, stop) + archive_transfer
     else:
         reserve = MAX_BUNDLE_BYTES + archive_transfer
-    files, _ = portion_files(history_body, parts, private / "history-portion-cache",
-                             codec_identity=portion_identity(), public_nodes=public_nodes,
-                             overhead=reserve)
+    cache = private / "history-portion-cache"
+    if views is not None:
+        verified_wire = views.wire
+        del views  # Release source fingerprints before the portion codec builds its own table.
+        files, stats = portion_files_from_wire(verified_wire, None, cache, codec_identity=portion_identity(),
+                                       overhead=reserve, bounded_runs=bounded_runs, history_contract=history_contract,
+                                       run_generation=run_generation)
+    else:
+        files, stats = portion_files(history_body, parts, cache, codec_identity=portion_identity(),
+                                     public_nodes=public_nodes, overhead=reserve,
+                                     bounded_runs=bounded_runs, history_contract=history_contract,
+                                     run_generation=run_generation)
     portion_body = files["history-portions.json"]
     if ranged:
-        cold = ranges.verify_visit(portion_body, index, costs, archive_transfer)
+        cold = ranges.verify_visit(portion_body, index, costs, archive_transfer + stats.get("run_transfer", 0))
         ranges.legacy_listings(companion_files, index)
     else:
         producer = companion_producer(private)
@@ -938,6 +1063,12 @@ def prepare_history_fragments(history_body, parts, public_nodes, identity, count
             public_nodes=public_nodes, expected_identity=identity)
         checkpoint = producer.checkpoint()
         cold = stats["max_cold_visit_bytes"]
+    if not extended_listings:
+        from . import history_changes as changes
+        catchup = json.loads(companion_files["changes.json"])
+        if (catchup["compressed_bytes"] > changes.LEGACY_COMPRESSED_BYTES or
+                catchup["decoded_bytes"] > changes.LEGACY_INDEX_BYTES):
+            raise ValueError("Catch-up index requires the newer history reader")
     files.update(companion_files)
     files.update(archive_files)
     if any(len(body) > MAX_PUBLIC_BLOB for body in files.values()):
@@ -996,7 +1127,15 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
             )
         contents.update(parts)
         contents["history.json"] = history_body
-        contents.update(current_snapshot_files(snapshot))
+        bounded_runs = all(marker in contents["house.js"] for marker in
+                           (b"history-portions.json", b"history-companion-ranges.json", b"history-runs/"))
+        history_contract = bounded_runs and b"historyContractVersion===3" in contents["house.js"]
+        if bounded_runs:
+            from . import history_runs
+            snapshot["run_generation"] = history_runs.source_generation(snapshot["stable_parts"], snapshot["nodes"])
+            contents.update(current_snapshot_files(snapshot, bounded_runs=True, history_contract=history_contract))
+        else:
+            contents.update(current_snapshot_files(snapshot))
         # Dormant first page: only a committed site/first-page.html marker
         # (whose bytes are replaced) asks the publisher to build it.
         if committed_blob(record, head, "site/first-page.html", optional=True) is not None:
@@ -1011,12 +1150,21 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
         if ranged:
             companion_listings += (COMPANION_RANGES,)
         if portion_requested:
-            summary["history_portions_version"] = 1
+            summary["history_portions_version"] = 2 if bounded_runs else 1
+            if history_contract:
+                from .history_portions import HISTORY_CONTRACT_VERSION
+                summary["history_portions_version"] = HISTORY_CONTRACT_VERSION
             summary["history_companions_version"] = companion_version
         archive_requested = portion_requested and any(
             b"archive.json" in contents[name] for name in ("index.html", "house.js"))
         if archive_requested:
             summary["history_archive_version"] = 1
+        if bounded_runs:
+            summary["history_runs_version"] = history_runs.VERSION
+            summary["history_run_generation"] = snapshot["run_generation"]
+            run_directory = history_runs.directory_path(
+                {"journal_head": summary["journal_head"], "source_head": head},
+                snapshot["run_generation"] if history_contract else None)
         # External components are copied only when the captured committed client
         # requests them. Inline copies need no separate publisher assets.
         for asset in ("history-companions.js", "history-companion-loader.js", "history-archive.js"):
@@ -1063,12 +1211,15 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
             if (not recovering and current_wire
                     and (old["journal_head"], old["source_head"]) == (summary["journal_head"], summary["source_head"])
                     and record.git("ls-tree", previous, "--", "current.json")
-                    and (not portion_requested or (old.get("history_portions_version") == 1
+                    and (not portion_requested or (old.get("history_portions_version") == summary["history_portions_version"]
                          and old.get("history_companions_version") == companion_version
                          and all(record.git("ls-tree", previous, "--", path) for path in
                                  ("history-portions.json", "changes.json", *companion_listings))))
                     and (not archive_requested or (old.get("history_archive_version") == 1
-                         and record.git("ls-tree", previous, "--", "archive.json")))):
+                         and record.git("ls-tree", previous, "--", "archive.json")))
+                    and (not bounded_runs or (old.get("history_runs_version") == summary["history_runs_version"]
+                         and old.get("history_run_generation") == summary["history_run_generation"]
+                         and record.git("ls-tree", previous, "--", run_directory)))):
                 if push:
                     record.git("push", "origin", ref + ":" + ref)
                     if record.git("ls-remote", "origin", ref).decode().split()[0] != previous:
@@ -1082,7 +1233,8 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
                         "journal_head": summary["journal_head"], "source_head": head}
             portion_contents, next_companion_checkpoint, _ = prepare_history_fragments(
                 history_body, parts, snapshot["nodes"], identity, summary["seq"], private,
-                ranged=ranged, archive_requested=archive_requested)
+                ranged=ranged, archive_requested=archive_requested, bounded_runs=bounded_runs,
+                history_contract=history_contract, run_generation=snapshot.get("run_generation"))
             def previous_portion(path, limit):
                 if not previous:
                     return None
@@ -1095,6 +1247,8 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
                 return committed_blob(record, previous, path, optional=True)
             previous_portion.prefetch = lambda requests: archive_previous_blobs(record, previous, requests)
             retain_listings(portion_contents, previous_portion)
+            if bounded_runs:
+                history_runs.retain(portion_contents, previous_portion, current=contents)
             retain_history_companions(portion_contents, previous_portion)
             if archive_requested:
                 retain_archive_history(portion_contents, previous_portion)

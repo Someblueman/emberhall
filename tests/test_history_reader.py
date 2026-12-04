@@ -113,6 +113,8 @@ class HistoryReaderTests(unittest.TestCase):
 for(let seq=1;seq<=520;seq++){
  const result=await reader.visit(seq);
  assert.deepEqual(result.projection,{...original,frames:[original.frames[seq-1]]});
+ const part=reader.listing.portions.find(part=>part.first<=seq&&seq<=part.last);
+ assert.equal(result.transferBytes,reader.listingBytes+reader.listing.metadata.bytes+part.bytes);
  assert.equal(reader.stats().cachedPortions,1);
 }
 assert.equal(calls.length,4); // metadata plus three portions, not 520 loads

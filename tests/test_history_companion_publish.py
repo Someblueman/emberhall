@@ -11,10 +11,10 @@ import unittest
 from unittest.mock import patch
 
 from house import history_room_index as rooms, history_summary_index as summaries
-from house.history_companion_publish import PublicViews, prepare, reference, IncrementalProducer
+from house.history_companion_publish import PublicViews, prefix_fingerprints, prepare, reference, IncrementalProducer
 from house import history_changes as changes
 from house.history_portions import MAX_VISIT
-from house.public_history import encode
+from house.public_history import Encoder, encode
 from tests.test_history_room_index import fixture as room_fixture
 from tests.test_history_summary_index import fixture as summary_fixture
 
@@ -106,6 +106,22 @@ class CompanionPublisherTests(unittest.TestCase):
         with patch('house.history_companion_publish.MAX_STEPS', 1000), self.assertRaises(ValueError):
             PublicViews(rooms.packed(value), {})
 
+    def test_frame_traversal_charges_empty_expansions_between_valid_frames(self):
+        encoder = Encoder(chunked=True)
+        empty = encoder.sequence([])
+        for _ in range(6):
+            empty = encoder.concat([empty, empty])
+        segments = []
+        for seq in range(1, 4):
+            segments.extend([empty, encoder.sequence([encoder.intern({'seq': seq})])])
+        root = encoder.intern({**{key: fixture(3)[key] for key in summaries.IDENTITY},
+                               'version': 1, 'frames': encoder.concat(segments)})
+        body = rooms.packed({'version': 4, 'parts': [], 'root': root, 'nodes': encoder.nodes})
+        self.assertEqual(PublicViews(body, {}, segmented=True).frame_count, 3)
+        with patch('house.history_companion_publish.MAX_STEPS', 150):
+            with self.assertRaisesRegex(ValueError, 'traversal step ceiling'):
+                PublicViews(body, {}, segmented=True)
+
     def test_optional_portion_budget_binds_identity_and_all_companions(self):
         from house.history_portions import Archive
         full = fixture()
@@ -179,6 +195,69 @@ class CompanionPublisherTests(unittest.TestCase):
             prepare(rooms.packed(wrong), {'../outside.json': part})
         with patch('house.history_companion_publish.MAX_SOURCE_BYTES', len(body)+len(part)-1), self.assertRaises(ValueError):
             prepare(body, {path: part})
+
+    def test_segmented_source_fences_individual_parts_and_reuses_sealed_validation(self):
+        module = 'house.history_companion_publish.'
+        full = fixture()
+        value = json.loads(wire(full))
+        nodes = value['nodes']
+        split = len(nodes)//3
+        bodies = {}
+        for start in (0, split):
+            chunk = json.dumps(nodes[start:start+split], separators=(',', ':')).encode()
+            digest = hashlib.sha256(chunk).hexdigest()
+            path = f'history/part-{len(bodies):04d}-{digest[:16]}.json'
+            bodies[path] = chunk
+            value['parts'].append({'path': path, 'sha256': digest, 'nodes': split})
+        value['nodes'] = nodes[2*split:]
+        body = rooms.packed(value)
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder)
+            original = PublicViews(body, bodies)
+            fingerprint = prefix_fingerprints(original, 20)
+            ceiling = max(len(body), *map(len, bodies.values()))
+            with patch(module+'MAX_SOURCE_BYTES', ceiling), patch(module+'MAX_PART_BYTES', ceiling), \
+                    patch.object(rooms, 'MAX_FRAMES', 1):
+                with self.assertRaisesRegex(ValueError, 'total byte'):
+                    PublicViews(body, bodies)
+                cold = PublicViews(body, bodies, source_cache=cache)
+                warm = PublicViews(body, None, nodes, source_cache=cache)
+                self.assertEqual(warm.stats['reused_source_parts'], 2)
+                self.assertEqual(cold.stats['reused_source_parts'], 0)
+                self.assertEqual(warm.frame_count, len(full['frames']))
+                self.assertEqual(prefix_fingerprints(warm, 20), fingerprint)
+                self.assertEqual(prefix_fingerprints(cold, 20), fingerprint)
+                corrupted = copy.deepcopy(nodes)
+                corrupted[0] = ['a different sealed node']
+                with self.assertRaisesRegex(ValueError, 'differ from public seal'):
+                    PublicViews(body, None, corrupted, source_cache=cache)
+                (cache / value['parts'][0]['sha256']).write_bytes(b'corrupt receipt')
+                repaired = PublicViews(body, bodies, source_cache=cache)
+                self.assertEqual(repaired.stats['reused_source_parts'], 1)
+                self.assertEqual(prefix_fingerprints(repaired, 20), fingerprint)
+            for name in ('MAX_PART_BYTES', 'MAX_PART_NODES', 'MAX_PART_SLOTS'):
+                with self.subTest(name=name), patch(module+name, 1), self.assertRaises(ValueError):
+                    PublicViews(body, bodies, source_cache=cache)
+            for name, bound in (
+                ('MAX_RANGED_SOURCE_BYTES', original.stats['source_bytes']-1),
+                ('MAX_RANGED_SOURCE_NODES', original.stats['source_nodes']-1),
+                ('MAX_RANGED_SOURCE_SLOTS', original.stats['source_slots']-1),
+            ):
+                with self.subTest(name=name), patch(module+name, bound):
+                    with self.assertRaisesRegex(ValueError, 'total|allocation ceiling'):
+                        PublicViews(body, None, nodes, source_cache=cache)
+
+            stale = set(cache.iterdir())
+            unrelated = cache / 'notes'
+            unrelated.write_text('keep')
+            inline = wire(full)
+            broken = json.loads(inline)
+            broken['root'] = {'ref': len(broken['nodes'])}
+            with self.assertRaises(ValueError):
+                PublicViews(rooms.packed(broken), {}, source_cache=cache)
+            self.assertTrue(stale <= set(cache.iterdir()))
+            PublicViews(inline, {}, source_cache=cache)
+            self.assertEqual(set(cache.iterdir()), {unrelated})
 
     def test_projection_cache_is_optional_and_evicts_without_changing_bytes(self):
         body = wire(fixture(150))

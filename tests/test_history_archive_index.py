@@ -103,7 +103,8 @@ class ArchiveIndexTests(unittest.TestCase):
         for moment in full['frames']:
             moment['irrelevant'] = {'very_large': 'x'*100_000}
         wire = api.packed(encode(full, chunked=True))
-        files, stats = api.prepare(wire, {})
+        with patch('house.history_room_index.MAX_FRAMES', 1):
+            files, stats = api.prepare(wire, {})
         self.assertEqual(files, api.bundle(api.build(full)))
         self.assertEqual(stats['frames'], 8)
         self.assertLess(stats['max_cache_bytes'], 100_000)
@@ -112,6 +113,67 @@ class ArchiveIndexTests(unittest.TestCase):
         with patch.object(api, 'build', wraps=api.build) as builder:
             api.prepare(wire, {})
             self.assertFalse(isinstance(builder.call_args.args[0]['frames'], list))
+
+    def test_archive_checkpoint_reuses_only_verified_frame_revisions(self):
+        full = {**fixture(), 'version': 1}
+        # The first new frame carries a different lesson, so the checkpoint
+        # must carry forward the last signature and emit only the real changes.
+        before = {**full, 'journal_head': 'earlier', 'frames': full['frames'][:6]}
+        body = api.packed(encode(full, chunked=True))
+        prefix = api.packed(encode(before, chunked=True))
+        with tempfile.TemporaryDirectory() as folder:
+            checkpoint = Path(folder) / 'archive.cache'
+            api.prepare(prefix, {}, checkpoint=checkpoint)
+            warm, stats = api.prepare(body, {}, checkpoint=checkpoint)
+            self.assertEqual(stats['projected_frames'], 2)
+            self.assertEqual(warm, api.prepare(body, {})[0])
+            changed = copy.deepcopy(full)
+            changed['frames'][1]['archive'][0]['claim'] = 'Rewritten past'
+            other = api.packed(encode(changed, chunked=True))
+            rebuilt, stats = api.prepare(other, {}, checkpoint=checkpoint)
+            self.assertEqual(stats['projected_frames'], 8)
+            self.assertEqual(rebuilt, api.prepare(other, {})[0])
+            checkpoint.write_bytes(b'incomplete')
+            repaired, stats = api.prepare(body, {}, checkpoint=checkpoint)
+            self.assertEqual(stats['projected_frames'], 8)
+            self.assertEqual(repaired, warm)
+
+    def test_reordered_lesson_fields_cannot_reuse_incompatible_trail_seals(self):
+        full = {**fixture(), 'version': 1}
+        before = {**full, 'frames': full['frames'][:4]}
+        changed = copy.deepcopy(full)
+        item = changed['frames'][1]['archive'][0]
+        changed['frames'][1]['archive'][0] = dict(reversed(list(item.items())))
+        original = encode(before, chunked=True)
+        updated = encode(changed, chunked=True)
+        initial = api.packed(original)
+        body = api.packed(updated)
+        with tempfile.TemporaryDirectory() as folder:
+            checkpoint = Path(folder) / 'archive.cache'
+            api.prepare(initial, {}, checkpoint=checkpoint)
+            with self.assertRaisesRegex(ValueError, 'tail'):
+                api.prepare(body, {}, public_nodes=original['nodes'], checkpoint=checkpoint)
+            warm, stats = api.prepare(body, {}, checkpoint=checkpoint)
+        from house.history_portion_publish import with_public_nodes
+        with self.assertRaisesRegex(ValueError, 'tail'):
+            with_public_nodes(json.loads(body), original['nodes'])
+        self.assertEqual(stats['projected_frames'], len(changed['frames']))
+        self.assertEqual(warm, api.prepare(body, {})[0])
+
+    def test_safe_sequence_numbers_above_the_old_frame_limit(self):
+        full = fixture()
+        full['frames'] = [{**full['frames'][1], 'seq': 225_001}]
+        full['frames'][0]['archive'][0]['id'] = 225_001
+        index = api.build(full)
+        files = api.bundle(index)
+        listing = json.loads(files['archive.json'])
+        entry = listing['lessons'][-1]
+        trail = api.open_trail(listing, entry[0], files[f'history/archive-{entry[1]}.json.gz'], IDENTITY)
+        self.assertEqual(trail['rows'][0][0], 225_001)
+        self.assertEqual(trail['lesson_id'], 225_001)
+        full['frames'][0]['seq'] = 2**53
+        with self.assertRaisesRegex(ValueError, 'frame sequence'):
+            api.build(full)
 
     def test_empty_trail_and_legacy_counts_are_honest(self):
         index = api.build({**IDENTITY, 'frames': [{'seq': 1, 'archive': 9}, {'seq': 2, 'archive': []}]})

@@ -30,6 +30,44 @@ class HistoryActivationTests(unittest.TestCase):
         self.assertLess(page.index('id="history-activation"'), page.index('id="history-reader-bundle"'))
         self.assertIn('bounded-history=1', page)
 
+    def test_new_publication_requires_matching_history_reader(self):
+        script = r'''
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync(process.argv[1],'utf8');
+const end=source.lastIndexOf("refresh();\nsetInterval(watch,10000);");
+async function load(reader,version){
+ const snapshot={version,house_id:"h",journal_head:"j",source_head:"s",frames:[{seq:1}],
+                 history:{current_only:true,total_frames:1,last_sequence:1}};
+ const ctx=vm.createContext({EmberhallBoundedHistoryEnabled:true,EmberhallHistoryReader:reader,
+    AbortSignal,TextDecoder,Response,fetch:async()=>new Response(JSON.stringify(snapshot))});
+ vm.runInContext(source.slice(0,end),ctx);
+ return vm.runInContext(`(async()=>{
+   const nodes=new Map();
+   globalThis.document={getElementById(id){
+     if(!nodes.has(id))nodes.set(id,{hidden:true,setAttribute(){}});
+     return nodes.get(id);
+   }};
+   recoveryReady=true;controlsReady=true;
+   refreshView=()=>{};loadCraftOutcomes=()=>{};loadCatalog=async()=>{};installBoundedNavigation=()=>{};
+   let companions=0;
+   prepareHistoryCompanions=async()=>{companions++;return {};};
+   const opened=await loadRecord(false);
+   return [opened,companions,$("presence-line").textContent];
+ })()`,ctx);
+}
+(async()=>{
+ const old=await load({runReceiptVersion:2},3);
+ assert.equal(old[0],false);assert.equal(old[1],0);assert.match(old[2],/record is unavailable/);
+ for(const version of [1,2,3]){
+  const result=await load({runReceiptVersion:2,historyContractVersion:3},version);
+  assert.equal(result[0],true);assert.equal(result[1],1);
+ }
+})().catch(error=>{console.error(error);process.exitCode=1;});
+'''
+        result = subprocess.run(
+            ['node', '-e', script, str(ROOT / 'site/house.js')], capture_output=True, text=True, timeout=25)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_connected_queries_use_global_ordinals_and_failed_budget_keeps_selection(self):
         import base64
         import json
@@ -295,9 +333,14 @@ class BoundedCatchupActivationTests(unittest.TestCase):
         index = build(full)
         listing, compressed = seal(index)
         cases = [[end, start] for end in range(80) for start in (None, 0, 1, end, end + 1, end + 2, True)]
+        large = {**index, 'tasks': [
+            [0, 'long', {'title': 'Long closed task ' + 'x' * 4_000_000, 'seq': 1}], *index['tasks']]}
+        large_listing, large_body = seal(large)
+        self.assertGreater(large_listing['decoded_bytes'], 4_000_000)
         payload = {'full': full, 'index': index, 'cases': cases,
                    'expected': [query(index, *args) for args in cases],
-                   'listing': listing, 'compressed': list(compressed)}
+                   'listing': listing, 'compressed': list(compressed),
+                   'largeListing': large_listing, 'largeBody': list(large_body)}
         script = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict'),crypto=require('crypto').webcrypto;
 const root=process.argv[1],fixture=JSON.parse(fs.readFileSync(process.argv[2]));
@@ -334,6 +377,10 @@ vm.runInContext(source.slice(0,-tail.length),ctx);ctx.fixture=fixture;ctx.assert
  fetch=async path=>new Response(path==='changes.json'?JSON.stringify(listing):corrupt);
  assert.equal(await loadBoundedCatchup(get('load'),get('status')),false);assert.equal(boundedCatchup,saved);
  assert.match(get('status').textContent,/current view is kept/);
+ // The raised index budget does not raise the individual query budget.
+ fetch=async path=>new Response(path==='changes.json'?JSON.stringify(fixture.largeListing):new Uint8Array(fixture.largeBody));
+ assert.equal(await loadBoundedCatchup(get('load'),get('status')),true);
+ assert.throws(()=>queryCatchupIndex(boundedCatchup,80,1),/smaller catch-up range/);
  // A stream exceeding its listed size is refused before JSON parsing.
  assert.equal(await boundedBytes(new Response(new Uint8Array(20)).body,10).then(()=>true,()=>false),false);
 })()`,ctx);})().catch(e=>{console.error(e);process.exitCode=1;});
@@ -351,6 +398,7 @@ class CommittedHistoryActivationTests(HouseCase):
         from house import publish as publisher
         from house import history_companion_ranges as ranges
         from house import history_archive_index as archive, history_changes as changes
+        from house import history_runs
         from house.home_work import git
         target = self.repo / 'site'
         target.mkdir()
@@ -374,14 +422,40 @@ class CommittedHistoryActivationTests(HouseCase):
         git(self.repo, 'add', 'site/house.js')
         git(self.repo, '-c', 'commit.gpgsign=false', '-c', 'user.name=Test',
             '-c', 'user.email=test@local', 'commit', '-m', 'Actual bounded page')
+        from unittest.mock import patch
+        committed_blob = publisher.committed_blob
+        def previous_renderer(record, head, path, **kwargs):
+            body = committed_blob(record, head, path, **kwargs)
+            if path == 'site/house.js':
+                return body.replace(b'historyContractVersion===3', b'no-new-contract')
+            return body
+        with patch.object(publisher, 'committed_blob', side_effect=previous_renderer):
+            limited = publisher.publish(self.record)
+        old_head = json.loads(self.record.git('show', limited['commit'] + ':head.json'))
+        self.assertEqual(old_head['history_portions_version'], 2)
+
         result = publisher.publish(self.record)
+        self.assertTrue(result['changed'])
         blob = lambda path: self.record.git('show', result['commit'] + ':' + path)
         head = json.loads(blob('head.json'))
-        for key in ('history_portions_version', 'history_archive_version'):
-            self.assertEqual(head.get(key), 1, key)
+        self.assertEqual(head.get('history_portions_version'), 3)
+        self.assertEqual(head.get('history_archive_version'), 1)
+        self.assertEqual(head.get('history_runs_version'), history_runs.VERSION)
+        self.assertRegex(head['history_run_generation'], r'^[0-9a-f]{64}$')
         self.assertEqual(head['history_companions_version'], ranges.VERSION)
         listing = json.loads(blob('history-portions.json'))
+        self.assertEqual(listing['version'], 3)
+        current = json.loads(blob('current.json'))
+        if current.get('gzip'):
+            import gzip
+            current = json.loads(gzip.decompress(blob(current['gzip'])))
+        self.assertEqual(current['version'], 3)
+        self.assertEqual(current['history']['run_generation'], listing['run_generation'])
+        self.assertEqual(current['history']['run_directory_version'], 1)
         identity = listing['identity']
+        run_directory = history_runs.directory_path(identity, listing['run_generation'])
+        actual = history_runs.validate_directory(blob(run_directory), identity)
+        self.assertEqual(actual['generation'], listing['run_generation'])
         self.assertEqual(identity['journal_head'], head['journal_head'])
         self.assertEqual(identity['source_head'], head['source_head'])
         directory = json.loads(blob(ranges.LISTING))
@@ -401,8 +475,16 @@ class CommittedHistoryActivationTests(HouseCase):
         self.assertEqual(blob('house.js'), (ROOT / 'site/house.js').read_bytes())
         self.assertEqual(blob('index.html'), (ROOT / 'site/index.html').read_bytes())
         self.assertFalse(publisher.publish(self.record)['changed'])
+        from unittest.mock import patch
+        with patch.object(history_runs, 'source_generation', return_value='e' * 64):
+            replacement = publisher.publish(self.record)
+            self.assertTrue(replacement['changed'])
+            self.assertEqual(json.loads(self.record.git('show', replacement['commit'] + ':head.json'))
+                             ['history_run_generation'], 'e' * 64)
+            self.assertFalse(publisher.publish(self.record)['changed'])
         self.task()
         appended = publisher.publish(self.record)
+        self.assertEqual(self.record.git('show', appended['commit'] + ':' + run_directory), blob(run_directory))
         retained = json.loads(self.record.git('show', appended['commit'] + ':' + publisher.HISTORY_COMPANION_MANIFEST))
         self.assertIn(directory, [entry.get('ranges') for entry in retained])
         for kind, descriptor in zip(ranges.KINDS, directory['ranges'][0][1:]):

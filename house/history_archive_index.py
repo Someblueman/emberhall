@@ -6,17 +6,21 @@ from copy import deepcopy
 import gzip
 import hashlib
 import json
+import marshal
 from pathlib import Path
 import re
 import zlib
 
-from .history_companion_publish import PublicViews, fields, reference, MISSING, SCALAR
+from .history_companion_publish import (
+    MAX_SEQUENCE, MISSING, PublicViews, SCALAR, fields, prefix_fingerprints,
+    producer_revision, read_private_state, save_private_state,
+)
 from .history_room_index import allocation_slots, packed
 
 IDENTITY = ('house_id', 'journal_head', 'source_head')
 FIELDS = ('id', 'key', 'claim', 'author', 'status', 'reviews')
 SPEC = ('list', fields(*FIELDS))
-MAX_FRAMES = 225_000
+LEGACY_MAX_SEQUENCE = 225_000
 MAX_LESSONS = 8_000
 MAX_ROWS = 100_000
 MAX_INDEX = 8_000_000
@@ -47,7 +51,7 @@ def identity(value, expected=None):
     return result
 
 
-def integer(value, low=1, high=MAX_FRAMES):
+def integer(value, low=1, high=MAX_SEQUENCE):
     return type(value) is int and low <= value <= high
 
 
@@ -67,15 +71,22 @@ def signature(value):
     return tuple(value[key] for key in FIELDS[1:])
 
 
-def build(projection):
+def build(projection, prefix=None):
     ident = identity(projection)
     histories, previous = {}, {}
     last = count = row_count = 0
     byte_count = 512
+    if prefix is not None:
+        last = count = prefix['last_sequence']
+        histories = prefix['histories']
+        for key, rows in histories.items():
+            previous[key] = signature(rows[-1][1])
+            row_count += len(rows)
+            byte_count += sum(len(packed(row))+2 for row in rows)
     archive_ref = MISSING
     for moment in projection['frames']:
         seq = moment.get('seq')
-        if not integer(seq) or seq <= last or count >= MAX_FRAMES:
+        if not integer(seq) or seq <= last:
             raise ValueError('Invalid archive frame sequence')
         count += 1
         last = seq
@@ -243,15 +254,34 @@ def bundle(index):
     return files
 
 
-def prepare(history_body, parts, *, public_nodes=None):
-    """Read only the already-public DAG, decoding only sequence and lesson fields."""
-    views = PublicViews(history_body, parts, public_nodes)
+def prepare(history_body, parts, *, public_nodes=None, views=None, checkpoint=None):
+    """Decode only sequence and lesson fields after the last verified frame."""
+    if views is None:
+        views = PublicViews(history_body, parts, public_nodes, segmented=True)
+    prefix = None
+    start = 0
+    if checkpoint is not None:
+        revision = hashlib.sha256(producer_revision().encode()+__loader__.get_data(__file__)).digest()
+        saved = read_private_state(checkpoint, MAX_INDEX+2048)
+        if saved is not None and saved.startswith(revision):
+            try:
+                fingerprint, candidate = marshal.loads(saved[len(revision):])
+                count = candidate['last_sequence']
+                if (candidate['house_id'] == views.identity['house_id']
+                        and integer(count, 1, views.frame_count) and candidate['total_frames'] == count
+                        and isinstance(fingerprint, bytes) and len(fingerprint) == 32):
+                    boundary, _ = prefix_fingerprints(views, count)
+                    if boundary == fingerprint:
+                        start, prefix = count, candidate
+            except (EOFError, KeyError, TypeError, ValueError, RecursionError):
+                pass  # A malformed or unrelated checkpoint cannot seed reuse.
+
     def moments():
         views.stats['passes'] += 1
         previous, archive = MISSING, None
-        for encoded in views.elements(views.frame_reference):
+        for ordinal in range(start, views.frame_count):
             views.steps = 0
-            node = views.nodes[reference(encoded, len(views.nodes))]
+            node = views.nodes[views.frame_refs[ordinal]]
             seq = views.view(node.get('seq'), SCALAR, {}, [0])
             current = node.get('archive', MISSING)
             if current != previous:
@@ -267,11 +297,17 @@ def prepare(history_body, parts, *, public_nodes=None):
             else:
                 views.stats['reused_fields'] += 1
             yield {'seq': seq, 'archive': archive}
-    index = build({**views.identity, 'frames': moments()})
+    index = build({**views.identity, 'frames': moments()}, prefix)
     if index['total_frames'] != index['last_sequence']:
         raise ValueError('Archive publication must be a complete contiguous prefix')
     files = bundle(index)
-    stats = {**views.stats, 'frames': index['total_frames'], 'lessons': len(index['histories']),
+    if checkpoint is not None:
+        _, fingerprint = prefix_fingerprints(views, start)
+        saved = revision + marshal.dumps((fingerprint, index))
+        if len(saved) <= MAX_INDEX+2048:
+            save_private_state(checkpoint, saved)
+    stats = {**views.stats, 'frames': index['total_frames'], 'projected_frames': views.frame_count-start,
+             'lessons': len(index['histories']),
              'revisions': sum(map(len, index['histories'].values())), 'bytes': sum(map(len, files.values())),
              'max_trail_bytes': max((len(body) for name, body in files.items() if name != 'archive.json'), default=0)}
     return files, stats

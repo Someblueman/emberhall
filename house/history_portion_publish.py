@@ -18,8 +18,8 @@ import sys
 import tempfile
 import time
 
-from .history_portions import Archive, MAX_COMPRESSED, MAX_FRAMES, MAX_LISTING, _validate_file, json_bytes, validate_listing
-from .public_history import join_parts
+from .history_portions import Archive, HISTORY_CONTRACT_VERSION, MAX_COMPRESSED, MAX_FRAMES, MAX_LISTING, _validate_file, json_bytes, validate_listing
+from .public_history import join_parts, sealed_node_bytes
 
 CACHE_VERSION = 2
 CACHE_NAME = re.compile(r"[0-9a-f]{64}\.(?:entry\.json|json\.gz)\Z")
@@ -41,7 +41,7 @@ def node_fingerprints(nodes):
         elif isinstance(node, list):
             representation = ["list", [value(item) for item in node]]
         else:
-            representation = ["object", [[key, value(node[key])] for key in sorted(node)]]
+            representation = ["object", [[key, value(item)] for key, item in node.items()]]
         hashes.append(hashlib.sha256(json_bytes(representation)).hexdigest())
     return hashes
 
@@ -143,17 +143,19 @@ def with_public_nodes(wire, nodes):
         if type(count) is not int or count < 0 or offset + count > len(nodes):
             raise ValueError("Cached public nodes do not cover sealed parts")
         # The original writer uses ASCII JSON escapes for its sealed parts.
-        body = json.dumps(nodes[offset:offset + count], separators=(",", ":"), allow_nan=False).encode()
+        body = sealed_node_bytes(nodes[offset:offset + count])
         if hashlib.sha256(body).hexdigest() != part.get("sha256"):
             raise ValueError("Cached public nodes do not match a sealed part")
         offset += count
     overlap = len(nodes) - offset
-    if overlap > len(wire["nodes"]) or nodes[offset:] != wire["nodes"][:overlap]:
+    if (overlap > len(wire["nodes"])
+            or sealed_node_bytes(nodes[offset:]) != sealed_node_bytes(wire["nodes"][:overlap])):
         raise ValueError("Cached public tail does not match publication")
     return {"version": 4, "parts": [], "nodes": [*nodes, *wire["nodes"][overlap:]], "root": wire["root"]}
 
 
-def portion_files(history_body, parts, cache, *, codec_identity, public_nodes=None, overhead=0):
+def portion_files(history_body, parts, cache, *, codec_identity, public_nodes=None, overhead=0,
+                  bounded_runs=False, history_contract=True, run_generation=None):
     """Prepare an entire public tree fragment; never publish a partial listing.
 
     Overhead reserves cold-visit bytes for the companion bundle and extra
@@ -162,11 +164,41 @@ def portion_files(history_body, parts, cache, *, codec_identity, public_nodes=No
     wire = json.loads(history_body)
     if public_nodes is not None:
         wire = with_public_nodes(wire, public_nodes)
-    archive = CachedArchive(wire, parts, cache, codec_identity)
+    return portion_files_from_wire(wire, parts, cache, codec_identity=codec_identity,
+                                   overhead=overhead, bounded_runs=bounded_runs, history_contract=history_contract,
+                                   run_generation=run_generation)
+
+
+def portion_files_from_wire(wire, parts, cache, *, codec_identity, overhead=0,
+                             bounded_runs=False, history_contract=True, run_generation=None):
+    """Use a normalized wire already verified by the ranged publisher."""
     files = {}
-    listing = archive.export(files.__setitem__, overhead=overhead)
+    run_transfer = 0
+    if bounded_runs:
+        from . import history_runs
+        wire, files = history_runs.prepare({**join_parts(wire, parts), "parts": []}, Path(cache).parent, codec_identity)
+        path = next(path for path in files if path.endswith(".json"))
+        if history_contract:
+            path, run_generation = history_runs.bind_directory(files, path, run_generation)
+        directory = files[path]
+        pages = json.loads(directory)["pages"]
+        if pages:
+            run_transfer = len(directory) + max(row[2] for row in pages)
+
+    def reserve(first, stop):
+        base = overhead(first, stop) if callable(overhead) else overhead
+        return base + run_transfer
+
+    archive = CachedArchive(wire, parts, cache, codec_identity)
+    version = 1
+    if bounded_runs:
+        version = HISTORY_CONTRACT_VERSION if history_contract else 2
+    listing = archive.export(files.__setitem__, overhead=reserve if run_transfer else overhead,
+                             version=version, run_generation=run_generation if bounded_runs and history_contract else None)
     files["history-portions.json"] = json_bytes(listing)
     archive.prune(listing)
+    if bounded_runs:
+        archive.stats["run_transfer"] = run_transfer
     return files, archive.stats
 
 

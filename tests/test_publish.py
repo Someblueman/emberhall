@@ -184,6 +184,63 @@ class PublishInPartsTests(HouseCase):
             with patch("house.publish.MAX_PUBLIC_BLOB", 700), self.assertRaises(ValueError):
                 publish(self.record)
 
+    def test_writer_resegments_a_legacy_part_over_the_structural_ceiling(self):
+        from house import history_companion_publish as source
+        from house.public_history import Encoder
+
+        sample = {"x": "x" * 24}
+        count = (publisher.PART_TARGET + 32) // 33
+        encoder = Encoder([sample] * count, chunked=True)
+        frame = encoder.intern({"seq": 1})
+        root = encoder.intern({"version": 1, "house_id": "house", "journal_head": "journal",
+                               "source_head": "source", "frames": encoder.sequence([frame])})
+        cache = {"nodes": encoder.nodes, "parts": [{"nodes": count}]}
+        self.assertGreater(count, source.MAX_PART_NODES)
+        private = self.record.common / "house-home"
+        body, files, changed = publisher.seal_history_parts(private, cache, encoder.nodes, count+1, root)
+        self.assertTrue(changed)
+        self.assertEqual(cache["parts"][0]["nodes"], source.MAX_PART_NODES)
+        self.assertTrue(all(len(blob) <= source.MAX_PART_BYTES for blob in files.values()))
+        same_body, same_files, changed = publisher.seal_history_parts(private, cache, encoder.nodes, count+1, root)
+        self.assertFalse(changed)
+        self.assertEqual((same_body, same_files), (body, files))
+        self.assertEqual(source.PublicViews(body, files, segmented=True).frame_count, 1)
+
+    def test_writer_includes_the_inline_tail_when_cutting_on_slots(self):
+        from house import history_companion_publish as source
+        from house.public_history import Encoder
+
+        encoder = Encoder(chunked=True)
+        encoder.intern([0] * 10)
+        frame = encoder.intern({"seq": 1})
+        persistent = len(encoder.nodes)
+        root = encoder.intern({"version": 1, "house_id": "house", "journal_head": "journal",
+                               "source_head": "source", "frames": encoder.sequence([frame])})
+        cache = {"nodes": encoder.nodes}
+        with patch.object(source, "MAX_PART_SLOTS", 12):
+            body, parts, _ = publisher.seal_history_parts(
+                self.record.common / "house-home", cache, encoder.nodes, persistent, root)
+            self.assertEqual(cache["part_slots"], [])
+            self.assertEqual(len(parts), 1)
+            self.assertEqual(source.PublicViews(body, parts, segmented=True).frame_count, 1)
+
+    def test_a_temporary_inline_tail_does_not_change_future_seals(self):
+        from house import history_companion_publish as source
+
+        private = self.record.common / "house-home"
+        cache = {}
+        first = [[0] * 3 for _ in range(2)] + [[0] * 5]
+        final = [[0] * 3 for _ in range(3)] + [[0] * 5]
+        with patch.object(source, "MAX_PART_SLOTS", 10):
+            body, parts, _ = publisher.seal_history_parts(private / "warm", cache, first, 2, {"ref": 2})
+            self.assertEqual(json.loads(body)["parts"][0]["nodes"], 2)
+            self.assertEqual(len(parts), 1)
+            self.assertFalse(cache["parts"])
+            warm = publisher.seal_history_parts(private / "warm", cache, final, 3, {"ref": 3})
+            cold = publisher.seal_history_parts(private / "cold", {}, final, 3, {"ref": 3})
+        self.assertEqual(warm[:2], cold[:2])
+        self.assertEqual(json.loads(warm[0])["parts"][0]["nodes"], 3)
+
     def test_a_previous_version_two_or_three_publication_is_replaced_and_decodes_without_parts(self):
         self.speak(3)
         publish(self.record)

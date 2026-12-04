@@ -46,9 +46,9 @@ The Parlor can request `changes.json` and its sealed companion, validate their
 exact journal/source identity, hash, gzip envelope, compressed/decoded byte
 counts and ordered records, then answer ranges from the sparse index. It keeps
 one index, releases it on identity change and fences cancelled loads. Listing,
-index and selected moment costs are checked together against the four-million-
-byte visit budget when the portion listing is installed. Limits are 2,048
-listing bytes, 1,000,000 compressed index bytes and 4,000,000 decoded bytes.
+index and selected moment costs are checked together against the 6,000,000-byte
+visit budget when the portion listing is installed. Limits are 2,048 listing
+bytes, 2,000,000 compressed index bytes and 8,000,000 decoded bytes.
 Five hundred sixty synthetic queries match both the Python index and the actual
 existing JavaScript reducer, including disappeared rooms and earlier wording.
 Corruption, identity failure and streaming excess preserve the existing state.

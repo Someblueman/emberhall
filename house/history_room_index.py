@@ -314,6 +314,17 @@ def _reviewers(moment, task_ids):
         return {}
     runs = [r for r in moment.get('runs', []) if not integer(r.get('sequence')) or r['sequence'] <= moment['seq']]
     names = {r.get('id'): r.get('name') for r in moment.get('residents', [])}
+    if 'run_task_reviewers' in moment:
+        result = {}
+        receipts = moment['run_task_reviewers']
+        for task in task_ids:
+            if task not in receipts:
+                continue
+            ids = receipts[task]
+            if not isinstance(ids, list) or any(not isinstance(item, str) for item in ids):
+                raise ValueError('Invalid Workshop reviewer receipt')
+            result[task] = list(dict.fromkeys(names.get(item) or item for item in ids))
+        return result
     by_run = {}
     for run in runs:
         assignment = run.get('assignment') or {}

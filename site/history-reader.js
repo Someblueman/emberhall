@@ -1,6 +1,7 @@
 /* Experimental bounded history reader. Not loaded by the house page yet. */
 (function(root){
 "use strict";
+const HISTORY_CONTRACT_VERSION=3;
 const LIMITS=Object.freeze({listing:500000,compressed:3500000,decoded:32000000,visit:6000000,slots:2000000,nodes:100000,frames:256});
 const encoder=new TextEncoder(), decoder=new TextDecoder("utf-8",{fatal:true});
 const bytes=value=>encoder.encode(JSON.stringify(value)).length;
@@ -21,9 +22,11 @@ function validateFile(entry){
      entry.path!==`history-portions/${entry.sha256}.json.gz`)fail("Invalid history companion bounds or path");
 }
 function validateListing(listing,identity,listingBytes=bytes(listing)){
-  if(!object(listing)||listing.version!==1||!identityEqual(listing.identity,identity)||
+  if(!object(listing)||![1,2,HISTORY_CONTRACT_VERSION].includes(listing.version)||!identityEqual(listing.identity,identity)||
      !integer(listingBytes)||listingBytes<1||listingBytes>LIMITS.listing||bytes(listing)>LIMITS.listing||
      !Array.isArray(listing.portions)||!listing.portions.length)fail("Wrong or oversized history listing");
+  if(Object.hasOwn(listing,"run_generation")&&(listing.version!==HISTORY_CONTRACT_VERSION||
+     typeof listing.run_generation!=="string"||!/^[0-9a-f]{64}$/.test(listing.run_generation)))fail("Invalid history run generation");
   validateFile(listing.metadata);
   let next=1,maxBytes=0,maxDecoded=0,maxSlots=0;
   for(const entry of listing.portions){
@@ -147,7 +150,7 @@ class HistoryReader{
     if(!this.listing||!integer(sequence)||sequence<1||sequence>this.identity.total_frames)
       fail("Moment is outside this publication");
     this.cancel();const generation=this.generation,controller=new AbortController();this.controller=controller;
-    const listing=this.listing,identity={...this.identity};
+    const listing=this.listing,identity={...this.identity},listingBytes=this.listingBytes;
     let first=0,last=listing.portions.length;
     while(first<last){const middle=(first+last)>>1;if(listing.portions[middle].last<sequence)first=middle+1;else last=middle;}
     const entry=listing.portions[first],hit=this.cache?.path===entry.path?this.cache:null;
@@ -164,7 +167,8 @@ class HistoryReader{
          portion.frames.some((frame,i)=>!object(frame)||frame.seq!==entry.first+i))fail("Wrong historical moments");
       checkSignal(controller.signal);if(generation!==this.generation)throw aborted();
       const selected=portion.frames[sequence-entry.first];
-      const next={identity,projection:{...metadata,frames:[selected]}};
+      const next={identity,projection:{...metadata,frames:[selected]},runGeneration:listing.run_generation,
+        transferBytes:listingBytes+listing.metadata.bytes+entry.bytes};
       this.metadata=metadata;this.cache={path:entry.path,value:portion};this.current=next;
       return next;
     }finally{clearTimeout(timer);if(this.controller===controller)this.controller=null;}
@@ -173,7 +177,85 @@ class HistoryReader{
                  selectedSequence:this.current?.projection.frames[0].seq??null,generation:this.generation};}
   dispose(){this.cancel();this.cache=null;this.metadata=null;this.listing=null;this.identity=null;this.current=null;}
 }
-const api=Object.freeze({HistoryReader,validateListing,decodeWire,LIMITS});
+const RUN_PAGE=32,RUN_DIRECTORY_BYTES=128000,RUN_PAGE_BYTES=500000,RUN_PAGE_DECODED=4000000;
+class RunHistory{
+  constructor({fetchImpl=root.fetch?.bind(root),cryptoImpl=root.crypto}={}){
+    if(typeof fetchImpl!=="function"||!cryptoImpl?.subtle)fail("Missing run history reader capability");
+    this.fetchImpl=fetchImpl;this.crypto=cryptoImpl;
+  }
+  async load(identity,sequence,page,{prefix="history-runs/",generation=null,overhead=0,signal=AbortSignal.timeout(15000)}={}){
+    const {house_id,journal_head,source_head}=identity;
+    if(prefix!=="history-runs/"||!/^[0-9a-f]{40}$/.test(journal_head)||!/^[0-9a-f]{40}$/.test(source_head)||
+       !integer(sequence)||sequence<1||!integer(page)||page<0||!integer(overhead)||overhead<0||
+       (generation!==null&&(typeof generation!=="string"||!/^[0-9a-f]{64}$/.test(generation))))
+      fail("Invalid run history request");
+    if(overhead>=LIMITS.visit)fail("Run history exceeds the complete visit budget");
+    const suffix=generation===null?"":`-${generation}`;
+    const path=`${prefix}${journal_head}-${source_head}${suffix}.json`;
+    const request=async(name,limit)=>{
+      const response=await this.fetchImpl(name,{signal,redirect:"error",cache:name===path?"no-cache":"default"});
+      if(!response.ok)fail(`Run history returned ${response.status}`);
+      return readBounded(response.body,limit,signal);
+    };
+    // Older publications have only the heads-only alias. A bound moment
+    // requests its immutable directory and validates the generation before reading pages.
+    const rawDirectory=await request(path,Math.min(RUN_DIRECTORY_BYTES,LIMITS.visit-overhead));
+    const directory=JSON.parse(decoder.decode(rawDirectory));
+    if(![1,2].includes(directory?.version)||directory.house_id!==house_id||directory.journal_head!==journal_head||
+       directory.source_head!==source_head||!Array.isArray(directory.pages))
+      fail("Run history belongs to another publication");
+    if((directory.generation??null)!==generation)
+      fail("Run history belongs to another revision. Check for a newer publication and reopen the event.");
+    for(const [index,entry] of directory.pages.entries()){
+      if(!Array.isArray(entry)||entry.length!==5||entry[0]!==index*RUN_PAGE||
+         typeof entry[1]!=="string"||!/^[0-9a-f]{64}$/.test(entry[1])||
+         !integer(entry[2])||entry[2]<1||entry[2]>RUN_PAGE_BYTES||
+         !integer(entry[3])||entry[3]<1||entry[3]>RUN_PAGE_DECODED||
+         !integer(entry[4])||entry[4]<1||entry[4]>LIMITS.slots)
+        fail("Invalid run history page seal");
+    }
+    const entry=directory.pages[page];
+    if(!entry)fail("Run history page is unavailable");
+    const [first,digest,compressed,decoded,slots]=entry;
+    const transferBytes=rawDirectory.length+compressed;
+    if(overhead+transferBytes>LIMITS.visit)fail("Run history exceeds the complete visit budget");
+    const body=await request(`${prefix}${digest}.json.gz`,compressed);
+    const hash=Array.from(new Uint8Array(await this.crypto.subtle.digest("SHA-256",body)),n=>n.toString(16).padStart(2,"0")).join("");
+    if(body.length!==compressed||hash!==digest)fail("Run history page differs from its seal");
+    if(body.length<18||body[0]!==31||body[1]!==139||body[2]!==8||body[3]!==0||
+       new DataView(body.buffer,body.byteOffset,body.byteLength).getUint32(body.length-4,true)!==decoded)
+      fail("Invalid run history gzip envelope");
+    const stream=new Blob([body]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const raw=await readBounded(stream,decoded,signal);
+    if(raw.length!==decoded)fail("Run history page decoded size differs");
+    const value=decodeWire(JSON.parse(decoder.decode(raw)),slots);
+    if(value.first!==first||!Array.isArray(value.records)||value.records.length>RUN_PAGE)
+      fail("Run history page has the wrong range");
+    const at=(timeline,check)=>{
+      if(!Array.isArray(timeline))fail("Invalid run history timeline");
+      let prior=0,selected=null;
+      for(const row of timeline){
+        if(!Array.isArray(row)||row.length!==2||!integer(row[0])||row[0]<=prior||
+           (row[1]!==null&&!check(row[1])))fail("Invalid run history revision");
+        prior=row[0];
+        if(prior<=sequence)selected=row[1];
+      }
+      return selected;
+    };
+    const runs=value.records.map(timeline=>at(timeline,run=>object(run)&&typeof run.id==="string")).filter(Boolean);
+    const targets={};
+    if(value.targets!==undefined){
+      if(directory.version!==2||!object(value.targets))fail("Invalid reviewed-run targets");
+      for(const [key,timeline] of Object.entries(value.targets)){
+        const target=at(timeline,item=>object(item)&&(!Object.hasOwn(item,"finished_tasks")||Array.isArray(item.finished_tasks)));
+        if(target!==null)Object.defineProperty(targets,key,{value:target,enumerable:true});
+      }
+    }
+    checkSignal(signal);
+    return {runs,targets,page,first,transferBytes};
+  }
+}
+const api=Object.freeze({HistoryReader,RunHistory,RUN_PAGE,validateListing,decodeWire,LIMITS,runReceiptVersion:2,historyContractVersion:HISTORY_CONTRACT_VERSION});
 if(typeof module!=="undefined"&&module.exports)module.exports=api;
 else root.EmberhallHistoryReader=api;
 })(globalThis);

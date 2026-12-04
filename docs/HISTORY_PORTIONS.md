@@ -35,11 +35,9 @@ selected portion together must fit 6,000,000 compressed/transferred bytes and
 32,000,000 decompressed JSON bytes. Each companion has its own byte cap too.
 When companions are published beside portions, the complete visit also
 includes the companion bundle and extra transfer. `Archive.export` takes an
-overhead reserve for those bytes, so portions split finer as the bundle grows;
-the publisher reserves the bundle ceiling plus the archive transfer. Without
-the reserve, a growing bundle can push the complete visit over the ceiling
-while every individual check still passes. An indivisible frame that cannot
-fit its reserved budget fails explicitly.
+overhead reserve for those bytes, so portions split finer when needed. The
+publisher accounts for the selected companion range, catch-up, an Archive
+trail and one optional run-history page, including their directories.
 At most 100,000 DAG nodes are accepted per companion. Before decoding, the
 reader counts the allocation implied by every object and list, including all
 intermediate concatenations. Metadata plus the largest portion may describe
@@ -48,11 +46,66 @@ rejected before allocation. These are bounds on transport and decoder work,
 **not a measured JavaScript heap guarantee**.
 
 Oversized frame intervals split at their midpoint. An indivisible frame or
-metadata companion that cannot fit fails explicitly; no field is removed.
+metadata companion that cannot fit fails explicitly.
 The reader rejects gaps, overlaps, missing/corrupt files, hash mismatches,
 wrong intervals, publication mismatches, trailing gzip streams and decompression
 overruns. A network adapter must also stop reading a response at its declared
 byte bound; checking after an unlimited fetch is insufficient.
+
+## Earlier run records
+
+Current snapshots and bounded history portions keep up to 32 recent runs in
+at most 160,000 bytes of decoded preview run JSON. The publisher derives run
+totals, resident and family counts, presence receipts, and Workshop reviewers
+from the full selected run state. Assay pages contain the small target records
+and revision timelines needed to describe reviews of runs on other pages.
+The Quiet Loft can open earlier pages for a resident, and tells visitors when
+the selected house page has none of that resident's runs.
+
+Each sealed page covers 32 run positions. The directory is limited to 128,000
+bytes and pages to 500,000 compressed and 4,000,000 decoded bytes. The publisher
+reuses checked run revisions and reseals only pages affected by a run or a
+reviewed target change. Unchanged summaries share storage in the private run
+checkpoint, which is capped at 64,000,000 compressed bytes and 256,000,000
+decoded bytes. A current snapshot or portion listing names its run generation.
+The reader checks that generation against its immutable directory before opening
+a page and charges the transfer for the snapshot or portion still on screen.
+Kept compressed current snapshots have priority when retaining run directories.
+An older compact snapshot or listing and its run files expire together if they
+cannot fit the retention budget. Readers can still open older heads-only
+directories for retained publications with different heads. A cached heads-only
+reader needs a reload to open run records from a generation-bound publication.
+
+When the committed renderer advertises version 3, the current payload and
+portion listing use that version and can carry larger Catch-up and Archive
+listings. Older renderers keep their existing view
+or show the unavailable message until reload. A renderer with the version
+preflight can refuse an unsupported record directly from the poll or gzip manifest.
+New readers also open versions 1
+and 2. Earlier compact version 1
+publications lack the restored presence, full family totals and cross-page
+review details.
+
+This split stops past runs from accumulating in an individual bounded frame.
+Other public collections, such as the Shelf and Council, remain in the frame.
+The ranged publisher validates the legacy source by immutable part and inline
+tail. The writer and reader enforce 16,000,000 bytes, 200,000 nodes and
+2,000,000 slots per part or tail. The ranged source also has aggregate caps of
+320,000,000 bytes, 1,500,000 nodes and 20,000,000 slots, the same as the
+legacy whole-source limits. The publisher still decodes the whole source on
+every build, so its memory grows with history (about 3 GB peak at 121 MB of
+source); these caps stop a build before it outgrows that envelope.
+On upgrade the writer recuts its private parts without replaying the journal.
+If the temporary tail forces an extra part, that part is published for the
+current view only. It cannot set the cuts for later publications.
+
+The publisher verifies raw part seals and the ordered frame prefix, with at most
+1,000,000 traversal steps to discover the entire frame list. It reuses checked
+fingerprints of sealed parts when their preceding seals match, and removes
+superseded fingerprint files after validating the new source. The mutable tail
+is always validated afresh. Companion, Archive and portion preparation share
+the verified source. The source fingerprint table is released before building
+the portions.
 
 ## Reproduce offline
 
