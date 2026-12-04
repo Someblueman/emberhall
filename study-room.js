@@ -202,7 +202,10 @@ function studyReadiness(idea) {
           button.addEventListener("click",()=>{
             state.page+=delta;
             draw();
-            results.focus();
+            const sameId=delta<0?"study-previous":"study-next",otherId=delta<0?"study-next":"study-previous";
+            const same=$(sameId),other=$(otherId);
+            const target=(same&&!same.disabled)?same:other;
+            target?.focus({preventScroll:true});
           });
         });
       }
