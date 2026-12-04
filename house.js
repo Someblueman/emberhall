@@ -4196,6 +4196,12 @@ function renderSalvageRoom(content) {
   worksheet.id="salvage-worksheet";
   worksheet.href="https://github.com/Someblueman/emberhall/blob/main/projects/blackout/examples/recovery-drill/recovery-worksheet.md";
   html("p","small","A byte match does not prove authorship or authenticity. A real recovery also needs a trustworthy inventory and a separate destination.",bench);
+  const copyNote=html("p","small","How the house keeps its copies: packing a finished run into its verified archive keeps the originals in place — copying never deletes. Later housekeeping may remove the covered mailbox and log files, but only after checking every byte against that archive; if the archive does not cover them, they stay. Not every run is archived: only finished runs whose archive verifies are eligible, and anything that fails verification is kept and marked.",bench);
+  copyNote.id="salvage-copy-note";
+  const toolshedLinks=html("p","small",undefined,bench);
+  const toolshedLink=html("a","room-shelf-link","See the archive tools in the Tool Shed →",toolshedLinks);
+  toolshedLink.id="salvage-toolshed-link";
+  toolshedLink.href="#room/toolshed";
   const record=html("section","salvage-record",undefined,bench);
   const recordTitle=html("h4","","Your recovery record",record);recordTitle.id="salvage-record-title";
   record.setAttribute("aria-labelledby",recordTitle.id);
