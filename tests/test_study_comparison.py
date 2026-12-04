@@ -160,6 +160,30 @@ root.replaceChildren();renderStudyDesk(root,{...shelfData,ideas:[]});
 assert.equal(studyState.comparisonOpened.size,0);
 ''')
 
+    def test_refresh_restores_focus_to_open_idea_and_its_evidence(self):
+        self.run_js(r'''
+Element.prototype.querySelectorAll=function(selector){
+  return all(this).filter(node=>selector==='a[href]'&&node.tag==='a'&&node.href);
+};
+roomPanel=()=>{root.replaceChildren();renderStudyDesk(root,shelfData);};
+lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
+render=()=>roomPanel();
+const idea=()=>all(root).find(node=>node.dataset.studyIdea==='checked');
+const evidence=()=>idea().querySelectorAll('a[href]')[0];
+roomPanel();
+idea().open=true;idea().listeners.toggle();
+const summary=idea().children[0];
+summary.focus();refreshView();
+assert(idea().open);
+assert.notEqual(idea().children[0],summary);
+assert.equal(document.activeElement,idea().children[0]);
+const link=evidence();
+link.focus();refreshView(true);
+assert(idea().open);
+assert.notEqual(evidence(),link);
+assert.equal(document.activeElement,evidence());
+''')
+
     def test_refresh_restores_native_summary_focus_and_close(self):
         self.run_js(r'''
 roomPanel=()=>{root.replaceChildren();renderStudyDesk(root,shelfData);};
