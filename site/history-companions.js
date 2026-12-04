@@ -123,17 +123,20 @@ function taskReviewers(moment) {
 }
 function workshopTasks(value,ordinal,moment,at){
   end(value,ordinal);if(moment.seq!==value.sequences[ordinal])fail("Selected moment sequence mismatch");
-  bounded({tasks:moment.tasks||[],runs:moment.runs||[],residents:moment.residents||[]},LIMITS.result,"Workshop context");
-  const visible=new Map((moment.tasks||[]).map(t=>[t.id,t])),records=new Map(),reviewers=taskReviewers(moment);
+  const tasks=(moment.tasks||[]).map(metadata),reviewers=taskReviewers(moment);
+  // The history reader already bounds the decoded frame. Budget only the
+  // Workshop fields here, so unrelated run metadata cannot block a visit.
+  bounded({tasks,reviewers:[...reviewers]},LIMITS.result,"Workshop context");
+  const visible=new Map(tasks.map(task=>[task.id,task])),records=new Map();
   for(const id of value.task_order){
     const entry=value.tasks[id],state=floor(entry.states,ordinal);if(state<0)continue;
     let row=clone(entry.states[state][1]);const presence=entry.presence[floor(entry.presence,ordinal)],lastSeen=Math.min(ordinal,presence[1]);
     const events=entry.events.slice(0,floor(entry.events,ordinal)+1),finish=events.findLast(e=>e[1].label==="Finished");
     if(finish&&finish[0]>=lastSeen){row.status="done";row.finishedSeq=finish[1].seq;}
-    if(visible.has(id))row=metadata(visible.get(id));
+    if(visible.has(id))row=visible.get(id);
     if(visible.has(id)||row.status==="done"){row.events=clone(events.map(e=>e[1]));records.set(id,row);}
   }
-  for(const [id,task] of visible)if(!records.has(id))records.set(id,{...metadata(task),events:[]});
+  for(const [id,task] of visible)if(!records.has(id))records.set(id,{...task,events:[]});
   const result=[...records.values()].map(row=>({...row,state:row.status==="done"?"done":row.status==="claimed"&&Number.isFinite(row.until)&&row.until<=at?"expired":row.status==="claimed"?"claimed":row.status==="open"?"unassigned":"unknown",reviewers:clone(reviewers.get(row.id)||[])}));
   bounded(result,LIMITS.result,"Workshop answer");return result;
 }
