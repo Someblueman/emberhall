@@ -76,6 +76,7 @@ function studyReadiness(idea) {
     const reset=html("button","quiet-button","Show everything",controls);
     reset.id="study-reset";reset.type="button";
     const results=html("p","small",undefined,desk);results.id="study-results";results.setAttribute("role","status");
+    results.tabIndex=-1;
     const list=html("div","study-ideas",undefined,desk);
     function drawComparison() {
       // Capture pending comparison disclosures before replacing them.
@@ -198,7 +199,11 @@ function studyReadiness(idea) {
           const button=html("button","quiet-button",delta<0?"Previous ideas":"Next ideas",nav);
           button.id=delta<0?"study-previous":"study-next";button.type="button";
           button.disabled=delta<0?state.page===0:state.page===pages-1;
-          button.addEventListener("click",()=>{state.page+=delta;draw();filter.focus({preventScroll:true});});
+          button.addEventListener("click",()=>{
+            state.page+=delta;
+            draw();
+            results.focus();
+          });
         });
       }
   }
