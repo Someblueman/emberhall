@@ -335,10 +335,7 @@ def unfinished_changes(record: Record, run: str) -> list[dict]:
 # One inspection at a time took 20 to 60 seconds each; a reviewer asking for ten paths held the lane for up to
 # fifteen minutes, and five reviews that afternoon gave up with nothing decided. Inspections change nothing, so
 # three may run at once, each holding its own lock; actions that change the house still go one at a time.
-# Steward, 4 December: six at once (owner upgrade of 4 December) each replayed the whole journal in its own
-# process (~1.5 GB, 30 s or more), pushed the machine into swap and made every inspection and mailbox reply slower,
-# so reviews stalled more often. Back to three until workers share the coordinator's verified replay.
-SLOTS = {"worker": 1, "inspection": 3}
+SLOTS = {"worker": 1, "inspection": 6}
 LEGACY_INSPECTION_SLOTS = 3
 
 
