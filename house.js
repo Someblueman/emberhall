@@ -3915,7 +3915,23 @@ function renderCharterRoom(content) {
   const source=html("a","room-shelf-link","Read the full charter",html("p","small",undefined,panel));
   source.id="charter-source-text";
   source.href="https://github.com/Someblueman/emberhall/blob/main/docs/CONSTITUTION.md";
-  html("p","small","The authoritative active text is the version accepted by the house's verified governance record.",panel);
+  html("h4","","Rules in force at this moment",panel);
+  const proposals=frame?.voting?.proposals;
+  if(!Array.isArray(proposals)) {
+    html("p","empty-note","This snapshot does not include the Council's rule records.",panel);
+    return;
+  }
+  const rules=proposals.filter(isActiveCouncilRule);
+  if(!rules.length) {
+    html("p","empty-note","This snapshot lists no active Council rules.",panel);
+    return;
+  }
+  const records=html("ul","charter-sections",undefined,panel);
+  for(const rule of rules) {
+    const item=html("li","charter-section",undefined,records);
+    html("strong","",titleFor(rule,"proposal"),item);
+    councilRecordLink(html("div","",undefined,item),"proposal",rule);
+  }
 }
 let repairBenchState={query:"",room:"all",status:"all",doneOpen:false,linkScoped:false};
 function rememberRepairBenchDisclosure() {
@@ -6606,6 +6622,10 @@ function councilRecordLink(parent,kind,record) {
     event.preventDefault();openCouncilRecord(kind,record.id);
   });
 }
+function isActiveCouncilRule(proposal) {
+  return proposal.mode !== "renovation" &&
+    (proposal.rule_status === "active" || (proposal.status === "enacted" && !proposal.rule_status));
+}
 function renderCouncilRoom(content) {
   const moment=current?"live":frame.seq;
   if(councilRoomState.moment!==moment)councilRoomState={moment,page:0,anchor:null,overtakenOpen:false};
@@ -6625,7 +6645,7 @@ function renderCouncilRoom(content) {
   const openChoices = choices.filter(c => c.status === "open");
   const waiting = proposals.filter(p => (p.status === "pending" && !p.stale) || p.rule_status === "approved");
   const overtaken = proposals.filter(p => p.status === "pending" && p.stale);
-  const activeRules = proposals.filter(p => p.mode !== "renovation" && (p.rule_status === "active" || (p.status === "enacted" && !p.rule_status))).length;
+  const activeRules = proposals.filter(isActiveCouncilRule).length;
   const installedRenos = proposals.filter(p => p.mode === "renovation" && p.rule_status === "installed").length;
   const summary = html("p", "small", `${openChoices.length} open project ${openChoices.length === 1 ? "choice" : "choices"} · ${waiting.length} active ${waiting.length === 1 ? "proposal" : "proposals"} · ${activeRules} active ${activeRules === 1 ? "rule" : "rules"} · ${installedRenos} installed ${installedRenos === 1 ? "renovation" : "renovations"}`, panel);
   summary.id = "council-room-summary"; summary.tabIndex = -1;
