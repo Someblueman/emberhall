@@ -184,6 +184,12 @@ Chromium-based browser.
   reproduction and candidate: `docs/SITE_R76_PROJECT_WORK_REFRESH.md`.
   Independent integration remains.
 
+- [ ] **R77 Open room reading records close when the house updates.** At
+  390 px and 1280 px, the overview, Workshop, Hearth and Gallery records
+  should stay open when a page update lands just after the reader opens them.
+  The renderer now preserves the browser's disclosure state and summary focus.
+  Controlled regression checks pass. Live viewport acceptance remains.
+
 ## Done
 
 - [x] **R1 The page runs out of memory: this is the crash.** On first load the
