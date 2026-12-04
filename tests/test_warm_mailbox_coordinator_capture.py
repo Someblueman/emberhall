@@ -661,6 +661,64 @@ class WarmMailboxCoordinatorCaptureTests(unittest.TestCase):
         self.assertFalse(comp_diff["matched_workload"])
         self.assertFalse(comp_diff["comparable"])
 
+    def test_comparison_requires_matching_successful_read_pages(self):
+        mod = load_module()
+        history = {"journal_head": "9" * 64, "events_sha256": "8" * 64}
+        baseline = make_valid_bundle(**history)
+        baseline["receipts"][1]["limit"] = 2
+        base_report = mod.analyze_bundle(baseline)
+
+        for changes in (
+            [{"after": 78799, "events": 1}, {}],
+            [{"limit": 2}, {"limit": 1}],
+            [{"ok": False}, {}],
+            [{"latest": 78801, "has_more": True}, {}],
+            [{}, {}],
+        ):
+            with self.subTest(changes=changes):
+                current = make_valid_bundle(**history)
+                current["receipts"][1]["limit"] = 2
+                for receipt, change in zip(current["receipts"], changes):
+                    receipt.update(change)
+                    if not receipt["ok"]:
+                        for field in ("after", "limit", "events", "through", "latest", "has_more"):
+                            del receipt[field]
+                comparison = mod.compare_captures(base_report, mod.analyze_bundle(current))
+                if any(changes):
+                    self.assertFalse(comparison["matched_workload"])
+                    self.assertFalse(comparison["comparable"])
+                    for duration in ("wall", "queue", "service"):
+                        self.assertIsNone(comparison[f"{duration}_median_ratio"])
+                else:
+                    self.assertTrue(comparison["comparable"])
+                    self.assertEqual(comparison["wall_median_ratio"], 1.0)
+
+        baseline["receipts"][0]["ok"] = False
+        failed_report = mod.analyze_bundle(baseline)
+        self.assertIsNone(mod.compare_captures(failed_report, failed_report)["wall_median_ratio"])
+
+    def test_read_receipts_keep_effective_cursor_and_limit(self):
+        mod = load_module()
+        row = make_read_receipt()
+        for flags, expected_limit in (([], 50), (["--limit", "1", "--lim=2"], 2)):
+            with self.subTest(flags=flags):
+                argv = ["read", "--as", "resident-private", *flags]
+                raw = {
+                    "sha256": argv_sha(argv),
+                    "request": {"version": 1, "id": row["request_key"], "argv": argv},
+                    "queued_at": row["queued_at"],
+                    "first_seen": row["first_seen"],
+                    "response_ready_at": row["response_ready_at"],
+                    "response": {
+                        "id": row["request_key"],
+                        "ok": True,
+                        "result": {"events": [{}, {}], "through": 78802, "latest": 78803, "has_more": True},
+                    },
+                }
+                receipt = mod.sanitize_raw_receipt(raw, run=RUN_A)
+                self.assertEqual(receipt["after"], 78800)
+                self.assertEqual(receipt["limit"], expected_limit)
+
     def test_accepts_retained_installed_counter_trial_and_fails_closed_for_missing_workers(self):
         mod = load_module()
         self.assertTrue(RETAINED_COUNTER_TRIAL.is_file())
