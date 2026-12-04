@@ -63,12 +63,11 @@ assert.equal(all(root).filter(n=>n.className==='study-idea').length,4);
 assert.doesNotMatch(text(root),/Selected project|Retired idea|Empty idea/);
 find('study-next').listeners.click();
 assert.match(text(root),/page 2 of 2/);assert.match(text(root),/Empty idea/);
-assert.equal(document.activeElement.id,'study-results');
-assert.equal(document.activeElement.tabIndex,-1);
+assert(find('study-next').disabled);assert(!find('study-previous').disabled);assert.equal(document.activeElement.id,'study-previous');
 find('study-previous').listeners.click();
 assert.match(text(root),/page 1 of 2/);
 assert.doesNotMatch(text(root),/Empty idea/);
-assert.equal(document.activeElement.id,'study-results');
+assert(!find('study-next').disabled);assert(find('study-previous').disabled);assert.equal(document.activeElement.id,'study-next');
 change('study-filter','checked','change');
 assert.match(text(root),/1 of 6 ideas match/);assert.match(text(root),/Checked idea/);
 assert.doesNotMatch(text(root),/Second reader idea/);
@@ -81,6 +80,29 @@ assert.equal(document.activeElement.id,'study-search');
 change('study-filter','all','change');change('study-search','  portable   MAP ','input');
 assert.match(text(root),/1 of 6 ideas match/);assert.match(text(root),/Checked idea/);
 change('study-search','Rowan','input');assert.match(text(root),/6 of 6 ideas match/);
+''')
+
+    def test_pager_three_page_round_trip_keeps_same_direction_focus(self):
+        self.run_js(r'''
+const many=[...ideas];
+for(let i=0;i<6;i++)many.push({id:'extra'+i,title:'Extra idea '+i,status:'shelved',author:'r',sources:[],grounded:true,brief,what:'Extra'});
+const shelf3={...shelfData,ideas:many};
+renderStudyDesk(root,shelf3);
+assert.match(text(root),/12 of 12 ideas match.*page 1 of 3/);
+find('study-next').listeners.click();
+assert.match(text(root),/page 2 of 3/);
+assert(!find('study-next').disabled);assert(!find('study-previous').disabled);
+assert.equal(document.activeElement.id,'study-next');
+find('study-next').listeners.click();
+assert.match(text(root),/page 3 of 3/);
+assert(find('study-next').disabled);assert(!find('study-previous').disabled);
+assert.equal(document.activeElement.id,'study-previous');
+find('study-previous').listeners.click();
+assert.match(text(root),/page 2 of 3/);
+assert.equal(document.activeElement.id,'study-previous');
+find('study-previous').listeners.click();
+assert.match(text(root),/page 1 of 3/);
+assert(find('study-previous').disabled);assert.equal(document.activeElement.id,'study-next');
 ''')
 
     def test_visiting_history_clears_an_unavailable_house_work_filter(self):
