@@ -68,6 +68,59 @@ async function load(reader,version){
             ['node', '-e', script, str(ROOT / 'site/house.js')], capture_output=True, text=True, timeout=25)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_polling_shows_a_reload_action_for_an_unsupported_publication(self):
+        script = r'''
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync(process.argv[1],'utf8');
+const end=source.lastIndexOf("refresh();\nsetInterval(watch,10000);");
+const snapshot={version:1,journal_head:"j",source_head:"s",frames:[{seq:1}],
+                history:{current_only:true,total_frames:1,last_sequence:1}};
+let currentResponse=snapshot, reloads=0;
+const location={hash:"",reload(){reloads++;}};
+const ctx=vm.createContext({
+  AbortSignal,Response,location,window:{location,addEventListener(){}},
+  fetch:async path=>path.startsWith("head.json")
+    ? new Response(JSON.stringify({history_portions_version:99}))
+    : currentResponse ? new Response(JSON.stringify(currentResponse)) : new Response("",{status:503}),
+});
+vm.runInContext(source.slice(0,end),ctx);
+vm.runInContext(`(async()=>{
+  const nodes=new Map();
+  globalThis.document={getElementById(id){
+    if(!nodes.has(id))nodes.set(id,{hidden:true,setAttribute(){},
+      addEventListener(type,listener){this[type]=listener;}});
+    return nodes.get(id);
+  },querySelectorAll(){return [];}};
+  controlsReady=true;
+  refreshView=()=>{};loadCraftOutcomes=()=>{};loadCatalog=async()=>{};
+  await refresh(false);
+})()`,ctx).then(async()=>{
+  const get=id=>vm.runInContext(`document.getElementById(${JSON.stringify(id)})`,ctx);
+  assert.equal(get("record-load").hidden,true);
+  await vm.runInContext("watch()",ctx);
+  assert.equal(get("record-load").hidden,false);
+  assert.match(get("error").textContent,/Reload this page/);
+  assert.equal(get("record-reload").hidden,false);
+  assert.equal(vm.runInContext("data.frames[0].seq",ctx),1);
+  get("record-reload").click();
+  assert.equal(reloads,1);
+  await vm.runInContext("refresh(false)",ctx);
+  assert.equal(get("record-load").hidden,true);
+  assert.equal(get("record-reload").hidden,true);
+  currentResponse=null;
+  await vm.runInContext("refresh(false)",ctx);
+  assert.equal(get("record-load").hidden,false);
+  assert.equal(get("record-retry").textContent,"Try again");
+  currentResponse=snapshot;
+  await get("record-retry").click();
+  assert.equal(get("record-load").hidden,true);
+  assert.equal(reloads,1);
+}).catch(error=>{console.error(error);process.exitCode=1;});
+'''
+        result = subprocess.run(
+            ['node', '-e', script, str(ROOT / 'site/house.js')], capture_output=True, text=True, timeout=25)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_connected_queries_use_global_ordinals_and_failed_budget_keeps_selection(self):
         import base64
         import json
