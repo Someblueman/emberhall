@@ -48,7 +48,8 @@ def codex_room(state: dict) -> bool:
 # source reviews are open at once (source_delivery.queue_review), and each one waiting or under way adds a
 # place to every limit, so reviewers come on top of the building runs rather than in their place. The
 # coordinator offers waiting help, reviews included, the first start of each round.
-REVIEW_SLOTS = 8
+# Steward, 4 December: eight reviewers at once crowded out project work and slowed every inspection; back to three.
+REVIEW_SLOTS = 3
 
 
 def review_slots(state: dict) -> int:
