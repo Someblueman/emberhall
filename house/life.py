@@ -473,7 +473,9 @@ def apply(state, event):
                 project = identifier(data, "planning_project")
                 require(data["mode"] == "work" and data.keys().isdisjoint(optional - {"planning_project"}),
                         "invalid project planning admission")
-                route = project_work.planning_route(state, project, at)
+                # Retry pacing and overlap after an owner transfer are scheduling rules.
+                # Earlier admissions may predate those rules even with REVIEW_LOOP active.
+                route = project_work.planning_route(state, project, at, check_schedule=False)
                 require(route == (data["agent"], data["model"])
                         and state["shelf"]["projects"][project]["owner"] == resident,
                         "project planning demand changed")

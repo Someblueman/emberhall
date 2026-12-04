@@ -192,7 +192,7 @@ def review_demand(state: dict, demand: dict, private: Path, busy: bool) -> dict:
     return demand
 
 
-def building_turn(state: dict, at: float, demand: dict) -> dict | None:
+def building_turn(state: dict, at: float, demand: dict, *, ordinary: bool, helpers: bool) -> dict | None:
     """Find eligible project work for the turn reserved after two review admissions."""
     from . import ballot_work
     tasks = state["tasks"]
@@ -203,7 +203,7 @@ def building_turn(state: dict, at: float, demand: dict) -> dict | None:
             return False
         if "target_resident" in request:
             return request["agent"] != "codex" or staffing.codex_room(state)
-        if ballot_work.enabled(state) and "ballot_choice" in task:
+        if ordinary and ballot_work.enabled(state) and "ballot_choice" in task:
             return choose_provider(state, at, ballot_task=task) is not None
         return True
 
@@ -212,12 +212,19 @@ def building_turn(state: dict, at: float, demand: dict) -> dict | None:
              and (not ballot_work.enabled(state) or "ballot_choice" not in tasks[key] or key in uncovered)]
     pending = [key for key in demand["pending_help"] if "review_run" not in requests[key]
                and can_build(tasks.get(requests[key].get("task"), {}), requests[key])]
-    regular = [key for key in pending if not staffing.helper(requests[key])]
-    selected = project_work.first(state, at, ready, regular, planning=demand["planning_projects"])
-    if selected or not pending:
-        return selected
-    return staffing.select(state, at, {**demand, "pending_help": pending, "ready_tasks": [],
-                                       "uncovered_task_ids": [], "uncovered_tasks": 0})
+    if ordinary:
+        regular = [key for key in pending if not staffing.helper(requests[key])]
+        selected = project_work.first(state, at, ready, regular, planning=demand["planning_projects"])
+        if selected:
+            return selected
+    if not helpers:
+        return None
+    ready = [key for key in ready if staffing.task_eligible(tasks[key])]
+    pending = [key for key in pending if staffing.help_eligible(state, requests[key], at, help_id=key)
+               and (staffing.helper(requests[key]) or ("model" not in requests[key]
+                    and requests[key].get("agent", "codex") == "codex"))]
+    return staffing.select(state, at, {**demand, "pending_help": pending, "ready_tasks": ready,
+                                       "uncovered_task_ids": [key for key in ready if key in uncovered]})
 
 
 HOME_FOCUS = ("improve", "room", "tend", "research")
@@ -831,6 +838,8 @@ def asked_prompt(state: dict, resident: str) -> str:
     owned, briefable, checkable = [], [], []
     again = shelf_model.checked_since(state) is not None
     for key, project in shelf.get("projects", {}).items():
+        if "owner" not in project:
+            continue
         due = shelf_model.project_due(state, project)
         if due is not None:
             line = f"{key}: {ideas[project['idea']]['title']} ({hours(due)})"
@@ -861,6 +870,8 @@ def asked_prompt(state: dict, resident: str) -> str:
         names = {key: person.get("name", key) for key, person in state.get("residents", {}).items()}
         voting = []
         for key, project in shelf.get("projects", {}).items():
+            if "owner" not in project:
+                continue
             why = shelf_model.owner_away(state, project, now)
             if (why is not None and project["owner"] != resident
                     and resident not in project.get("away", {}).get("votes", {})):
@@ -2535,19 +2546,25 @@ class Coordinator:
                     planning = demand.get("planning_projects", {})
                     requests = state["life"]["requests"]
                     planning_due = planning and not any("review_run" in requests[key] for key in demand["pending_help"])
+                    review_due = project_work.review_turn_exhausted(state)
+                    room, limits = staffing.review_room(state), staffing.capacity(state)
                     building = None
-                    if planning_due or project_work.review_turn_exhausted(state):
-                        building = building_turn(state, at, demand)
+                    if planning_due or review_due:
+                        building = building_turn(state, at, demand,
+                            ordinary=limits["regular"] < limits["regular_limit"] - room,
+                            helpers=(limits["helpers"] < limits["helper_limit"] - room
+                                     and limits["total"] < limits["total_limit"] - room))
                     if building:
                         helper_plan = building if "helper_model" in building else None
+                    elif (review_due and limits["regular"] >= limits["regular_limit"]
+                          and (waiting_reviews := [key for key in demand["pending_help"] if "review_run" in requests[key]])):
+                        helper_plan = staffing.select(state, at, {**demand, "pending_help": waiting_reviews,
+                            "ready_tasks": [], "uncovered_task_ids": [], "uncovered_tasks": 0})
                     else:
                         helper_plan = staffing.select(state, at, demand)
-                    room, limits = staffing.review_room(state), staffing.capacity(state)
                     if helper_plan and room and limits["total"] >= limits["total_limit"] - room and (
                             "review_run" not in (review := state["life"]["requests"].get(
                                 helper_plan.get("help_request"), {})) or review.get("resident") != CONTROLLER):
-                        if building:
-                            break    # Wait for a building place before admitting another review.
                         helper_plan = None    # a review's extra place is not for other helper work
                     if helper_plan:
                         help_id = helper_plan.get("help_request")
@@ -2561,7 +2578,6 @@ class Coordinator:
                         if run not in self.running:
                             break
                         continue
-                    limits = staffing.capacity(state)
                     if limits["regular"] >= limits["regular_limit"]:
                         break
                     pending = [(key, state["life"]["requests"][key]) for key in demand["pending_help"]
@@ -2571,10 +2587,7 @@ class Coordinator:
                     # The places a waiting review adds are the review's (staffing.review_room): past the usual
                     # limit only the coordinator's own reviews start, oldest first, so building work cannot
                     # take them and a review that finds no reviewer holds only its own place.
-                    room = staffing.review_room(state)
                     if room and limits["regular"] >= limits["regular_limit"] - room:
-                        if building:
-                            break
                         reviews = sorted((item.get("at", 0), key) for key, item in pending
                                          if "review_run" in item and item.get("resident") == CONTROLLER)
                         if not reviews:

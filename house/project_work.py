@@ -6,6 +6,7 @@ from .model import require, string
 
 SCOPE = "project-work-routing-20261114"
 ADMISSION_SECONDS = 900
+PLANNING_RETRY_HOURS = (3, 6, 12, 24)
 
 
 def enabled(state: dict) -> bool:
@@ -21,7 +22,7 @@ def active_project(state: dict, project: str, at: float) -> dict | None:
     return None
 
 
-def planning_route(state: dict, project: str, at: float) -> tuple[str, str] | None:
+def planning_route(state: dict, project: str, at: float, *, check_schedule: bool = True) -> tuple[str, str] | None:
     """A taskless project's owner can plan on their existing supervised route."""
     from . import providers, staffing
     from .life import latest_run, lived, model_available, provider_available, return_eligible
@@ -31,7 +32,23 @@ def planning_route(state: dict, project: str, at: float) -> tuple[str, str] | No
     if item is None or any(task.get("project") == project and task["status"] != "withdrawn"
                            for task in state["tasks"].values()):
         return None
-    owner = item["owner"]
+    owner = item.get("owner")
+    if owner not in state["residents"]:
+        return None
+    if check_schedule:
+        completed = 0
+        last_end = 0
+        for run in state["life"]["runs"].values():
+            if run.get("planning_project") != project:
+                continue
+            if run["status"] == "active":
+                return None
+            completed += 1
+            last_end = max(last_end, run["ended_at"])
+        if completed:
+            hours = PLANNING_RETRY_HOURS[min(completed, len(PLANNING_RETRY_HOURS)) - 1]
+            if at < last_end + hours * 3600:
+                return None
     previous = latest_run(state, owner)
     if previous is None or staffing.helper(previous):
         return None

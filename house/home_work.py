@@ -117,12 +117,13 @@ def contribution_message(titles: list[str]) -> str:
 # existing file, or anything else alongside, still goes to review.
 RECORDED_REPORT = re.compile(r"(?:docs|evidence)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.(?:md|json)")
 NATIVE_REPORT = re.compile(r"evidence/native-residents/[A-Za-z0-9_-]+\.(md|json)")    # before the migration
+FULL_TREE_DIFF = ("--ignore-submodules=none", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-relative")
 
 
 def recorded_report_changes(workspace: Path, base: str, head: str,
                             journal_artifacts: dict[str, dict], wide: bool = False) -> dict[str, dict]:
     """Classify scheduling only; never approve a report's claims or publish it."""
-    changes = git(workspace, "diff", "--name-status", "--no-renames", "-z", base, head).split("\0")
+    changes = git(workspace, "diff", "--name-status", *FULL_TREE_DIFF, "-z", base, head, "--").split("\0")
     result = {}
     for status, name in zip(changes[0:-1:2], changes[1:-1:2]):
         if (status != "A" or not (RECORDED_REPORT if wide else NATIVE_REPORT).fullmatch(name) or ".." in name
@@ -151,12 +152,18 @@ PRIVATE_REVIEW_NOTE = "private-review-note"
 
 def review_note_changes(workspace: Path, base: str, head: str) -> bool:
     """Recognize a nonempty diff consisting entirely of new review note files."""
-    changes = _git_bytes(workspace, "diff", "--raw", "--no-renames", "--no-ext-diff", "-z", base, head).split(b"\0")
-    if changes == [b""]:
+    try:
+        changes = _git_bytes(workspace, "diff", "--raw", *FULL_TREE_DIFF, "-z", base, head, "--").split(b"\0")
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if len(changes) < 3 or len(changes) % 2 == 0 or changes[-1]:
         return False
     for entry, name in zip(changes[0:-1:2], changes[1:-1:2]):
-        _, mode, _, _, status = entry.split()
-        if (status != b"A" or mode not in {b"100644", b"100755"}
+        fields = entry.split()
+        if len(fields) != 5:
+            return False
+        old_mode, mode, _, _, status = fields
+        if (old_mode != b":000000" or mode not in {b"100644", b"100755"} or status != b"A"
                 or not name.startswith((b"evidence/", b"research/"))
                 or not name.endswith((b".md", b".json"))):
             return False
@@ -389,7 +396,8 @@ def contribution(workspace: Path, base: str, destination: Path, *,
     head = parent
     if safe:
         head, _moved = _commit_safe(workspace, parent, safe, destination, message)
-    paths_text = git(workspace, "diff", "--name-only", base, head)
+    diff_options = FULL_TREE_DIFF if private_review_notes else ()
+    paths_text = git(workspace, "diff", "--name-only", *diff_options, base, head, "--")
     paths = paths_text.splitlines() if paths_text else []
     if paths:
         status = "pending-review"

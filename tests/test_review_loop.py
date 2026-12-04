@@ -1,4 +1,5 @@
 """Review-loop migration against disposable journals and private source rooms."""
+import hashlib
 import json
 from unittest.mock import patch
 
@@ -104,10 +105,32 @@ class ReviewLoopTests(HouseCase):
                 self.record.append("life", life.CONTROLLER, {"kind": "help-resolved", "request": "source-review-" + run,
                     "reason": "Fixture review complete"})
 
+    def test_submodule_update_needs_review_even_when_git_config_hides_it(self):
+        git = home_work.git
+        commit = ("-c", "commit.gpgsign=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@local", "commit")
+        git(self.repo, "update-index", "--add", "--cacheinfo", f"160000,{self.base},vendor")
+        git(self.repo, *commit, "-qm", "Add gitlink")
+        base = git(self.repo, "rev-parse", "HEAD")
+        (self.repo / "vendor").mkdir()
+        git(self.repo, "update-index", "--cacheinfo", f"160000,{base},vendor")
+        note = "evidence/review.md"
+        body = b"Fixture review note\n"
+        (self.repo / note).write_bytes(body)
+        git(self.repo, "add", note)
+        git(self.repo, *commit, "-qm", "Update gitlink and add review note")
+        git(self.repo, "config", "diff.ignoreSubmodules", "all")
+        self.assertEqual(note, git(self.repo, "diff", "--name-only", base, "HEAD"))
+
+        destination = self.coordinator.private / "gitlink-review" / "contribution.json"
+        report = home_work.contribution(self.repo, base, destination, private_review_notes=True, wide_reports=True,
+            journal_artifacts={note: {"sha256": hashlib.sha256(body).hexdigest()}})
+        self.assertEqual("pending-review", report["status"])
+        self.assertEqual({note, "vendor"}, set(report["paths"]))
+
     def tick_one(self, index):
         def admit(agent, help_id, **kwargs):
             run = f"turn-{index}"
-            model = providers.default(self.record.read_state(), agent)
+            model = kwargs.get("helper_model") or providers.default(self.record.read_state(), agent)
             data = {"help_request": help_id, "mode": "review"} if help_id else {"mode": "work"}
             if kwargs.get("backlog"):
                 data.update(backlog=True, task=kwargs["task_id"], task_generation=kwargs["task_generation"])
@@ -163,6 +186,32 @@ class ReviewLoopTests(HouseCase):
         self.record.append("ready", "alice", {"task": "build", "expect": 0, "ready": False})
         self.assertEqual(["review"] * 4, [turn(i)["mode"] for i in range(9, 13)])
 
+    def test_full_ordinary_roster_uses_a_project_helper_or_continues_reviews(self):
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        self.upgrade(providers.REVIEW_LOAD)
+        self.upgrade()
+        self.task("build", "earlier")
+        self.task("parked", "later", ready=False)
+        for index in (1, 2):
+            self.start(f"prior-review-{index}", mode="review")
+            self.finish(f"prior-review-{index}")
+        for index in (1, 2, 3):
+            key = f"ordinary-{index}"
+            self.record.append("life", life.CONTROLLER, {"kind": "help", "request": key, "reason": "Occupied"})
+            self.start(key, help_request=key)
+        self.record.append("life", life.CONTROLLER, {"kind": "help", "request": "queued-review",
+            "review_run": "prior-review-1", "reason": "Review the stopped contribution"})
+
+        review = self.tick_one(1)
+        self.assertEqual(("review", "queued-review"), (review["mode"], review["help_request"]))
+        self.finish("turn-1")
+        self.record.append("ready", "alice", {"task": "build", "expect": 0, "ready": True, "helper": "build"})
+
+        builder = self.tick_one(2)
+        self.assertEqual(("work", "build", "earlier"),
+                         (builder["mode"], builder["task"], builder["building_project"]))
+        self.assertIn(builder["model"], home.staffing.HELPER_MODELS)
+
     def test_taskless_project_wakes_its_owner_once_and_stops_after_first_task(self):
         self.task("parked", "later", ready=False)
         state = self.record.read_state()
@@ -196,3 +245,35 @@ class ReviewLoopTests(HouseCase):
         self.assertIn("--project earlier and --ready", prompt)
         self.assertEqual({}, life.workload(state, state["at"])["planning_projects"])
         self.assertIsNone(project_work.planning_route(state, "earlier", state["at"] + 3600))
+
+    def test_planning_retries_back_off_and_an_active_plan_blocks_another_owner(self):
+        self.upgrade()
+        planning = {"resident": "resident-planner", "planning_project": "earlier"}
+        self.start("plan-one", **planning)
+        state = self.record.read_state()
+        # A transfer can leave the previous owner's planning run active.
+        state["life"]["runs"]["plan-one"]["resident"] = "previous-owner"
+        self.assertTrue(life.return_eligible(state, "resident-planner", "codex", "gpt-6.1-sol", state["at"]))
+        self.assertIsNone(project_work.planning_route(state, "earlier", state["at"]))
+
+        self.finish("plan-one")
+        state = self.record.read_state()
+        ended = state["life"]["runs"]["plan-one"]["ended_at"]
+        self.assertIsNone(project_work.planning_route(state, "earlier", ended + 3 * 3600 - 1))
+        self.assertEqual(("codex", "gpt-6.1-sol"), project_work.planning_route(state, "earlier", ended + 3 * 3600))
+
+        # The journal must still accept immediate retries recorded under the old scheduler.
+        self.start("plan-two", **planning)
+        self.finish("plan-two")
+        state = Record(self.repo).read_state()
+        ended = state["life"]["runs"]["plan-two"]["ended_at"]
+        self.assertIsNone(project_work.planning_route(state, "earlier", ended + 6 * 3600 - 1))
+        self.assertEqual(("codex", "gpt-6.1-sol"), project_work.planning_route(state, "earlier", ended + 6 * 3600))
+
+    def test_workload_skips_taskless_projects_with_missing_or_unknown_owners(self):
+        self.upgrade()
+        state = self.record.read_state()
+        projects = state["shelf"]["projects"]
+        del projects["earlier"]["owner"]
+        projects["later"]["owner"] = "departed-resident"
+        self.assertEqual({}, life.workload(state, state["at"])["planning_projects"])
