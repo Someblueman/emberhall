@@ -5,26 +5,26 @@
     "controls_pass": true,
     "matched_executable_workload": true,
     "median_response_seconds": {
-      "baseline": 0.07384085655212402,
-      "current": 0.04635608196258545
+      "baseline": 0.12407279014587402,
+      "current": 0.06779241561889648
     },
     "phase_deadline_pass": true,
     "warm_tick_all_readers_zero_apply": false
   },
   "coordinator_component_capture": "coordinator-component.json (temporary fixture work directory only)",
-  "coordinator_component_sha256": "84aff1d352e83d0f0d3b3d55b6cbc106ff90038fdb407cc089e11461a2a769f8",
+  "coordinator_component_sha256": "6f104bc62c75119cda147a08400f0a1251f44aedb53e88071ceeaf81b77d2b68",
   "coupled_window_pass": false,
   "coupled_window_refusal": "Workers are still measured after coordinator trials; no shared complete process window.",
   "fixture_archives": {
     "cold": {
-      "archive_sha256": "9fcb3a35b2fe44c6d505de4a8fc11f6f1755eaf2e1c62e7ec64f7c5a0f821095",
+      "archive_sha256": "57326780b061c6b2e06d0df55250fab0e32119c0923c3d8c0e0eda894dd59265",
       "canonical_installation": false,
-      "module_manifest_sha256": "2a9f6230bc1297e4c68580282f42f139d252124fb24f733778df69b089926c31"
+      "module_manifest_sha256": "35034058b99fe7ece07da5da887ffc95b666458c8907e550a111b6fbb41e2c69"
     },
     "warm": {
-      "archive_sha256": "b76856d262bdd0e9c4a9364149419943ec9787cc069e763f38823a9368addc08",
+      "archive_sha256": "0f5fe698e582164d3945778d1e6aa671b04d01b5b8a8e808c9d121d80bb71e5a",
       "canonical_installation": false,
-      "module_manifest_sha256": "7306c8a73c4fdf2705b8d1d1b1feb029843b7fd2806b3404fb9b59d0cebf4c95"
+      "module_manifest_sha256": "104364666f434d71c3385265f81f2c0606094d31c0c2cc4bd96b47d5984ca9e4"
     }
   },
   "fixture_labels": {
@@ -40,7 +40,7 @@
         "independent_apply_calls": 7,
         "instances": 1,
         "new_instances": 1,
-        "pid": 43524,
+        "pid": 25043,
         "process_complete": true,
         "scope": "all-record-instances-in-process",
         "work": {
@@ -53,7 +53,7 @@
       "error": "ValueError: this action belongs to another resident",
       "exit_code": 0,
       "journal_unchanged": true,
-      "pid": 43524,
+      "pid": 25043,
       "refused": true,
       "result_ok": false,
       "worker_record_work": null
@@ -64,7 +64,7 @@
         "independent_apply_calls": 7,
         "instances": 1,
         "new_instances": 1,
-        "pid": 43799,
+        "pid": 25150,
         "process_complete": true,
         "scope": "all-record-instances-in-process",
         "work": {
@@ -77,7 +77,7 @@
       "error": "ValueError: this action belongs to another resident",
       "exit_code": 0,
       "journal_unchanged": true,
-      "pid": 43799,
+      "pid": 25150,
       "refused": true,
       "result_ok": false,
       "worker_record_work": null
@@ -93,16 +93,24 @@
     "tool_sha256": "a11d4fe69b6dc6bce3ad2f2af4228c541a1baf4ea91e0e1fb7af7e31eb74914b",
     "trial_sha256": "8a451ddb56b9e03a5cb99969ee09ffb1e682cf1b61beb19292314ef434731442"
   },
-  "separate_coordinator_fixture_ratio": 1.5929054705641832,
+  "separate_coordinator_fixture_ratio": 1.8301868876212448,
   "source_revisions": {
     "cold": "35ad0bb6a22ada014085cac3fcac5f601facde2a",
-    "modern": "6c59df5db9b5acc3dfde93d30ed9ce885a9bb593"
+    "modern": "8a239541e198aad14c3deaf884413a3df172b3d7"
+  },
+  "superseded_capture": {
+    "bytes": 185992,
+    "candidate": "b93f04e8247a7063fbd9c8f97c5ac180df3fba0a",
+    "contribution": "34e50a734b0746f5ba632481ba61e1af",
+    "coordinator_component_sha256": "96e0c7efd0ae7aeafa53d25a1c268a1d95ef7751b34fa6652b8bb5b2a8a478b1",
+    "landed": false,
+    "note": "Coupled-window report for unlanded code; retained for provenance only. This compact report is a fresh run of the landed fixture."
   },
   "tool_sha256": "0adf007ac7596fb823c0214e54223a0f7bc355865eb13f69de8ae13c7331b39c",
   "version": 1,
   "whole_system_zero_replay": null,
   "worker_results_matched": true,
-  "worker_seed_exact_sha256": "62b95eb251a506784c9e303add9dc4309a11503bfcd6fa8bea474d3bb80f10d9",
+  "worker_seed_exact_sha256": "7b6a3b270807fdd4383e0d59ecc3c18876e50f6c6e8afb35f529ef6c56dba88c",
   "worker_seeds_matched": true,
   "workers": {
     "cold": {
@@ -111,7 +119,7 @@
         "independent_apply_calls": 8,
         "instances": 1,
         "new_instances": 1,
-        "pid": 43106,
+        "pid": 24906,
         "process_complete": true,
         "scope": "all-record-instances-in-process",
         "work": {
@@ -124,12 +132,12 @@
       "expected_replay_at_launch": 8,
       "independent_apply_match": true,
       "lifetime": {
-        "duration_seconds": 0.25285429100040346,
+        "duration_seconds": 0.33610766602214426,
         "exit_code": 0,
         "job": "937b9ad237a76c03af7d4429d6605faff0784f88be6c1aff472903c0aa3fc4cf",
-        "pid": 43106,
+        "pid": 24906,
         "side": "cold",
-        "started_at": 1796103444.74702
+        "started_at": 1796289034.5374432
       },
       "result_sha256": "790b1cb6d63c6c2fe19b72385c5ec806869df90ddf7bad97fffd4b67c62d0335",
       "status": "observed",
@@ -151,7 +159,7 @@
         "independent_apply_calls": 8,
         "instances": 1,
         "new_instances": 1,
-        "pid": 43234,
+        "pid": 24936,
         "process_complete": true,
         "scope": "all-record-instances-in-process",
         "work": {
@@ -164,12 +172,12 @@
       "expected_replay_at_launch": 8,
       "independent_apply_match": true,
       "lifetime": {
-        "duration_seconds": 0.27023820800241083,
+        "duration_seconds": 0.3519579580752179,
         "exit_code": 0,
         "job": "937b9ad237a76c03af7d4429d6605faff0784f88be6c1aff472903c0aa3fc4cf",
-        "pid": 43234,
+        "pid": 24936,
         "side": "warm",
-        "started_at": 1796103445.143125
+        "started_at": 1796289035.104234
       },
       "result_sha256": "790b1cb6d63c6c2fe19b72385c5ec806869df90ddf7bad97fffd4b67c62d0335",
       "status": "observed",

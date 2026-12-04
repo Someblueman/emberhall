@@ -26,6 +26,9 @@ goes to review and into the public source. A task report alone does not.
   for copy trials and verified reads.
 - `research/` — findings from an investigation that later work relies on.
 
+- `research/warm-mailbox-worker-process-fixture.md` — the warm-replay worker
+  process fixture: what it proves and what it withholds.
+
 `reviews/` holds one older source review; add nothing new there.
 
 ## Top level
