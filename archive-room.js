@@ -170,7 +170,12 @@
         compare.setAttribute("aria-pressed",String(chosen));compare.setAttribute("aria-controls",comparison.id);
         if(Number.isInteger(lesson.id)&&lesson.id>0) {
           const follow=workshopButton(entry,"Follow changes",()=>{
-            state.trailId=lesson.id;state.trailPage=0;drawTrail();workshopFocus(trail.id,true);
+            if(state.trailId!==lesson.id) {
+              state.trailId=lesson.id;
+              state.trailPage=0;
+              drawTrail();
+            }
+            workshopFocus(trail.id,true);
           });follow.id=`archive-follow-${lesson.id}`;
           follow.setAttribute("aria-controls",trail.id);
           follow.setAttribute("aria-label",`Follow changes to ${lessonTitle(lesson)}: ${lesson.claim}`);
