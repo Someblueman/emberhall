@@ -45,6 +45,15 @@ function studyReadiness(idea) {
     };
     for(const child of Array.from(root?.children||[]))visit(child);
   }
+  function identifyProposalLinks(proposal, prefix) {
+    const occurrences=new Map();
+    for(const link of proposal.querySelectorAll?.("a[href]")||[]) {
+      const href=link.href;
+      const occurrence=(occurrences.get(href)||0)+1;
+      occurrences.set(href,occurrence);
+      link.id=`${prefix}-link-${occurrence}-${encodeURIComponent(href)}`;
+    }
+  }
   function renderDesk(content, shelf, state, pageSize) {
     const ideas=(shelf.ideas||[]).filter(idea=>idea.status==="shelved");
     state.compare=state.compare.filter(id=>ideas.some(idea=>idea.id===id));
@@ -97,6 +106,7 @@ function studyReadiness(idea) {
         const proposal=renderShelfIdea(idea,proposals,isGreatWorkShelf(shelf),residentName);
         proposal.id=`study-compare-proposal-${encodeURIComponent(idea.id)}`;
         proposal.children[0].id=`${proposal.id}-summary`;
+        identifyProposalLinks(proposal,proposal.id);
         proposal.dataset.studyComparisonIdea=idea.id;
         proposal.open=state.comparisonOpened.has(idea.id);
         proposal.addEventListener("toggle",()=>{
@@ -185,6 +195,7 @@ function studyReadiness(idea) {
         compare.setAttribute("aria-label",`${chosen?"Remove":"Compare"} ${titleFor(idea,"idea")}${chosen?" from comparison":""}`);
         compare.setAttribute("aria-pressed",String(chosen));compare.setAttribute("aria-controls",comparison.id);
         const card=renderShelfIdea(idea,entry,isGreatWorkShelf(shelf),residentName);
+        identifyProposalLinks(card,`study-idea-${encodeURIComponent(idea.id)}`);
         card.dataset.studyIdea=idea.id;
         card.open=state.opened.has(idea.id);
         card.addEventListener("toggle",()=>{
