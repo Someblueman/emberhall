@@ -115,6 +115,7 @@ INSTALL_AFTER_REVIEW = "upgrade-20261204-install-after-review"
 # stalled. From this upgrade on, three of each again.
 REVIEW_LOAD = "upgrade-20261204-review-load"
 REVIEW_LOOP = "upgrade-20261204-review-loop"
+HELP_BACKOFF = "upgrade-20261204-help-backoff"
 
 
 def housekeeping_changed(state: dict) -> bool:
@@ -131,6 +132,10 @@ def review_load_changed(state: dict) -> bool:
 
 def review_loop_changed(state: dict) -> bool:
     return REVIEW_LOOP in state.get("maintenance", {}).get("migrations", {})
+
+
+def help_backoff_changed(state: dict) -> bool:
+    return HELP_BACKOFF in state.get("maintenance", {}).get("migrations", {})
 
 
 def install_after_review(state: dict) -> bool:

@@ -58,6 +58,7 @@ def single_coordinator(private: Path):
 
 
 def inspect(record: Record) -> dict:
+    from .source_delivery import deferred_reviews
     state, _, head = record.read()
     life = state.get("life", {})
     active = [{"run": key, "resident": value["resident"], "agent": value["agent"],
@@ -65,13 +66,19 @@ def inspect(record: Record) -> dict:
                "launched": "pgid" in value, "helper": staffing.helper(value)}
               for key, value in life.get("runs", {}).items() if value["status"] == "active"]
     limits = staffing.capacity(state)
-    return {"head": head, "recorded_active": active, "capacity": limits["total_limit"], "staffing": limits,
+    at = max(time.time(), state["at"])
+    status = {"head": head, "recorded_active": active, "capacity": limits["total_limit"], "staffing": limits,
             "admissions": state.get("maintenance", {}).get("admissions"),
             "budgets": life.get("budgets", {}), "pending_help": [key for key, value in
             life.get("requests", {}).items() if value["status"] == "pending"
             and ("review_run" in value or state["tasks"].get(value.get("task"), {}).get("status") != "withdrawn")],
-            "workload": workload(state, max(time.time(), state["at"])),
+            "workload": workload(state, at),
             "note": "Recorded lifecycle, not a claim that every process is currently alive."}
+    if providers.help_backoff_changed(state):
+        status["deferred_reviews"] = deferred_reviews(record, state, at)
+        status["workload"] = review_demand(state, status["workload"], record.common / "house-home",
+                                           False, status["deferred_reviews"])
+    return status
 
 
 def choose_provider(state: dict, now: float, preferred: str | None = None, *,
@@ -152,23 +159,29 @@ def provider_shares(state: dict, now: float) -> dict:
     return share
 
 
-def pending_contributions(private: Path, *, requests: dict | None = None) -> list[dict]:
+def pending_contributions(private: Path, *, requests: dict | None = None,
+                          skip_unreadable: bool = False) -> list[dict]:
     from .source_delivery import review_result, under_review
     result = []
     for path in sorted(private.glob("*/contribution.json")):
         if requests is not None and not under_review(requests, path.parent.name):
             continue
-        item = json.loads(path.read_text())
-        reviewed = review_result(private, path.parent.name)
-        if reviewed:
-            continue
-        if item.get("status") == "pending-review":
-            result.append({"run": path.parent.name, "commit": item["commit"], "paths": item["paths"]})
+        try:
+            item = json.loads(path.read_text())
+            if review_result(private, path.parent.name) or item.get("status") != "pending-review":
+                continue
+            commit, paths = item["commit"], item["paths"]
+            if skip_unreadable and (not isinstance(paths, list) or not all(isinstance(p, str) for p in paths)):
+                continue
+            result.append({"run": path.parent.name, "commit": commit, "paths": paths})
+        except (OSError, ValueError, AttributeError, KeyError):
+            if not skip_unreadable:
+                raise
     return result
 
 
-def review_demand(state: dict, demand: dict, private: Path, busy: bool) -> dict:
-    """Exclude reviews already in flight or terminal without suppressing other work."""
+def review_demand(state: dict, demand: dict, private: Path, busy: bool, deferred=()) -> dict:
+    """Filter review demand before choosing a help request or other work."""
     from .source_delivery import review_result
     from .providers import routes_changed
     # Since the Steward's migration of 30 November a reviewer may start while another review integrates: its
@@ -178,7 +191,7 @@ def review_demand(state: dict, demand: dict, private: Path, busy: bool) -> dict:
         target = item.get("review_run")
         return target is not None and (holding or review_result(private, target))
     demand["pending_help"] = [key for key in demand["pending_help"]
-        if not blocked(state["life"]["requests"][key])]
+        if key not in deferred and not blocked(state["life"]["requests"][key])]
     demand["ready_tasks"] = [key for key in demand["ready_tasks"]
         if not blocked(state["tasks"][key])]
     from . import ballot_work
@@ -1883,7 +1896,8 @@ class Coordinator:
             requests = state["life"]["requests"]
         candidates = []
         if not integration_inflight(self.record, self.private):
-            candidates = pending_contributions(self.private, requests=requests)
+            candidates = pending_contributions(self.private, requests=requests,
+                                               skip_unreadable=providers.help_backoff_changed(state))
         if candidates:
             assignment += ("Earlier source contributions await an actual resident review (never automatically accepted):\n" +
                            json.dumps(candidates[:12], ensure_ascii=False) + "\n" +
@@ -2026,7 +2040,8 @@ class Coordinator:
         if project_work.enabled(state) or providers.review_queue_changed(state):
             mode = "review" if "review_run" in request else "work"
         else:
-            mode = "review" if pending_contributions(self.private) else "work"
+            candidates = pending_contributions(self.private, skip_unreadable=providers.help_backoff_changed(state))
+            mode = "review" if candidates else "work"
         if model in staffing.HELPER_MODELS and task_id is not None:
             mode = "review" if state["tasks"][task_id].get("helper") == "review" else "work"
         if repairing:
@@ -2534,16 +2549,17 @@ class Coordinator:
             if start and not self.stopping:
                 for _ in range(staffing.capacity(self.record.read()[0])["total_limit"]):
                     state = self.record.read()[0]
-                    demand = workload(state, max(time.time(), state["at"]))
+                    at = max(time.time(), state["at"])
+                    demand = workload(state, at)
                     from . import shelf as shelf_model
                     repairing = shelf_model.house_only(state)
                     if repairing and not shelf_model.house_research(state):
                         demand["explore_generation"] = None
-                    from .source_delivery import integration_inflight
-                    demand = review_demand(state, demand, self.private, integration_inflight(self.record, self.private))
+                    from .source_delivery import deferred_reviews, integration_inflight
+                    demand = review_demand(state, demand, self.private, integration_inflight(self.record, self.private),
+                                           deferred_reviews(self.record, state, at))
                     if not demand["wanted_starts"]:
                         break
-                    at = max(time.time(), state["at"])
                     planning = demand.get("planning_projects", {})
                     requests = state.get("life", {}).get("requests", {})
                     planning_due = planning and not any("review_run" in requests.get(key, {}) for key in demand["pending_help"])
