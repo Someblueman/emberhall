@@ -3485,13 +3485,20 @@ function wishAttempts(dataShelf) {
   return {attempts,stopped};
 }
 const stewardLettersOpen=new Set();
+const stewardLetterKeys=new WeakMap();
+function rememberStewardLetter(row) {
+  const key=stewardLetterKeys.get(row);
+  if(!key)return;
+  if(row.open)stewardLettersOpen.add(key);else stewardLettersOpen.delete(key);
+}
 function stewardLetter(parent,cls,key) {
   const row=html("details",cls,undefined,parent);
+  stewardLetterKeys.set(row,key);
   row.open=stewardLettersOpen.has(key);
   row.addEventListener("toggle",()=>{
     // A toggle can be queued before refresh removes the old disclosure.
     if(row.isConnected===false)return;
-    if(row.open)stewardLettersOpen.add(key);else stewardLettersOpen.delete(key);
+    rememberStewardLetter(row);
   });
   return row;
 }
@@ -4841,6 +4848,7 @@ function clearCountingContents(parent) {
   // Native open state changes before the browser dispatches toggle.
   rememberStudyDisclosures(parent);
   for(const row of parent?.querySelectorAll?.("details")||[]) {
+    rememberStewardLetter(row);
     rememberCountingDisclosure(row,true);
     rememberCountingHandoff(row,true);
   }
