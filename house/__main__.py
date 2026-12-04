@@ -27,6 +27,9 @@ def parser() -> argparse.ArgumentParser:
     status = sub.add_parser("status")
     status.add_argument("--snapshot", nargs="?", const="", metavar="CONTINUATION",
                         help="read full status in bounded pages at one journal head")
+    status.add_argument("--since", type=int, help="read changes since the saved status sequence")
+    status.add_argument("--base-at", type=float, help="observation time of the saved status")
+    status.add_argument("--base-sha256", help="SHA-256 of the saved status bytes")
     status.add_argument("--tasks", action="store_true",
                         help="page through queued open and claimed tasks, without finished history")
     status.add_argument("--queue", action="store_true",
@@ -243,14 +246,22 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         return {"changed": state["sequence"] > args.after, "through": state["sequence"],
                 "head": head, "note": "Resident process waited; no model call was required."}
     if command == "status":
-        snapshot = getattr(args, "snapshot", None)
-        if snapshot is not None:
+        if args.snapshot is not None or args.since is not None:
             if (args.tasks or args.queue or args.shelf or args.idea is not None
-                    or hasattr(args, "actor") or any(value is not None for value in
+                    or any(value is not None for value in
                         (args.limit, args.offset, args.after, args.scale, args.standing))):
-                raise ValueError("status --snapshot cannot be combined with other status options")
+                raise ValueError("status snapshots and deltas cannot be combined with other status modes")
+        if args.since is not None:
+            if args.snapshot is not None:
+                raise ValueError("status --since cannot be combined with --snapshot")
+            from .status_delta import status_delta
+            return status_delta(state, events, head, args.since, args.base_at,
+                                args.base_sha256, time.time(), briefing)
+        if args.base_at is not None or args.base_sha256 is not None:
+            raise ValueError("status base options require --since")
+        if args.snapshot is not None:
             from .status_snapshot import snapshot_page
-            return snapshot_page(head, snapshot, lambda at: briefing(state, observed_at=at))
+            return snapshot_page(head, args.snapshot, lambda at: briefing(state, observed_at=at))
         if args.idea is not None:
             if args.tasks or args.queue or args.shelf or args.limit is not None or args.offset is not None:
                 raise ValueError("status --idea cannot be combined with paging options")
