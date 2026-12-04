@@ -129,7 +129,7 @@ def execute(record, workspace, resident, run, argv, requestid):
     def test_three_inspections_run_at_once_each_under_its_own_inherited_lock(self):
         self.assert_inspection_slots(3)
 
-    def test_review_queue_migration_runs_six_inspections_at_once(self):
+    def test_review_queue_migration_keeps_three_inspections_at_once(self):
         read_state = self.record.read_state
 
         def migrated():
@@ -138,7 +138,7 @@ def execute(record, workspace, resident, run, argv, requestid):
             return state
 
         with patch.object(self.record, "read_state", side_effect=migrated):
-            self.assert_inspection_slots(6)
+            self.assert_inspection_slots(3)
 
     def assert_inspection_slots(self, count):
         self.paused_runtime()
