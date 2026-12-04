@@ -2,7 +2,7 @@
 (() => {
   function render(content, services, {current, collectionAvailable, entriesAtMoment, choice, rememberChoice}) {
     const {html, composedRoom, renderCatalogRecovery, roomCreationUrl, workshopButton,
-      openRoomCreation, $, renderCreationCard, roomPassages} = services;
+      openRoomCreation, renderCreationCard, roomPassages} = services;
     const panel=composedRoom(content,"gallery","Try a creation");
     panel.className+=" gallery-room";
     panel.setAttribute("aria-label","Try a creation");
@@ -19,7 +19,7 @@
         for(const entry of within) {
           const invite=workshopButton(invitations,`Try ${entry.title} here`,()=>{
             position=entries.findIndex(item=>item.id===entry.id);draw();
-            openRoomCreation(entry,$(`gallery-room-try-${entry.id}`)||invite);
+            openRoomCreation(entry,invite);
           });
           invite.id=`gallery-room-invite-${entry.id}`;
           invite.setAttribute("aria-haspopup","dialog");
