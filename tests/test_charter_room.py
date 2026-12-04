@@ -74,6 +74,49 @@ assert.equal(all(root).filter(n=>n.tag==='h4'&&n.textContent==='').length,0);
 `);
 ''')
 
+    def test_panel_lists_active_rules_from_the_viewed_moment(self):
+        self.run_js(r'''
+run(`
+const root=new Element('div');
+frame={seq:12,voting:{proposals:[
+  {id:'active rule',title:'A rule in force',mode:'rule',status:'enacted',rule_status:'active'},
+  {id:'old',title:'Early enacted rule',status:'enacted'},
+  {id:'pending',title:'Waiting for endorsement',mode:'rule',status:'pending'},
+  {id:'repealed',title:'A repealed rule',mode:'rule',status:'enacted',rule_status:'repealed'},
+  {id:'renovation',title:'Installed code',mode:'renovation',status:'enacted',rule_status:'installed'}
+]}};
+renderCharterRoom(root);
+const ruleLinks=()=>[...all(root)].filter(node=>node.id.startsWith('council-proposal-'));
+assert.deepEqual(ruleLinks().map(node=>node.href),[
+  '#council-view/proposal/active%20rule','#council-view/proposal/old'
+]);
+assert.match(text(root),/A rule in force/);
+assert.doesNotMatch(text(root),/Waiting for endorsement|A repealed rule|Installed code/);
+
+current=false;
+frame={seq:4,voting:{proposals:[frame.voting.proposals[1]]}};
+root.replaceChildren();renderCharterRoom(root);
+assert.deepEqual(ruleLinks().map(node=>node.href),['#council-view']);
+let opened;
+openCouncilRecord=(kind,id)=>{opened=[kind,id,frame.seq];};
+ruleLinks()[0].listeners.click({button:0,preventDefault(){}});
+assert.deepEqual(opened,['proposal','old',4]);
+`);
+''')
+
+    def test_panel_distinguishes_unavailable_and_empty_rule_records(self):
+        self.run_js(r'''
+run(`
+const root=new Element('div');
+frame={seq:4,council:{enacted:1}};
+renderCharterRoom(root);
+assert.match(text(root),/snapshot does not include the Council's rule records/);
+frame={seq:5,voting:{proposals:[]}};
+root.replaceChildren();renderCharterRoom(root);
+assert.match(text(root),/snapshot lists no active Council rules/);
+`);
+''')
+
     def test_door_guide_sends_visitors_to_the_charter_room(self):
         self.run_js(r'''
 run(`
