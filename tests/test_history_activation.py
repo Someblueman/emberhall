@@ -351,6 +351,7 @@ class CommittedHistoryActivationTests(HouseCase):
         from house import publish as publisher
         from house import history_companion_ranges as ranges
         from house import history_archive_index as archive, history_changes as changes
+        from house import history_runs
         from house.home_work import git
         target = self.repo / 'site'
         target.mkdir()
@@ -377,11 +378,13 @@ class CommittedHistoryActivationTests(HouseCase):
         result = publisher.publish(self.record)
         blob = lambda path: self.record.git('show', result['commit'] + ':' + path)
         head = json.loads(blob('head.json'))
-        for key in ('history_portions_version', 'history_archive_version'):
+        for key in ('history_portions_version', 'history_archive_version', 'history_runs_version'):
             self.assertEqual(head.get(key), 1, key)
         self.assertEqual(head['history_companions_version'], ranges.VERSION)
         listing = json.loads(blob('history-portions.json'))
         identity = listing['identity']
+        run_directory = history_runs.directory_path(identity)
+        history_runs.validate_directory(blob(run_directory), identity)
         self.assertEqual(identity['journal_head'], head['journal_head'])
         self.assertEqual(identity['source_head'], head['source_head'])
         directory = json.loads(blob(ranges.LISTING))
@@ -403,6 +406,7 @@ class CommittedHistoryActivationTests(HouseCase):
         self.assertFalse(publisher.publish(self.record)['changed'])
         self.task()
         appended = publisher.publish(self.record)
+        self.assertEqual(self.record.git('show', appended['commit'] + ':' + run_directory), blob(run_directory))
         retained = json.loads(self.record.git('show', appended['commit'] + ':' + publisher.HISTORY_COMPANION_MANIFEST))
         self.assertIn(directory, [entry.get('ranges') for entry in retained])
         for kind, descriptor in zip(ranges.KINDS, directory['ranges'][0][1:]):

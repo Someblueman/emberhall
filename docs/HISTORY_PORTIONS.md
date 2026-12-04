@@ -35,11 +35,9 @@ selected portion together must fit 6,000,000 compressed/transferred bytes and
 32,000,000 decompressed JSON bytes. Each companion has its own byte cap too.
 When companions are published beside portions, the complete visit also
 includes the companion bundle and extra transfer. `Archive.export` takes an
-overhead reserve for those bytes, so portions split finer as the bundle grows;
-the publisher reserves the bundle ceiling plus the archive transfer. Without
-the reserve, a growing bundle can push the complete visit over the ceiling
-while every individual check still passes. An indivisible frame that cannot
-fit its reserved budget fails explicitly.
+overhead reserve for those bytes, so portions split finer when needed. The
+publisher accounts for the selected companion range, catch-up, an Archive
+trail and one optional run-history page, including their directories.
 At most 100,000 DAG nodes are accepted per companion. Before decoding, the
 reader counts the allocation implied by every object and list, including all
 intermediate concatenations. Metadata plus the largest portion may describe
@@ -48,11 +46,33 @@ rejected before allocation. These are bounds on transport and decoder work,
 **not a measured JavaScript heap guarantee**.
 
 Oversized frame intervals split at their midpoint. An indivisible frame or
-metadata companion that cannot fit fails explicitly; no field is removed.
+metadata companion that cannot fit fails explicitly.
 The reader rejects gaps, overlaps, missing/corrupt files, hash mismatches,
 wrong intervals, publication mismatches, trailing gzip streams and decompression
 overruns. A network adapter must also stop reading a response at its declared
 byte bound; checking after an unlimited fetch is insufficient.
+
+## Earlier run records
+
+Current snapshots and bounded history portions keep up to 32 recent runs in
+at most 160,000 bytes of decoded run JSON, along with totals for runs, reviews
+and task finishes. Counting and Assay can open earlier run records one page at
+a time. Each sealed page covers 32 run positions and keeps their revisions so
+the reader can show the values as they stood at the selected event. Filters
+and details apply to the records shown. Each run directory is limited to
+128,000 bytes, and each run page to 500,000 compressed and 4,000,000 decoded
+bytes. The publisher verifies its private source prefix before reusing its
+checkpoint and reseals only pages whose runs changed.
+
+Previously sealed portions and the complete legacy history remain readable.
+Cached older pages reading a compact snapshot can show its recent runs.
+Reload the page to browse earlier runs and see the full totals.
+
+This split stops past runs from accumulating in an individual bounded frame.
+Other public collections, such as the Shelf and Council, remain in the frame.
+The companion source scan still checks the full legacy projection against
+320,000,000 bytes, and the Archive still accepts at most 225,000 frames.
+Those checks need separate work on the full-history source and Archive index.
 
 ## Reproduce offline
 

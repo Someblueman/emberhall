@@ -212,7 +212,7 @@ def building_balance(record: Record, head: str, days: int = 7) -> dict:
 FRAME_MODULES = ("body.py", "council.py", "governance.py", "life.py", "maintenance.py", "providers.py",
                  "public_history.py", "shelf.py", "shelf_gate.py", "windows.py", "work_metrics.py")
 # The sealed portions are also cut and written by their own modules.
-PORTION_MODULES = ("history_portion_publish.py", "history_portions.py")
+PORTION_MODULES = ("history_portion_publish.py", "history_portions.py", "history_runs.py")
 # Whenever any house code changes, the first events are replayed afresh and compared byte for byte with the
 # cached frames (about ten seconds), so a frame change made outside FRAME_MODULES is still caught when it
 # shows from the start. Bump CACHE_FORMAT for one that would only show later.
@@ -528,7 +528,7 @@ def _history_with_cache(
                   "at": final["at"], "history_version": 4}, parts, snapshot
 
 
-def _current_projection(snapshot: dict) -> dict:
+def _current_projection(snapshot: dict, *, bounded_runs=False) -> dict:
     """The present view as a decoded public projection (latest frame only)."""
     try:
         frames, nodes = snapshot["frames"], snapshot["nodes"]
@@ -540,6 +540,9 @@ def _current_projection(snapshot: dict) -> dict:
         if not isinstance(raw, dict):
             raise ValueError("Invalid current frame")
         frame = {key: reader.field(last, key) for key in raw}
+        if bounded_runs:
+            from .history_runs import preview
+            frame = preview(frame)
         if type(frame.get("seq")) is not int or frame["seq"] < 1:
             raise ValueError("Invalid current frame sequence")
         if not isinstance(frame.get("scars"), list):
@@ -556,9 +559,9 @@ def _current_projection(snapshot: dict) -> dict:
         raise ValueError("Malformed current snapshot cache") from error
 
 
-def current_snapshot_files(snapshot: dict) -> dict[str, bytes]:
+def current_snapshot_files(snapshot: dict, *, bounded_runs=False) -> dict[str, bytes]:
     """Build the present view by resolving only nodes reachable from the latest frame."""
-    projection = _current_projection(snapshot)
+    projection = _current_projection(snapshot, bounded_runs=bounded_runs)
     body = json.dumps(projection, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
     if len(body) <= min(CURRENT_SNAPSHOT_TARGET_BYTES, CURRENT_SNAPSHOT_MAX_BYTES):
         return {"current.json": body}
@@ -898,7 +901,8 @@ def _advance(record: Record, deadline: float) -> dict:
         return advance_rebuild(record, private, deadline)
 
 
-def prepare_history_fragments(history_body, parts, public_nodes, identity, count, private, *, ranged, archive_requested):
+def prepare_history_fragments(history_body, parts, public_nodes, identity, count, private, *,
+                              ranged, archive_requested, bounded_runs=False):
     """Prepare and verify one publication's history before updating its public ref."""
     from .history_portion_publish import portion_files
     from . import history_companion_ranges as ranges
@@ -924,12 +928,12 @@ def prepare_history_fragments(history_body, parts, public_nodes, identity, count
             return ranges.range_reserve(costs, first, stop) + archive_transfer
     else:
         reserve = MAX_BUNDLE_BYTES + archive_transfer
-    files, _ = portion_files(history_body, parts, private / "history-portion-cache",
-                             codec_identity=portion_identity(), public_nodes=public_nodes,
-                             overhead=reserve)
+    files, stats = portion_files(history_body, parts, private / "history-portion-cache",
+                                 codec_identity=portion_identity(), public_nodes=public_nodes,
+                                 overhead=reserve, bounded_runs=bounded_runs)
     portion_body = files["history-portions.json"]
     if ranged:
-        cold = ranges.verify_visit(portion_body, index, costs, archive_transfer)
+        cold = ranges.verify_visit(portion_body, index, costs, archive_transfer + stats.get("run_transfer", 0))
         ranges.legacy_listings(companion_files, index)
     else:
         producer = companion_producer(private)
@@ -996,7 +1000,12 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
             )
         contents.update(parts)
         contents["history.json"] = history_body
-        contents.update(current_snapshot_files(snapshot))
+        bounded_runs = all(marker in contents["house.js"] for marker in
+                           (b"history-portions.json", b"history-companion-ranges.json", b"history-runs/"))
+        if bounded_runs:
+            contents.update(current_snapshot_files(snapshot, bounded_runs=True))
+        else:
+            contents.update(current_snapshot_files(snapshot))
         # Dormant first page: only a committed site/first-page.html marker
         # (whose bytes are replaced) asks the publisher to build it.
         if committed_blob(record, head, "site/first-page.html", optional=True) is not None:
@@ -1017,6 +1026,10 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
             b"archive.json" in contents[name] for name in ("index.html", "house.js"))
         if archive_requested:
             summary["history_archive_version"] = 1
+        if bounded_runs:
+            summary["history_runs_version"] = 1
+            from .history_runs import directory_path
+            run_directory = directory_path({"journal_head": summary["journal_head"], "source_head": head})
         # External components are copied only when the captured committed client
         # requests them. Inline copies need no separate publisher assets.
         for asset in ("history-companions.js", "history-companion-loader.js", "history-archive.js"):
@@ -1068,7 +1081,9 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
                          and all(record.git("ls-tree", previous, "--", path) for path in
                                  ("history-portions.json", "changes.json", *companion_listings))))
                     and (not archive_requested or (old.get("history_archive_version") == 1
-                         and record.git("ls-tree", previous, "--", "archive.json")))):
+                         and record.git("ls-tree", previous, "--", "archive.json")))
+                    and (not bounded_runs or (old.get("history_runs_version") == 1
+                         and record.git("ls-tree", previous, "--", run_directory)))):
                 if push:
                     record.git("push", "origin", ref + ":" + ref)
                     if record.git("ls-remote", "origin", ref).decode().split()[0] != previous:
@@ -1082,7 +1097,7 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
                         "journal_head": summary["journal_head"], "source_head": head}
             portion_contents, next_companion_checkpoint, _ = prepare_history_fragments(
                 history_body, parts, snapshot["nodes"], identity, summary["seq"], private,
-                ranged=ranged, archive_requested=archive_requested)
+                ranged=ranged, archive_requested=archive_requested, bounded_runs=bounded_runs)
             def previous_portion(path, limit):
                 if not previous:
                     return None
@@ -1098,6 +1113,9 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
             retain_history_companions(portion_contents, previous_portion)
             if archive_requested:
                 retain_archive_history(portion_contents, previous_portion)
+            if bounded_runs:
+                from .history_runs import retain
+                retain(portion_contents, previous_portion)
             contents.update(portion_contents)
         with tempfile.TemporaryDirectory(prefix="house-public-index-") as temp:
             env = dict(os.environ, GIT_INDEX_FILE=str(Path(temp) / "index"),

@@ -89,6 +89,57 @@ let historyNavigation = 0;
 let boundedNavigation = null, boundedReader = null;
 let boundedCompanionLoader=null,boundedPresentCompanions=null,boundedSelectedCompanions=null;
 let boundedArchiveLoader=null;
+let runHistoryLoader=null,runHistorySelection=null,runHistoryRequest=null;
+function runPageFor(room) {
+  const selection=runHistorySelection;
+  if(selection?.room===room&&selection.sequence===frame.seq&&sameCompanionPublication(selection.identity,data))
+    return selection.result;
+  return null;
+}
+function renderRunPages(panel,room,page) {
+  const totals=frame.run_totals;
+  if(!totals)return;
+  const host=html("div","workshop-pages",undefined,panel);
+  const context=html("p","small",page?`Run records ${page.first+1}–${page.first+page.runs.length}. Filters apply to this page.`:
+    "Showing recent run records. Filters and family details apply to the records shown.",host);
+  context.setAttribute("role","status");
+  const pageSize=globalThis.EmberhallHistoryReader?.RUN_PAGE;
+  if(!pageSize)return;
+  const maxPage=Math.floor((totals.runs-1)/pageSize);
+  const earlier=Math.min(maxPage,Math.floor((totals.runs-(frame.runs?.length||0)-1)/pageSize));
+  const load=async(target,button)=>{
+    runHistoryRequest?.abort();
+    const controller=new AbortController();
+    runHistoryRequest=controller;
+    const identity=publicationIdentity(data),sequence=frame.seq;
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]);
+    button.disabled=true;
+    context.textContent="Loading run records…";
+    try{
+      runHistoryLoader??=new EmberhallHistoryReader.RunHistory();
+      const overhead=companionVisitBudget(identity,sequence)+(boundedSelectedCompanions?.transferBytes||0);
+      const result=await runHistoryLoader.load(identity,sequence,target,{prefix:"history-runs/",overhead,signal});
+      if(controller.signal.aborted||selected!==room||frame.seq!==sequence||!sameCompanionPublication(identity,data))return;
+      runHistorySelection={room,sequence,identity,result};
+      roomPanel();
+      workshopFocus("run-history-recent");
+    }catch(error){
+      if(!controller.signal.aborted)context.textContent=`Could not load those run records: ${error.message}. Try again.`;
+    }finally{button.disabled=false;}
+  };
+  if(page){
+    const recent=workshopButton(host,"Recent runs",()=>{runHistorySelection=null;roomPanel();workshopFocus("run-history-older");});
+    recent.id="run-history-recent";
+    if(page.page<maxPage){
+      const next=workshopButton(host,"Newer run records",()=>load(page.page+1,next));
+    }
+  }
+  const target=page?page.page-1:earlier;
+  if(target>=0){
+    const older=workshopButton(host,"Earlier run records",()=>load(target,older));
+    older.id="run-history-older";
+  }
+}
 function archiveForMoment(id) {
   const loaded=boundedArchiveLoader?.current;
   return loaded?.trail.lesson_id===id&&["house_id","journal_head","source_head"].every(key=>loaded.identity[key]===data[key])?loaded.trail:null;
@@ -405,7 +456,8 @@ function furnishings(g, room, x, y, lit, residents) {
   } else if(room === "counting") {
     const runs=(frame.runs||[]).filter(r=>!Number.isInteger(r.sequence)||r.sequence<=frame.seq);
     const ledger=el("g",{"data-interior":"counting"},g);
-    el("title",{},ledger,`Counting table · ${runs.length} recorded ${runs.length===1?"run":"runs"} across 4 agent families at this moment`);
+    const total=frame.run_totals?.runs??runs.length;
+    el("title",{},ledger,`Counting table · ${total} recorded ${total===1?"run":"runs"} across 4 agent families at this moment`);
     box(ledger,x+16,y+12,148,12,50,["#b59867","#4a5f58","#7d7456"]);
     ["codex","opencode","muse","agy"].forEach((agent,i)=>{
       const familyRuns=runs.filter(r=>r.agent===agent),kind=kinds[agent];
@@ -937,8 +989,8 @@ function roomFact(id) {
   if(id==="gallery"){const projects=frame.shelf?.projects||[];const active=projects.filter(x=>x.status==="active").length;const finished=projects.filter(x=>x.status==="done").length;const parts=[];if(finished)parts.push(count(finished,"completed project","completed projects"));if(active)parts.push(count(active,"project being built","projects being built"));return parts.join(" · ");}
   if(id==="study"){const n=(frame.shelf?.ideas||[]).filter(idea=>!idea.status||idea.status==="shelved").length;return n?count(n,"idea on the shelf","ideas on the shelf"):"";}
   if(id==="archive")return frame.lessons?count(frame.lessons,"lesson kept","lessons kept"):"";
-  if(id==="counting"){const n=(frame.runs||[]).filter(r=>!Number.isInteger(r.sequence)||r.sequence<=frame.seq).length;return n?count(n,"run recorded","runs recorded"):"";}
-  if(id==="assay"){const n=(frame.runs||[]).filter(r=>r.assignment?.lane==="review"&&(!Number.isInteger(r.sequence)||r.sequence<=frame.seq)).length;return n?count(n,"review","reviews"):"";}
+  if(id==="counting"){const n=frame.run_totals?.runs??(frame.runs||[]).filter(r=>!Number.isInteger(r.sequence)||r.sequence<=frame.seq).length;return n?count(n,"run recorded","runs recorded"):"";}
+  if(id==="assay"){const n=frame.run_totals?.reviews??(frame.runs||[]).filter(r=>r.assignment?.lane==="review"&&(!Number.isInteger(r.sequence)||r.sequence<=frame.seq)).length;return n?count(n,"review","reviews"):"";}
   // Earlier snapshots recorded that residents spoke, not what they said; only count words this publication keeps.
   if(id==="hearth"){if(!Array.isArray(frame.hearth))return "";const n=hearthConversation(data?.frames,frame).length;return n?count(n,"public message kept","public messages kept"):"";}
   if(id==="chronicle"){const n=(frame.rooms||[]).reduce((sum,room)=>sum+(room.history?.length||0),0);return n?count(n,"room entry","room entries"):"";}
@@ -1763,7 +1815,7 @@ function personRow(r, parent, moment=frame) {
     html("span","small","Arrived · no later room activity recorded. Reading and waiting do not move a figure.",info);
   const runs=moment.runs.filter(run=>run.resident===r.id),history=html("details","resident-history",undefined,info);
   history.dataset.resident=r.id;
-  html("summary","",`${runs.length} recorded ${runs.length===1?"run":"runs"}`,history);
+  html("summary","",`${runs.length} ${moment.run_totals?"recent":"recorded"} ${runs.length===1?"run":"runs"}`,history);
   // Run receipts can span thousands of entries across the house. Build this
   // resident's closed history only on demand, using the frame that made the row.
   let built=false;
@@ -1872,7 +1924,7 @@ function renderBedsRuns(card,resident,summaryId) {
     const page=Math.max(0,Math.min(bedsRunPages.get(resident.id)||0,Math.ceil(runs.length/BEDS_RUN_PAGE_SIZE)-1));
     bedsRunPages.set(resident.id,page);
     const start=page*BEDS_RUN_PAGE_SIZE;
-    status.textContent=`${runs.length} recorded ${runs.length===1?"run":"runs"} · ${runs.length?`${start+1}–${Math.min(start+BEDS_RUN_PAGE_SIZE,runs.length)}`:"0"} shown · latest start first.`;
+    status.textContent=`${runs.length} ${frame.run_totals?"recent":"recorded"} ${runs.length===1?"run":"runs"} · ${runs.length?`${start+1}–${Math.min(start+BEDS_RUN_PAGE_SIZE,runs.length)}`:"0"} shown · latest start first.`;
     if(newer)newer.disabled=page===0;
     if(older)older.disabled=start+BEDS_RUN_PAGE_SIZE>=runs.length;
     entries.replaceChildren();
@@ -2865,9 +2917,11 @@ function countingBackoffLabel(backoff,now) {
 function renderCountingRoom(content) {
   renderCountingHistoryReturn(content);
   renderCraftOutcomes(content);
-  const allRuns=(frame.runs||[]).filter(r=>!Number.isInteger(r.sequence)||r.sequence<=frame.seq);
+  const runPage=frame.run_totals?runPageFor("counting"):null;
+  const allRuns=(runPage?.runs||frame.runs||[]).filter(r=>!Number.isInteger(r.sequence)||r.sequence<=frame.seq);
   const finishesOf=run=>(run.finished_tasks||[]).filter(t=>Number.isInteger(t.sequence)&&t.sequence>0&&t.sequence<=frame.seq);
-  const totalFinishes=allRuns.reduce((n,r)=>n+finishesOf(r).length,0);
+  const totalFinishes=frame.run_totals?.finishes??allRuns.reduce((n,r)=>n+finishesOf(r).length,0);
+  const totalRuns=frame.run_totals?.runs??allRuns.length;
   const taskNames=new Map(),retained=new Set();
   const tasks=workshopTasks(data.frames,frame,observationTime());
   const workshop=frame.rooms.find(room=>room.id==="workshop"&&roomStatus(room)==="open");
@@ -2878,7 +2932,8 @@ function renderCountingRoom(content) {
   }
   if(boundedNavigation)for(const task of tasks)taskNames.set(task.id,task.title);
   const panel=html("div","counting-panel",undefined,content);
-  html("p","small",`${allRuns.length} recorded ${allRuns.length===1?"run":"runs"} · ${totalFinishes} finished task ${totalFinishes===1?"receipt":"receipts"} through this moment. Recorded receipts only, not live process heartbeats.`,panel);
+  html("p","small",`${totalRuns} recorded ${totalRuns===1?"run":"runs"} · ${totalFinishes} finished task ${totalFinishes===1?"receipt":"receipts"} through this moment. Recorded receipts only, not live process heartbeats.`,panel);
+  renderRunPages(panel,"counting",runPage);
   const families=html("div","counting-families",undefined,panel);
   const now=observationTime();
   for(const agent of ["codex","opencode","muse","agy"]) {
@@ -3066,7 +3121,8 @@ function reviewOutcomeLabel(run) {
 let assayState={family:"all",outcome:"all",query:"",reviews:0,commits:0,scars:0,scarFilter:"all",scarQuery:"",scarsOpen:false};
 let renderedAssayScars=null;
 function renderAssayRoom(content) {
-  const allRuns=(frame.runs||[]).filter(r=>!Number.isInteger(r.sequence)||r.sequence<=frame.seq);
+  const runPage=frame.run_totals?runPageFor("assay"):null;
+  const allRuns=(runPage?.runs||frame.runs||[]).filter(r=>!Number.isInteger(r.sequence)||r.sequence<=frame.seq);
   const runsById=new Map(allRuns.map(r=>[r.id,r]));
   const reviewRuns=allRuns.filter(r=>r.assignment?.lane==="review");
   const commitsAt=(Array.isArray(data?.commits)?data.commits:[]).filter(c=>Number.isFinite(c.at)&&(!Number.isFinite(frame.at)||c.at<=frame.at));
@@ -3096,7 +3152,9 @@ function renderAssayRoom(content) {
   }
   otherParts.sort((a,b)=>b.count-a.count);
   const panel=html("div","counting-panel assay-panel",undefined,content);
-  html("p","small",`${reviewRuns.length} recorded review ${reviewRuns.length===1?"run":"runs"} · ${commitsAt.length} source ${commitsAt.length===1?"commit":"commits"} · ${scarsAt.length?`${unfinishedScars} of ${scarsAt.length} ${scarsAt.length===1?"scar":"scars"} still ${unfinishedScars===1?"needs":"need"} attention`:"no scars recorded"}. Individual pass/reject verdicts live in the journal.`,panel);
+  const totalReviews=frame.run_totals?.reviews??reviewRuns.length;
+  html("p","small",`${totalReviews} recorded review ${totalReviews===1?"run":"runs"} · ${commitsAt.length} source ${commitsAt.length===1?"commit":"commits"} · ${scarsAt.length?`${unfinishedScars} of ${scarsAt.length} ${scarsAt.length===1?"scar":"scars"} still ${unfinishedScars===1?"needs":"need"} attention`:"no scars recorded"}. Individual pass/reject verdicts live in the journal.`,panel);
+  renderRunPages(panel,"assay",runPage);
   const summaryGrid=html("div","assay-cards",undefined,panel);
   for(const [title,detail] of [
     ["Cross-family pairing",`${crossCount} cross-family · ${sameCount} same-family${unknownCount?` · ${unknownCount} family unrecorded`:""}${reviewRuns.length>pairedCount?` · ${reviewRuns.length-pairedCount} unpaired`:""}`],
@@ -4958,6 +5016,7 @@ function fillCraftOutcomes(panel) {
 function accounts() {
   loadBalance(data?.source_head);
   const box=$("budgets");clearCountingContents(box);
+  if(frame.run_totals)html("p","small","Run-derived figures cover the recent run records in this snapshot.",box);
   Object.keys(kinds).filter(k=>k!=="unrecorded").forEach(agent=>{
     const runs=frame.runs.filter(r=>r.agent===agent),backoff=frame.budgets.find(b=>b.agent===agent);
     const seconds=runs.reduce((sum,r)=>sum+(Number.isFinite(r.elapsed_seconds)?r.elapsed_seconds:0),0);

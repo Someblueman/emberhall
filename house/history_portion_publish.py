@@ -153,7 +153,7 @@ def with_public_nodes(wire, nodes):
     return {"version": 4, "parts": [], "nodes": [*nodes, *wire["nodes"][overlap:]], "root": wire["root"]}
 
 
-def portion_files(history_body, parts, cache, *, codec_identity, public_nodes=None, overhead=0):
+def portion_files(history_body, parts, cache, *, codec_identity, public_nodes=None, overhead=0, bounded_runs=False):
     """Prepare an entire public tree fragment; never publish a partial listing.
 
     Overhead reserves cold-visit bytes for the companion bundle and extra
@@ -162,11 +162,26 @@ def portion_files(history_body, parts, cache, *, codec_identity, public_nodes=No
     wire = json.loads(history_body)
     if public_nodes is not None:
         wire = with_public_nodes(wire, public_nodes)
-    archive = CachedArchive(wire, parts, cache, codec_identity)
     files = {}
-    listing = archive.export(files.__setitem__, overhead=overhead)
+    run_transfer = 0
+    if bounded_runs:
+        from . import history_runs
+        wire, files = history_runs.prepare({**join_parts(wire, parts), "parts": []}, Path(cache).parent, codec_identity)
+        directory = next(body for path, body in files.items() if path.endswith(".json"))
+        pages = json.loads(directory)["pages"]
+        if pages:
+            run_transfer = len(directory) + max(row[2] for row in pages)
+
+    def reserve(first, stop):
+        base = overhead(first, stop) if callable(overhead) else overhead
+        return base + run_transfer
+
+    archive = CachedArchive(wire, parts, cache, codec_identity)
+    listing = archive.export(files.__setitem__, overhead=reserve if run_transfer else overhead)
     files["history-portions.json"] = json_bytes(listing)
     archive.prune(listing)
+    if bounded_runs:
+        archive.stats["run_transfer"] = run_transfer
     return files, archive.stats
 
 
