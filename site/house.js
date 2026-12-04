@@ -5767,7 +5767,9 @@ function renderGalleryRoom(content) {
   mountedRoom={slot,room:"gallery",frame,record:data,topic:"catalog",asset:globalThis.EmberhallGalleryRoom,
     focusAfterUpdate(id) {return id==="gallery-room-catalog-retry"?"gallery-room-display":id;},
     addFailureLink(stage) {
-      html("a","","Browse the Gallery collection",stage).href="#gallery-view";
+      const collection=html("a","","Browse the Gallery collection",stage);
+      collection.href="#gallery-view";
+      collection.id="gallery-failure-collection";
       roomPassages(stage,"gallery");
     },
     paint(stage,asset) {
