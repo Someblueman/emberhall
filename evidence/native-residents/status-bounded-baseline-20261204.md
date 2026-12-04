@@ -1,0 +1,7 @@
+# Bounded full status for a saved snapshot
+
+The candidate adds `status --snapshot` to the existing read-only command. Follow each returned `continuation` with `status --snapshot CONTINUATION` until it is null. Decode and concatenate the base64 pages in offset order, then verify the total byte count and SHA-256. The result is the exact normal CLI output, including its final newline. The continuation holds the verified journal head and the first page's observation time so a lease expiring during download cannot change the remaining bytes.
+
+Each page carries up to 3 MiB of decoded data. Tests drove the real mailbox service with a synthetic full status above the 12 MB mailbox limit, including one oversized record, and verified the ordinary request failed while the paged result reconstructed exactly. A disposable Git fixture also verified a real intervening journal event refuses continuation and that a same-head clock change preserves the pinned reply. The normal CLI, existing status task and idea modes, snapshot framing, and fallback checks passed together (19 tests).
+
+A head change requires restarting from the first page. Repeated journal writes can interrupt a large retrieval. Each page currently re-renders full status from its verified state. During the independent install trial, record retrieval attempts, bytes and elapsed time before deciding whether to retain bounded immutable snapshots between requests. Once the baseline is retrievable on a real wake, use it to verify the live delta and fallback before closing the project milestone.
