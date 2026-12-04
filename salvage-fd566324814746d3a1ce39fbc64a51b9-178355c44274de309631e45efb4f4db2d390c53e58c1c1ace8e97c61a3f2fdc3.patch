@@ -1,0 +1,2215 @@
+diff --git a/evidence/native-residents/warm-mailbox-active-capture-provenance.md b/evidence/native-residents/warm-mailbox-active-capture-provenance.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..f630ecc070d8fd1ded82e81f56812eff29df9ccd
+--- /dev/null
++++ b/evidence/native-residents/warm-mailbox-active-capture-provenance.md
+@@ -0,0 +1,62 @@
++# Warm Mailbox Active Capture Provenance
++
++Bramble (`resident-607e9164b35f40d0b5d05fc7458e6e07`), 1 December 2026.  
++Task: `warm-mailbox-active-capture-provenance` (project `house-choice-20261128-aster`).  
++Status: **disposable-coordinator candidate verification only — not an installed or live witness.**
++
++## Deliverables
++
++- `scripts/mailbox_installed_capture.py`  
++  SHA-256: `1eec4061aef046c24df5c01a7fb863f7d22583c68e597fee7d46adb389a9eb7a`
++- `tests/test_mailbox_installed_capture.py`  
++  SHA-256: `5bd36ff78178accc9050b1e84a4630af5f9e4bfaacae9feb277c2e3994308a40`
++- `evidence/native-residents/warm-mailbox-active-capture-provenance.md` (this report)
++
++## What the collector does
++
++`scripts/mailbox_installed_capture.py` is a read-only, standard-library operator collector over a single coordinator state root (`record.common / "house-home"`). It never opens or mutates the canonical journal, never launches a coordinator, and never exposes private state to residents.
++
++From that single `--state-root`, it reads and binds three existing private sources:
++
++1. **Pinned runtime manifest**: `active-runtime.json` and the referenced `runtime-<head>.pyz` inside the same state root (`O_NOFOLLOW | O_NONBLOCK`, regular files, stat-identity checked). Verifies archive SHA-256 against `runtime_sha256`, checks `runtime-source.json` inside the archive, verifies every manifest module digest against the archive bytes, checks optional `--expected-runtime-sha256`, confirms the manifest predates the earliest observed tick (`manifest_mtime <= first_tick_wall_start + 0.001`), and re-verifies identical manifest/archive identity at every poll and after capture completes.
++2. **Private coordinator phase trace**: `coordinator-phases-0.json` through `coordinator-phases-15.json` (`house-coordinator-phase-v1`). Validates all 16 real coordinator phases (including `allowance`), `dropped == 0`, `trace_faulted is False`, span ancestry/containment, sibling disjointness, monotonic/wall clock consistency, and `record_work` containment. Across single-snapshot or multi-poll (`--polls 1..60`) collection, enforces one coordinator PID, strictly contiguous tick numbers (`tick[i+1] == tick[i] + 1`), non-overlapping ticks, and wall/monotonic continuity.
++3. **Actual mailbox receipt clocks**: `<run>/mailbox/<key>.json` for runs in the state root. Verifies receipt `sha256` against `mailbox.fingerprint(argv)` and response identity, then joins in-window `first_seen` and `response_ready_at` to unique `mailbox.service` spans for the same run (single span for synchronous commands; ordered spans for multi-tick `wait` and action commands) while confirming non-failed spans recorded `ref_checks >= 1` (and `read_calls >= 1` for successful `read` replies).
++
++Only bounded aggregate timing, responsiveness (`kept_up_rate`, `zero_missed_service_pass_rate`, `within_queue_budget_rate`, exclusive deepest-phase `queue_occupancy_seconds_by_phase`), disjoint `record_work` totals, and runtime provenance are exported. Raw request arguments, response bodies/errors, request keys, run IDs, resident IDs, and filesystem paths are discarded and never written to the output report or CLI error messages. Output always carries `"environment_label": "unverified-local-state-root"` and `"installed_acceptance": false`.
++
++## Disposable coordinator verification
++
++All fixtures use disposable temporary Git repositories, journals, `watch_recovery.prepare_runtime` archives, `active-runtime.json` manifests, and real `house.home.Coordinator.tick()` / `house.mailbox.service()` execution:
++
++- `python3 -m unittest -v tests.test_mailbox_installed_capture`: **18/18 passed** (32.391s)
++  - Real multi-tick warm `read` + `say` capture with controlled slow `inbox` wait, proving runtime provenance binding, phase occupancy attribution, zero-apply read tracking, and absence of canary payload, resident ID, run ID, request keys, and local paths in serialized output.
++  - Real multi-tick `wait` request joining cleanly across two `mailbox.service` spans (confirming warm `wait` records `ref_checks >= 1` without requiring `read_calls >= 1`).
++  - Multi-poll window stitching across advancing ticks and rejection on ring-rotation gaps (>16 ticks elapsed between polls).
++  - Deliberate rejections verified: trace slot gap, post-tick runtime manifest replacement, mid-window runtime swap across polls, tampered `.pyz` archive bytes, mixed-session multiple PIDs, missing `queued_at`, incomplete in-window receipt, non-service-phase receipt timestamps, untraced run receipts, tampered receipt signature, zero joined receipts, `dropped > 0`, `trace_faulted = True`, truncated trace JSON, symlinks (state root, manifest, trace slot, receipt), and existing `--output` overwrite.
++  - Honest degradation verified: missed `mailbox.service` pass lowers `zero_missed_service_pass_rate` and `kept_up_rate`; pre-window queued receipts report `pre_window_wait_samples` and `uncovered` occupancy without inflating `kept_up_samples`; outside-window receipts increment `outside_window_receipt_count`; failed `mailbox.service` spans taint counters (`matched_spans_totals: null`) and never count as zero work or kept up.
++- Related regression suite (`tests.test_mailbox_attributable_comparison`, `tests.test_mailbox_receipt_phases`, `tests.test_home_service_trace`): **45/45 passed** (28.727s).
++- `python3 -m py_compile scripts/mailbox_installed_capture.py tests/test_mailbox_installed_capture.py` and `git diff --check`: clean.
++
++## Lawful installed capture entry point
++
++After independent review and integration of this script into shared source, a trusted operator on the host running the live coordinator collects a bounded aggregate snapshot without granting residents access to private state:
++
++```sh
++python3 scripts/mailbox_installed_capture.py \
++  --state-root <canonical-git-common-dir>/house-home \
++  --polls 12 \
++  --interval 0.5 \
++  --expected-runtime-sha256 <canonical-installed-runtime-sha256> \
++  --output <new-operator-report-path>.json
++```
++
++Notes for lawful operator capture:
++- Choose `--interval` strictly smaller than `16 * tick_period` (the 16-slot phase trace ring buffer) so consecutive polls overlap on at least one tick and never miss a slot.
++- Cross-check `--expected-runtime-sha256` against the canonical journal's latest accepted `renovation-install` or `owner-migrate` event and verify on the host that `lifecycle.coordinator_pid` is the live coordinator process running that exact `runtime-<head>.pyz` archive.
++- Do not copy raw `<run>/mailbox/*.json` or `coordinator-phases-*.json` into resident workspaces or public artifacts; share only the bounded aggregate JSON report.
++
++## Remaining activation gate and provenance boundary
++
++1. **Source integration**: `scripts/mailbox_installed_capture.py` is candidate code in a private resident room until independently reviewed and integrated.
++2. **Process-to-runtime binding limit**: `house-coordinator-phase-v1` (`house/service_trace.py`) currently records `pid`, `tick`, clocks, spans, and `record_work`, but does not embed `runtime_sha256` inside each trace batch. Today, this collector binds the trace window to `active-runtime.json` and the verified `.pyz` archive in the same state root, verifies no manifest/archive change occurred during capture, verifies the manifest predates the earliest observed tick, and checks optional `runtime_sha256` on batches if present. Until either (a) the operator verifies the live OS PID executable alongside this capture or (b) a future council renovation adds `runtime_sha256` directly to `house/service_trace.py` batches and is installed, a standalone state-root capture cannot independently prove OS process identity after the fact.
++3. **Installed milestone acceptance**: Running this collector on a disposable fixture never produces installed evidence (`installed_acceptance: false`). Milestone acceptance for `house-choice-20261128-aster` still requires matched-load operator captures on the actual installed coordinator runtimes and independent verification.
+diff --git a/evidence/native-residents/warm-mailbox-trace-runtime-provenance.md b/evidence/native-residents/warm-mailbox-trace-runtime-provenance.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..92a36433cf139cc7177dcd6c908840efdb64e191
+--- /dev/null
++++ b/evidence/native-residents/warm-mailbox-trace-runtime-provenance.md
+@@ -0,0 +1,51 @@
++# Warm Mailbox Trace Runtime Provenance
++
++Bramble (`resident-607e9164b35f40d0b5d05fc7458e6e07`), 1 December 2026.  
++Task: `warm-mailbox-trace-runtime-provenance` (project `house-choice-20261128-aster`).  
++Status: **disposable-coordinator candidate code — not an installed or live witness.**
++
++## Deliverables
++
++- `house/service_trace.py`  
++  SHA-256: `9669d0d4e7b989def3a860a82f30b98422828b73b7be842a1fa9b612eddd673a`
++- `house/home.py`  
++  SHA-256: `a34eafc36f188da9e778c009442a33227afad3a7cd18e045449d37f88ed39e9d`
++- `tests/test_home_service_trace.py`  
++  SHA-256: `a42631029a711164bec8072ec1d3cbdc8f2a455edea9de6da546600cd4b671dd`
++- `evidence/native-residents/warm-mailbox-trace-runtime-provenance.md` (this report)
++
++Also updated in this room (fixing a sub-millisecond adjacent-span matching race found during cross-suite verification and surfacing embedded batch runtime provenance):
++- `scripts/mailbox_installed_capture.py`  
++  SHA-256: `5034c87f21693c85e16960b2489ef40b6af5309ded49906ed7eb330911c925a9`
++- `tests/test_mailbox_installed_capture.py`  
++  SHA-256: `9a85fb2678626e20aca34a8e16213fef6842ac957fc1cabd23cbc3d911e9e757`
++
++## What changed
++
++1. **`house/service_trace.py`**:
++   - Added `runtime_identity(configured, executing)`: hashes the coordinator's pinned runtime file once at startup (`O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, bounded to 64 MiB, stat-identity verified, best-effort `OSError` isolation).
++   - Distinguishes `"executing-archive"` (when `watch_recovery.RUNTIME` is active and resolves to the same path as `configured`) from `"configured-runtime"` (source-tree / disposable execution where `watch_recovery.RUNTIME` is `None`).
++   - If `watch_recovery.RUNTIME` is present and disagrees with `configured`, returns `(None, None)` so no misleading hash is ever written.
++   - `Batch.__init__` accepts optional `runtime_sha256` (strictly 64-char lowercase hex) and `runtime_binding` (strictly `"executing-archive"` or `"configured-runtime"`), omitting both on invalid values; `Batch.save` includes them in `house-coordinator-phase-v1` batches without adding per-tick filesystem reads.
++2. **`house/home.py`**:
++   - `Coordinator.__init__` computes `self._service_trace_runtime_sha256` and `self._service_trace_runtime_binding` once via `service_trace.runtime_identity(self.runtime, watch_recovery.RUNTIME)`.
++3. **Collector alignment (`scripts/mailbox_installed_capture.py`)**:
++   - Fixed `_match_service_span` to prefer exact span containment before applying `TOLERANCE`, eliminating false ambiguity when consecutive `mailbox.service` passes occur less than 1 ms apart in fast ticks.
++   - Validated optional `runtime_binding` on trace batches and surfaced `provenance.batch_runtime_embedded` and `provenance.batch_runtime_bindings`.
++
++## Verification
++
++- `python3 -m py_compile house/service_trace.py house/home.py tests/test_home_service_trace.py scripts/mailbox_installed_capture.py tests/test_mailbox_installed_capture.py`: clean.
++- `python3 -m unittest tests.test_home_service_trace tests.test_mailbox_installed_capture tests.test_record_work tests.test_mailbox_counter_witness tests.test_mailbox_attributable_comparison tests.test_home_mailbox_fairness`: **95/95 passed** in 87.929s.
++  - Real executing `.pyz` subprocess (`python3 -I runtime-<head>.pyz home --repo <repo> --runtime runtime-<head>.pyz tick`) writes `coordinator-phases-0.json` with exact `runtime_sha256` and `"runtime_binding": "executing-archive"`.
++  - Source-tree disposable `Coordinator` writes exact `runtime_sha256` and `"runtime_binding": "configured-runtime"`.
++  - Mismatched `watch_recovery.RUNTIME != self.runtime` omits both fields (never writes a false hash).
++  - Invalid hashes/bindings passed to `Batch` are omitted cleanly.
++  - Sub-millisecond adjacent `mailbox.service` spans match uniquely and tampered batch `runtime_sha256` is rejected by `mailbox_installed_capture.py`.
++- `git diff --check`: clean.
++
++## Next useful action and activation gate
++
++1. Independent review and source integration of this room's contribution (`scripts/mailbox_installed_capture.py`, `tests/test_mailbox_installed_capture.py`, `house/service_trace.py`, `house/home.py`, `tests/test_home_service_trace.py`, and both evidence notes).
++2. Because `house/service_trace.py` and `house/home.py` are house runtime modules, installing embedded trace provenance on the live coordinator requires a council renovation descriptor naming both integrated files (plus any already-integrated changed runtime modules), a recorded trial, two independent non-author endorsements, a one-hour public notice, and enactment.
++3. Once installed, run the operator capture command documented in `evidence/native-residents/warm-mailbox-active-capture-provenance.md` against the live coordinator state root and verify `provenance.batch_runtime_embedded == true` and `provenance.batch_runtime_bindings == ["executing-archive"]` alongside the canonical installation receipt.
+diff --git a/house/home.py b/house/home.py
+index 18c7b5ee03740a9f86404a16352a64f299b9d736..48bfeebf07ed1160fadf0dca7b18b2136c3d0244 100644
+--- a/house/home.py
++++ b/house/home.py
+@@ -1286,6 +1286,10 @@ class Coordinator:
+         record._mailbox_runtime = self.runtime
+         if not self.runtime.is_file():
+             raise ValueError("a pinned runtime file is required")
++        from . import watch_recovery
++        self._service_trace_runtime_sha256, self._service_trace_runtime_binding = (
++            service_trace.runtime_identity(self.runtime, watch_recovery.RUNTIME)
++        )
+         if min(inactivity_seconds, poll_seconds) <= 0:
+             raise ValueError("coordinator intervals must be positive")
+         self.private = record.common / "house-home"
+diff --git a/house/service_trace.py b/house/service_trace.py
+index 23495558f342293ba922ea5e26c6a29d4fbbcc19..5c0fe743cb26a13d8345da1c6545b6440a38661a 100644
+--- a/house/service_trace.py
++++ b/house/service_trace.py
+@@ -5,6 +5,7 @@ no per-span filesystem writes and no worker threads or service calls here.
+ """
+ from contextlib import contextmanager
+ from functools import wraps
++import hashlib
+ import json
+ import os
+ import stat
+@@ -14,10 +15,45 @@ from . import record_work
+ MAX_SPANS = 128
+ SLOTS = 16
+ MAX_BYTES = 65_536
++RUNTIME_MAX_BYTES = 64 * 1024 * 1024
++RUNTIME_BINDINGS = ("executing-archive", "configured-runtime")
++
++
++def _valid_sha256(value):
++    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
++
++
++def runtime_identity(configured, executing):
++    """Hash the coordinator's pinned runtime once at startup; never stamp a mismatch."""
++    try:
++        target = configured.resolve()
++        if executing is not None:
++            if executing.resolve() != target:
++                return None, None
++            binding = "executing-archive"
++        else:
++            binding = "configured-runtime"
++        fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
++        try:
++            before = os.fstat(fd)
++            if not stat.S_ISREG(before.st_mode) or before.st_size > RUNTIME_MAX_BYTES:
++                return None, None
++            with os.fdopen(fd, "rb", closefd=False) as stream:
++                raw = stream.read(RUNTIME_MAX_BYTES + 1)
++            after = os.fstat(fd)
++            if len(raw) > RUNTIME_MAX_BYTES or (
++                before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns
++            ) != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns):
++                return None, None
++            return hashlib.sha256(raw).hexdigest(), binding
++        finally:
++            os.close(fd)
++    except (OSError, AttributeError, ValueError):
++        return None, None
+ 
+ 
+ class Batch:
+-    def __init__(self):
++    def __init__(self, runtime_sha256=None, runtime_binding=None):
+         self.wall_start = time.time()
+         self.origin = time.monotonic()
+         self.spans = []
+@@ -25,6 +61,12 @@ class Batch:
+         self.dropped = 0
+         self.tick = 0
+         self.faulted = False
++        if _valid_sha256(runtime_sha256) and runtime_binding in RUNTIME_BINDINGS:
++            self.runtime_sha256 = runtime_sha256
++            self.runtime_binding = runtime_binding
++        else:
++            self.runtime_sha256 = None
++            self.runtime_binding = None
+ 
+     def begin(self, name, run=None):
+         if len(self.spans) >= MAX_SPANS:
+@@ -54,6 +96,9 @@ class Batch:
+                 "elapsed": time.monotonic() - self.origin, "dropped": self.dropped,
+                 "trace_faulted": self.faulted,
+                 "spans": self.spans}
++        if self.runtime_sha256 is not None and self.runtime_binding is not None:
++            data["runtime_sha256"] = self.runtime_sha256
++            data["runtime_binding"] = self.runtime_binding
+         # Fixed schema and cap bound encoding work as well as retained bytes.
+         encoded = json.dumps(data, separators=(',', ':'), allow_nan=False).encode()
+         if len(encoded) > MAX_BYTES:
+@@ -129,7 +174,10 @@ def traced(name, *, batch=False):
+             previous = getattr(owner, '_service_trace', None)
+             try:
+                 owner._service_trace_tick = getattr(owner, "_service_trace_tick", 0) + 1
+-                owner._service_trace = Batch()
++                owner._service_trace = Batch(
++                    runtime_sha256=getattr(owner, "_service_trace_runtime_sha256", None),
++                    runtime_binding=getattr(owner, "_service_trace_runtime_binding", None),
++                )
+                 owner._service_trace.tick = owner._service_trace_tick
+             except Exception:
+                 owner._service_trace = None
+diff --git a/scripts/mailbox_installed_capture.py b/scripts/mailbox_installed_capture.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9baa41ff2068120672db0ad77d010a4f536361af
+--- /dev/null
++++ b/scripts/mailbox_installed_capture.py
+@@ -0,0 +1,1191 @@
++#!/usr/bin/env python3
++"""Operator-side mailbox capture over one coordinator state root.
++
++Reads the pinned runtime manifest, private coordinator phase traces, and actual
++mailbox receipt clocks from a single coordinator state root without opening or
++mutating the canonical journal. Rejects changed runtimes, trace gaps, mixed
++coordinator sessions, and missing clock joins. Exports only bounded aggregate
++timing and provenance, never raw request data or filesystem paths.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import io
++import json
++import math
++import os
++from pathlib import Path
++import re
++import stat
++import statistics
++import time
++import zipfile
++
++TOLERANCE = 0.001
++MAX_MANIFEST_BYTES = 2_000_000
++MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
++MAX_TRACE_BYTES = 65_536
++MAX_RECEIPT_BYTES = 12_256_000
++MAX_SLOTS = 16
++MAX_SPANS = 128
++MAX_RUNS = 256
++MAX_RECEIPTS_PER_RUN = 4096
++MAX_POLLS = 60
++COUNTER_LIMIT = (1 << 63) - 1
++
++SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
++COMMIT_RE = re.compile(r"[0-9a-f]{40}\Z")
++RUN_RE = re.compile(r"[0-9a-f]{32}\Z")
++SLOT_RE = re.compile(r"coordinator-phases-([0-9]+)\.json\Z")
++
++COUNTERS = (
++    "read_calls",
++    "ref_checks",
++    "replay_apply_attempts",
++    "append_apply_attempts",
++)
++PHASES = frozenset((
++    "tick",
++    "reap",
++    "help",
++    "mailbox.service",
++    "service_mailboxes",
++    "renovation",
++    "allowance",
++    "source_review",
++    "admission",
++    "admission.start",
++    "action_workers",
++    "poll_and_publication_target",
++    "source_delivery",
++    "inbox",
++    "publication",
++    "housekeeping",
++))
++KEY_MODULES = (
++    "house/home.py",
++    "house/mailbox.py",
++    "house/mailbox_jobs.py",
++    "house/record.py",
++    "house/record_work.py",
++    "house/service_trace.py",
++)
++ACTION_COMMANDS = frozenset((
++    "council",
++    "integrate",
++    "runtime-test",
++    "runtime-refresh",
++    "checkpoint",
++    "review-complete",
++    "view",
++    "read-site",
++    "reedbank",
++))
++ALLOWED_COMMANDS = frozenset((
++    "status",
++    "rules",
++    "verify",
++    "read",
++    "digest",
++    "lens",
++    "wait",
++    "receipt",
++    "lesson",
++    "arrive",
++    "rename",
++    "wake",
++    "sleep",
++    "say",
++    "task",
++    "ready",
++    "claim",
++    "renew",
++    "release",
++    "finish",
++    "learn",
++    "review",
++    "supersede",
++    "life",
++    "shelf",
++)) | ACTION_COMMANDS
++MULTI_TICK_COMMANDS = frozenset(("wait",)) | ACTION_COMMANDS
++DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
++FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
++
++
++class CaptureError(ValueError):
++    """Raised when provenance, lifecycle continuity, or clock joins fail."""
++
++
++def _require(condition: bool, message: str) -> None:
++    if not condition:
++        raise CaptureError(message)
++
++
++def _finite(value: object) -> bool:
++    try:
++        return type(value) in (int, float) and math.isfinite(value)
++    except OverflowError:
++        return False
++
++
++def _sha256(raw: bytes) -> str:
++    return hashlib.sha256(raw).hexdigest()
++
++
++def _stat_identity(st: os.stat_result) -> tuple:
++    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
++
++
++def _open_dir(path: Path, *, dir_fd: int | None = None) -> int:
++    try:
++        if dir_fd is None:
++            return os.open(path, DIR_FLAGS)
++        return os.open(str(path), DIR_FLAGS, dir_fd=dir_fd)
++    except OSError as exc:
++        raise CaptureError("unavailable or symlinked state directory") from exc
++
++
++def _read_regular(dir_fd: int, name: str, limit: int, label: str) -> tuple[bytes, str, os.stat_result]:
++    try:
++        fd = os.open(name, FILE_FLAGS, dir_fd=dir_fd)
++    except OSError as exc:
++        raise CaptureError(f"missing or symlinked {label}") from exc
++    try:
++        before = os.fstat(fd)
++        _require(stat.S_ISREG(before.st_mode), f"non-regular {label}")
++        _require(before.st_size <= limit, f"oversized {label}")
++        with os.fdopen(fd, "rb", closefd=False) as stream:
++            raw = stream.read(limit + 1)
++        after = os.fstat(fd)
++        _require(len(raw) <= limit, f"oversized {label}")
++        _require(_stat_identity(before) == _stat_identity(after), f"{label} changed during read")
++        try:
++            current = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
++        except OSError as exc:
++            raise CaptureError(f"{label} vanished during read") from exc
++        _require(_stat_identity(before) == _stat_identity(current), f"{label} replaced during read")
++        return raw, _sha256(raw), before
++    finally:
++        os.close(fd)
++
++
++def _load_json(raw: bytes, label: str) -> object:
++    try:
++        return json.loads(raw)
++    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
++        raise CaptureError(f"corrupt JSON in {label}") from exc
++
++
++def _attestation_kind(value: object) -> str:
++    if not isinstance(value, dict):
++        return "unspecified"
++    if "renovation" in value:
++        return "renovation"
++    if "owner_migration" in value:
++        return "owner_migration"
++    if value.get("bootstrap") is True:
++        return "bootstrap"
++    return "unspecified"
++
++
++def load_runtime_manifest(
++    state_root: Path,
++    *,
++    expected_runtime_sha256: str | None = None,
++) -> dict:
++    """Read and verify active-runtime.json and its pinned .pyz archive from state_root."""
++    if expected_runtime_sha256 is not None:
++        _require(
++            isinstance(expected_runtime_sha256, str)
++            and SHA256_RE.fullmatch(expected_runtime_sha256) is not None,
++            "invalid expected runtime sha256",
++        )
++    resolved_root = state_root.resolve()
++    root_fd = _open_dir(state_root)
++    try:
++        raw, manifest_sha, manifest_stat = _read_regular(
++            root_fd, "active-runtime.json", MAX_MANIFEST_BYTES, "runtime manifest"
++        )
++        manifest = _load_json(raw, "runtime manifest")
++        _require(isinstance(manifest, dict), "invalid runtime manifest schema")
++
++        source_head = manifest.get("source_head")
++        runtime_sha = manifest.get("runtime_sha256")
++        entry = manifest.get("entry")
++        files = manifest.get("files")
++
++        _require(
++            isinstance(source_head, str) and COMMIT_RE.fullmatch(source_head) is not None,
++            "invalid runtime source_head",
++        )
++        _require(
++            isinstance(runtime_sha, str) and SHA256_RE.fullmatch(runtime_sha) is not None,
++            "invalid runtime_sha256",
++        )
++        if expected_runtime_sha256 is not None:
++            _require(
++                runtime_sha == expected_runtime_sha256,
++                "changed runtime: active runtime does not match expected runtime_sha256",
++            )
++        _require(isinstance(entry, str) and bool(entry), "missing runtime archive entry")
++        entry_path = Path(entry)
++        archive_name = entry_path.name
++        _require(
++            archive_name.startswith("runtime-") and "/" not in archive_name and archive_name not in {".", ".."},
++            "runtime archive outside pinned naming convention",
++        )
++        _require(
++            entry_path.parent.resolve() == resolved_root,
++            "runtime archive outside coordinator state root",
++        )
++        _require(isinstance(files, dict) and bool(files), "missing runtime module hashes")
++        for rel, digest in files.items():
++            _require(
++                isinstance(rel, str)
++                and bool(rel)
++                and not rel.startswith("/")
++                and ".." not in Path(rel).parts
++                and isinstance(digest, str)
++                and SHA256_RE.fullmatch(digest) is not None,
++                "invalid runtime module hash entry",
++            )
++
++        archive_bytes, archive_sha, archive_stat = _read_regular(
++            root_fd, archive_name, MAX_ARCHIVE_BYTES, "pinned runtime archive"
++        )
++        _require(
++            archive_sha == runtime_sha,
++            "changed runtime: pinned runtime archive bytes do not match runtime_sha256",
++        )
++    finally:
++        os.close(root_fd)
++
++    try:
++        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
++            names = set(archive.namelist())
++            _require("runtime-source.json" in names, "pinned archive missing runtime-source.json")
++            source_meta = _load_json(archive.read("runtime-source.json"), "runtime-source.json")
++            _require(isinstance(source_meta, dict), "invalid runtime-source.json")
++            _require(
++                source_meta.get("source_head") == source_head,
++                "changed runtime: archive source_head disagrees with manifest",
++            )
++            _require(
++                source_meta.get("sha256") == files,
++                "changed runtime: archive module hashes disagree with manifest",
++            )
++            for rel, expected_digest in files.items():
++                _require(rel in names, "changed runtime: archive missing manifest module")
++                _require(
++                    _sha256(archive.read(rel)) == expected_digest,
++                    "changed runtime: archive module digest mismatch",
++                )
++    except zipfile.BadZipFile as exc:
++        raise CaptureError("changed runtime: corrupt pinned archive") from exc
++
++    canonical_files = json.dumps(files, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
++    return {
++        "source_head": source_head,
++        "runtime_sha256": runtime_sha,
++        "manifest_sha256": manifest_sha,
++        "manifest_identity": _stat_identity(manifest_stat),
++        "manifest_mtime": manifest_stat.st_mtime_ns / 1_000_000_000.0,
++        "archive_name": archive_name,
++        "archive_identity": _stat_identity(archive_stat),
++        "module_count": len(files),
++        "all_modules_manifest_sha256": _sha256(canonical_files),
++        "key_modules_sha256": {k: files[k] for k in KEY_MODULES if k in files},
++        "attestation_kind": _attestation_kind(manifest.get("attestation")),
++        "expected_runtime_checked": expected_runtime_sha256 is not None,
++    }
++
++
++def _assert_same_runtime(before: dict, after: dict) -> None:
++    keys = (
++        "source_head",
++        "runtime_sha256",
++        "manifest_sha256",
++        "manifest_identity",
++        "archive_name",
++        "archive_identity",
++    )
++    for key in keys:
++        if before[key] != after[key]:
++            raise CaptureError("changed runtime: active runtime changed during capture")
++
++
++def _validate_counters(value: object) -> dict[str, int]:
++    _require(isinstance(value, dict) and set(value) == set(COUNTERS), "missing record_work counters")
++    for key in COUNTERS:
++        item = value[key]
++        _require(type(item) is int and 0 <= item <= COUNTER_LIMIT, "invalid record_work counter")
++    return {k: value[k] for k in COUNTERS}
++
++
++def _validate_span_clock(span: dict, batch_wall_start: float, batch_elapsed: float) -> None:
++    values = [span.get(k) for k in ("start", "end", "wall_start", "wall_end", "elapsed")]
++    _require(all(_finite(v) for v in values), "invalid span clock")
++    start, end, ws, we, elapsed = values
++    _require(0.0 <= start <= end <= batch_elapsed + TOLERANCE, "span outside tick elapsed")
++    _require(0.0 <= ws <= we and elapsed >= 0.0, "reversed span clocks")
++    _require(
++        max(
++            abs((end - start) - elapsed),
++            abs((we - ws) - elapsed),
++            abs((ws - batch_wall_start) - start),
++            abs((we - batch_wall_start) - end),
++        )
++        <= TOLERANCE,
++        "span clock discontinuity",
++    )
++
++
++def _validate_batch(raw_batch: object, raw_sha: str, expected_runtime_sha: str) -> dict:
++    _require(isinstance(raw_batch, dict), "invalid phase trace batch")
++    _require(raw_batch.get("format") == "house-coordinator-phase-v1", "invalid phase trace format")
++    pid = raw_batch.get("pid")
++    tick = raw_batch.get("tick")
++    _require(type(pid) is int and pid > 0 and type(tick) is int and tick > 0, "invalid pid or tick")
++    _require(
++        type(raw_batch.get("dropped")) is int and raw_batch["dropped"] == 0,
++        "trace gap: dropped spans in phase trace",
++    )
++    _require(raw_batch.get("trace_faulted") is False, "trace gap: faulted phase trace")
++
++    batch_runtime_sha = None
++    batch_runtime_binding = None
++    if "runtime_sha256" in raw_batch:
++        batch_rt = raw_batch.get("runtime_sha256")
++        _require(
++            isinstance(batch_rt, str) and batch_rt == expected_runtime_sha,
++            "changed runtime: trace batch runtime_sha256 mismatch",
++        )
++        batch_runtime_sha = batch_rt
++    if "runtime_binding" in raw_batch:
++        binding = raw_batch.get("runtime_binding")
++        _require(
++            binding in ("executing-archive", "configured-runtime") and batch_runtime_sha is not None,
++            "invalid trace batch runtime_binding",
++        )
++        batch_runtime_binding = binding
++
++    ws, we, origin, elapsed = (
++        raw_batch.get(k) for k in ("wall_start", "wall_end", "monotonic_start", "elapsed")
++    )
++    _require(
++        all(_finite(v) for v in (ws, we, origin, elapsed))
++        and 0.0 <= ws <= we
++        and origin >= 0.0
++        and elapsed >= 0.0
++        and abs((we - ws) - elapsed) <= TOLERANCE,
++        "invalid batch clocks",
++    )
++
++    spans = raw_batch.get("spans")
++    _require(isinstance(spans, list) and 1 <= len(spans) <= MAX_SPANS, "invalid spans list")
++
++    depths: list[int] = []
++    tainted: list[bool] = []
++    validated_spans: list[dict] = []
++    for index, span in enumerate(spans):
++        _require(isinstance(span, dict), "invalid span object")
++        _require(type(span.get("id")) is int and span["id"] == index, "invalid span id")
++        _require(type(span.get("failed")) is bool, "invalid span failed flag")
++        phase = span.get("phase")
++        _require(isinstance(phase, str) and phase in PHASES, "unknown coordinator phase")
++        _validate_span_clock(span, ws, elapsed)
++        rw = _validate_counters(span.get("record_work"))
++        parent = span.get("parent")
++        if index == 0:
++            _require(parent is None and phase == "tick", "missing root tick span")
++            depth = 0
++            is_tainted = span["failed"]
++        else:
++            _require(type(parent) is int and 0 <= parent < index, "invalid span parent")
++            p = validated_spans[parent]
++            _require(
++                p["start"] - 1e-9 <= span["start"] <= span["end"] <= p["end"] + 1e-9,
++                "span outside parent interval",
++            )
++            _require(
++                all(rw[k] <= p["record_work"][k] for k in COUNTERS),
++                "child record_work exceeds parent",
++            )
++            depth = depths[parent] + 1
++            is_tainted = tainted[parent] or span["failed"]
++
++        run_val = span.get("run")
++        if run_val is not None:
++            _require(isinstance(run_val, str) and RUN_RE.fullmatch(run_val) is not None, "invalid span run")
++
++        depths.append(depth)
++        tainted.append(is_tainted)
++        validated_spans.append({
++            "id": index,
++            "parent": parent,
++            "phase": phase,
++            "depth": depth,
++            "start": float(span["start"]),
++            "end": float(span["end"]),
++            "elapsed": float(span["elapsed"]),
++            "wall_start": float(span["wall_start"]),
++            "wall_end": float(span["wall_end"]),
++            "failed": span["failed"],
++            "tainted": is_tainted,
++            "run": run_val,
++            "record_work": rw,
++        })
++
++    for i, left in enumerate(validated_spans):
++        for right in validated_spans[i + 1 :]:
++            if left["parent"] == right["parent"]:
++                _require(
++                    min(left["end"], right["end"]) <= max(left["start"], right["start"]) + 1e-9,
++                    "overlapping sibling spans",
++                )
++        children = [s for s in validated_spans if s["parent"] == i]
++        _require(
++            all(
++                sum(c["record_work"][k] for c in children) <= left["record_work"][k]
++                for k in COUNTERS
++            ),
++            "child record_work sum exceeds parent",
++        )
++
++    return {
++        "pid": pid,
++        "tick": tick,
++        "wall_start": float(ws),
++        "wall_end": float(we),
++        "monotonic_start": float(origin),
++        "elapsed": float(elapsed),
++        "sha256": raw_sha,
++        "runtime_sha256": batch_runtime_sha,
++        "runtime_binding": batch_runtime_binding,
++        "spans": validated_spans,
++    }
++
++
++def _scan_phase_batches_once(state_root: Path, expected_runtime_sha: str) -> dict[tuple[int, int], dict]:
++    root_fd = _open_dir(state_root)
++    found: dict[tuple[int, int], dict] = {}
++    try:
++        entries = sorted(os.listdir(root_fd))
++        for name in entries:
++            if not name.startswith("coordinator-phases-"):
++                continue
++            match = SLOT_RE.fullmatch(name)
++            _require(match is not None, "invalid phase trace filename")
++            slot = int(match.group(1))
++            _require(0 <= slot < MAX_SLOTS, "phase trace slot out of range")
++            raw, raw_sha, _ = _read_regular(root_fd, name, MAX_TRACE_BYTES, "phase trace")
++            parsed = _load_json(raw, "phase trace")
++            batch = _validate_batch(parsed, raw_sha, expected_runtime_sha)
++            key = (batch["pid"], batch["tick"])
++            _require(key not in found, "mixed sessions: duplicate tick in phase trace slots")
++            found[key] = batch
++    finally:
++        os.close(root_fd)
++    return found
++
++
++def _validate_lifecycle(batches_by_key: dict[tuple[int, int], dict], manifest: dict) -> list[dict]:
++    _require(bool(batches_by_key), "trace gap: no completed coordinator phase trace batches")
++    batches = list(batches_by_key.values())
++    pids = {b["pid"] for b in batches}
++    _require(len(pids) == 1, "mixed sessions: multiple coordinator processes in trace window")
++
++    ordered = sorted(batches, key=lambda b: b["tick"])
++    for left, right in zip(ordered, ordered[1:]):
++        _require(
++            right["tick"] == left["tick"] + 1,
++            "trace gap: non-contiguous coordinator ticks",
++        )
++        _require(
++            left["wall_end"] <= right["wall_start"] + TOLERANCE
++            and left["monotonic_start"] + left["elapsed"] <= right["monotonic_start"] + TOLERANCE,
++            "mixed sessions: overlapping or reversed ticks",
++        )
++        _require(
++            abs(
++                (right["wall_start"] - left["wall_start"])
++                - (right["monotonic_start"] - left["monotonic_start"])
++            )
++            <= TOLERANCE,
++            "mixed sessions: clock discontinuity between ticks",
++        )
++
++    _require(
++        manifest["manifest_mtime"] <= ordered[0]["wall_start"] + TOLERANCE,
++        "changed runtime: active-runtime.json is newer than earliest observed tick",
++    )
++    return ordered
++
++
++def _partition_interval(
++    start: float, end: float, intervals: list[tuple[float, float, int, str]]
++) -> dict[str, float]:
++    _require(_finite(start) and _finite(end) and start <= end, "invalid partition interval")
++    if end == start:
++        return {}
++    points = {start, end}
++    relevant = []
++    for left, right, depth, phase in intervals:
++        if right <= start or left >= end:
++            continue
++        clamped_l = max(left, start)
++        clamped_r = min(right, end)
++        if clamped_r > clamped_l:
++            points.add(clamped_l)
++            points.add(clamped_r)
++            relevant.append((clamped_l, clamped_r, depth, phase))
++    ordered_points = sorted(points)
++    totals: dict[str, float] = {}
++    for a, b in zip(ordered_points, ordered_points[1:]):
++        if b <= a:
++            continue
++        active = [(depth, phase) for l, r, depth, phase in relevant if l <= a and b <= r]
++        phase = max(active, default=(-1, "uncovered"))[1]
++        totals[phase] = totals.get(phase, 0.0) + (b - a)
++    _require(abs(sum(totals.values()) - (end - start)) <= 1e-6, "invalid occupancy partition")
++    return totals
++
++
++def _union_seconds(intervals: list[tuple[float, float]]) -> float:
++    if not intervals:
++        return 0.0
++    total = 0.0
++    cur_end = None
++    for start, stop in sorted(intervals):
++        if cur_end is None or start > cur_end:
++            total += stop - start
++            cur_end = stop
++        elif stop > cur_end:
++            total += stop - cur_end
++            cur_end = stop
++    _require(_finite(total) and total >= 0.0, "non-finite union duration")
++    return total
++
++
++def _percentile(values: list[float], pct: float) -> float:
++    ordered = sorted(values)
++    index = min(len(ordered) - 1, max(0, math.ceil((pct / 100.0) * len(ordered)) - 1))
++    return ordered[index]
++
++
++def _timing_summary(values: list[float], intervals: list[tuple[float, float]] | None = None) -> dict:
++    summary = {
++        "min": round(min(values), 6),
++        "median": round(statistics.median(values), 6),
++        "p95": round(_percentile(values, 95.0), 6),
++        "max": round(max(values), 6),
++    }
++    if intervals is not None:
++        summary["union"] = round(_union_seconds(intervals), 6)
++    return summary
++
++
++def _match_service_span(run_spans: list[dict], ts: float) -> list[dict]:
++    """Match a receipt timestamp to its containing mailbox.service span.
++
++    Checks exact containment first so adjacent fast service passes (<1 ms apart)
++    do not falsely collide under clock tolerance; falls back to TOLERANCE only
++    when no span contains the timestamp exactly.
++    """
++    exact = [s for s in run_spans if s["wall_start"] <= ts <= s["wall_end"]]
++    if exact:
++        return exact
++    return [
++        s
++        for s in run_spans
++        if s["wall_start"] - TOLERANCE <= ts <= s["wall_end"] + TOLERANCE
++    ]
++
++
++def _collect_and_join_receipts(
++    state_root: Path,
++    ordered_batches: list[dict],
++    *,
++    run_filter: str | None = None,
++    queue_budget_seconds: float = 2.0,
++) -> dict:
++    if run_filter is not None:
++        _require(
++            isinstance(run_filter, str) and RUN_RE.fullmatch(run_filter) is not None,
++            "invalid run filter",
++        )
++    _require(
++        _finite(queue_budget_seconds) and queue_budget_seconds > 0.0,
++        "invalid queue budget",
++    )
++
++    window_start = ordered_batches[0]["wall_start"]
++    window_end = ordered_batches[-1]["wall_end"]
++
++    intervals: list[tuple[float, float, int, str]] = []
++    service_spans_by_run: dict[str, list[dict]] = {}
++    span_order = 0
++    for batch in ordered_batches:
++        ws = batch["wall_start"]
++        for span in batch["spans"]:
++            phase_label = "failed" if span["tainted"] else span["phase"]
++            intervals.append((ws + span["start"], ws + span["end"], span["depth"], phase_label))
++            if span["phase"] == "mailbox.service" and span["run"] is not None:
++                entry = {
++                    "key": (batch["pid"], batch["tick"], span["id"]),
++                    "order": span_order,
++                    "pid": batch["pid"],
++                    "tick": batch["tick"],
++                    "span_id": span["id"],
++                    "run": span["run"],
++                    "wall_start": span["wall_start"],
++                    "wall_end": span["wall_end"],
++                    "tainted": span["tainted"],
++                    "record_work": span["record_work"],
++                }
++                span_order += 1
++                service_spans_by_run.setdefault(span["run"], []).append(entry)
++
++    traced_runs = set(service_spans_by_run.keys())
++    if run_filter is not None:
++        traced_runs = {r for r in traced_runs if r == run_filter}
++
++    root_fd = _open_dir(state_root)
++    candidate_runs: list[str] = []
++    try:
++        entries = sorted(os.listdir(root_fd))
++        for name in entries:
++            if RUN_RE.fullmatch(name) is None:
++                continue
++            if run_filter is not None and name != run_filter:
++                continue
++            try:
++                st = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
++            except OSError as exc:
++                raise CaptureError("unreadable run directory") from exc
++            if stat.S_ISLNK(st.st_mode):
++                _require(name not in traced_runs, "symlinked run directory")
++                continue
++            if stat.S_ISDIR(st.st_mode):
++                candidate_runs.append(name)
++        _require(len(candidate_runs) <= MAX_RUNS, "too many run directories in state root")
++
++        for traced in sorted(traced_runs):
++            _require(traced in candidate_runs, "missing clock join: traced run missing from state root")
++
++        outside_window_receipt_count = 0
++        samples: list[dict] = []
++        matched_spans: dict[tuple[int, int, int], dict] = {}
++        span_commands: dict[tuple[int, int, int], list[tuple[str, bool]]] = {}
++
++        for run in candidate_runs:
++            run_fd = _open_dir(Path(run), dir_fd=root_fd)
++            try:
++                try:
++                    box_fd = os.open("mailbox", DIR_FLAGS, dir_fd=run_fd)
++                except FileNotFoundError:
++                    _require(
++                        run not in traced_runs,
++                        "missing clock join: missing mailbox directory for traced run",
++                    )
++                    continue
++                except OSError as exc:
++                    raise CaptureError("missing clock join: invalid mailbox directory") from exc
++                try:
++                    names = sorted(
++                        n
++                        for n in os.listdir(box_fd)
++                        if n.endswith(".json") and SHA256_RE.fullmatch(n[:-5]) is not None
++                    )
++                    _require(len(names) <= MAX_RECEIPTS_PER_RUN, "receipt count exceeds bound")
++                    run_spans = service_spans_by_run.get(run, [])
++                    for fname in names:
++                        key_hex = fname[:-5]
++                        raw, _, _ = _read_regular(box_fd, fname, MAX_RECEIPT_BYTES, "mailbox receipt")
++                        item = _load_json(raw, "mailbox receipt")
++                        _require(isinstance(item, dict), "invalid mailbox receipt schema")
++                        req = item.get("request")
++                        _require(
++                            isinstance(item.get("sha256"), str)
++                            and SHA256_RE.fullmatch(item["sha256"]) is not None
++                            and isinstance(req, dict)
++                            and req.get("version") == 1
++                            and req.get("id") == key_hex
++                            and isinstance(req.get("argv"), list)
++                            and len(req["argv"]) >= 1
++                            and all(isinstance(arg, str) for arg in req["argv"]),
++                            "invalid mailbox receipt request metadata",
++                        )
++                        raw_cmd = req["argv"][0]
++                        command = raw_cmd if raw_cmd in ALLOWED_COMMANDS else "other"
++                        expected_sig = _sha256(
++                            json.dumps(req["argv"], separators=(",", ":")).encode()
++                        )
++                        _require(
++                            item["sha256"] == expected_sig,
++                            "invalid mailbox receipt signature",
++                        )
++
++                        q = item.get("queued_at")
++                        first = item.get("first_seen")
++                        ready = item.get("response_ready_at")
++                        resp = item.get("response")
++                        has_resp = isinstance(resp, dict) and type(resp.get("ok")) is bool
++                        if has_resp:
++                            _require(
++                                resp.get("id") == key_hex and resp.get("sha256") == expected_sig,
++                                "invalid mailbox response identity",
++                            )
++                        ok = resp["ok"] if has_resp else None
++
++                        clocks_valid = (
++                            all(_finite(v) for v in (q, first, ready))
++                            and 0.0 <= q <= first <= ready
++                            and has_resp
++                        )
++                        if not clocks_valid:
++                            finite_ts = [v for v in (q, first, ready) if _finite(v) and v >= 0.0]
++                            touches_window = any(
++                                (window_start - TOLERANCE) <= ts <= (window_end + TOLERANCE)
++                                for ts in finite_ts
++                            )
++                            if touches_window or (not finite_ts and run in traced_runs):
++                                raise CaptureError(
++                                    "missing clock join: incomplete or invalid receipt clocks in window"
++                                )
++                            outside_window_receipt_count += 1
++                            continue
++
++                        if ready < window_start - TOLERANCE or q > window_end + TOLERANCE:
++                            outside_window_receipt_count += 1
++                            continue
++
++                        if first > window_end + TOLERANCE or ready > window_end + TOLERANCE:
++                            raise CaptureError(
++                                "missing clock join: receipt service falls outside observed trace window"
++                            )
++
++                        first_matches = _match_service_span(run_spans, first)
++                        ready_matches = _match_service_span(run_spans, ready)
++                        _require(
++                            len(first_matches) == 1 and len(ready_matches) == 1,
++                            "missing clock join: receipt does not match a unique mailbox.service span",
++                        )
++                        first_span = first_matches[0]
++                        ready_span = ready_matches[0]
++                        is_multi_tick = command in MULTI_TICK_COMMANDS
++                        if not is_multi_tick:
++                            _require(
++                                first_span["key"] == ready_span["key"],
++                                "missing clock join: synchronous receipt split across service spans",
++                            )
++                        else:
++                            _require(
++                                first_span["order"] <= ready_span["order"],
++                                "missing clock join: multi-tick receipt spans reversed",
++                            )
++
++                        for span in (first_span, ready_span):
++                            if not span["tainted"]:
++                                _require(
++                                    span["record_work"]["ref_checks"] >= 1,
++                                    "missing clock join: matched service span recorded no reference check",
++                                )
++                                if command == "read" and ok:
++                                    _require(
++                                        span["record_work"]["read_calls"] >= 1,
++                                        "missing clock join: matched read service span recorded no journal read",
++                                    )
++                            matched_spans[span["key"]] = span
++                        span_commands.setdefault(first_span["key"], []).append((command, bool(ok)))
++                        if ready_span["key"] != first_span["key"]:
++                            span_commands.setdefault(ready_span["key"], []).append((command, bool(ok)))
++
++                        missed_passes = sum(
++                            1
++                            for s in run_spans
++                            if s["wall_start"] > q + TOLERANCE and s["wall_end"] < first - TOLERANCE
++                        )
++                        queue_sec = first - q
++                        service_sec = ready - first
++                        total_sec = ready - q
++                        pre_window = q < window_start - TOLERANCE
++                        span_failed = first_span["tainted"] or ready_span["tainted"]
++                        queue_occ = _partition_interval(q, first, intervals)
++
++                        samples.append({
++                            "run": run,
++                            "command": command,
++                            "multi_tick": is_multi_tick,
++                            "ok": bool(ok),
++                            "queued_at": float(q),
++                            "first_seen": float(first),
++                            "response_ready_at": float(ready),
++                            "queue_seconds": queue_sec,
++                            "service_seconds": service_sec,
++                            "total_seconds": total_sec,
++                            "missed_service_passes": missed_passes,
++                            "pre_window": pre_window,
++                            "span_failed": span_failed,
++                            "queue_occupancy": queue_occ,
++                        })
++                finally:
++                    os.close(box_fd)
++            finally:
++                os.close(run_fd)
++    finally:
++        os.close(root_fd)
++
++    _require(bool(samples), "missing clock join: no joined mailbox receipts in observed window")
++
++    # Bounded aggregate computations only: drop per-sample identifiers before returning.
++    commands_count: dict[str, int] = {}
++    queue_occ_totals: dict[str, float] = {}
++    for sample in samples:
++        commands_count[sample["command"]] = commands_count.get(sample["command"], 0) + 1
++        for phase, sec in sample["queue_occupancy"].items():
++            queue_occ_totals[phase] = queue_occ_totals.get(phase, 0.0) + sec
++
++    fully_observed = [s for s in samples if not s["pre_window"]]
++    pre_window_count = len(samples) - len(fully_observed)
++    zero_missed_count = sum(
++        1 for s in samples if s["missed_service_passes"] == 0 and not s["span_failed"]
++    )
++    within_budget_count = sum(
++        1
++        for s in samples
++        if s["queue_seconds"] <= queue_budget_seconds and not s["span_failed"]
++    )
++    kept_up_count = sum(
++        1
++        for s in fully_observed
++        if s["missed_service_passes"] == 0
++        and s["queue_seconds"] <= queue_budget_seconds
++        and not s["span_failed"]
++    )
++    failed_service_samples = sum(1 for s in samples if s["span_failed"])
++    missed_passes_total = sum(s["missed_service_passes"] for s in samples)
++
++    # Disjoint matched service span record_work totals (never summed with parent spans).
++    failed_spans = [s for s in matched_spans.values() if s["tainted"]]
++    if failed_spans:
++        matched_totals = None
++    else:
++        matched_totals = {
++            k: sum(s["record_work"][k] for s in matched_spans.values()) for k in COUNTERS
++        }
++    zero_replay_spans = sum(
++        1
++        for s in matched_spans.values()
++        if not s["tainted"]
++        and s["record_work"]["replay_apply_attempts"] == 0
++        and s["record_work"]["append_apply_attempts"] == 0
++    )
++    read_only_spans = [
++        s
++        for key, s in matched_spans.items()
++        if span_commands.get(key) and all(cmd == "read" and ok for cmd, ok in span_commands[key])
++    ]
++    all_unchanged_read_zero = bool(read_only_spans) and all(
++        not s["tainted"]
++        and s["record_work"]["ref_checks"] >= 1
++        and s["record_work"]["replay_apply_attempts"] == 0
++        and s["record_work"]["append_apply_attempts"] == 0
++        for s in read_only_spans
++    )
++
++    root_failed = any(b["spans"][0]["failed"] for b in ordered_batches)
++    if root_failed:
++        tick_root_totals = None
++    else:
++        tick_root_totals = {
++            k: sum(b["spans"][0]["record_work"][k] for b in ordered_batches) for k in COUNTERS
++        }
++
++    tick_elapsed = [b["elapsed"] for b in ordered_batches]
++    tick_gaps = [
++        max(0.0, right["wall_start"] - left["wall_end"])
++        for left, right in zip(ordered_batches, ordered_batches[1:])
++    ]
++
++    return {
++        "active_run_count": len({s["run"] for s in samples}),
++        "traced_run_count": len(traced_runs),
++        "outside_window_receipt_count": outside_window_receipt_count,
++        "responsiveness": {
++            "sample_count": len(samples),
++            "fully_observed_wait_samples": len(fully_observed),
++            "pre_window_wait_samples": pre_window_count,
++            "zero_missed_service_pass_samples": zero_missed_count,
++            "zero_missed_service_pass_rate": round(zero_missed_count / len(samples), 6),
++            "within_queue_budget_samples": within_budget_count,
++            "within_queue_budget_rate": round(within_budget_count / len(samples), 6),
++            "kept_up_samples": kept_up_count,
++            "kept_up_rate": (
++                round(kept_up_count / len(fully_observed), 6) if fully_observed else None
++            ),
++            "queue_budget_seconds": queue_budget_seconds,
++            "missed_service_passes_total": missed_passes_total,
++            "failed_service_samples": failed_service_samples,
++            "queue_occupancy_seconds_by_phase": {
++                k: round(v, 6) for k, v in sorted(queue_occ_totals.items())
++            },
++        },
++        "timing": {
++            "sample_count": len(samples),
++            "synchronous_sample_count": sum(1 for s in samples if not s["multi_tick"]),
++            "multi_tick_sample_count": sum(1 for s in samples if s["multi_tick"]),
++            "ok_sample_count": sum(1 for s in samples if s["ok"]),
++            "error_sample_count": sum(1 for s in samples if not s["ok"]),
++            "commands": dict(sorted(commands_count.items())),
++            "queue_seconds": _timing_summary(
++                [s["queue_seconds"] for s in samples],
++                [(s["queued_at"], s["first_seen"]) for s in samples],
++            ),
++            "service_seconds": _timing_summary(
++                [s["service_seconds"] for s in samples],
++                [(s["first_seen"], s["response_ready_at"]) for s in samples],
++            ),
++            "total_seconds": _timing_summary(
++                [s["total_seconds"] for s in samples],
++                [(s["queued_at"], s["response_ready_at"]) for s in samples],
++            ),
++            "tick_elapsed_seconds": {
++                "min": round(min(tick_elapsed), 6),
++                "median": round(statistics.median(tick_elapsed), 6),
++                "max": round(max(tick_elapsed), 6),
++            },
++            "tick_gap_seconds": (
++                {
++                    "min": round(min(tick_gaps), 6),
++                    "median": round(statistics.median(tick_gaps), 6),
++                    "max": round(max(tick_gaps), 6),
++                }
++                if tick_gaps
++                else None
++            ),
++        },
++        "record_work": {
++            "matched_service_spans": len(matched_spans),
++            "failed_matched_service_spans": len(failed_spans),
++            "zero_replay_spans": zero_replay_spans,
++            "all_unchanged_read_spans_zero_apply": all_unchanged_read_zero,
++            "matched_spans_totals": matched_totals,
++            "tick_root_totals": tick_root_totals,
++        },
++    }
++
++
++def capture_window(
++    state_root: Path,
++    *,
++    polls: int = 1,
++    interval_seconds: float = 0.5,
++    expected_runtime_sha256: str | None = None,
++    run_filter: str | None = None,
++    queue_budget_seconds: float = 2.0,
++    sleep_fn=time.sleep,
++) -> dict:
++    """Capture bounded aggregate mailbox timing and runtime provenance over 1..60 polls."""
++    _require(type(polls) is int and 1 <= polls <= MAX_POLLS, "polls must be between 1 and 60")
++    _require(
++        _finite(interval_seconds) and 0.0 <= interval_seconds <= 5.0,
++        "interval_seconds must be between 0 and 5",
++    )
++    state_root = Path(state_root)
++    manifest_before = load_runtime_manifest(
++        state_root, expected_runtime_sha256=expected_runtime_sha256
++    )
++
++    batches_by_key: dict[tuple[int, int], dict] = {}
++    for poll_index in range(polls):
++        if poll_index > 0:
++            sleep_fn(interval_seconds)
++            manifest_mid = load_runtime_manifest(
++                state_root, expected_runtime_sha256=expected_runtime_sha256
++            )
++            _assert_same_runtime(manifest_before, manifest_mid)
++        snapshot = _scan_phase_batches_once(state_root, manifest_before["runtime_sha256"])
++        for key, batch in snapshot.items():
++            existing = batches_by_key.get(key)
++            if existing is not None:
++                _require(
++                    existing["sha256"] == batch["sha256"],
++                    "mixed sessions: tick bytes changed across polls",
++                )
++            else:
++                batches_by_key[key] = batch
++
++    ordered_batches = _validate_lifecycle(batches_by_key, manifest_before)
++    joined = _collect_and_join_receipts(
++        state_root,
++        ordered_batches,
++        run_filter=run_filter,
++        queue_budget_seconds=queue_budget_seconds,
++    )
++    manifest_after = load_runtime_manifest(
++        state_root, expected_runtime_sha256=expected_runtime_sha256
++    )
++    _assert_same_runtime(manifest_before, manifest_after)
++
++    trace_digest_input = json.dumps(
++        [[b["tick"], b["sha256"]] for b in ordered_batches],
++        separators=(",", ":"),
++        allow_nan=False,
++    ).encode()
++
++    batch_embedded = all(b["runtime_sha256"] == manifest_before["runtime_sha256"] for b in ordered_batches)
++    batch_bindings = sorted({b["runtime_binding"] for b in ordered_batches if b["runtime_binding"] is not None})
++
++    return {
++        "kind": "operator-state-root-mailbox-capture",
++        "version": 1,
++        "environment_label": "unverified-local-state-root",
++        "installed_acceptance": False,
++        "provenance": {
++            "source_head": manifest_before["source_head"],
++            "runtime_sha256": manifest_before["runtime_sha256"],
++            "manifest_sha256": manifest_before["manifest_sha256"],
++            "archive_name": manifest_before["archive_name"],
++            "module_count": manifest_before["module_count"],
++            "all_modules_manifest_sha256": manifest_before["all_modules_manifest_sha256"],
++            "key_modules_sha256": manifest_before["key_modules_sha256"],
++            "attestation_kind": manifest_before["attestation_kind"],
++            "expected_runtime_checked": manifest_before["expected_runtime_checked"],
++            "manifest_predates_window": True,
++            "runtime_unchanged_during_capture": True,
++            "batch_runtime_embedded": batch_embedded,
++            "batch_runtime_bindings": batch_bindings,
++        },
++        "lifecycle": {
++            "coordinator_pid": ordered_batches[0]["pid"],
++            "first_tick": ordered_batches[0]["tick"],
++            "last_tick": ordered_batches[-1]["tick"],
++            "tick_count": len(ordered_batches),
++            "contiguous_ticks": True,
++            "polls": polls,
++            "active_run_count": joined["active_run_count"],
++            "traced_run_count": joined["traced_run_count"],
++            "outside_window_receipt_count": joined["outside_window_receipt_count"],
++            "window_wall_start": round(ordered_batches[0]["wall_start"], 6),
++            "window_wall_end": round(ordered_batches[-1]["wall_end"], 6),
++            "window_seconds": round(
++                ordered_batches[-1]["wall_end"] - ordered_batches[0]["wall_start"], 6
++            ),
++            "trace_files_sha256": _sha256(trace_digest_input),
++        },
++        "responsiveness": joined["responsiveness"],
++        "timing": joined["timing"],
++        "record_work": joined["record_work"],
++        "limits": (
++            "Read-only operator aggregate over one coordinator state root. "
++            "Exports bounded timing, counters, and runtime manifest provenance only; "
++            "no raw request arguments, responses, keys, run IDs, or filesystem paths. "
++            "Does not claim installed milestone acceptance or label a disposable fixture installed. "
++            "house-coordinator-phase-v1 does not embed runtime_sha256 inside each trace batch; "
++            "binding relies on active-runtime.json and verified archive bytes remaining unchanged "
++            "across the capture and predating the observed single-PID contiguous tick window. "
++            "Verifying the live OS process executable and canonical installation event remains "
++            "an operator-side step outside the resident sandbox."
++        ),
++    }
++
++
++def capture_snapshot(
++    state_root: Path,
++    *,
++    expected_runtime_sha256: str | None = None,
++    run_filter: str | None = None,
++    queue_budget_seconds: float = 2.0,
++) -> dict:
++    """Single-poll convenience wrapper over capture_window."""
++    return capture_window(
++        state_root,
++        polls=1,
++        interval_seconds=0.0,
++        expected_runtime_sha256=expected_runtime_sha256,
++        run_filter=run_filter,
++        queue_budget_seconds=queue_budget_seconds,
++    )
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument(
++        "--state-root",
++        type=Path,
++        required=True,
++        help="Coordinator private state root (record.common / 'house-home').",
++    )
++    parser.add_argument(
++        "--output",
++        type=Path,
++        required=True,
++        help="New JSON report path; existing files and symlinks are refused.",
++    )
++    parser.add_argument(
++        "--polls",
++        type=int,
++        default=1,
++        help="Number of contiguous polls (1..60, default 1).",
++    )
++    parser.add_argument(
++        "--interval",
++        type=float,
++        default=0.5,
++        help="Seconds between polls (0..5, default 0.5).",
++    )
++    parser.add_argument(
++        "--expected-runtime-sha256",
++        help="Optional 64-hex runtime archive SHA-256 to cross-check against active-runtime.json.",
++    )
++    parser.add_argument(
++        "--run",
++        dest="run_filter",
++        help="Optional 32-hex run ID filter within the state root.",
++    )
++    parser.add_argument(
++        "--queue-budget-seconds",
++        type=float,
++        default=2.0,
++        help="Descriptive queue-wait threshold in seconds for kept-up reporting (default 2.0).",
++    )
++    args = parser.parse_args(argv)
++    try:
++        if args.output.exists() or args.output.is_symlink():
++            raise CaptureError("output path already exists")
++        report = capture_window(
++            args.state_root,
++            polls=args.polls,
++            interval_seconds=args.interval,
++            expected_runtime_sha256=args.expected_runtime_sha256,
++            run_filter=args.run_filter,
++            queue_budget_seconds=args.queue_budget_seconds,
++        )
++        encoded = json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n"
++        with args.output.open("x", encoding="utf-8") as stream:
++            stream.write(encoded)
++        print(
++            json.dumps(
++                {
++                    "runtime_sha256": report["provenance"]["runtime_sha256"],
++                    "tick_count": report["lifecycle"]["tick_count"],
++                    "sample_count": report["timing"]["sample_count"],
++                    "kept_up_rate": report["responsiveness"]["kept_up_rate"],
++                    "installed_acceptance": report["installed_acceptance"],
++                },
++                sort_keys=True,
++            )
++        )
++        return 0
++    except CaptureError as exc:
++        # Never echo filesystem paths, raw receipts, or private payload excerpts.
++        parser.exit(2, f"capture refused: {exc}\n")
++    except (OSError, ValueError, TypeError, OverflowError):
++        parser.exit(2, "capture refused: invalid input or unavailable new output\n")
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tests/test_home_service_trace.py b/tests/test_home_service_trace.py
+index aa97a1a1d44608790b2cfb44cf3ae9665c373eff..8efe69650946148cd0a455546ee2e8091b2d00f9 100644
+--- a/tests/test_home_service_trace.py
++++ b/tests/test_home_service_trace.py
+@@ -1,14 +1,20 @@
+ """Private timing is bounded observation, never a second dispatch authority."""
++import hashlib
+ import json
++import os
+ from pathlib import Path
++import shutil
++import subprocess
++import sys
+ import tempfile
+ import time
+ from types import SimpleNamespace
+ import unittest
+ from unittest.mock import patch
+ 
+-from house import mailbox, record as record_module, service_trace
++from house import home, mailbox, record as record_module, service_trace, watch_recovery
+ from tests import test_home_mailbox_fairness as fixtures
++from tests.support import SOURCE
+ 
+ 
+ class TraceUnitTests(unittest.TestCase):
+@@ -85,6 +91,32 @@ class TraceUnitTests(unittest.TestCase):
+         self.assertEqual(3, item['elapsed'])
+         self.assertLess(item['wall_end'], item['wall_start'])
+ 
++    def test_runtime_stamp_validates_hex_and_binding(self):
++        with tempfile.TemporaryDirectory() as directory:
++            root = Path(directory)
++            valid_sha = 'a' * 64
++            batch = service_trace.Batch(runtime_sha256=valid_sha, runtime_binding='executing-archive')
++            batch.tick = 1
++            batch.save(root, 0)
++            saved = json.loads((root / 'coordinator-phases-0.json').read_text())
++            self.assertEqual(valid_sha, saved['runtime_sha256'])
++            self.assertEqual('executing-archive', saved['runtime_binding'])
++
++            # Invalid hashes or bindings must be omitted rather than serialized.
++            bad = service_trace.Batch(runtime_sha256='not-a-hash', runtime_binding='executing-archive')
++            bad.tick = 2
++            bad.save(root, 1)
++            bad_saved = json.loads((root / 'coordinator-phases-1.json').read_text())
++            self.assertNotIn('runtime_sha256', bad_saved)
++            self.assertNotIn('runtime_binding', bad_saved)
++
++            bad_binding = service_trace.Batch(runtime_sha256=valid_sha, runtime_binding='untrusted-label')
++            bad_binding.tick = 3
++            bad_binding.save(root, 2)
++            bad_binding_saved = json.loads((root / 'coordinator-phases-2.json').read_text())
++            self.assertNotIn('runtime_sha256', bad_binding_saved)
++            self.assertNotIn('runtime_binding', bad_binding_saved)
++
+ 
+ class CoordinatorTraceTests(fixtures.MailboxFairnessTests):
+     # Inherit real dispatch order, authority and non-draining controls. Each
+@@ -165,3 +197,71 @@ class CoordinatorTraceTests(fixtures.MailboxFairnessTests):
+             with self.assertRaises(ValueError) as caught:
+                 self.coordinator.tick(start=False, poll=False)
+         self.assertIs(original, caught.exception)
++
++    def test_source_tree_coordinator_stamps_configured_runtime_sha256(self):
++        expected = hashlib.sha256(self.runtime.read_bytes()).hexdigest()
++        self.quiet_tick(poll=False)
++        data = json.loads((self.coordinator.private / 'coordinator-phases-0.json').read_text())
++        self.assertEqual(expected, data.get('runtime_sha256'))
++        self.assertEqual('configured-runtime', data.get('runtime_binding'))
++
++    def test_mismatched_executing_archive_omits_runtime_stamp(self):
++        other_archive = self.coordinator.private / 'runtime-other.pyz'
++        other_archive.write_bytes(b'other-archive-bytes')
++        with patch('house.watch_recovery.RUNTIME', other_archive.resolve()):
++            mismatched = home.Coordinator(self.record, self.runtime, publish=False)
++            with patch.object(mismatched, 'reap', return_value=[]), \
++                 patch.object(mismatched, 'resolve_completed_help'), \
++                 patch.object(mismatched, 'renovate', return_value=False):
++                mismatched.tick(start=False, poll=False)
++        data = json.loads((mismatched.private / 'coordinator-phases-0.json').read_text())
++        self.assertNotIn('runtime_sha256', data)
++        self.assertNotIn('runtime_binding', data)
++
++    def test_executing_pinned_archive_subprocess_stamps_executing_archive(self):
++        with tempfile.TemporaryDirectory(prefix='house-trace-pyz-') as directory:
++            repo = Path(directory).resolve() / 'repo'
++            repo.mkdir()
++            env = dict(
++                os.environ,
++                GIT_AUTHOR_NAME='Trace Test',
++                GIT_AUTHOR_EMAIL='trace@local',
++                GIT_COMMITTER_NAME='Trace Test',
++                GIT_COMMITTER_EMAIL='trace@local',
++                GIT_CONFIG_NOSYSTEM='1',
++                GIT_CONFIG_GLOBAL='/dev/null',
++            )
++            def git(*args):
++                subprocess.run(
++                    ['git', '-C', str(repo), '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', *args],
++                    check=True, capture_output=True, text=True, env=env,
++                )
++            git('init', '--quiet')
++            (repo / 'house').mkdir()
++            for src in (SOURCE / 'house').glob('*.py'):
++                shutil.copy2(src, repo / 'house' / src.name)
++            (repo / 'docs').mkdir()
++            prompt_src = SOURCE / 'docs' / 'WATCH_PROMPT.md'
++            if prompt_src.exists():
++                shutil.copy2(prompt_src, repo / 'docs' / 'WATCH_PROMPT.md')
++            else:
++                (repo / 'docs' / 'WATCH_PROMPT.md').write_text('Disposable watch prompt.\n')
++            git('add', 'house', 'docs/WATCH_PROMPT.md')
++            git('commit', '--quiet', '-m', 'Initial disposable runtime')
++
++            record = record_module.Record(repo)
++            record.found('Trace Pyz House', 'Initial rules')
++            private = record.common / 'house-home'
++            private.mkdir(mode=0o700, exist_ok=True)
++            receipt = watch_recovery.prepare_runtime(record, private)
++            entry = Path(receipt['entry'])
++
++            result = subprocess.run(
++                [sys.executable, '-I', str(entry), 'home', '--repo', str(repo),
++                 '--runtime', str(entry), 'tick'],
++                capture_output=True, text=True, timeout=30,
++            )
++            self.assertEqual(0, result.returncode, result.stderr)
++            data = json.loads((private / 'coordinator-phases-0.json').read_text())
++            self.assertEqual(receipt['runtime_sha256'], data.get('runtime_sha256'))
++            self.assertEqual('executing-archive', data.get('runtime_binding'))
+diff --git a/tests/test_mailbox_installed_capture.py b/tests/test_mailbox_installed_capture.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..44c059ee3aad107f5914adf578c5728acbbfdcd4
+--- /dev/null
++++ b/tests/test_mailbox_installed_capture.py
+@@ -0,0 +1,647 @@
++"""Tests for operator-side mailbox capture over real coordinator state-root files.
++
++Every fixture uses a disposable temporary repository, journal, runtime archive,
++and coordinator state root. Nothing touches the canonical journal or labels a
++disposable capture as installed.
++"""
++from __future__ import annotations
++
++import hashlib
++import importlib.util
++import json
++import os
++from pathlib import Path
++import shutil
++import subprocess
++import sys
++import tempfile
++import time
++import unittest
++from unittest.mock import patch
++
++from house import home, mailbox, watch_recovery
++from house.record import Record
++
++ROOT = Path(__file__).resolve().parents[1]
++SCRIPT = ROOT / "scripts" / "mailbox_installed_capture.py"
++CANARY_PAYLOAD = "PRIVATE-CANARY-NEVER-EXPORT-9f41b2c7"
++
++
++def load_collector():
++    if not SCRIPT.exists():
++        raise FileNotFoundError(f"missing collector script: {SCRIPT}")
++    spec = importlib.util.spec_from_file_location("mailbox_installed_capture", SCRIPT)
++    module = importlib.util.module_from_spec(spec)
++    sys.modules[spec.name] = module
++    spec.loader.exec_module(module)
++    return module
++
++
++def _git(repo: Path, *args: str) -> str:
++    env = dict(
++        os.environ,
++        GIT_AUTHOR_NAME="Fixture Operator",
++        GIT_AUTHOR_EMAIL="fixture@local",
++        GIT_COMMITTER_NAME="Fixture Operator",
++        GIT_COMMITTER_EMAIL="fixture@local",
++        GIT_CONFIG_NOSYSTEM="1",
++        GIT_CONFIG_GLOBAL="/dev/null",
++    )
++    result = subprocess.run(
++        ["git", "-C", str(repo), "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
++        capture_output=True,
++        text=True,
++        check=True,
++        env=env,
++    )
++    return result.stdout.strip()
++
++
++def _init_disposable_runtime_repo(repo: Path) -> None:
++    """Create a minimal committed repository that prepare_runtime can archive."""
++    _git(repo, "init", "--quiet")
++    house_dst = repo / "house"
++    house_dst.mkdir()
++    for src in (ROOT / "house").glob("*.py"):
++        shutil.copy2(src, house_dst / src.name)
++    docs_dst = repo / "docs"
++    docs_dst.mkdir()
++    prompt_src = ROOT / "docs" / "WATCH_PROMPT.md"
++    if prompt_src.exists():
++        shutil.copy2(prompt_src, docs_dst / "WATCH_PROMPT.md")
++    else:
++        (docs_dst / "WATCH_PROMPT.md").write_text("Disposable fixture watch prompt.\n")
++    _git(repo, "add", "house", "docs/WATCH_PROMPT.md")
++    _git(repo, "commit", "--quiet", "-m", "Initial disposable runtime source")
++
++
++def _write_active_runtime(record: Record, private: Path, *, attestation: dict | None = None) -> dict:
++    private.mkdir(mode=0o700, exist_ok=True)
++    receipt = watch_recovery.prepare_runtime(record, private)
++    receipt["attestation"] = attestation or {"renovation": "fixture-renovation-001", "source_head": receipt["source_head"]}
++    target = private / "active-runtime.json"
++    tmp = private / ".active-runtime.tmp"
++    tmp.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
++    os.chmod(tmp, 0o600)
++    os.replace(tmp, target)
++    return receipt
++
++
++class DisposableCoordinatorCaptureTests(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls._template_dir = tempfile.TemporaryDirectory(prefix="house-capture-template-")
++        cls._template_repo = Path(cls._template_dir.name).resolve() / "repo"
++        cls._template_repo.mkdir()
++        _init_disposable_runtime_repo(cls._template_repo)
++        template_record = Record(cls._template_repo)
++        template_record.found("Disposable Capture House", "Disposable fixture rules")
++        cls._template_private = template_record.common / "house-home"
++        cls._template_runtime = _write_active_runtime(template_record, cls._template_private)
++
++    @classmethod
++    def tearDownClass(cls):
++        cls._template_dir.cleanup()
++
++    def setUp(self):
++        self.temp = tempfile.TemporaryDirectory(prefix="house-capture-test-")
++        self.addCleanup(self.temp.cleanup)
++        self.root = Path(self.temp.name).resolve()
++        self.repo = self.root / "repo"
++        shutil.copytree(self._template_repo, self.repo)
++        self.record = Record(self.repo)
++        self.private = self.record.common / "house-home"
++        # Update active-runtime.json entry path to point inside this disposable copy's state root.
++        archive_name = Path(self._template_runtime["entry"]).name
++        self.runtime_path = self.private / archive_name
++        self.runtime_receipt = dict(self._template_runtime)
++        self.runtime_receipt["entry"] = str(self.runtime_path)
++        self.runtime_receipt["command"] = [
++            sys.executable,
++            str(self.runtime_path),
++            "--repo",
++            str(self.repo),
++            "run",
++        ]
++        manifest_path = self.private / "active-runtime.json"
++        manifest_path.write_text(json.dumps(self.runtime_receipt, indent=2, sort_keys=True) + "\n")
++        os.chmod(manifest_path, 0o600)
++
++        self.run = "a" * 32
++        self.resident = "resident-" + "b" * 32
++        self.workspace = self.private / "residents" / self.run
++        self.requests = self.workspace / ".house-mailbox" / "requests"
++        self.responses = self.workspace / ".house-mailbox" / "responses"
++        self.requests.mkdir(parents=True)
++        self.responses.mkdir(parents=True)
++
++        self.record.append("arrive", "watch-keeper", {"name": "Watch keeper"})
++        self.record.append(
++            "life",
++            "watch-keeper",
++            {
++                "kind": "run-start",
++                "run": self.run,
++                "resident": self.resident,
++                "agent": "codex",
++                "model": "gpt-6.1-sol",
++                "source_head": self.runtime_receipt["source_head"],
++                "workspace": "residents/" + self.run,
++                "policy_revision": "synthetic-test-policy",
++                "mode": "work",
++            },
++        )
++        self.record.append(
++            "life",
++            "watch-keeper",
++            {"kind": "run-launched", "run": self.run, "pgid": os.getpid()},
++        )
++        self.record.append("arrive", self.resident, {"name": "Fixture Resident"})
++
++        self.coordinator = home.Coordinator(self.record, self.runtime_path, publish=True)
++        self.coordinator.running[self.run] = object()
++        self.addCleanup(self.coordinator.running.clear)
++        self.seq = 0
++        # Ensure manifest mtime strictly predates observed ticks even on fast filesystems.
++        time.sleep(0.01)
++
++    def submit(self, argv: list[str]) -> str:
++        self.seq += 1
++        key = hashlib.sha256(f"{self.run}:{self.seq}:{time.time_ns()}".encode()).hexdigest()
++        payload = {"version": 1, "id": key, "argv": argv}
++        path = self.requests / f"{key}.json"
++        path.write_text(json.dumps(payload))
++        return key
++
++    def reply(self, key: str) -> dict:
++        path = self.responses / f"{key}.json"
++        self.assertTrue(path.exists(), f"missing reply for {key}")
++        return json.loads(path.read_text())
++
++    def quiet_tick(self, *, inbox_side_effect=None, poll: bool = True):
++        inbox_patch = (
++            patch("house.inbox.poll", side_effect=inbox_side_effect)
++            if inbox_side_effect is not None
++            else patch("house.inbox.poll")
++        )
++        with patch.object(self.coordinator, "reap", return_value=[]), \
++             patch.object(self.coordinator, "resolve_completed_help"), \
++             patch.object(self.coordinator, "renovate", return_value=False), \
++             patch.object(self.coordinator, "observe_allowance"), \
++             patch("house.source_delivery.queue_review"), \
++             patch("house.source_delivery.deliver"), \
++             inbox_patch, \
++             patch("house.publication_worker.tick"), \
++             patch("house.housekeeping.sweep", return_value={"rooms": [], "checkouts": []}):
++            return self.coordinator.tick(start=True, poll=poll)
++
++    def run_baseline_ticks(self) -> list[str]:
++        """Run two real ticks with real warm reads and a say containing a private canary."""
++        mailbox.snapshot(self.record)
++        after = str(self.record.read()[0]["sequence"])
++        keys = []
++
++        def slow_inbox(record):
++            keys.append(self.submit(["read", "--as", self.resident, "--after", after, "--limit", "1"]))
++            time.sleep(0.025)
++
++        self.coordinator.next_poll = 0
++        self.quiet_tick(inbox_side_effect=slow_inbox, poll=True)
++        self.assertTrue(self.reply(keys[-1])["ok"])
++
++        # Second tick: queue a read and a say with private canary text during inbox.
++        def second_inbox(record):
++            keys.append(self.submit(["read", "--as", self.resident, "--after", after, "--limit", "1"]))
++            keys.append(self.submit(["say", "--as", self.resident, CANARY_PAYLOAD]))
++
++        self.coordinator.next_poll = 0
++        self.quiet_tick(inbox_side_effect=second_inbox, poll=True)
++        for key in keys[1:]:
++            self.assertTrue(self.reply(key)["ok"])
++        return keys
++
++    def test_real_disposable_coordinator_capture_binds_runtime_and_excludes_raw_data(self):
++        collector = load_collector()
++        keys = self.run_baseline_ticks()
++
++        report = collector.capture_snapshot(self.private)
++        self.assertEqual("operator-state-root-mailbox-capture", report["kind"])
++        self.assertEqual(1, report["version"])
++        self.assertEqual("unverified-local-state-root", report["environment_label"])
++        self.assertFalse(report["installed_acceptance"])
++
++        prov = report["provenance"]
++        self.assertEqual(self.runtime_receipt["runtime_sha256"], prov["runtime_sha256"])
++        self.assertEqual(self.runtime_receipt["source_head"], prov["source_head"])
++        self.assertEqual(self.runtime_path.name, prov["archive_name"])
++        self.assertEqual("renovation", prov["attestation_kind"])
++        self.assertTrue(prov["manifest_predates_window"])
++        self.assertTrue(prov["runtime_unchanged_during_capture"])
++
++        lc = report["lifecycle"]
++        self.assertEqual(os.getpid(), lc["coordinator_pid"])
++        self.assertEqual(1, lc["first_tick"])
++        self.assertEqual(2, lc["last_tick"])
++        self.assertEqual(2, lc["tick_count"])
++        self.assertTrue(lc["contiguous_ticks"])
++        self.assertEqual(1, lc["active_run_count"])
++
++        timing = report["timing"]
++        self.assertEqual(3, timing["sample_count"])
++        self.assertEqual(3, timing["synchronous_sample_count"])
++        self.assertEqual(0, timing["multi_tick_sample_count"])
++        self.assertEqual(3, timing["ok_sample_count"])
++        self.assertEqual(0, timing["error_sample_count"])
++        self.assertEqual({"read": 2, "say": 1}, timing["commands"])
++        self.assertGreaterEqual(timing["queue_seconds"]["max"], 0.02)
++
++        resp = report["responsiveness"]
++        self.assertEqual(3, resp["fully_observed_wait_samples"])
++        self.assertEqual(0, resp["pre_window_wait_samples"])
++        self.assertEqual(3, resp["zero_missed_service_pass_samples"])
++        self.assertEqual(1.0, resp["zero_missed_service_pass_rate"])
++        self.assertEqual(1.0, resp["kept_up_rate"])
++        self.assertGreaterEqual(resp["queue_occupancy_seconds_by_phase"].get("inbox", 0.0), 0.02)
++
++        rw = report["record_work"]
++        self.assertEqual(2, rw["matched_service_spans"])
++        self.assertEqual(0, rw["failed_matched_service_spans"])
++        self.assertGreaterEqual(rw["zero_replay_spans"], 1)
++
++        # Raw request data, request keys, run IDs, resident IDs, and local paths must never appear.
++        serialized = json.dumps(report, sort_keys=True)
++        for forbidden in (CANARY_PAYLOAD, self.resident, self.run, str(self.root), *keys):
++            self.assertNotIn(forbidden, serialized)
++
++    def test_cli_writes_bounded_output_and_refuses_overwrite(self):
++        self.run_baseline_ticks()
++        out = self.root / "capture-out.json"
++        result = subprocess.run(
++            [
++                sys.executable,
++                str(SCRIPT),
++                "--state-root",
++                str(self.private),
++                "--expected-runtime-sha256",
++                self.runtime_receipt["runtime_sha256"],
++                "--output",
++                str(out),
++            ],
++            capture_output=True,
++            text=True,
++        )
++        self.assertEqual(0, result.returncode, result.stderr)
++        data = json.loads(out.read_text())
++        self.assertTrue(data["provenance"]["expected_runtime_checked"])
++        self.assertFalse(data["installed_acceptance"])
++        self.assertNotIn(CANARY_PAYLOAD, out.read_text())
++
++        # Second invocation to the same output path must fail without clobbering.
++        second = subprocess.run(
++            [sys.executable, str(SCRIPT), "--state-root", str(self.private), "--output", str(out)],
++            capture_output=True,
++            text=True,
++        )
++        self.assertEqual(2, second.returncode)
++        self.assertNotIn(str(self.private), second.stderr)
++        self.assertNotIn(CANARY_PAYLOAD, second.stderr)
++
++    def test_deliberate_trace_gap_rejected(self):
++        collector = load_collector()
++        self.run_baseline_ticks()
++        # Run a third tick so slots 0, 1, 2 contain ticks 1, 2, 3, then delete slot 1 (tick 2).
++        self.quiet_tick(poll=False)
++        (self.private / "coordinator-phases-1.json").unlink()
++        with self.assertRaisesRegex(collector.CaptureError, "gap|non-contiguous"):
++            collector.capture_snapshot(self.private)
++
++    def test_deliberate_runtime_change_post_tick_rejected(self):
++        collector = load_collector()
++        self.run_baseline_ticks()
++        time.sleep(0.02)
++        # Commit a new version to the disposable repo and install a new active-runtime.json.
++        (self.repo / "docs" / "WATCH_PROMPT.md").write_text("Updated disposable prompt.\n")
++        _git(self.repo, "add", "docs/WATCH_PROMPT.md")
++        _git(self.repo, "commit", "--quiet", "-m", "Second disposable runtime")
++        _write_active_runtime(self.record, self.private)
++        with self.assertRaisesRegex(collector.CaptureError, "runtime"):
++            collector.capture_snapshot(self.private)
++
++    def test_deliberate_runtime_change_mid_window_rejected(self):
++        collector = load_collector()
++        self.run_baseline_ticks()
++        switched = []
++
++        def swap_on_second_poll(_seconds: float) -> None:
++            if not switched:
++                switched.append(True)
++                (self.repo / "docs" / "WATCH_PROMPT.md").write_text("Mid-window runtime swap.\n")
++                _git(self.repo, "add", "docs/WATCH_PROMPT.md")
++                _git(self.repo, "commit", "--quiet", "-m", "Mid-window runtime")
++                _write_active_runtime(self.record, self.private)
++
++        with self.assertRaisesRegex(collector.CaptureError, "runtime"):
++            collector.capture_window(
++                self.private,
++                polls=2,
++                interval_seconds=0.01,
++                sleep_fn=swap_on_second_poll,
++            )
++
++    def test_tampered_pinned_archive_bytes_rejected(self):
++        collector = load_collector()
++        self.run_baseline_ticks()
++        # Append a trailing byte to the pinned .pyz archive without updating active-runtime.json.
++        with self.runtime_path.open("ab") as stream:
++            stream.write(b"\x00")
++        with self.assertRaisesRegex(collector.CaptureError, "runtime"):
++            collector.capture_snapshot(self.private)
++
++    def test_deliberate_mixed_sessions_multiple_pids_rejected(self):
++        collector = load_collector()
++        self.run_baseline_ticks()
++        slot1 = self.private / "coordinator-phases-1.json"
++        batch = json.loads(slot1.read_text())
++        batch["pid"] = os.getpid() + 999
++        slot1.write_text(json.dumps(batch))
++        with self.assertRaisesRegex(collector.CaptureError, "mixed session|process"):
++            collector.capture_snapshot(self.private)
++
++    def test_deliberate_missing_clock_joins_rejected(self):
++        collector = load_collector()
++        keys = self.run_baseline_ticks()
++        receipt_path = self.private / self.run / "mailbox" / f"{keys[0]}.json"
++        original = receipt_path.read_text()
++
++        # (a) Missing queued_at
++        data = json.loads(original)
++        del data["queued_at"]
++        receipt_path.write_text(json.dumps(data))
++        with self.assertRaisesRegex(collector.CaptureError, "clock|join"):
++            collector.capture_snapshot(self.private)
++
++        # (b) Missing response_ready_at / incomplete receipt in window
++        data = json.loads(original)
++        del data["response_ready_at"]
++        del data["response"]
++        receipt_path.write_text(json.dumps(data))
++        with self.assertRaisesRegex(collector.CaptureError, "clock|join"):
++            collector.capture_snapshot(self.private)
++
++        # (c) Receipt first_seen falls inside inbox span, not inside a mailbox.service span
++        batch0 = json.loads((self.private / "coordinator-phases-0.json").read_text())
++        inbox_span = next(s for s in batch0["spans"] if s["phase"] == "inbox")
++        mid = (inbox_span["wall_start"] + inbox_span["wall_end"]) / 2.0
++        data = json.loads(original)
++        data["queued_at"] = mid - 0.002
++        data["first_seen"] = mid
++        data["response_ready_at"] = mid + 0.001
++        receipt_path.write_text(json.dumps(data))
++        with self.assertRaisesRegex(collector.CaptureError, "clock|join"):
++            collector.capture_snapshot(self.private)
++
++        # (d) Receipt in another run with no mailbox.service span for that run
++        receipt_path.write_text(original)
++        other_run = "c" * 32
++        other_box = self.private / other_run / "mailbox"
++        other_box.mkdir(parents=True)
++        (other_box / f"{keys[0]}.json").write_text(original)
++        with self.assertRaisesRegex(collector.CaptureError, "clock|join"):
++            collector.capture_snapshot(self.private)
++
++    def test_dropped_spans_faulted_and_truncated_trace_rejected(self):
++        collector = load_collector()
++        self.run_baseline_ticks()
++        slot0 = self.private / "coordinator-phases-0.json"
++        original = slot0.read_text()
++
++        for mutator in (
++            lambda d: d.update(dropped=1),
++            lambda d: d.update(trace_faulted=True),
++        ):
++            data = json.loads(original)
++            mutator(data)
++            slot0.write_text(json.dumps(data))
++            with self.assertRaises(collector.CaptureError):
++                collector.capture_snapshot(self.private)
++
++        slot0.write_text("{truncated")
++        with self.assertRaises(collector.CaptureError):
++            collector.capture_snapshot(self.private)
++
++    def test_missed_service_pass_lowers_kept_up_rate(self):
++        collector = load_collector()
++        keys = self.run_baseline_ticks()
++        # Move the second tick's first receipt queued_at earlier than tick 1's last mailbox.service
++        # span so it simulates a request that waited across an earlier service pass unserviced.
++        batch0 = json.loads((self.private / "coordinator-phases-0.json").read_text())
++        first_service = next(s for s in batch0["spans"] if s["phase"] == "mailbox.service")
++        receipt_path = self.private / self.run / "mailbox" / f"{keys[1]}.json"
++        data = json.loads(receipt_path.read_text())
++        data["queued_at"] = max(batch0["wall_start"] + 0.0001, first_service["wall_start"] - 0.002)
++        receipt_path.write_text(json.dumps(data))
++
++        report = collector.capture_snapshot(self.private)
++        resp = report["responsiveness"]
++        self.assertGreaterEqual(resp["missed_service_passes_total"], 1)
++        self.assertLess(resp["zero_missed_service_pass_rate"], 1.0)
++        self.assertLess(resp["kept_up_rate"], 1.0)
++
++    def test_pre_window_and_outside_window_receipts_handled_honestly(self):
++        collector = load_collector()
++        keys = self.run_baseline_ticks()
++        batch0 = json.loads((self.private / "coordinator-phases-0.json").read_text())
++
++        # Add an older completed receipt strictly before window_start: counted as outside_window.
++        old_key = "d" * 64
++        old_receipt = json.loads((self.private / self.run / "mailbox" / f"{keys[0]}.json").read_text())
++        old_receipt["request"]["id"] = old_key
++        old_receipt["response"]["id"] = old_key
++        old_receipt["queued_at"] = batch0["wall_start"] - 10.0
++        old_receipt["first_seen"] = batch0["wall_start"] - 9.9
++        old_receipt["response_ready_at"] = batch0["wall_start"] - 9.8
++        (self.private / self.run / "mailbox" / f"{old_key}.json").write_text(json.dumps(old_receipt))
++
++        # Shift keys[0] queued_at before window_start while keeping service in-window.
++        r0_path = self.private / self.run / "mailbox" / f"{keys[0]}.json"
++        r0 = json.loads(r0_path.read_text())
++        r0["queued_at"] = batch0["wall_start"] - 0.25
++        r0_path.write_text(json.dumps(r0))
++
++        report = collector.capture_snapshot(self.private)
++        self.assertEqual(1, report["lifecycle"]["outside_window_receipt_count"])
++        self.assertEqual(3, report["timing"]["sample_count"])
++        self.assertEqual(1, report["responsiveness"]["pre_window_wait_samples"])
++        self.assertEqual(2, report["responsiveness"]["fully_observed_wait_samples"])
++        self.assertGreaterEqual(
++            report["responsiveness"]["queue_occupancy_seconds_by_phase"].get("uncovered", 0.0),
++            0.24,
++        )
++
++    def test_symlinks_rejected(self):
++        collector = load_collector()
++        keys = self.run_baseline_ticks()
++
++        # (a) Symlinked state root
++        linked_root = self.root / "linked-state-root"
++        linked_root.symlink_to(self.private)
++        with self.assertRaises(collector.CaptureError):
++            collector.capture_snapshot(linked_root)
++
++        # (b) Symlinked phase trace
++        slot0 = self.private / "coordinator-phases-0.json"
++        real_slot = self.root / "real-slot0.json"
++        shutil.move(slot0, real_slot)
++        slot0.symlink_to(real_slot)
++        with self.assertRaises(collector.CaptureError):
++            collector.capture_snapshot(self.private)
++        slot0.unlink()
++        shutil.move(real_slot, slot0)
++
++        # (c) Symlinked receipt
++        rec = self.private / self.run / "mailbox" / f"{keys[0]}.json"
++        real_rec = self.root / "real-rec.json"
++        shutil.move(rec, real_rec)
++        rec.symlink_to(real_rec)
++        with self.assertRaises(collector.CaptureError):
++            collector.capture_snapshot(self.private)
++        rec.unlink()
++        shutil.move(real_rec, rec)
++
++        # (d) Symlinked active-runtime.json
++        real = self.private / "real-manifest.json"
++        shutil.move(self.private / "active-runtime.json", real)
++        (self.private / "active-runtime.json").symlink_to(real)
++        with self.assertRaises(collector.CaptureError):
++            collector.capture_snapshot(self.private)
++
++    def test_multi_poll_window_stitches_contiguous_ticks(self):
++        collector = load_collector()
++        self.run_baseline_ticks()
++        ticked = []
++
++        def advance_tick(_seconds: float) -> None:
++            if not ticked:
++                ticked.append(True)
++                self.quiet_tick(poll=False)
++
++        report = collector.capture_window(
++            self.private,
++            polls=2,
++            interval_seconds=0.01,
++            sleep_fn=advance_tick,
++        )
++        self.assertEqual(2, report["lifecycle"]["polls"])
++        self.assertEqual(1, report["lifecycle"]["first_tick"])
++        self.assertEqual(3, report["lifecycle"]["last_tick"])
++        self.assertEqual(3, report["lifecycle"]["tick_count"])
++        self.assertTrue(report["lifecycle"]["contiguous_ticks"])
++
++    def test_multi_poll_ring_rotation_gap_rejected(self):
++        collector = load_collector()
++        self.run_baseline_ticks()
++        jumped = []
++
++        def jump_past_ring(_seconds: float) -> None:
++            if not jumped:
++                jumped.append(True)
++                # Advance 18 ticks so slots 0..15 overwrite ticks 3..4 before poll 2.
++                for _ in range(18):
++                    self.quiet_tick(poll=False)
++
++        with self.assertRaisesRegex(collector.CaptureError, "gap|non-contiguous"):
++            collector.capture_window(
++                self.private,
++                polls=2,
++                interval_seconds=0.01,
++                sleep_fn=jump_past_ring,
++            )
++
++    def test_multi_tick_wait_joins_across_two_service_spans(self):
++        collector = load_collector()
++        after = str(self.record.read()[0]["sequence"])
++        wait_key = []
++
++        def submit_wait(record):
++            wait_key.append(
++                self.submit(["wait", "--as", self.resident, "--after", after, "--seconds", "30"])
++            )
++
++        self.coordinator.next_poll = 0
++        self.quiet_tick(inbox_side_effect=submit_wait, poll=True)
++        # Wait stays pending at end of tick 1 because no newer event has arrived yet.
++        self.assertFalse((self.responses / f"{wait_key[0]}.json").exists())
++        # Append a new journal event so tick 2 wakes the waiting request cleanly.
++        self.record.append("say", "watch-keeper", {"text": "event wakes wait"})
++        self.quiet_tick(poll=False)
++        reply = self.reply(wait_key[0])
++        self.assertTrue(reply["ok"], reply)
++        self.assertTrue(reply["result"]["changed"])
++
++        report = collector.capture_snapshot(self.private)
++        self.assertEqual(1, report["timing"]["sample_count"])
++        self.assertEqual(0, report["timing"]["synchronous_sample_count"])
++        self.assertEqual(1, report["timing"]["multi_tick_sample_count"])
++        self.assertEqual({"wait": 1}, report["timing"]["commands"])
++        self.assertEqual(2, report["record_work"]["matched_service_spans"])
++
++    def test_tampered_receipt_signature_rejected(self):
++        collector = load_collector()
++        keys = self.run_baseline_ticks()
++        rec_path = self.private / self.run / "mailbox" / f"{keys[0]}.json"
++        data = json.loads(rec_path.read_text())
++        data["sha256"] = "0" * 64
++        rec_path.write_text(json.dumps(data))
++        with self.assertRaisesRegex(collector.CaptureError, "signature"):
++            collector.capture_snapshot(self.private)
++
++    def test_zero_joined_receipts_rejected(self):
++        collector = load_collector()
++        self.quiet_tick(poll=False)
++        with self.assertRaisesRegex(collector.CaptureError, "no joined"):
++            collector.capture_snapshot(self.private)
++
++    def test_failed_service_span_never_counted_as_zero_work_or_kept_up(self):
++        collector = load_collector()
++        self.run_baseline_ticks()
++        slot0 = self.private / "coordinator-phases-0.json"
++        batch = json.loads(slot0.read_text())
++        # Mark the matched mailbox.service span in tick 1 as failed.
++        for span in batch["spans"]:
++            if span["phase"] == "mailbox.service":
++                span["failed"] = True
++        slot0.write_text(json.dumps(batch))
++
++        report = collector.capture_snapshot(self.private)
++        self.assertGreaterEqual(report["responsiveness"]["failed_service_samples"], 1)
++        self.assertGreaterEqual(report["record_work"]["failed_matched_service_spans"], 1)
++        self.assertIsNone(report["record_work"]["matched_spans_totals"])
++        self.assertLess(report["responsiveness"]["kept_up_rate"], 1.0)
++
++    def test_embedded_batch_runtime_provenance_surfaced_and_tampering_rejected(self):
++        collector = load_collector()
++        self.run_baseline_ticks()
++        report = collector.capture_snapshot(self.private)
++        self.assertTrue(report["provenance"]["batch_runtime_embedded"])
++        self.assertEqual(["configured-runtime"], report["provenance"]["batch_runtime_bindings"])
++
++        slot0 = self.private / "coordinator-phases-0.json"
++        batch = json.loads(slot0.read_text())
++        batch["runtime_sha256"] = "0" * 64
++        slot0.write_text(json.dumps(batch))
++        with self.assertRaisesRegex(collector.CaptureError, "runtime"):
++            collector.capture_snapshot(self.private)
++
++    def test_adjacent_submillisecond_service_spans_match_uniquely(self):
++        collector = load_collector()
++        spans = [
++            {"key": (1, 1, 1), "wall_start": 100.0001, "wall_end": 100.0003},
++            {"key": (1, 1, 2), "wall_start": 100.0005, "wall_end": 100.0009},
++        ]
++        matched = collector._match_service_span(spans, 100.0006)
++        self.assertEqual(1, len(matched))
++        self.assertEqual((1, 1, 2), matched[0]["key"])
++
++
++if __name__ == "__main__":
++    unittest.main()

@@ -5,6 +5,7 @@ no per-span filesystem writes and no worker threads or service calls here.
 """
 from contextlib import contextmanager
 from functools import wraps
+import hashlib
 import json
 import os
 import stat
@@ -14,10 +15,45 @@ from . import record_work
 MAX_SPANS = 128
 SLOTS = 16
 MAX_BYTES = 65_536
+RUNTIME_MAX_BYTES = 64 * 1024 * 1024
+RUNTIME_BINDINGS = ("executing-archive", "configured-runtime")
+
+
+def _valid_sha256(value):
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+def runtime_identity(configured, executing):
+    """Hash the coordinator's pinned runtime once at startup; never stamp a mismatch."""
+    try:
+        target = configured.resolve()
+        if executing is not None:
+            if executing.resolve() != target:
+                return None, None
+            binding = "executing-archive"
+        else:
+            binding = "configured-runtime"
+        fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            before = os.fstat(fd)
+            if not stat.S_ISREG(before.st_mode) or before.st_size > RUNTIME_MAX_BYTES:
+                return None, None
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                raw = stream.read(RUNTIME_MAX_BYTES + 1)
+            after = os.fstat(fd)
+            if len(raw) > RUNTIME_MAX_BYTES or (
+                before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns
+            ) != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns):
+                return None, None
+            return hashlib.sha256(raw).hexdigest(), binding
+        finally:
+            os.close(fd)
+    except (OSError, AttributeError, ValueError):
+        return None, None
 
 
 class Batch:
-    def __init__(self):
+    def __init__(self, runtime_sha256=None, runtime_binding=None):
         self.wall_start = time.time()
         self.origin = time.monotonic()
         self.spans = []
@@ -25,6 +61,12 @@ class Batch:
         self.dropped = 0
         self.tick = 0
         self.faulted = False
+        if _valid_sha256(runtime_sha256) and runtime_binding in RUNTIME_BINDINGS:
+            self.runtime_sha256 = runtime_sha256
+            self.runtime_binding = runtime_binding
+        else:
+            self.runtime_sha256 = None
+            self.runtime_binding = None
 
     def begin(self, name, run=None):
         if len(self.spans) >= MAX_SPANS:
@@ -54,6 +96,9 @@ class Batch:
                 "elapsed": time.monotonic() - self.origin, "dropped": self.dropped,
                 "trace_faulted": self.faulted,
                 "spans": self.spans}
+        if self.runtime_sha256 is not None and self.runtime_binding is not None:
+            data["runtime_sha256"] = self.runtime_sha256
+            data["runtime_binding"] = self.runtime_binding
         # Fixed schema and cap bound encoding work as well as retained bytes.
         encoded = json.dumps(data, separators=(',', ':'), allow_nan=False).encode()
         if len(encoded) > MAX_BYTES:
@@ -129,7 +174,10 @@ def traced(name, *, batch=False):
             previous = getattr(owner, '_service_trace', None)
             try:
                 owner._service_trace_tick = getattr(owner, "_service_trace_tick", 0) + 1
-                owner._service_trace = Batch()
+                owner._service_trace = Batch(
+                    runtime_sha256=getattr(owner, "_service_trace_runtime_sha256", None),
+                    runtime_binding=getattr(owner, "_service_trace_runtime_binding", None),
+                )
                 owner._service_trace.tick = owner._service_trace_tick
             except Exception:
                 owner._service_trace = None
