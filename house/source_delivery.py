@@ -36,6 +36,51 @@ def review_result(private: Path, run: str) -> dict | None:
     return None
 
 
+def review_source_available(record, state: dict, run: str) -> bool:
+    """Use inspection's source lookup without replaying the record or generating a diff."""
+    from .integrate import contribution_source
+    if state["life"]["runs"].get(run, {}).get("status") != "completed":
+        return False
+    try:
+        contribution_source(record, run, state)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return True
+
+
+def deferred_reviews(record, state: dict, at: float) -> dict:
+    """Derive scheduler waits from completed attempts and current source availability."""
+    from .providers import help_backoff_changed
+    if not help_backoff_changed(state):
+        return {}
+    life = state["life"]
+    pending = {key: item["review_run"] for key, item in life["requests"].items()
+               if item["status"] == "pending" and "review_run" in item}
+    if not pending:
+        return {}
+    attempts = {}
+    for run in life["runs"].values():
+        key = run.get("help_request")
+        if key in pending and run["status"] != "active":
+            count, last_end = attempts.get(key, (0, 0))
+            attempts[key] = count + 1, max(last_end, run["ended_at"])
+    private = record.common / "house-home"
+    deferred = {}
+    for key, target in pending.items():
+        if review_result(private, target):
+            continue
+        count, last_end = attempts.get(key, (0, 0))
+        detail = {"review_run": target, "attempts": count}
+        if count >= 2:
+            retry_at = last_end + 3 * 3600 * (2 ** min(count - 2, 3))
+            if at < retry_at:
+                deferred[key] = {**detail, "status": "waiting", "retry_at": retry_at}
+                continue
+        if not review_source_available(record, state, target):
+            deferred[key] = {**detail, "status": "blocked", "reason": "Contribution source is unavailable."}
+    return deferred
+
+
 def integration_busy(private: Path) -> bool:
     """Probe kernel ownership, not the persistent lock filename."""
     with (private / "integration.lock").open("a+b") as lock:
@@ -143,19 +188,24 @@ def queue_review(record, private: Path) -> None:
     state = record.read()[0]
     if not enabled(state):
         return
-    from .providers import review_queue_changed
+    from .providers import help_backoff_changed, review_queue_changed
     from .home import write_private
     from .staffing import review_slots
     changed = review_queue_changed(state)
+    backoff = help_backoff_changed(state)
     slots = review_slots(state)
     keeping_up = slots > 0
     if not keeping_up and integration_inflight(record, private):
         return
+    deferred = deferred_reviews(record, state, max(time.time(), state["at"])) if backoff else {}
+
     def opened(requests: dict) -> int:
         # After the migration only the coordinator's own review requests fill the slots, so requests a resident
         # files cannot hold the queue (or, in staffing.review_room, the extra places) shut.
         return sum("review_run" in r and r["status"] in {"pending", "assigned"}
-                   and (not keeping_up or r.get("resident") == CONTROLLER) for r in requests.values())
+                   and (not keeping_up or r.get("resident") == CONTROLLER)
+                   and (r["status"] == "assigned" or key not in deferred)
+                   for key, r in requests.items())
 
     requests = state["life"]["requests"]
     limit = max(1, slots)
@@ -163,13 +213,12 @@ def queue_review(record, private: Path) -> None:
         return  # Before the Steward's migration of 30 November, one review assignment at a time.
     runs = state["life"]["runs"]
     closing = {}
+    candidates = pending_contributions(private, skip_unreadable=backoff)
     if keeping_up:
         # Run IDs are random. Use the recorded completion order.
-        candidates = sorted(pending_contributions(private), key=lambda c:
-                            (runs.get(c["run"], {}).get("ended_sequence", 0), c["run"]), reverse=changed)
+        candidates.sort(key=lambda c: (runs.get(c["run"], {}).get("ended_sequence", 0), c["run"]), reverse=changed)
     else:
-        candidates = sorted(pending_contributions(private), key=lambda c:
-                            (not any(p.startswith("projects/") for p in c["paths"]), c["run"]))
+        candidates.sort(key=lambda c: (not any(p.startswith("projects/") for p in c["paths"]), c["run"]))
     if changed:
         cutoff = time.time() - STALE_REVIEW_SECONDS
         for candidate in reversed(candidates):
@@ -200,7 +249,9 @@ def queue_review(record, private: Path) -> None:
         if not item or item["status"] != "completed" or review_result(private, run):
             continue
         key = "source-review-" + run
-        if key in requests or (keeping_up and under_review(requests, run)):
+        if key in requests or ((keeping_up or backoff) and under_review(requests, run)):
+            continue
+        if backoff and not review_source_available(record, state, run):
             continue
         if changed and not (private / run / "integration.json").exists():
             main = unchanged_main(record, state, candidate)
