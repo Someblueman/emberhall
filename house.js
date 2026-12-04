@@ -4344,7 +4344,7 @@ function renderChronicleRoom(content) {
   const searchRow=html("div","workshop-search",undefined,panel);
   const searchLabel=html("label","small","Find a room change",searchRow);
   const search=html("input","",undefined,searchLabel);search.id="chronicle-search";search.type="search";
-  searchLabel.setAttribute("for",search.id);search.placeholder="Event number, room, or words from the change";
+  searchLabel.setAttribute("for",search.id);search.placeholder="Event number, room, or words from the record";
   search.value=chronicleState.query;search.setAttribute("aria-describedby","chronicle-results");
   search.addEventListener("input",()=>{chronicleState.query=search.value;chronicleState.page=0;draw();});
   const clear=workshopButton(searchRow,"Clear search",()=>{
@@ -4435,7 +4435,9 @@ function renderChronicleRoom(content) {
         const key=`${encodeURIComponent(event.roomId)}-${event.sequence}`;
         reason.dataset.chronicleReason=key;
         reason.open=chronicleState.opened.has(key);
-        html("summary","","Read the recorded reason",reason).id=`chronicle-reason-${key}`;
+        // Published openings carry the builder's evidence in the reason field.
+        const label=event.kind==="room-open"?"Read what was built":"Read the recorded reason";
+        html("summary","",label,reason).id=`chronicle-reason-${key}`;
         reason.addEventListener("toggle",()=>rememberChronicleReason(reason));
         html("p","small",event.reason,reason);
       }
