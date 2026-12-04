@@ -1,14 +1,15 @@
 """Publishing while the history rebuilds (29 November): an upgrade no longer stops the public page."""
 from __future__ import annotations
 
-import marshal
 import tempfile
 import time
 from pathlib import Path
 from unittest.mock import patch
 
 from house import publish as publisher
+from house.history_writer_store import WriterStore
 from tests.support import HouseCase
+from tests.test_history_memory import writer_state
 
 
 class PublishWhileRebuildingTests(HouseCase):
@@ -24,10 +25,10 @@ class PublishWhileRebuildingTests(HouseCase):
 
     def rebuild(self, identity, seconds):
         with patch("house.publish.code_identity", return_value=identity):
-            return publisher.advance_rebuild(self.record, self.private, time.monotonic() + seconds)
+            return publisher._advance(self.record, time.monotonic() + seconds, private=self.private)
 
-    def cached_code(self, name=publisher.HISTORY_CACHE):
-        return marshal.loads((self.private / name).read_bytes())["code"]
+    def cached_code(self):
+        return writer_state(self.private)["code"]
 
     def test_new_events_publish_at_once_after_an_upgrade_and_the_rebuild_takes_over(self):
         self.build("old-code")
@@ -45,7 +46,7 @@ class PublishWhileRebuildingTests(HouseCase):
         self.assertEqual("mixed:old-code", self.cached_code())
         self.assertEqual({"replayed": events, "events": events, "promoted": True}, self.rebuild("new-code", 60))
         self.assertEqual("new-code", self.cached_code())
-        self.assertFalse((self.private / publisher.REBUILD_CACHE).exists())
+        self.assertFalse((self.private / WriterStore.REBUILD_NAME).exists())
 
         notes = {}
         body, summary, parts, _ = self.build("new-code", notes=notes)
@@ -63,17 +64,15 @@ class PublishWhileRebuildingTests(HouseCase):
             self.rebuild("second-code", 60)
         self.assertEqual("second-code", self.cached_code())
         self.record.append("say", "bob", {"text": "and another"})
-        (self.private / publisher.REBUILD_CACHE).write_bytes(marshal.dumps(
-            publisher.new_cache("second-code") | {"head": "x"}))
-        with patch("house.publish.code_identity", return_value="third-code"):
-            cache = publisher.load_cache(self.record, self.private / publisher.REBUILD_CACHE,
-                                         len(self.record.read()[1]), self.record.read()[2])
-        self.assertIsNone(cache, "an empty or foreign rebuild is never resumed")
+        self.assertFalse(self.rebuild("second-code", -1)["promoted"])
+        with patch("house.publish.new_cache", wraps=publisher.new_cache) as fresh:
+            self.assertTrue(self.rebuild("third-code", 60)["promoted"])
+        fresh.assert_called_once_with("third-code")
         self.assertEqual(1, extend.call_count)
 
     def test_an_old_cache_the_new_code_cannot_extend_stays_whole_and_the_rebuild_still_moves(self):
-        self.build("old-code")
-        served = (self.private / publisher.HISTORY_CACHE).read_bytes()
+        private = self.record.common / "house-home"
+        self.build("old-code", private=private)
         self.record.append("say", "bob", {"text": "after"})
         (self.record.common / "house-home").mkdir(exist_ok=True)
         real = publisher.extend_cache
@@ -83,16 +82,15 @@ class PublishWhileRebuildingTests(HouseCase):
                 raise KeyError("context field the new code expects")
             return real(cache, events, **options)
 
-        private = self.record.common / "house-home"
-        private.joinpath(publisher.HISTORY_CACHE).write_bytes(served)
         with patch("house.publish.code_identity", return_value="new-code"), \
                 patch("house.publish.extend_cache", side_effect=refuse_old), \
                 patch("house.publish.advance_rebuild", wraps=publisher.advance_rebuild) as advance:
             with self.assertRaises(KeyError):
                 publisher.publish(self.record, rebuild_budget=60)
         advance.assert_called_once()
-        self.assertEqual("new-code", marshal.loads(private.joinpath(publisher.HISTORY_CACHE).read_bytes())["code"],
-                         "the finished rebuild replaced the cache the new code could not extend")
+        with WriterStore(private) as writer:
+            self.assertEqual("new-code", writer.load()["code"],
+                             "the finished rebuild replaced the cache the new code could not extend")
 
     def test_publish_advances_the_rebuild_only_after_serving_an_old_cache(self):
         (self.record.common / "house-home").mkdir(exist_ok=True)

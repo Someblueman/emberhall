@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager, ExitStack
 import fcntl
 import gzip
 import json
 import os
 import re
+import shutil
 import stat
 import sys
 from html.parser import HTMLParser
@@ -14,18 +16,18 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
+import zlib
 from urllib.parse import urlsplit
 
 import hashlib
-import marshal
 
 from .body import export_inputs, projection as build_projection, replay, replay_context
 from .door_summary import _FrameReader, now_bytes
 from .record import Record
-from .public_history import Encoder, decode
+from .public_history import Encoder
 
-HISTORY_CACHE = "history-cache.marshal"
 HISTORY_COMPANION_CACHE = "history-companion-checkpoint.cache"
+VERIFIED_TREE = "history-published-tree"
 # Bump CACHE_FORMAT whenever frames replayed by older code must not be served beside new ones: a changed
 # frame shape or replay context, or a change to what a frame may show (a new redaction, say). A changed
 # format forces a full rebuild before the next publication; a changed code identity (CACHE_FORMAT and
@@ -33,8 +35,6 @@ HISTORY_COMPANION_CACHE = "history-companion-checkpoint.cache"
 # (see _history_with_cache and advance_rebuild). Other code changes keep the cache once its first frames
 # replay identically (frames_agree).
 CACHE_FORMAT = 2  # 2: long lists are stored as chunks (wire version 4)
-# A fresh history built by the current code beside the one being served (see advance_rebuild).
-REBUILD_CACHE = "history-cache.rebuild.marshal"
 # Each publication may spend up to this long, counted from its start, advancing that rebuild after it
 # has published, so it returns well inside the publisher's twenty-minute limit.
 REBUILD_BUDGET_SECONDS = 360
@@ -91,6 +91,14 @@ def committed_blob(record: Record, head: str, path: str, *, optional=False) -> b
     if len(metadata) != 3 or metadata[0] not in (b"100644", b"100755") or metadata[1] != b"blob":
         raise ValueError("Public file is not a regular blob: " + path)
     return record.git("cat-file", "blob", metadata[2].decode())
+
+
+def previous_blob(record, head, path):
+    """A missing blob from an earlier deployment can be dropped or rebuilt."""
+    try:
+        return committed_blob(record, head, path, optional=True)
+    except subprocess.CalledProcessError:
+        return None
 
 
 class RoomScripts(HTMLParser):
@@ -213,7 +221,8 @@ def building_balance(record: Record, head: str, days: int = 7) -> dict:
 FRAME_MODULES = ("body.py", "council.py", "governance.py", "life.py", "maintenance.py", "providers.py",
                  "public_history.py", "shelf.py", "shelf_gate.py", "windows.py", "work_metrics.py")
 # The sealed portions are also cut and written by their own modules.
-PORTION_MODULES = ("history_portion_publish.py", "history_portions.py", "history_runs.py")
+PORTION_MODULES = ("history_portion_publish.py", "history_portions.py", "history_runs.py",
+                   "history_run_blocks.py", "history_source.py")
 # Whenever any house code changes, the first events are replayed afresh and compared byte for byte with the
 # cached frames (about ten seconds), so a frame change made outside FRAME_MODULES is still caught when it
 # shows from the start. Bump CACHE_FORMAT for one that would only show later.
@@ -314,17 +323,10 @@ def write_private(path: Path, data: bytes) -> None:
 
 def read_companion_checkpoint(private):
     """Only the publisher's bounded private derived cache may seed reuse."""
-    from .history_companion_publish import MAX_REUSE_BYTES
-    try:
-        descriptor = os.open(private / HISTORY_COMPANION_CACHE,
-                             os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(descriptor, 'rb') as cached:
-            info = os.fstat(cached.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_REUSE_BYTES+65:
-                raise ValueError('Invalid private companion checkpoint')
-            return cached.read(MAX_REUSE_BYTES+66)
-    except (OSError, ValueError):
-        return None
+    from .history_cache import cache_key
+    from .history_companion_publish import MAX_REUSE_BYTES, read_private_state
+
+    return read_private_state(private / HISTORY_COMPANION_CACHE, MAX_REUSE_BYTES+65, key=cache_key(private))
 
 
 def companion_producer(private):
@@ -337,10 +339,14 @@ def companion_producer(private):
 
 def save_companion_checkpoint(private, body):
     if body is not None:
+        from .history_cache import cache_key, seal
+
+        path = private / HISTORY_COMPANION_CACHE
+        scope = f"file:{path.parent.name}/{path.name}".encode()
         try:
-            write_private(private / HISTORY_COMPANION_CACHE, body)
+            write_private(path, seal(body, cache_key(private), scope)+body)
         except OSError:
-            pass  # An optional derived cache must not undo a public ref update.
+            pass
 
 
 def history(record: Record, private: Path, observed_at: float | None = None) -> tuple[bytes, dict, dict[str, bytes]]:
@@ -350,12 +356,13 @@ def history(record: Record, private: Path, observed_at: float | None = None) -> 
     where the cache says (its node count is kept), so old parts keep their bytes and names and only
     new parts are added at the end. Everything after the last part stays in history.json.
 
-    Frames depend only on the events up to them, so the cache keeps the replay
-    context and the already encoded frames. It is used only for the exact same
-    house code and a journal that still contains the cached head; otherwise the
-    history is rebuilt from the start. marshal holds plain data and cannot run code.
+    Frames depend only on the events up to them. The authenticated writer
+    checkpoint keeps the replay context and the already encoded frames.
     """
-    body, summary, parts, _ = _history_with_cache(record, private, observed_at)
+    from .history_writer_store import WriterStore
+
+    with WriterStore(private) as writer:
+        body, summary, parts, _ = _history_with_cache(record, private, observed_at, writer=writer)
     return body, summary, parts
 
 
@@ -364,29 +371,26 @@ def new_cache(identity: str) -> dict:
             "nodes": [], "seen": {}, "frames": []}
 
 
-def load_cache(record: Record, path: Path, events: int, head: str) -> dict | None:
-    """A saved history cache still valid for this journal, whichever house code wrote it (see its "code")."""
-    try:
-        cache = marshal.loads(path.read_bytes())
-        if (cache.get("format") == CACHE_FORMAT and isinstance(cache.get("code"), str)
-                and 0 < cache["context"]["replayed"] <= events
-                and (cache["head"] == head or subprocess.run(
-                    ["git", "-C", str(record.root), "merge-base", "--is-ancestor", cache["head"], head],
-                    capture_output=True).returncode == 0)):
-            return cache
-    except (OSError, ValueError, EOFError, TypeError, KeyError, AttributeError):
-        pass
+def matching_cache(record, cache, events, head):
+    if (cache and cache.get("format") == CACHE_FORMAT and isinstance(cache.get("code"), str)
+            and 0 < cache["context"]["replayed"] <= events
+            and (cache["head"] == head or subprocess.run(
+                ["git", "-C", str(record.root), "merge-base", "--is-ancestor", cache["head"], head],
+                capture_output=True).returncode == 0)):
+        return cache
     return None
 
 
-def write_cache(path: Path, cache: dict) -> None:
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_bytes(marshal.dumps(cache))
-    temporary.chmod(0o600)
-    os.replace(temporary, path)
+def update_lesson_sequences(events, sequences, first, stop):
+    if hasattr(events, "update_lessons"):
+        events.update_lessons(sequences, first, stop)
+    else:
+        sequences.update((event["data"]["lesson"], seq)
+                         for seq, event in enumerate(events[first:stop], first+1) if event["op"] == "learn")
 
 
-def extend_cache(cache: dict, events: list, *, save=None, deadline: float | None = None) -> tuple[Encoder, bool]:
+def extend_cache(cache: dict, events: list, *, save=None, deadline: float | None = None,
+                 batch=REPLAY_BATCH) -> tuple[Encoder, bool]:
     """Replay events the cache has not seen, in batches, until done or past the deadline.
 
     A full rebuild used to hold every frame in memory at once and save nothing until the end; on
@@ -398,11 +402,17 @@ def extend_cache(cache: dict, events: list, *, save=None, deadline: float | None
     context = cache["context"]
     encoder = Encoder(cache["nodes"], cache["seen"], chunked=True)
     new_frames, saved = False, time.monotonic()
+    lesson_sequences = {}
+    if context["replayed"] < len(events):
+        update_lesson_sequences(events, lesson_sequences, 0, context["replayed"])
     while context["replayed"] < len(events):
         if deadline is not None and time.monotonic() >= deadline:
             break
         before = context["replayed"]
-        for frame in replay(events[:before + REPLAY_BATCH], context):
+        stop = min(before+batch, len(events))
+        update_lesson_sequences(events, lesson_sequences, before, stop)
+        frames = replay(events[:stop], context, lesson_sequences=lesson_sequences)
+        for frame in frames:
             cache["frames"].append(encoder.value(frame))
             encoder.appended(cache["frames"])  # a full chunk of the frame list joins the persistent table now
         new_frames = True
@@ -415,41 +425,44 @@ def extend_cache(cache: dict, events: list, *, save=None, deadline: float | None
     return encoder, new_frames
 
 
-def advance_rebuild(record: Record, private: Path, deadline: float) -> dict:
+def advance_rebuild(record: Record, private: Path, deadline: float, *, writer, journal) -> dict:
     """Build the history afresh with the current code beside the one being served, until the deadline.
 
     The rebuild is saved in its own file and resumed by later publications. Once it holds every event
     it replaces the served cache, and the next publication serves it (its sealed parts are cut anew).
     """
-    _, events, head, *_ = export_inputs(record)
+    _, events, head, *_ = export_inputs(record, read=journal.read)
     identity = code_identity()
-    path = private / REBUILD_CACHE
-    cache = load_cache(record, path, len(events), head)
-    if cache is None or cache["code"] != identity or not checked(cache, events, full_code_identity()):
+    cache = matching_cache(record, writer.load(), len(events), head)
+    full = full_code_identity()
+    if cache is None or cache["code"] != identity or not checked(cache, events, full):
         cache = new_cache(identity)  # none yet, or begun by code since replaced
-        cache["checked"] = full_code_identity()
+        cache["checked"] = full
+        writer.initialize(cache)
 
     def save() -> None:
         cache["head"] = head
-        write_cache(path, cache)
+        writer.save(cache)
 
-    extend_cache(cache, events, save=save, deadline=deadline)
+    extend_cache(cache, events, save=save, deadline=deadline, batch=16)
     save()
     replayed = cache["context"]["replayed"]
     done = replayed >= len(events)
-    if done:
-        os.replace(path, private / HISTORY_CACHE)
     return {"replayed": replayed, "events": len(events), "promoted": done}
 
 
-def seal_history_parts(private, cache, nodes, persistent, root):
+def seal_history_parts(private, cache, nodes, persistent, root, *, disk=False):
     """Cut the persistent source at the same limits that the reader enforces."""
     from .history_companion_publish import (
         MAX_PART_BYTES, MAX_PART_NODES, MAX_PART_SLOTS, MAX_RANGED_SOURCE_BYTES,
-        MAX_RANGED_SOURCE_NODES, MAX_RANGED_SOURCE_SLOTS, source_node_slots,
+        MAX_RANGED_SOURCE_NODES, MAX_RANGED_SOURCE_SLOTS, MAX_STREAMED_PARTS,
+        MAX_STREAMED_SOURCE_BYTES, MAX_STREAMED_SOURCE_NODES, MAX_STREAMED_SOURCE_SLOTS, source_node_slots,
     )
 
-    if len(nodes) > MAX_RANGED_SOURCE_NODES:
+    byte_limit, node_limit, slot_limit = MAX_RANGED_SOURCE_BYTES, MAX_RANGED_SOURCE_NODES, MAX_RANGED_SOURCE_SLOTS
+    if disk:
+        byte_limit, node_limit, slot_limit = MAX_STREAMED_SOURCE_BYTES, MAX_STREAMED_SOURCE_NODES, MAX_STREAMED_SOURCE_SLOTS
+    if len(nodes) > node_limit:
         raise ValueError("Public node allocation ceiling")
     existing = cache.get("parts", ())
     sealed = sum(part["nodes"] for part in existing)
@@ -495,9 +508,9 @@ def seal_history_parts(private, cache, nodes, persistent, root):
         size += len(piece)+1
         total_slots += cost
         generated_bytes += len(piece)+1
-        if generated_bytes > MAX_RANGED_SOURCE_BYTES:
+        if generated_bytes > byte_limit:
             raise ValueError("Public archive total byte ceiling")
-        if total_slots > MAX_RANGED_SOURCE_SLOTS:
+        if total_slots > slot_limit:
             raise ValueError("Public archive total slot ceiling")
         if size-1 >= PART_TARGET or len(pending) == MAX_PART_NODES:
             seal()
@@ -512,7 +525,7 @@ def seal_history_parts(private, cache, nodes, persistent, root):
         if (tail_slots > MAX_PART_SLOTS or len(tail) >= MAX_PART_NODES or tail_bytes >= MAX_PART_BYTES):
             raise ValueError("Public inline tail ceiling")
         tail.append(piece)
-    if total_slots+tail_slots > MAX_RANGED_SOURCE_SLOTS:
+    if total_slots+tail_slots > slot_limit:
         raise ValueError("Public archive total slot ceiling")
 
     def prefix(entries):
@@ -531,16 +544,39 @@ def seal_history_parts(private, cache, nodes, persistent, root):
     body = (header + ",".join(pending + tail) + "]}").encode()
     if len(body) > MAX_PART_BYTES:
         raise ValueError("Public inline tail byte ceiling")
+    if disk and len(cache["parts"])+int(spill is not None) > MAX_STREAMED_PARTS:
+        raise ValueError("Public archive sealed part count ceiling")
     parts = {}
     used = len(body)
+    part_stats = {}
     for number, entry in enumerate(cache["parts"]):
-        data = part_bytes(private, cache, number)
+        if disk:
+            from .history_cache import git_blob_oid
+            from .history_portion_publish import FileBlob, file_stamp
+
+            sealed_path = private / PARTS_DIR / entry["path"].rsplit("/", 1)[-1]
+            known = cache.get("part_stats", {}).get(entry["sha256"])
+            previous = None
+            if isinstance(known, tuple) and len(known) == 2:
+                stamp, oid = known
+                previous = FileBlob(sealed_path, stamp[2], entry["sha256"], stamp, oid)
+            if previous is not None and previous.unchanged():
+                data = previous
+            else:
+                raw = part_bytes(private, cache, number)
+                stamp = file_stamp(sealed_path)
+                data = FileBlob(sealed_path, len(raw), entry["sha256"], stamp, git_blob_oid(raw))
+            part_stats[entry["sha256"]] = (data.check, data.oid)
+        else:
+            data = part_bytes(private, cache, number)
         used += len(data)
-        if used > MAX_RANGED_SOURCE_BYTES:
+        if used > byte_limit:
             raise ValueError("Public archive total byte ceiling")
         parts[entry["path"]] = data
+    if disk:
+        cache["part_stats"] = part_stats
     if spill is not None:
-        if used+len(spill) > MAX_RANGED_SOURCE_BYTES:
+        if used+len(spill) > byte_limit:
             raise ValueError("Public archive total byte ceiling")
         parts[spill_entry["path"]] = spill
     return body, parts, changed
@@ -551,17 +587,35 @@ def _history_with_cache(
     private: Path,
     observed_at: float | None = None,
     notes: dict | None = None,
+    writer=None,
+    journal=None,
+    disk=False,
 ) -> tuple[bytes, dict, dict[str, bytes], dict]:
-    final, events, head, source_head, commits, observed_at = export_inputs(record, observed_at)
+    if writer is None:
+        from .history_writer_store import WriterStore
+
+        with WriterStore(private) as opened:
+            body, summary, parts, snapshot = _history_with_cache(
+                record, private, observed_at, notes, writer=opened, journal=journal, disk=disk)
+            snapshot["nodes"] = snapshot["nodes"][:]
+            return body, summary, parts, snapshot
+    if journal is None:
+        inputs = export_inputs(record, observed_at)
+    else:
+        inputs = export_inputs(record, observed_at, read=journal.read)
+    final, events, head, source_head, commits, observed_at = inputs
     identity = code_identity()
-    path = private / HISTORY_CACHE
     # Any change to the house code used to throw the cache away, and a full rebuild of the history
     # takes over an hour: on 28 November an upgrade left the public page still for two hours while the
     # publisher was killed at its limit and resumed again and again. Now a cache written by older code
     # is kept serving, and new events are added to it by the current code, so the page moves on within
     # a minute. A fresh history is built beside it (advance_rebuild) and replaces it once caught up.
-    loaded = load_cache(record, path, len(events), head)
-    cache = loaded or new_cache(identity)
+    loaded = matching_cache(record, writer.load(), len(events), head)
+    if loaded is None:
+        cache = new_cache(identity)
+        writer.initialize(cache)
+    else:
+        cache = loaded
     before, loaded_code = cache.get("checked"), cache["code"]
     if loaded is None:
         cache["checked"] = full_code_identity()
@@ -579,14 +633,14 @@ def _history_with_cache(
 
     def save() -> None:
         cache["head"] = head
-        write_cache(path, cache)
+        writer.save(cache)
 
     if loaded is not None and (cache.get("checked") != before or cache["code"] != loaded_code):
         save()  # keep the verdict even if this publication fails below
 
     # If the current code cannot extend an older cache, this raises and the served cache stays as it
     # is; publish() then advances the fresh rebuild, which replaces it once caught up.
-    encoder, new_frames = extend_cache(cache, events, save=save)
+    encoder, new_frames = extend_cache(cache, events, save=save, batch=8 if disk else REPLAY_BATCH)
     context = cache["context"]
     if not cache["frames"]:
         raise ValueError("No journal frames to publish")
@@ -595,18 +649,19 @@ def _history_with_cache(
     top = build_projection(final, head, source_head, observed_at, commits, [], context["scars"])
     root = encoder.intern({key: encoder.sequence(cache["frames"]) if key == "frames" else encoder.value(value)
                            for key, value in top.items()})
-    body, parts, changed_parts = seal_history_parts(private, cache, encoder.nodes, encoder.mark, root)
+    part_stats = cache.get("part_stats")
+    body, parts, changed_parts = seal_history_parts(private, cache, encoder.nodes, encoder.mark, root,
+                                                    disk=disk)
     encoder.forget()
     if changed_parts:
         for stale in (private / PARTS_DIR).glob("part-*"):
             if "history/" + stale.name not in parts:
                 stale.unlink(missing_ok=True)
-    if new_frames or changed_parts or cache.get("head") != head:
+    if new_frames or changed_parts or cache.get("head") != head or loaded is None or part_stats != cache.get("part_stats"):
         save()
-    from .craft_outcomes import PUBLIC_WINDOW
     snapshot = {
         "final": final,
-        "recent_events": events[-PUBLIC_WINDOW:],
+        "journal_events": events if journal is not None else None,
         "head": head,
         "source_head": source_head,
         "commits": commits,
@@ -624,7 +679,9 @@ def _current_projection(snapshot: dict, *, bounded_runs=False, history_contract=
     """The present view as a decoded public projection (latest frame only)."""
     try:
         frames, nodes = snapshot["frames"], snapshot["nodes"]
-        if not isinstance(frames, list) or not frames or not isinstance(nodes, list):
+        from .history_writer_store import StoredNodes
+
+        if not isinstance(frames, list) or not frames or not isinstance(nodes, (list, StoredNodes)):
             raise ValueError("No current frame to publish")
         reader = _FrameReader(frames, nodes)
         last = len(frames) - 1
@@ -662,7 +719,7 @@ def _current_projection(snapshot: dict, *, bounded_runs=False, history_contract=
 def current_snapshot_files(snapshot: dict, *, bounded_runs=False, history_contract=True) -> dict[str, bytes]:
     """Build the present view by resolving only nodes reachable from the latest frame."""
     projection = _current_projection(snapshot, bounded_runs=bounded_runs, history_contract=history_contract)
-    body = json.dumps(projection, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
+    body = json.dumps(projection, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8", "backslashreplace")
     if len(body) <= min(CURRENT_SNAPSHOT_TARGET_BYTES, CURRENT_SNAPSHOT_MAX_BYTES):
         return {"current.json": body}
     # GitHub Pages serves these as static files. Keep the complete projection
@@ -708,7 +765,7 @@ def retain_current_snapshots(record: Record, previous: str | None, contents: dic
         # The previous listing also bootstraps retention on the first upgraded
         # publication. A plain (large) snapshot is not a companion listing.
         for name in ("current.json", CURRENT_RETENTION_INDEX):
-            raw = committed_blob(record, previous, name, optional=True)
+            raw = previous_blob(record, previous, name)
             if raw is None or len(raw) > 4096:
                 continue
             try:
@@ -726,7 +783,7 @@ def retain_current_snapshots(record: Record, previous: str | None, contents: dic
         if not isinstance(path, str) or not CURRENT_COMPANION.fullmatch(path) or path in seen:
             continue
         seen.add(path)
-        body = committed_blob(record, previous, path, optional=True)
+        body = previous_blob(record, previous, path)
         if body is None or len(body) > MAX_PUBLIC_BLOB or hashlib.sha256(body).hexdigest()[:16] != path[8:24]:
             continue
         if size + len(body) > CURRENT_RETAINED_BYTES:
@@ -740,17 +797,22 @@ def retain_current_snapshots(record: Record, previous: str | None, contents: dic
         contents[CURRENT_RETENTION_INDEX] = json.dumps(retained, separators=(",", ":")).encode()
 
 
-def chronicle_body(record: Record, contents: dict[str, bytes]) -> bytes:
+def chronicle_body(record: Record, contents: dict[str, bytes], snapshot=None) -> bytes:
     """The Chronicle Room page for the journal as it stands now."""
     from . import chronicle_page
-    state, events, _ = record.read()
-    numbered = [event | {"sequence": sequence} for sequence, event in enumerate(events, 1)]
-    return chronicle_page.render_html(chronicle_page.select_milestones(numbered), through=len(numbered),
+    events = snapshot.get("journal_events") if snapshot is not None else None
+    if events is None:
+        state, events, _ = record.read()
+        numbered = [event | {"sequence": sequence} for sequence, event in enumerate(events, 1)]
+    else:
+        state = snapshot["final"]
+        numbered = list(events.chronicle_events())
+    return chronicle_page.render_html(chronicle_page.select_milestones(numbered), through=len(events),
                                       house_id=state.get("house_id"),
                                       catalog=json.loads(contents.get("projects.json", b"null"))).encode()
 
 
-def retain_history_companions(contents, read_previous):
+def retain_history_companions(contents, read_previous, *, range_checks=None):
     """Keep distinct verified companion sets for the retained portion identities.
 
     Mutable listing names always describe the new head. Cached old listings
@@ -789,6 +851,8 @@ def retain_history_companions(contents, read_previous):
         except ValueError:
             pass
     retained, seen, charged = [], set(), 0
+    checked = set()
+    known = range_checks if range_checks is not None else set()
     for candidate in candidates:
         try:
             root = candidate["ranges"] if "ranges" in candidate else candidate["rooms"]
@@ -801,7 +865,26 @@ def retain_history_companions(contents, read_previous):
             bundle = json.dumps(candidate, sort_keys=True, separators=(",", ":"))
             if bundle in seen:
                 continue
-            additions = {}
+            additions, proofs, requests = {}, set(), []
+            if "ranges" in candidate:
+                first = 1
+                for last, *seals in ranges.validate_index(root, {**identity, "last_sequence": identities[key]}):
+                    for kind, descriptor in zip(ranges.KINDS, seals):
+                        requests.append((kind, ranges.seal_listing(kind, descriptor, identity), first, last))
+                    first = last + 1
+            else:
+                requests.extend((kind, candidate[kind], None, None) for kind in kinds[:2])
+            requests.append(("changes", candidate["changes"], None, None))
+            missing = {listing["path"]: listing["compressed_bytes" if kind == "changes" else "bytes"]
+                       for kind, listing, _, _ in requests if listing["path"] not in contents}
+            if any(type(size) is not int or not 0 < size <= 2_000_000 for size in missing.values()):
+                raise ValueError("Unsafe retained companion size")
+            if charged + sum(missing.values()) > HISTORY_COMPANION_RETAINED_BYTES:
+                continue
+            prefetched = None
+            if missing and "ranges" in candidate and hasattr(read_previous, "companion_batch"):
+                prefetched = read_previous.companion_batch(missing)
+
             def verify(kind, listing, first=None, last=None):
                 path, digest = listing["path"], listing["sha256"]
                 size = listing["compressed_bytes" if kind == "changes" else "bytes"]
@@ -811,7 +894,7 @@ def retain_history_companions(contents, read_previous):
                     raise ValueError("Unsafe retained companion")
                 body = contents.get(path)
                 if body is None:
-                    body = read_previous(path, size)
+                    body = prefetched.get(path) if prefetched is not None else read_previous(path, size)
                 if body is None:
                     raise ValueError("Missing retained companion")
                 if path not in contents:
@@ -825,17 +908,18 @@ def retain_history_companions(contents, read_previous):
                     else:
                         module.open_index(listing, body, identity)
                 else:
-                    ranges.open_range(kind, listing, body, identity, first, last)
-            if "ranges" in candidate:
-                first = 1
-                for last, *seals in ranges.validate_index(root, {**identity, "last_sequence": identities[key]}):
-                    for kind, seal in zip(ranges.KINDS, seals):
-                        verify(kind, ranges.seal_listing(kind, seal, identity), first, last)
-                    first = last + 1
-            else:
-                for kind in kinds[:2]:
-                    verify(kind, candidate[kind])
-            verify("changes", candidate["changes"])
+                    proof = ranges.range_proof(kind, listing, first, last)
+                    if isinstance(body, ranges.CheckedRange) and body.proof == proof:
+                        pass
+                    elif proof in known or proof in checked:
+                        if len(body) != size or hashlib.sha256(body).hexdigest() != digest:
+                            raise ValueError("Previously checked range differs from its seal")
+                    else:
+                        ranges.open_range(kind, listing, body, identity, first, last)
+                    proofs.add(proof)
+
+            for item in requests:
+                verify(*item)
             cost = sum(map(len, additions.values()))
             if charged + cost > HISTORY_COMPANION_RETAINED_BYTES or len(changes.packed([*retained, candidate])) > 131072:
                 continue
@@ -847,7 +931,11 @@ def retain_history_companions(contents, read_previous):
         charged += cost
         seen.add(bundle)
         retained.append(candidate)
+        checked.update(proofs)
     contents[manifest] = changes.packed(retained)
+    if range_checks is not None:
+        range_checks.clear()
+        range_checks.update(checked)
 
 
 def archive_previous_blobs(record, previous, requests):
@@ -856,13 +944,18 @@ def archive_previous_blobs(record, previous, requests):
     Tree sizes are checked before requesting any body. Returned bytes still go
     through the complete Archive seal validator; Git identity is not that seal.
     """
+    return previous_blobs(record, previous, requests, r"history/archive-[0-9a-f]{64}\.json\.gz",
+                          256_000, ARCHIVE_RETAINED_BYTES)
+
+
+def previous_blobs(record, previous, requests, pattern, file_limit, total_limit):
     requests = dict(requests)
     if (len(requests) > 8000
-            or any(not re.fullmatch(r"history/archive-[0-9a-f]{64}\.json\.gz", name)
-                   or type(limit) is not int or not 0 < limit <= 256_000
+            or any(not re.fullmatch(pattern, name)
+                   or type(limit) is not int or not 0 < limit <= file_limit
                    for name, limit in requests.items())
-            or sum(requests.values()) > ARCHIVE_RETAINED_BYTES):
-        raise ValueError("Invalid retained Archive read budget")
+            or sum(requests.values()) > total_limit):
+        raise ValueError("Invalid retained history read budget")
     result = dict.fromkeys(requests)
     names = list(requests)
     for start in range(0, len(names), 128):
@@ -971,12 +1064,92 @@ def retain_archive_history(contents, read_previous):
     contents[ARCHIVE_RETAINED_INDEX] = json.dumps(retained, separators=(",", ":")).encode()
 
 
+class RetryHistoryCache(ValueError):
+    """A prepared publication failed validation before the public ref changed."""
+
+
+CACHE_DIRS = ("history-segment-cache", "history-source-cache", "history-portion-cache", "history-run-blocks")
+RANGE_CHECKS = "history-range-checks"
+
+
+def maintain_private_history(private, *, discard=False):
+    from .history_cache import clean_temps
+
+    for folder in (private, private / PARTS_DIR, *(private / name for name in CACHE_DIRS)):
+        clean_temps(folder)
+    for name in ("history-cache.marshal", "history-cache.rebuild.marshal", HISTORY_COMPANION_CACHE):
+        (private / (name+".tmp")).unlink(missing_ok=True)
+    for path in (private / PARTS_DIR).glob("part-*.json.tmp"):
+        if re.fullmatch(r"part-[0-9]{4,}-[0-9a-f]{16}\.json\.tmp", path.name):
+            path.unlink(missing_ok=True)
+    # The old receipt is no longer a source of object IDs.
+    (private / "history-git-blobs").unlink(missing_ok=True)
+    if discard:
+        for name in (RANGE_CHECKS, "history-archive-checkpoint.cache",
+                     "history-run-state.cache", "history-runs.cache"):
+            (private / name).unlink(missing_ok=True)
+        for name in CACHE_DIRS:
+            folder = private / name
+            if folder.is_dir():
+                for path in folder.iterdir():
+                    if re.fullmatch(r"[0-9a-f]{64}(?:\.entry\.json|\.json\.gz)?", path.name):
+                        path.unlink(missing_ok=True)
+
+
+INDEX_STAGE = re.compile(r"house-public-index-[a-z0-9_]{8}\Z")
+
+
+def clean_public_staging(private):
+    """The repository's publisher lock prevents a new stage from racing this scan."""
+    for path in private.iterdir():
+        if not INDEX_STAGE.fullmatch(path.name) or path.is_symlink() or not path.is_dir():
+            continue
+        try:
+            fd = os.open(path / "lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "rb+") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                shutil.rmtree(path)
+        except OSError:
+            continue
+
+
+def fallback_staging(private, *, create=False):
+    directory_id = hashlib.sha256(os.fsencode(private.resolve())).hexdigest()
+    folder = Path(tempfile.gettempdir()) / ("house-public-staging-" + directory_id)
+    if create:
+        folder.mkdir(mode=0o700, exist_ok=True)
+    try:
+        info = folder.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError("Publication staging directory is not private")
+    clean_public_staging(folder)
+    return folder
+
+
+@contextmanager
+def public_staging(private):
+    with tempfile.TemporaryDirectory(prefix="house-public-index-", dir=private, ignore_cleanup_errors=True) as folder:
+        with (Path(folder) / "lock").open("a+b") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield Path(folder), lock.fileno()
+
+
 def publish(record: Record, *, push=False, rebuild_budget: float = REBUILD_BUDGET_SECONDS) -> dict:
     """Publish the house; if its history cache came from older code, then advance the fresh rebuild."""
+    from sqlite3 import DatabaseError
+    from .history_writer_store import InvalidWriterCache
+
     started = time.monotonic()
     notes: dict = {}
     try:
-        result = _publish(record, push=push, notes=notes)
+        try:
+            result = _publish(record, push=push, notes=notes)
+        except (DatabaseError, InvalidWriterCache):
+            result = _publish(record, push=push, notes=notes, reset_writer=True, reset_derivatives=True)
+        except RetryHistoryCache:
+            result = _publish(record, push=push, notes=notes, reset_derivatives=True)
     except Exception as error:
         # Old frames the current code cannot extend or publish: keep the rebuild moving so that it
         # replaces them, rather than failing the same way at every attempt with nothing advancing.
@@ -989,29 +1162,59 @@ def publish(record: Record, *, push=False, rebuild_budget: float = REBUILD_BUDGE
                 pass  # the publication's own failure is the one to report
         raise
     if notes.get("stale"):
-        result = result | {"rebuild": _advance(record, started + rebuild_budget)}
+        try:
+            rebuild = _advance(record, started + rebuild_budget)
+        except Exception as error:
+            rebuild = {"promoted": False, "error": str(error) or type(error).__name__}
+        result = result | {"rebuild": rebuild}
     return result
 
 
-def _advance(record: Record, deadline: float) -> dict:
+def _advance(record: Record, deadline: float, *, private=None) -> dict:
     import gc
+    from sqlite3 import DatabaseError
+    from .history_journal import VerifiedJournal
+    from .history_writer_store import InvalidWriterCache, WriterStore
+
     gc.collect()  # the served cache is no longer referenced; keep only one in memory at a time
-    private = record.common / "house-home"
+    if private is None:
+        private = record.common / "house-home"
     with (private / "publisher.lock").open("a+b") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return advance_rebuild(record, private, deadline)
+        journal_path = private / "history-verified.sqlite3"
+        writer_path = private / WriterStore.REBUILD_NAME
+
+        def attempt():
+            with (WriterStore(private, name=WriterStore.REBUILD_NAME) as writer,
+                  VerifiedJournal(journal_path, record, full_code_identity()) as journal):
+                return advance_rebuild(record, private, deadline, writer=writer, journal=journal)
+
+        try:
+            result = attempt()
+        except (DatabaseError, InvalidWriterCache):
+            journal_path.unlink(missing_ok=True)
+            writer_path.unlink(missing_ok=True)
+            result = attempt()
+        if result["promoted"]:
+            os.replace(writer_path, private / WriterStore.NAME)
+        return result
 
 
 def prepare_history_fragments(history_body, parts, public_nodes, identity, count, private, *,
-                              ranged, archive_requested, bounded_runs=False, history_contract=True, run_generation=None):
+                              ranged, archive_requested, bounded_runs=False, history_contract=True,
+                              run_generation=None, disk=False, cold=False):
     """Prepare and verify one publication's history before updating its public ref."""
-    from .history_portion_publish import portion_files, portion_files_from_wire
+    from .history_portion_publish import portion_files, portion_files_from_wire, segmented_portion_files
     from . import history_companion_ranges as ranges
-    from .history_companion_publish import MAX_BUNDLE_BYTES, PublicViews
+    from .history_companion_publish import MAX_BUNDLE_BYTES, IncrementalProducer, PublicViews
     views = None
-    if ranged:
-        views = PublicViews(history_body, parts, public_nodes, source_cache=private / "history-source-cache")
     extended_listings = bounded_runs and history_contract
+    if ranged and extended_listings:
+        from .history_source import SegmentedViews
+
+        views = SegmentedViews(history_body, parts, private / "history-segment-cache")
+    elif ranged:
+        views = PublicViews(history_body, parts, public_nodes, source_cache=private / "history-source-cache")
     archive_files, archive_transfer = {}, 0
     if archive_requested:
         from . import history_archive_index as archive
@@ -1033,7 +1236,7 @@ def prepare_history_fragments(history_body, parts, public_nodes, identity, count
     if ranged:
         companion_files, index, checkpoint = ranges.prepare_incremental(
             history_body, parts, public_nodes=public_nodes, expected_identity={**identity, "last_sequence": count},
-            checkpoint=read_companion_checkpoint(private), views=views)
+            checkpoint=None if cold else read_companion_checkpoint(private), views=views)
         costs = ranges.transfers(companion_files, index)
 
         def reserve(first, stop):
@@ -1041,7 +1244,10 @@ def prepare_history_fragments(history_body, parts, public_nodes, identity, count
     else:
         reserve = MAX_BUNDLE_BYTES + archive_transfer
     cache = private / "history-portion-cache"
-    if views is not None:
+    if ranged and extended_listings:
+        files, stats = segmented_portion_files(views, cache, codec_identity=portion_identity(),
+                                              overhead=reserve, run_generation=run_generation, disk=disk)
+    elif views is not None:
         verified_wire = views.wire
         del views  # Release source fingerprints before the portion codec builds its own table.
         files, stats = portion_files_from_wire(verified_wire, None, cache, codec_identity=portion_identity(),
@@ -1057,7 +1263,7 @@ def prepare_history_fragments(history_body, parts, public_nodes, identity, count
         cold = ranges.verify_visit(portion_body, index, costs, archive_transfer + stats.get("run_transfer", 0))
         ranges.legacy_listings(companion_files, index)
     else:
-        producer = companion_producer(private)
+        producer = companion_producer(private) if not cold else IncrementalProducer()
         companion_files, stats = producer.prepare(
             history_body, parts, portion_listing=json.loads(portion_body), extra_transfer_bytes=archive_transfer,
             public_nodes=public_nodes, expected_identity=identity)
@@ -1076,12 +1282,143 @@ def prepare_history_fragments(history_body, parts, public_nodes, identity, count
     return files, checkpoint, cold
 
 
-def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
+def verified_previous_blobs(record, previous, contents):
+    """Use only existing Git blobs at their verified path and expected content hash."""
+    from .history_portion_publish import FileBlob
+
+    if not previous:
+        return {}
+    candidates = {}
+    for name, body in contents.items():
+        if isinstance(body, FileBlob) and re.fullmatch(r"[0-9a-f]{40}", body.oid or "") and body.unchanged():
+            candidates[name.encode()] = (body.oid, len(body))
+    if not candidates:
+        return {}
+    try:
+        existing = {}
+        for entry in record.git("ls-tree", "-r", "-z", "--full-tree", previous).split(b"\0"):
+            if not entry:
+                continue
+            metadata, name = entry.split(b"\t", 1)
+            mode, kind, oid = metadata.split()
+            if name in candidates and mode == b"100644" and kind == b"blob" and oid.decode() == candidates[name][0]:
+                existing[name] = oid.decode()
+        expected = {oid: candidates[name][1] for name, oid in existing.items()}
+        if not expected:
+            return {}
+        queries = ("\n".join(expected)+"\n").encode()
+        response = record.git("cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)",
+                              data=queries).decode().splitlines()
+        verified = {oid for oid, line in zip(expected, response, strict=True)
+                    if line == f"{oid} blob {expected[oid]}"}
+        return {name.decode(): oid for name, oid in existing.items() if oid in verified}
+    except (ValueError, subprocess.CalledProcessError):
+        return {}
+
+
+def publication_blobs_present(record, previous):
+    """Check every blob named by an otherwise unchanged Git publication."""
+    try:
+        entries = record.git("ls-tree", "-r", "-z", "--full-tree", previous).split(b"\0")
+        objects = set()
+        for entry in entries:
+            if entry:
+                _, kind, oid = entry.split(b"\t", 1)[0].split()
+                if kind != b"blob":
+                    return False
+                objects.add(oid)
+        if not objects:
+            return False
+        queries = sorted(objects)
+        response = record.git("cat-file", "--batch-check=%(objectname) %(objecttype)",
+                              data=b"\n".join(queries)+b"\n").splitlines()
+        return response == [oid+b" blob" for oid in queries]
+    except (ValueError, subprocess.CalledProcessError):
+        return False
+
+
+def publication_tree(git, contents, temp, reused):
+    from .history_portion_publish import FileBlob
+
+    git("read-tree", "--empty")
+    names, paths = [], []
+    for number, (name, body) in enumerate(contents.items()):
+        if name in reused:
+            continue
+        path = Path(temp) / f"blob-{number}"
+        if isinstance(body, FileBlob):
+            if body.unchanged():
+                path = body.path
+            else:
+                path.write_bytes(body.read())
+        else:
+            path.write_bytes(body)
+        paths.append(str(path))
+        names.append(name)
+    hashed = []
+    for start in range(0, len(paths), 128):
+        hashed.extend(git("hash-object", "-w", "--no-filters", "--", *paths[start:start+128]).splitlines())
+    blobs = dict(reused)
+    for name, oid in zip(names, hashed, strict=True):
+        body = contents[name]
+        if isinstance(body, FileBlob) and body.oid is not None and oid != body.oid:
+            raise ValueError("A prepared public file changed before Git indexed it")
+        blobs[name] = oid
+    entries = b"".join(f"100644 {blobs[name]}\t{name}".encode() + b"\0" for name in contents)
+    git("update-index", "-z", "--index-info", data=entries)
+    return git("write-tree")
+
+
+def _publish(record: Record, *, push=False, notes: dict | None = None, reset_writer=False,
+             reset_derivatives=False) -> dict:
+    from .history_cache import cache_key
+
     private = record.common / "house-home"
     private.mkdir(mode=0o700, exist_ok=True)
-    with (private / "publisher.lock").open("a+b") as lock:
+    with (private / "publisher.lock").open("a+b") as lock, ExitStack() as staging:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        history_body, summary, parts, snapshot = _history_with_cache(record, private, notes=notes)
+        try:
+            clean_public_staging(private)
+            cache_key(private)
+            stage = staging.enter_context(public_staging(private))
+        except OSError as error:
+            # Keep only an unfinished rebuild here, so a publisher timeout
+            # can resume the cold work without trusting any original cache.
+            scratch = fallback_staging(private, create=True)
+            work = scratch / "rebuild"
+            stage = staging.enter_context(public_staging(scratch))
+            result = _publish_locked(record, work, stage, push=push, notes=notes,
+                                     reset_writer=reset_writer, reset_derivatives=True)
+            shutil.rmtree(work, ignore_errors=True)
+            return result | {"cache": "cold", "cache_detail": str(error)}
+        try:
+            scratch = fallback_staging(private)
+        except (OSError, ValueError):
+            scratch = None  # Existing external scratch cannot affect a normal publication.
+        result = _publish_locked(record, private, stage, push=push, notes=notes,
+                                 reset_writer=reset_writer, reset_derivatives=reset_derivatives)
+        if scratch is not None:
+            shutil.rmtree(scratch / "rebuild", ignore_errors=True)
+        return result
+
+
+def _publish_locked(record, private, stage, *, push, notes, reset_writer=False, reset_derivatives=False):
+    from .history_companion_publish import read_private_state, save_private_state
+    from .history_portion_publish import FileBlob
+    from .history_writer_store import InvalidWriterCache, WriterStore
+    from .history_journal import VerifiedJournal
+
+    private.mkdir(mode=0o700, exist_ok=True)
+    with ExitStack() as stack:
+        maintain_private_history(private, discard=reset_derivatives)
+        journal_path = private / "history-verified.sqlite3"
+        if reset_writer:
+            (private / WriterStore.NAME).unlink(missing_ok=True)
+            journal_path.unlink(missing_ok=True)
+        writer = stack.enter_context(WriterStore(private))
+        journal = stack.enter_context(VerifiedJournal(journal_path, record, full_code_identity()))
+        history_body, summary, parts, snapshot = _history_with_cache(record, private, notes=notes, writer=writer,
+                                                                    journal=journal, disk=True)
         next_companion_checkpoint = None
         head = summary["source_head"]
         if not head:
@@ -1097,9 +1434,10 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
             contents["404.html"] = missing_page
         contents.update(project_contents(record, head))
         if b"craft.json" in contents["house.js"]:
-            from .craft_outcomes import public_window
+            from .craft_outcomes import PUBLIC_WINDOW, PUBLIC_WINDOW_BYTES, public_window
+
             contents["craft.json"] = json.dumps(public_window(
-                snapshot["recent_events"], summary["seq"], summary["journal_head"], head,
+                journal.recent(PUBLIC_WINDOW, PUBLIC_WINDOW_BYTES), summary["seq"], summary["journal_head"], head,
             ), separators=(",", ":")).encode()
         # Only the Chronicle page is public, never its journal input. It is
         # rebuilt from the journal on every publication so it cannot go stale;
@@ -1107,7 +1445,9 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
         chronicle = committed_blob(record, head, "site/chronicle/index.html", optional=True)
         if chronicle is not None:
             try:
-                chronicle = chronicle_body(record, contents)
+                chronicle = chronicle_body(record, contents, snapshot)
+            except InvalidWriterCache:
+                raise
             except (OSError, ValueError, KeyError, TypeError):
                 pass
             contents["chronicle/index.html"] = chronicle
@@ -1200,16 +1540,15 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
                     record.git("update-ref", recovery, previous, "0" * 40)
                 parent = remote_head
                 recovering = True
-        if previous:
+        proof_path = private / VERIFIED_TREE
+        proof = read_private_state(proof_path, 256, key=writer.key)
+        if previous and not recovering and proof == previous.encode():
             try:
-                old = json.loads(record.git("show", previous + ":head.json"))
-                current_wire = old.get("history_version") == 4
+                old = json.loads(previous_blob(record, previous, "head.json") or b"{}")
             except ValueError:
-                old_wire = json.loads(record.git("show", previous + ":history.json"))
-                old = decode(old_wire, lambda path: record.git("show", previous + ":" + path))
-                current_wire = old_wire.get("version") == 4
-            if (not recovering and current_wire
-                    and (old["journal_head"], old["source_head"]) == (summary["journal_head"], summary["source_head"])
+                old = {}
+            if (isinstance(old, dict) and old.get("history_version") == 4
+                    and (old.get("journal_head"), old.get("source_head")) == (summary["journal_head"], summary["source_head"])
                     and record.git("ls-tree", previous, "--", "current.json")
                     and (not portion_requested or (old.get("history_portions_version") == summary["history_portions_version"]
                          and old.get("history_companions_version") == companion_version
@@ -1219,80 +1558,102 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
                          and record.git("ls-tree", previous, "--", "archive.json")))
                     and (not bounded_runs or (old.get("history_runs_version") == summary["history_runs_version"]
                          and old.get("history_run_generation") == summary["history_run_generation"]
-                         and record.git("ls-tree", previous, "--", run_directory)))):
+                         and record.git("ls-tree", previous, "--", run_directory)))
+                    and publication_blobs_present(record, previous)):
                 if push:
                     record.git("push", "origin", ref + ":" + ref)
                     if record.git("ls-remote", "origin", ref).decode().split()[0] != previous:
                         raise ValueError("remote Pages commit not verified")
                 return {"changed": False, "commit": previous, "pushed": push}
-        if portion_requested:
-            from .history_portion_publish import retain_listings
-            # All fragments are prepared and verified before creating a Git
-            # tree. Borrow only the cache nodes already proven by public seals.
-            identity = {"house_id": snapshot["final"]["house_id"],
-                        "journal_head": summary["journal_head"], "source_head": head}
-            portion_contents, next_companion_checkpoint, _ = prepare_history_fragments(
-                history_body, parts, snapshot["nodes"], identity, summary["seq"], private,
-                ranged=ranged, archive_requested=archive_requested, bounded_runs=bounded_runs,
-                history_contract=history_contract, run_generation=snapshot.get("run_generation"))
-            def previous_portion(path, limit):
-                if not previous:
-                    return None
+        try:
+            if portion_requested:
+                from .history_portion_publish import retain_listings
+                # Prepare and verify all fragments before creating a Git tree.
+                identity = {"house_id": snapshot["final"]["house_id"],
+                            "journal_head": summary["journal_head"], "source_head": head}
+                inputs = parts
+                if not (ranged and history_contract):
+                    def inputs(name):
+                        value = parts[name]
+                        return value.read() if isinstance(value, FileBlob) else value
+                portion_contents, next_companion_checkpoint, _ = prepare_history_fragments(
+                    history_body, inputs, None, identity, summary["seq"], private,
+                    ranged=ranged, archive_requested=archive_requested, bounded_runs=bounded_runs,
+                    history_contract=history_contract, run_generation=snapshot.get("run_generation"), disk=True,
+                    cold=reset_derivatives)
+                def previous_portion(path, limit):
+                    if not previous:
+                        return None
+                    try:
+                        size = int(record.git("cat-file", "-s", previous + ":" + path))
+                    except (ValueError, subprocess.CalledProcessError):
+                        return None
+                    if size > limit:
+                        return None
+                    return previous_blob(record, previous, path)
+                previous_portion.prefetch = lambda requests: archive_previous_blobs(record, previous, requests)
+                if previous:
+                    previous_portion.companion_batch = lambda requests: previous_blobs(
+                        record, previous, requests, r"history/(?:rooms|summary|changes)-[0-9a-f]{64}\.json\.gz",
+                        2_000_000, HISTORY_COMPANION_RETAINED_BYTES)
+                retain_listings(portion_contents, previous_portion)
+                if bounded_runs:
+                    history_runs.retain(portion_contents, previous_portion, current=contents)
+                checks_path = private / RANGE_CHECKS
+                checks_raw = read_private_state(checks_path, 256_000, key=writer.key)
                 try:
-                    size = int(record.git("cat-file", "-s", previous + ":" + path))
-                except (ValueError, subprocess.CalledProcessError):
-                    return None
-                if size > limit:
-                    return None
-                return committed_blob(record, previous, path, optional=True)
-            previous_portion.prefetch = lambda requests: archive_previous_blobs(record, previous, requests)
-            retain_listings(portion_contents, previous_portion)
-            if bounded_runs:
-                history_runs.retain(portion_contents, previous_portion, current=contents)
-            retain_history_companions(portion_contents, previous_portion)
-            if archive_requested:
-                retain_archive_history(portion_contents, previous_portion)
-            contents.update(portion_contents)
-        with tempfile.TemporaryDirectory(prefix="house-public-index-") as temp:
-            env = dict(os.environ, GIT_INDEX_FILE=str(Path(temp) / "index"),
-                       GIT_AUTHOR_NAME="Emberhall", GIT_AUTHOR_EMAIL="house@local",
-                       GIT_COMMITTER_NAME="Emberhall", GIT_COMMITTER_EMAIL="house@local")
-            def git(*args, data=None):
-                return subprocess.run(["git", "-C", str(record.root), *args], env=env,
-                                      input=data, capture_output=True, check=True).stdout.decode().strip()
-            git("read-tree", "--empty")
-            # Hundreds of independently sealed lesson trails must not spawn
-            # two Git processes each. Batch exact blobs and one NUL-safe index
-            # update; this still uses only the separate publication index.
-            names, paths = list(contents), []
-            for number, name in enumerate(names):
-                path = Path(temp) / f"blob-{number}"
-                path.write_bytes(contents[name])
-                paths.append(str(path))
-            blobs = []
-            for start in range(0, len(paths), 128):
-                blobs.extend(git("hash-object", "-w", "--no-filters", "--", *paths[start:start+128]).splitlines())
-            if len(blobs) != len(names):
-                raise ValueError("Incomplete public blob batch")
-            entries = b"".join(f"100644 {blob}\t{name}".encode() + b"\0" for name, blob in zip(names, blobs))
-            git("update-index", "-z", "--index-info", data=entries)
-            tree = git("write-tree")
-            if not recovering and previous and git("rev-parse", previous + "^{tree}") == tree:
-                save_companion_checkpoint(private, next_companion_checkpoint)
-                return {"changed": False, "commit": previous}
-            args = ["commit-tree", tree]
-            if parent:
-                args.extend(["-p", parent])
-            commit = git(*args, data=f"Emberhall journal view through {summary['seq']}\n".encode())
-            git("update-ref", ref, commit, previous or "0" * 40)
+                    parsed = json.loads(checks_raw) if checks_raw is not None else []
+                    checks = {item for item in parsed if isinstance(item, str) and re.fullmatch(r"[0-9a-f]{64}", item)}
+                except (ValueError, TypeError):
+                    checks = set()
+                retain_history_companions(portion_contents, previous_portion, range_checks=checks)
+                save_private_state(checks_path, json.dumps(sorted(checks)).encode(), key=writer.key)
+                if archive_requested:
+                    retain_archive_history(portion_contents, previous_portion)
+                contents.update(portion_contents)
+        except (ValueError, OSError, KeyError, IndexError, TypeError, EOFError, RecursionError, zlib.error) as error:
+            if reset_derivatives or isinstance(error, InvalidWriterCache):
+                raise
+            raise RetryHistoryCache(str(error)) from error
+        temp, stage_lock = stage
+        env = dict(os.environ, GIT_INDEX_FILE=str(Path(temp) / "index"),
+                   GIT_AUTHOR_NAME="Emberhall", GIT_AUTHOR_EMAIL="house@local",
+                   GIT_COMMITTER_NAME="Emberhall", GIT_COMMITTER_EMAIL="house@local")
+        def git(*args, data=None):
+            return subprocess.run(["git", "-C", str(record.root), *args], env=env,
+                                  input=data, capture_output=True, check=True, pass_fds=(stage_lock,)).stdout.decode().strip()
+        reused = verified_previous_blobs(record, previous, contents)
+        try:
+            try:
+                tree = publication_tree(git, contents, temp, reused)
+            except subprocess.CalledProcessError:
+                if not reused:
+                    raise
+                # If an object disappeared after preflight, write it again
+                # from the checked publisher file before updating the ref.
+                tree = publication_tree(git, contents, temp, {})
+        except (ValueError, OSError) as error:
+            if reset_derivatives:
+                raise
+            raise RetryHistoryCache(str(error)) from error
+        if not recovering and previous and git("rev-parse", previous + "^{tree}") == tree:
             save_companion_checkpoint(private, next_companion_checkpoint)
-            if push:
-                git("push", "origin", ref + ":" + ref)
-                remote = git("ls-remote", "origin", ref).split()
-                if not remote or remote[0] != commit:
-                    raise ValueError("remote Pages commit not verified")
-        return {"changed": True, "commit": commit, "pushed": push,
-                "url": "https://someblueman.github.io/emberhall/"}
+            save_private_state(proof_path, previous.encode(), key=writer.key)
+            return {"changed": False, "commit": previous}
+        args = ["commit-tree", tree]
+        if parent:
+            args.extend(["-p", parent])
+        commit = git(*args, data=f"Emberhall journal view through {summary['seq']}\n".encode())
+        git("update-ref", ref, commit, previous or "0" * 40)
+        save_private_state(proof_path, commit.encode(), key=writer.key)
+        save_companion_checkpoint(private, next_companion_checkpoint)
+        if push:
+            git("push", "origin", ref + ":" + ref)
+            remote = git("ls-remote", "origin", ref).split()
+            if not remote or remote[0] != commit:
+                raise ValueError("remote Pages commit not verified")
+    return {"changed": True, "commit": commit, "pushed": push,
+            "url": "https://someblueman.github.io/emberhall/"}
 
 
 def main():

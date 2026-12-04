@@ -6,6 +6,10 @@ import hashlib
 import json
 import marshal
 import re
+import struct
+import zlib
+
+from .history_cache import seal as cache_seal
 
 from . import history_changes as changes, history_room_index as rooms, history_summary_index as summaries
 from .history_companion_publish import MAX_REUSE_BYTES, PublicViews, prefix_fingerprints, producer_revision
@@ -115,12 +119,13 @@ def cache_revision():
     return digest.hexdigest()
 
 
-def read_checkpoint(checkpoint, revision, archive):
+def read_checkpoint(checkpoint, revision, archive, *, key=None):
     # This is a bounded, private publisher checkpoint, never a public file.
     if not checkpoint or len(checkpoint) > MAX_REUSE_BYTES + 65:
         return None
     header, separator, payload = checkpoint.partition(b"\n")
-    if not separator or not payload.startswith(CHECKPOINT_TAG) or header != hashlib.sha256(payload).hexdigest().encode():
+    if (not separator or not payload.startswith(CHECKPOINT_TAG)
+            or header != cache_seal(payload, key, b"companion-range-checkpoint").hex().encode()):
         return None
     try:
         saved = marshal.loads(payload[len(CHECKPOINT_TAG):])
@@ -137,28 +142,66 @@ def read_checkpoint(checkpoint, revision, archive):
             return None
         if completed:
             validate_index(saved["index"], {**saved["index"], "last_sequence": completed})
-        elif saved["bodies"]:
+        elif saved["segments"]:
             return None
         if not isinstance(saved["catchup"], dict) or len(saved["catchup"]["result"]["sequences"]) != count:
             return None
-        for last, *seals in saved["index"]["ranges"]:
-            for kind, descriptor in zip(KINDS, seals):
-                listing = seal_listing(kind, descriptor, saved["index"])
-                body = saved["bodies"][listing["path"]]
-                if len(body) != listing["bytes"] or hashlib.sha256(body).hexdigest() != listing["sha256"]:
-                    return None
+        if len(saved["segments"]) != completed // RANGE_FRAMES:
+            return None
+        for pair in saved["segments"]:
+            if len(pair) != len(KINDS) or any(
+                    not isinstance(data, bytes) or type(size) is not int or type(crc) is not int
+                    or not 0 < size < module.MAX_INDEX_BYTES or not 0 <= crc <= 0xffffffff
+                    or not 0 < len(data) < module.MAX_COMPRESSED_BYTES
+                    for (data, size, crc), module in zip(pair, MODULES)):
+                return None
         return saved
     except (AttributeError, EOFError, KeyError, TypeError, ValueError, RecursionError):
         return None
 
 
-def emit_range(values, index, files, first, last):
+def deflate(raw, flush):
+    compressor = zlib.compressobj(9, zlib.DEFLATED, -zlib.MAX_WBITS)
+    return compressor.compress(raw) + compressor.flush(flush)
+
+
+def range_segment(value):
+    """A complete deflate prefix, flushed at the publication identity."""
+    raw = rooms.packed({key: item for key, item in value.items() if key not in summaries.IDENTITY})[:-1]
+    return deflate(raw, zlib.Z_FULL_FLUSH), len(raw), zlib.crc32(raw)
+
+
+def range_proof(kind, listing, first, last):
+    return hashlib.sha256(rooms.packed([kind, listing, first, last])).hexdigest()
+
+
+class CheckedRange(bytes):
+    def __new__(cls, body, proof):
+        value = super().__new__(cls, body)
+        value.proof = proof
+        return value
+
+
+def emit_range(segments, index, files, first, last, *, verify=False, authenticated=False):
+    # Full flush resets the dictionary and reaches a byte boundary. Append
+    # the small identity as the final block of the same ordinary gzip member.
+    tail = b"," + rooms.packed({key: index[key] for key in summaries.IDENTITY})[1:]
+    suffix = deflate(tail, zlib.Z_FINISH)
     entry = [last]
-    for kind, module, value in zip(KINDS, MODULES, values):
-        seal, body = module.seal(value)
-        open_range(kind, seal, body, index, first, last)
-        files[seal["path"]] = body
-        entry.append([seal["sha256"], seal["bytes"], seal["decoded_bytes"]])
+    for kind, module, (prefix, size, crc) in zip(KINDS, MODULES, segments):
+        decoded = size+len(tail)
+        trailer = struct.pack("<II", zlib.crc32(tail, crc), decoded)
+        body = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff" + prefix + suffix + trailer
+        if len(body) > module.MAX_COMPRESSED_BYTES or decoded > module.MAX_INDEX_BYTES:
+            raise ValueError("Companion index exceeds its byte ceiling")
+        descriptor = [hashlib.sha256(body).hexdigest(), len(body), decoded]
+        listing = seal_listing(kind, descriptor, index)
+        if verify:
+            open_range(kind, listing, body, index, first, last)
+        if verify or authenticated:
+            body = CheckedRange(body, range_proof(kind, listing, first, last))
+        files[listing["path"]] = body
+        entry.append(descriptor)
     index["ranges"].append(entry)
 
 
@@ -170,7 +213,8 @@ def prepare_incremental(history_body, parts, *, public_nodes, expected_identity,
     if archive.frame_count != expected_identity.get("last_sequence", archive.frame_count):
         raise ValueError("Expected publication frame count differs")
     revision = cache_revision()
-    saved = read_checkpoint(checkpoint, revision, archive)
+    key = getattr(archive, "key", None)
+    saved = read_checkpoint(checkpoint, revision, archive, key=key)
     count = saved["count"] if saved else 0
     boundary, fingerprint = prefix_fingerprints(archive, count)
     if saved and boundary.hex() != saved["prefix"]:
@@ -179,19 +223,19 @@ def prepare_incremental(history_body, parts, *, public_nodes, expected_identity,
     index = {**archive.identity, "version": VERSION, "last_sequence": archive.frame_count, "ranges": []}
     catchup = changes.Builder(archive.identity)
     lookback, partial, old_growth, old_completions = [], [], [], []
-    files = {}
+    files, segments = {}, []
     first = 1
     if saved:
         catchup.__dict__.update(saved["catchup"])
         old_growth, old_completions = saved["growth"], saved["completions"]
-        for last, *descriptors in saved["index"]["ranges"]:
-            values = []
-            for kind, descriptor in zip(KINDS, descriptors):
-                seal = seal_listing(kind, descriptor, saved["index"])
-                value = open_range(kind, seal, saved["bodies"][seal["path"]], saved["index"], first, last)
-                values.append({**value, **archive.identity})
-            emit_range(values, index, files, first, last)
-            first = last + 1
+        segments = saved["segments"]
+        try:
+            for (last, *_), pair in zip(saved["index"]["ranges"], segments):
+                emit_range(pair, index, files, first, last, verify=key is None, authenticated=key is not None)
+                first = last + 1
+        except (AttributeError, KeyError, TypeError, ValueError, zlib.error):
+            return prepare_incremental(history_body, parts, public_nodes=public_nodes,
+                                       expected_identity=expected_identity, views=archive)
         context = min(first - 1, LOOKBACK + 1)
         lookback, partial = saved["tail"][:context], saved["tail"][context:]
 
@@ -218,10 +262,12 @@ def prepare_incremental(history_body, parts, *, public_nodes, expected_identity,
         growth = [(sequences[i], row) for i, row in summary["growth"] if sequences[i] >= first]
         completions = [(sequences[i], idea) for i, idea in summary["completions"] if sequences[i] >= first]
         carry_summary(summary, room, old_growth, old_completions, core)
-        emit_range((room, summary), index, files, first, last)
+        pair = tuple(map(range_segment, (room, summary)))
+        emit_range(pair, index, files, first, last, verify=True)
         if len(core) < RANGE_FRAMES:
             partial = core
             break
+        segments.append(pair)
         old_growth.extend(growth)
         old_completions.extend(completions)
         lookback = (lookback + core)[-(LOOKBACK + 1):]
@@ -235,19 +281,14 @@ def prepare_incremental(history_body, parts, *, public_nodes, expected_identity,
     files[seal["path"]] = body
     completed = archive.frame_count // RANGE_FRAMES
     cache_index = {**index, "last_sequence": completed * RANGE_FRAMES, "ranges": index["ranges"][:completed]}
-    bodies = {}
-    for _, *descriptors in cache_index["ranges"]:
-        for kind, descriptor in zip(KINDS, descriptors):
-            path = seal_listing(kind, descriptor, index)["path"]
-            bodies[path] = files[path]
     payload = CHECKPOINT_TAG + marshal.dumps({
         "revision": revision, "count": archive.frame_count, "prefix": fingerprint.hex(),
-        "index": cache_index, "bodies": bodies, "tail": lookback + partial,
+        "index": cache_index, "segments": segments, "tail": lookback + partial,
         "growth": old_growth, "completions": old_completions, "catchup": vars(catchup),
     })
     checkpoint = None
     if len(payload) <= MAX_REUSE_BYTES:
-        checkpoint = hashlib.sha256(payload).hexdigest().encode() + b"\n" + payload
+        checkpoint = cache_seal(payload, key, b"companion-range-checkpoint").hex().encode() + b"\n" + payload
     return files, index, checkpoint
 
 

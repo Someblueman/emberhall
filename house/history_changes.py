@@ -26,7 +26,7 @@ MAX_LISTING_BYTES = 2048
 
 
 def packed(value):
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8", "backslashreplace")
 
 
 # ECMAScript WhiteSpace + LineTerminator, matching titleFor().trim(). Python's

@@ -32,6 +32,12 @@ MAX_SOURCE_SLOTS = 20_000_000
 MAX_RANGED_SOURCE_BYTES = 320_000_000
 MAX_RANGED_SOURCE_NODES = 1_500_000
 MAX_RANGED_SOURCE_SLOTS = 20_000_000
+# The current publisher uses disk-backed sealed parts and compact frame blocks.
+# Keep the original aggregates for adapters that still join the source in memory.
+MAX_STREAMED_SOURCE_BYTES = 1_200_000_000
+MAX_STREAMED_SOURCE_NODES = 5_000_000
+MAX_STREAMED_SOURCE_SLOTS = 75_000_000
+MAX_STREAMED_PARTS = 512
 MAX_FRAME_SLOTS = 100_000
 MAX_FRAME_BYTES = 4_000_000
 MAX_VIEW_NODES = 20_000
@@ -343,7 +349,7 @@ def state_slots(value):
     return slots
 
 
-def read_private_state(path, limit):
+def read_private_state(path, limit, *, key=None):
     """Return a checksummed payload from a bounded, publisher-owned file."""
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -352,18 +358,23 @@ def read_private_state(path, limit):
             if not stat.S_ISREG(info.st_mode) or info.st_size > limit+32:
                 return None
             data = cached.read(limit+33)
-        if len(data) <= limit+32 and hashlib.sha256(data[32:]).digest() == data[:32]:
+        from .history_cache import valid
+
+        scope = f"file:{path.parent.name}/{path.name}".encode()
+        if len(data) <= limit+32 and valid(data[32:], data[:32], key, scope):
             return data[32:]
     except OSError:
         pass
     return None
 
 
-def save_private_state(path, body):
+def save_private_state(path, body, *, key=None):
+    from .history_cache import seal
     from .history_portion_publish import atomic_write
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        atomic_write(path, hashlib.sha256(body).digest()+body)
+        scope = f"file:{path.parent.name}/{path.name}".encode()
+        atomic_write(path, seal(body, key, scope)+body)
     except OSError:
         pass  # A missing or unwritable derived cache is safe to rebuild.
 
@@ -455,6 +466,8 @@ def node_fingerprint(node, hashes):
 
 def prefix_fingerprints(archive, boundary):
     """Hash public frame identities without expanding their views."""
+    if hasattr(archive, "prefix_digest"):
+        return archive.prefix_digest(boundary), archive.prefix_digest(archive.frame_count)
     hashes, marks = archive.hashes, archive.fingerprints
     if not hashes:
         for node in archive.nodes:

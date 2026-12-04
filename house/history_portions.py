@@ -27,7 +27,7 @@ PATH = re.compile(r"history-portions/[0-9a-f]{64}\.json\.gz\Z")
 
 
 def json_bytes(value):
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8", "backslashreplace")
 
 
 def decoded_work(wire):

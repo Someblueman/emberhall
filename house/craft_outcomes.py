@@ -13,6 +13,7 @@ MEASURES = ("dispatches", "taken_dispatches", "eligible_dispatches", "eligible_t
             "open_run_claims", "unattributed_claims", "reviewed_runs", "first_pass",
             "no_review_receipt", "quota_runs", "open_runs")
 PUBLIC_WINDOW = 1000
+PUBLIC_WINDOW_BYTES = 32*1024*1024
 
 
 def task_area(tags):
@@ -170,6 +171,11 @@ def public_window(events, through, head, source_head):
     """The verified publication's trailing interval, with sequence-only public examples."""
     from .craft_offers import audit
 
+    if not events:
+        return {"journal_head": head, "source_head": source_head, "first": None, "through": through,
+                "rows": [], "receiving": {"rows": [], "distinct_eligible_tasks": 0,
+                                          "excluded_reserved": 0, "unconfirmed": 0},
+                "unmatched_finishes": 0, "unmatched_reviews": 0}
     start = through - len(events) + 1
     numbered = [event | {"sequence": i} for i, event in enumerate(events, start)]
     result = measure_events(numbered)

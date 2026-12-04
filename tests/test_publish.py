@@ -168,18 +168,19 @@ class PublishInPartsTests(HouseCase):
             self.assertFalse(publish(self.record)["changed"])
 
     def test_a_cache_without_parts_gets_boundaries_once_and_an_oversized_part_is_refused(self):
-        import marshal
+        from house.history_writer_store import WriterStore
+
         self.speak(12)
         with patch("house.publish.PART_TARGET", 800):
-            publish(self.record)
-            cache_path = self.private / publisher.HISTORY_CACHE
-            cache = marshal.loads(cache_path.read_bytes())
-            names = [part["path"] for part in cache["parts"]]
-            del cache["parts"]
-            cache_path.write_bytes(marshal.dumps(cache))
+            publisher.history(self.record, self.private)
+            with WriterStore(self.private) as writer:
+                cache = writer.load()
+                names = [part["path"] for part in cache.pop("parts")]
+                writer.save(cache)
             with patch("house.publish.replay_context", side_effect=AssertionError("full replay")):
                 publisher.history(self.record, self.private)
-            self.assertEqual([part["path"] for part in marshal.loads(cache_path.read_bytes())["parts"]], names)
+            with WriterStore(self.private) as writer:
+                self.assertEqual([part["path"] for part in writer.load()["parts"]], names)
             self.speak(1, 99)
             with patch("house.publish.MAX_PUBLIC_BLOB", 700), self.assertRaises(ValueError):
                 publish(self.record)

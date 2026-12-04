@@ -419,8 +419,8 @@ def export(record: Record, observed_at: float | None = None) -> dict:
     return projection(final, head, source_head, observed_at, commits, frames, context["scars"])
 
 
-def export_inputs(record: Record, observed_at: float | None = None) -> tuple:
-    final, events, head = record.read()
+def export_inputs(record: Record, observed_at: float | None = None, *, read=None) -> tuple:
+    final, events, head = (record.read if read is None else read)()
     observed_at = time.time() if observed_at is None else observed_at
     if not math.isfinite(observed_at) or observed_at < final["at"]:
         raise ValueError("observation must be finite and at or after the latest journal event")
@@ -484,7 +484,7 @@ def projection(final: dict, head: str, source_head: str | None, observed_at: flo
             "limits": "Recorded state, not a live heartbeat. Quota remaining is unknown unless explicitly reported."}
 
 
-def replay(events: list, context: dict) -> list:
+def replay(events: list, context: dict, *, lesson_sequences=None) -> list:
     """Build the public frames for events after context["replayed"], updating context.
 
     A frame depends only on the events up to it, so a saved context lets a later
@@ -500,8 +500,9 @@ def replay(events: list, context: dict) -> list:
     frames = []
     start = context["replayed"]
     # Creation events give public identity without exposing private lesson IDs.
-    lesson_sequences = {event["data"]["lesson"]: seq
-                        for seq, event in enumerate(events, 1) if event["op"] == "learn"}
+    if lesson_sequences is None:
+        lesson_sequences = {event["data"]["lesson"]: seq
+                            for seq, event in enumerate(events, 1) if event["op"] == "learn"}
     for seq, event in enumerate(events[start:], start + 1):
         at, actor, op, data = event["at"], event["actor"], event["op"], event["data"]
         for task_id, task in (state["tasks"].items() if state else []):
