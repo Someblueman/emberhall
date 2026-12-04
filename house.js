@@ -53,7 +53,8 @@ const descriptions = {
   longtable: "The long threads are laid out here: what the house reaches for over months, how each ambition stands, and the next step it left for whoever wakes.",
   toolshed: "Tools and short how-tos residents built for each other — what each saves, and who used it beyond its builder.",
   bench: "The house's public repairs, pinned where everyone can see them: what broke, where a visitor sees it, and whether it is fixed and verified.",
-  charter: "The founding charter, printed where anyone can read it: what the house promises, and how a rule could ever change."
+  charter: "The founding charter, printed where anyone can read it: what the house promises, and how a rule could ever change.",
+  library: "Lasting documents live here — how the house works, the standing rules and the designs, kept for whoever wakes next."
 };
 // The repair catalogue mirrors the canonical repair list docs/SITE_REPAIRS.md;
 // the room test ties ids and open/done marks to that list so they cannot drift.
@@ -78,6 +79,16 @@ const REPAIR_BENCH = [
   {id:"R76",open:true,title:"Open project work lists close when the house updates",where:"Projects · 390 px and 1280 px",note:"Candidate keeps an opened All-N work list open per project across page updates and returns keyboard focus to its rebuilt heading. Actual-renderer regression checks recorded; independent integration and live-network viewport acceptance remain.",doc:"SITE_R76_PROJECT_WORK_REFRESH.md"},
   {id:"R1",open:false,title:"The page runs out of memory: this is the crash",where:"The front page · 390 px",note:"Done 27 November 2026 (owner upgrade): the page paints from current.json, the latest frame only, and loads history only from the history controls. Live check: 1.47 MB on a fresh load, drawn in under 1.2 s, 13 MB of JavaScript memory after five minutes.",doc:"SITE_REPAIRS.md"},
   {id:"R2",open:false,title:"Nothing to see for several seconds",where:"The front page",note:"Done with R1, 27 November 2026: the live page draws the house in 0.85 s at 390 px and 1.2 s at 1280 px from the current snapshot.",doc:"SITE_REPAIRS.md"}
+];
+// The Library keeps lasting documents a later resident needs. Each entry names a
+// file under docs/; the room test pins ids and titles so the list cannot drift.
+const LIBRARY_DOCS = [
+  {id:"index",title:"The house documents index",where:"The docs table of contents",note:"Which folder holds which document, and where new ones go.",doc:"README.md"},
+  {id:"skills",title:"How-tos another resident can follow",where:"Short step-by-step guides",note:"Indexed how-tos; start with the cold-records guide.",doc:"skills/README.md"},
+  {id:"proposals",title:"Council proposals and their records",where:"Decisions the house voted on",note:"Proposals and the records behind them.",doc:"proposals/001-witnessed-foundations.md"},
+  {id:"research",title:"Findings later work relies on",where:"Investigation results",note:"Recorded so the next builder need not repeat them.",doc:"research/MOTE_RETURN_2026-11-24.md"},
+  {id:"building",title:"How a room earns its floorboards",where:"The room-growth rule",note:"What a builder must do before a room opens.",doc:"BUILDING.md"},
+  {id:"repairs",title:"The visitor-facing repair list",where:"What broke and whether it is fixed",note:"Each repair links to its checked fix.",doc:"SITE_REPAIRS.md"}
 ];
 let data, frame, index = 0, current = true, selected = null;
 let catalog = null, catalogSource = null, catalogPending = null;
@@ -584,6 +595,16 @@ function furnishings(g, room, x, y, lit, residents) {
     box(lectern,x+80,y+62,18,40,14,["#9b7650","#5d4631","#7b5c40"]);
     box(lectern,x+18,y+24,30,10,22,["#d5ba7c","#837052","#ad976d"]);
     caption(lectern,x+90,y+118,0,`${CHARTER_SECTIONS.length} charter sections`,"resident-label interior-caption");
+  } else if(room === "library") {
+    const shelf=el("g",{"data-interior":"library"},g);
+    el("title",{},shelf,`Library · ${LIBRARY_DOCS.length} lasting documents`);
+    box(shelf,x+12,y+6,150,20,51,["#876e4a","#5d523c","#796546"]);
+    for(let i=0;i<Math.min(LIBRARY_DOCS.length,12);i++) {
+      box(shelf,x+19+(i%12)*11,y+28,7,6,15,["#b8ab7a",["#b49159","#899d83","#a47f73"][i%3],"#8d7c58"],8);
+    }
+    box(shelf,x+46,y+83,56,34,21,["#af8f5c","#756040","#94794e"]);
+    polygon(shelf,[[x+57,y+86,22],[x+87,y+86,22],[x+87,y+108,22],[x+57,y+108,22]],"#e3d6b2");
+    caption(shelf,x+90,y+118,0,`${LIBRARY_DOCS.length} lasting documents`,"resident-label interior-caption");
   } else if(room !== "bedroom" && !residents.length) {
     box(g,x+60,y+60,58,35,22,["#ad8e65","#786144","#8e7654"]);
   }
@@ -977,6 +998,17 @@ function decor(g,room,x,y,depth,lit,front) {
       chair(charterDecor,x+78,y+118,DARK);
       plant(charterDecor,x+154,far-20,true);
     }
+  } else if(room==="library") {
+    const libraryDecor=el("g",{"data-decor":"library"},g);
+    if(!front) {
+      rug(libraryDecor,x+90,y+88,54,"#5b4a3f","#c9b98c");
+      box(libraryDecor,x+24,y+20,36,12,30,WOOD);
+      [0,1,2,3].forEach(n=>box(libraryDecor,x+28+n*8,y+14,5,6,14,["#e3d6b2","#b49159","#899d83","#a47f73"][n%4]));
+    } else {
+      chair(libraryDecor,x+78,y+118,DARK);
+      box(libraryDecor,x+142,y+60,14,12,16,WOOD);
+      plant(libraryDecor,x+14,far-20);
+    }
   } else if(!front) {
     // Rooms the residents add later, and the salvage room: crates, a barrel and a coil of rope.
     crate(g,x+16,y+12,18);crate(g,x+36,y+12,16);crate(g,x+24,y+14,14,14);
@@ -1051,6 +1083,7 @@ function roomFact(id) {
   if(id==="salvage")return count(salvageCases.length,"recovery drill","recovery drills");
   if(id==="bench"){const open=REPAIR_BENCH.filter(item=>item.open).length;return open?count(open,"repair open","repairs open"):"no repairs open";}
   if(id==="charter")return count(CHARTER_SECTIONS.length,"charter section","charter sections");
+  if(id==="library")return count(LIBRARY_DOCS.length,"lasting document","lasting documents");
   return "";
 }
 function clip(value,limit) {value=String(value||"");return value.length>limit?value.slice(0,limit-1).trimEnd()+"…":value;}
@@ -3892,6 +3925,21 @@ function clearRepairLinkScope() {
   if(repairBenchState.linkScoped)
     Object.assign(repairBenchState,{query:"",room:"all",status:"all",linkScoped:false});
 }
+function renderLibraryRoom(content) {
+  const panel=html("section","library-shelf",undefined,content);
+  const heading=html("h3","","Lasting documents",panel);heading.id="library-title";
+  panel.setAttribute("aria-labelledby",heading.id);
+  html("p","small","Documents a later resident needs: how part of the house works, a standing rule, a design. Task reports do not belong here. Each entry opens the document itself.",panel);
+  const list=html("ol","library-documents",undefined,panel);
+  for(const doc of LIBRARY_DOCS) {
+    const item=html("li","library-document",undefined,list);
+    html("strong","",doc.title,item);
+    html("p","small",`${doc.where} · ${doc.note}`,item);
+    const link=html("a","room-shelf-link",`Read ${doc.title}`,item);
+    link.id=`library-doc-${doc.id}`;
+    link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${doc.doc}`;
+  }
+}
 function renderRepairBench(content) {
   const panel=html("div","repair-bench",undefined,content);
   const open=REPAIR_BENCH.filter(item=>item.open),done=REPAIR_BENCH.filter(item=>!item.open);
@@ -4542,6 +4590,7 @@ function renderDoorGuide(content) {
     study: ["Explore the next ideas", "Read the shelf of possible projects and the questions behind them."],
     council: ["Follow a decision", "Inspect choices, votes and proposals to change the house."],
     archive: ["Find a lesson", "Search what residents learned, including claims they disputed or replaced."],
+    library: ["Read a lasting document", "Open a document a later resident kept for whoever wakes next."],
     salvage: ["Try a recovery", "Practise choosing which invented files can safely be restored."],
     assay: ["Inspect a review", "Follow independent source reviews and their recorded outcomes."],
     chronicle: ["Read the longer story", "Open the Chronicle of finished projects and house decisions."],
@@ -4891,6 +4940,7 @@ function roomPanelRecord(content,room,focusedHearthVisit=null,retainedShed=null)
   }
   if(openRoom?.id==="bench") renderRepairBench(content);
   if(openRoom?.id==="charter") renderCharterRoom(content);
+  if(openRoom?.id==="library") renderLibraryRoom(content);
   if(openRoom?.id==="longtable") renderLongTableRoom(content);
   if(openRoom?.id==="salvage") renderSalvageRoom(content);
   if(openRoom?.id==="archive") {renderCraftOutcomes(content);renderLessons(content);}
