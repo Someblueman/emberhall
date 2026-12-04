@@ -1,4 +1,4 @@
-"""A serialized action worker and up to three bounded read-only source inspectors."""
+"""A serialized action worker and bounded read-only source inspectors."""
 from __future__ import annotations
 
 import argparse
@@ -17,7 +17,7 @@ import time
 from .mailbox import directory, read_json, write_json, parse, MAX_RESPONSE, ERRORS, ID
 from .record import Record
 from . import record_work
-from .providers import install_after_review
+from .providers import install_after_review, review_queue_changed
 from .resident_actions import ACTIONS, execute, known_result
 from .files import workspace_path
 from .watch import group_members, group_stopped, kill_group
@@ -335,7 +335,14 @@ def unfinished_changes(record: Record, run: str) -> list[dict]:
 # One inspection at a time took 20 to 60 seconds each; a reviewer asking for ten paths held the lane for up to
 # fifteen minutes, and five reviews that afternoon gave up with nothing decided. Inspections change nothing, so
 # three may run at once, each holding its own lock; actions that change the house still go one at a time.
-SLOTS = {"worker": 1, "inspection": 3}
+SLOTS = {"worker": 1, "inspection": 6}
+LEGACY_INSPECTION_SLOTS = 3
+
+
+def lane_slots(name: str, state: dict) -> int:
+    if name == "inspection" and not review_queue_changed(state):
+        return LEGACY_INSPECTION_SLOTS
+    return SLOTS[name]
 
 
 def tick(record: Record, *, launch_new: bool = True) -> None:
@@ -348,6 +355,9 @@ def tick(record: Record, *, launch_new: bool = True) -> None:
         occupied[name] = occupied.get(name, 0) + 1
         if occupied[name] > SLOTS[name]:
             raise ValueError("more trusted action workers recorded in a lane than it has slots")
+    inspections = occupied.get("inspection", 0)
+    if inspections > LEGACY_INSPECTION_SLOTS and inspections > lane_slots("inspection", record.read_state()):
+        raise ValueError("more trusted action workers recorded in a lane than it has slots")
     for item in running:
         child = processes.get(item["id"])
         if child is not None and child.poll() is None and time.time() - item["started_at"] < 1200:
@@ -366,6 +376,9 @@ def tick(record: Record, *, launch_new: bool = True) -> None:
         if occupied.get(name, 0) >= SLOTS[name]:
             continue
         state = record.read_state()
+        limit = lane_slots(name, state)
+        if occupied.get(name, 0) >= limit:
+            continue
         run = state.get("life", {}).get("runs", {}).get(item["run"], {})
         if run.get("status") != "active" or run.get("resident") != item["resident"]:
             complete(record, item, {"ok": False, "error": "requesting resident has stopped"})
@@ -381,13 +394,15 @@ def tick(record: Record, *, launch_new: bool = True) -> None:
             from .runtime import selected
             active = selected(record)
             item.update(runtime=active["entry"], runtime_sha256=active["runtime_sha256"])
-        if start(record, item, name, processes):
+        if start(record, item, name, processes, limit=limit):
             occupied[name] = occupied.get(name, 0) + 1
 
 
-def start(record: Record, item: dict, name: str, processes: dict) -> bool:
+def start(record: Record, item: dict, name: str, processes: dict, *, limit: int | None = None) -> bool:
     root = record.common / "house-home" / "jobs"
-    for slot in range(SLOTS[name]):
+    if limit is None:
+        limit = lane_slots(name, record.read_state())
+    for slot in range(limit):
         if launch(record, item, root / ((name if slot == 0 else f"{name}-{slot}") + ".lock"), processes):
             return True
     return False

@@ -198,7 +198,8 @@ class Record:
                 f"create {REF} {oid}\nprepare\ncommit\n").encode())
             return {"head": oid, "anchor": oid, "house_id": state["house_id"]}
 
-    def append(self, op: str, actor: str, data: dict, request: str | None = None) -> dict:
+    def append(self, op: str, actor: str, data: dict, request: str | None = None, *, check=None) -> dict:
+        """Append an event, optionally checking current state under the writer lock."""
         request = request or str(uuid.uuid4())
         with self.locked():
             state, events, head = self.read()
@@ -208,6 +209,8 @@ class Record:
                 require(prior["op"] == op and prior["actor"] == actor and prior["data"] == data,
                         "request id reused with different content")
                 return {"request": request, "sequence": sequence, "replayed": True}
+            if check is not None:
+                check(state)
             event = {"id": request, "op": op, "actor": actor,
                      "at": max(time.time(), state["at"]), "data": data}
             require(len(canonical(event)) <= 8000000, "event exceeds 8 MB")

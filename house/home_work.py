@@ -146,6 +146,26 @@ def _git_bytes(workspace: Path, *args: str) -> bytes:
                           capture_output=True).stdout
 
 
+def check_finish_docs(workspace: Path, base: str, artifacts: list[str]) -> None:
+    """Refuse report additions at the top level of docs while the resident can move them."""
+    try:
+        current = _git_bytes(workspace, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                             "--", "docs/").split(b"\0")
+        top_level = set()
+        for name in current + [os.fsencode(name) for name in artifacts]:
+            if re.fullmatch(rb"docs/[^/]+", name):
+                path = workspace / os.fsdecode(name)
+                if path.is_file() or path.is_symlink():
+                    top_level.add(name)
+        if not top_level:
+            return
+        existing = _git_bytes(workspace, "ls-tree", "-rz", "--name-only", base, "--", "docs/").split(b"\0")
+    except subprocess.SubprocessError as error:
+        raise ValueError("Could not check the workspace for new top-level docs files.") from error
+    if top_level.difference(existing):
+        raise ValueError("Move new top-level docs files to evidence/native-residents/ and finish again.")
+
+
 def _working_changed(workspace: Path) -> list[str]:
     """Changed paths in the working tree versus HEAD, without staging anything.
 
