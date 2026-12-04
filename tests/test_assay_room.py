@@ -375,6 +375,20 @@ process.stdout.write(JSON.stringify({
         self.assertIn("<script>alert(1)</script>", hostile_out["panelText"])
         self.assertIn("<script>evil</script>", hostile_out["panelText"])
 
+        selected = data["frames"][2]
+        earlier = selected["runs"].pop(0)
+        selected["run_totals"] = {"runs": 7786, "reviews": 2697}
+        selected["run_review_targets"] = {earlier["id"]: earlier}
+        compact = self.run_harness({
+            "data": data, "index": 2, "current": False, "selected": "assay",
+            "filterFamily": "codex", "searchQuery": "Counting",
+        })
+        self.assertEqual(compact["fact"], "2697 reviews")
+        self.assertIn("2697 recorded review runs", compact["panelText"])
+        self.assertTrue(any("2697 recorded reviews" in text for text in compact["svgText"]))
+        self.assertIn("Yarrow", compact["panelText"])
+        self.assertIn("counting-room", compact["panelText"])
+
     def test_review_and_commit_pages_search_filters_and_historical_bounds(self):
         frame = {
             "seq": 50, "at": 2000, "rooms": [{"id": "assay", "name": "The Assay Room", "status": "open"}],

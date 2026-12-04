@@ -541,8 +541,10 @@ def _current_projection(snapshot: dict, *, bounded_runs=False) -> dict:
             raise ValueError("Invalid current frame")
         frame = {key: reader.field(last, key) for key in raw}
         if bounded_runs:
-            from .history_runs import preview
-            frame = preview(frame)
+            from .history_runs import _finished, _workshop_start, preview
+            finish_tasks = [task for ordinal in range(_workshop_start(frame["seq"])-1, last+1)
+                            if (task := _finished(reader, ordinal))]
+            frame = preview(frame, observed_at=snapshot["observed_at"], finish_tasks=finish_tasks)
         if type(frame.get("seq")) is not int or frame["seq"] < 1:
             raise ValueError("Invalid current frame sequence")
         if not isinstance(frame.get("scars"), list):
@@ -554,6 +556,9 @@ def _current_projection(snapshot: dict, *, bounded_runs=False) -> dict:
         )
         projection["history"] = {"current_only": True, "total_frames": len(frames),
                                  "last_sequence": frame["seq"]}
+        if bounded_runs:
+            projection["version"] = 2
+            projection["history"]["run_generation"] = snapshot.get("run_generation")
         return projection
     except (KeyError, IndexError, TypeError, RecursionError) as error:
         raise ValueError("Malformed current snapshot cache") from error
@@ -1003,6 +1008,8 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
         bounded_runs = all(marker in contents["house.js"] for marker in
                            (b"history-portions.json", b"history-companion-ranges.json", b"history-runs/"))
         if bounded_runs:
+            from . import history_runs
+            snapshot["run_generation"] = history_runs.source_generation(history_body, snapshot["nodes"])
             contents.update(current_snapshot_files(snapshot, bounded_runs=True))
         else:
             contents.update(current_snapshot_files(snapshot))
@@ -1020,16 +1027,16 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
         if ranged:
             companion_listings += (COMPANION_RANGES,)
         if portion_requested:
-            summary["history_portions_version"] = 1
+            summary["history_portions_version"] = 2 if bounded_runs else 1
             summary["history_companions_version"] = companion_version
         archive_requested = portion_requested and any(
             b"archive.json" in contents[name] for name in ("index.html", "house.js"))
         if archive_requested:
             summary["history_archive_version"] = 1
         if bounded_runs:
-            summary["history_runs_version"] = 1
-            from .history_runs import directory_path
-            run_directory = directory_path({"journal_head": summary["journal_head"], "source_head": head})
+            summary["history_runs_version"] = history_runs.VERSION
+            summary["history_run_generation"] = snapshot["run_generation"]
+            run_directory = history_runs.directory_path({"journal_head": summary["journal_head"], "source_head": head})
         # External components are copied only when the captured committed client
         # requests them. Inline copies need no separate publisher assets.
         for asset in ("history-companions.js", "history-companion-loader.js", "history-archive.js"):
@@ -1076,13 +1083,14 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
             if (not recovering and current_wire
                     and (old["journal_head"], old["source_head"]) == (summary["journal_head"], summary["source_head"])
                     and record.git("ls-tree", previous, "--", "current.json")
-                    and (not portion_requested or (old.get("history_portions_version") == 1
+                    and (not portion_requested or (old.get("history_portions_version") == summary["history_portions_version"]
                          and old.get("history_companions_version") == companion_version
                          and all(record.git("ls-tree", previous, "--", path) for path in
                                  ("history-portions.json", "changes.json", *companion_listings))))
                     and (not archive_requested or (old.get("history_archive_version") == 1
                          and record.git("ls-tree", previous, "--", "archive.json")))
-                    and (not bounded_runs or (old.get("history_runs_version") == 1
+                    and (not bounded_runs or (old.get("history_runs_version") == summary["history_runs_version"]
+                         and old.get("history_run_generation") == summary["history_run_generation"]
                          and record.git("ls-tree", previous, "--", run_directory)))):
                 if push:
                     record.git("push", "origin", ref + ":" + ref)
@@ -1114,8 +1122,7 @@ def _publish(record: Record, *, push=False, notes: dict | None = None) -> dict:
             if archive_requested:
                 retain_archive_history(portion_contents, previous_portion)
             if bounded_runs:
-                from .history_runs import retain
-                retain(portion_contents, previous_portion)
+                history_runs.retain(portion_contents, previous_portion, current=contents)
             contents.update(portion_contents)
         with tempfile.TemporaryDirectory(prefix="house-public-index-") as temp:
             env = dict(os.environ, GIT_INDEX_FILE=str(Path(temp) / "index"),

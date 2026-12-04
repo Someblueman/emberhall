@@ -107,6 +107,16 @@ function taskReviewers(moment,records) {
   if(!records.size)return new Map();
   const runs=(moment.runs||[]).filter(r=>!Number.isInteger(r.sequence)||r.sequence<=moment.seq);
   const names=new Map((moment.residents||[]).map(r=>[r.id,r.name]));
+  if(moment.run_task_reviewers){
+    const result=new Map();
+    for(const id of records.keys()){
+      if(!own(moment.run_task_reviewers,id))continue;
+      const ids=moment.run_task_reviewers[id];
+      if(!Array.isArray(ids)||ids.some(id=>typeof id!=="string"))fail("Invalid Workshop reviewer receipt");
+      result.set(id,[...new Set(ids.map(id=>names.get(id)||id))]);
+    }
+    return result;
+  }
   const byRun=new Map();
   for(const run of runs) {
     const match=/^source-review-(.+)$/.exec(run.assignment?.help_request||"");

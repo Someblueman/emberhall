@@ -203,7 +203,7 @@ class Archive:
         nodes.append(root)
         return {"version": 4, "parts": [], "nodes": nodes, "root": {"ref": len(nodes) - 1}}
 
-    def export(self, write, *, overhead=0):
+    def export(self, write, *, overhead=0, version=1):
         """Stream portions to write(path, bytes); fail rather than omit a field.
 
         The optional overhead reserves cold-visit bytes that a first visit also
@@ -246,7 +246,7 @@ class Archive:
         for first in range(0, len(self.frames), MAX_FRAMES):
             emit(first, min(first + MAX_FRAMES, len(self.frames)))
         write(metadata["path"], metadata_body)
-        listing = {"version": 1, "identity": self.identity, "metadata": metadata, "portions": entries}
+        listing = {"version": version, "identity": self.identity, "metadata": metadata, "portions": entries}
         if len(json_bytes(listing)) > MAX_LISTING:
             raise ValueError("Seek listing exceeds byte budget")
         validate_listing(listing, self.identity)
@@ -270,7 +270,7 @@ def validate_listing(listing, identity):
             any(not isinstance(identity.get(key), str) for key in ("house_id", "journal_head", "source_head")) or
             any(type(identity.get(key)) is not int for key in ("total_frames", "first_sequence", "last_sequence"))):
         raise ValueError("Invalid expected publication identity")
-    if len(json_bytes(listing)) > MAX_LISTING or listing.get("version") != 1 or listing.get("identity") != identity:
+    if len(json_bytes(listing)) > MAX_LISTING or listing.get("version") not in (1, 2) or listing.get("identity") != identity:
         raise ValueError("Wrong or oversized history listing")
     entries = listing.get("portions")
     if not isinstance(entries, list) or not entries:

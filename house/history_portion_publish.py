@@ -177,7 +177,8 @@ def portion_files(history_body, parts, cache, *, codec_identity, public_nodes=No
         return base + run_transfer
 
     archive = CachedArchive(wire, parts, cache, codec_identity)
-    listing = archive.export(files.__setitem__, overhead=reserve if run_transfer else overhead)
+    listing = archive.export(files.__setitem__, overhead=reserve if run_transfer else overhead,
+                             version=2 if bounded_runs else 1)
     files["history-portions.json"] = json_bytes(listing)
     archive.prune(listing)
     if bounded_runs:

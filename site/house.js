@@ -90,46 +90,65 @@ let boundedNavigation = null, boundedReader = null;
 let boundedCompanionLoader=null,boundedPresentCompanions=null,boundedSelectedCompanions=null;
 let boundedArchiveLoader=null;
 let runHistoryLoader=null,runHistorySelection=null,runHistoryRequest=null;
-function runPageFor(room) {
+function runPageFor(room,resident=null) {
   const selection=runHistorySelection;
-  if(selection?.room===room&&selection.sequence===frame.seq&&sameCompanionPublication(selection.identity,data))
+  if(selection?.room===room&&selection.resident===resident&&selection.sequence===frame.seq&&
+     selection.generation===data.history?.run_generation&&sameCompanionPublication(selection.identity,data))
     return selection.result;
   return null;
 }
-function renderRunPages(panel,room,page) {
+function renderRunPages(panel,room,page,resident=null) {
   const totals=frame.run_totals;
   if(!totals)return;
+  const forResident=resident===null?null:totals.residents?.[resident];
+  if(resident!==null&&!page&&(!forResident||forResident[0]<=(frame.runs||[]).filter(run=>run.resident===resident).length))return;
+  const suffix=resident===null?"":`-${resident}`;
   const host=html("div","workshop-pages",undefined,panel);
-  const context=html("p","small",page?`Run records ${page.first+1}–${page.first+page.runs.length}. Filters apply to this page.`:
-    "Showing recent run records. Filters and family details apply to the records shown.",host);
+  const context=html("p","small",page?`House run records ${page.first+1}–${page.first+page.runs.length}. Filters apply to this page.`:
+    "Showing recent run records. Search and filters apply to the records shown.",host);
   context.setAttribute("role","status");
   const pageSize=globalThis.EmberhallHistoryReader?.RUN_PAGE;
   if(!pageSize)return;
-  const maxPage=Math.floor((totals.runs-1)/pageSize);
+  const maxPage=Math.floor((forResident?.[1]??(totals.runs-1))/pageSize);
   const earlier=Math.min(maxPage,Math.floor((totals.runs-(frame.runs?.length||0)-1)/pageSize));
   const load=async(target,button)=>{
     runHistoryRequest?.abort();
     const controller=new AbortController();
     runHistoryRequest=controller;
-    const identity=publicationIdentity(data),sequence=frame.seq;
+    const identity=publicationIdentity(data),sequence=frame.seq,generation=data.history?.run_generation;
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]);
     button.disabled=true;
     context.textContent="Loading run records…";
     try{
       runHistoryLoader??=new EmberhallHistoryReader.RunHistory();
-      const overhead=companionVisitBudget(identity,sequence)+(boundedSelectedCompanions?.transferBytes||0);
+      const overhead=companionVisitBudget(identity,sequence)+(boundedSelectedCompanions?.transferBytes||0)+
+        (current?(data.currentTransferBytes||0):0);
       const result=await runHistoryLoader.load(identity,sequence,target,{prefix:"history-runs/",overhead,signal});
-      if(controller.signal.aborted||selected!==room||frame.seq!==sequence||!sameCompanionPublication(identity,data))return;
-      runHistorySelection={room,sequence,identity,result};
+      if(controller.signal.aborted||selected!==room||frame.seq!==sequence||generation!==data.history?.run_generation||
+         !sameCompanionPublication(identity,data))return;
+      runHistorySelection={room,resident,sequence,identity,generation,result};
+      if(resident!==null)bedsRunPages.set(resident,0);
       roomPanel();
-      workshopFocus("run-history-recent");
+      workshopFocus("run-history-recent"+suffix);
     }catch(error){
-      if(!controller.signal.aborted)context.textContent=`Could not load those run records: ${error.message}. Try again.`;
-    }finally{button.disabled=false;}
+      if(!controller.signal.aborted){
+        const retry=/returned 404/.test(error.message)?"Check for a newer publication, then choose Latest.":"Try again.";
+        context.textContent=`Could not load those run records: ${error.message}. ${retry}`;
+      }
+    }finally{
+      if(runHistoryRequest===controller)runHistoryRequest=null;
+      button.disabled=false;
+    }
   };
   if(page){
-    const recent=workshopButton(host,"Recent runs",()=>{runHistorySelection=null;roomPanel();workshopFocus("run-history-older");});
-    recent.id="run-history-recent";
+    const recent=workshopButton(host,"Recent runs",()=>{
+      runHistoryRequest?.abort();
+      runHistorySelection=null;
+      if(resident!==null)bedsRunPages.set(resident,0);
+      roomPanel();
+      workshopFocus("run-history-older"+suffix);
+    });
+    recent.id="run-history-recent"+suffix;
     if(page.page<maxPage){
       const next=workshopButton(host,"Newer run records",()=>load(page.page+1,next));
     }
@@ -137,7 +156,7 @@ function renderRunPages(panel,room,page) {
   const target=page?page.page-1:earlier;
   if(target>=0){
     const older=workshopButton(host,"Earlier run records",()=>load(target,older));
-    older.id="run-history-older";
+    older.id="run-history-older"+suffix;
   }
 }
 function archiveForMoment(id) {
@@ -461,19 +480,22 @@ function furnishings(g, room, x, y, lit, residents) {
     box(ledger,x+16,y+12,148,12,50,["#b59867","#4a5f58","#7d7456"]);
     ["codex","opencode","muse","agy"].forEach((agent,i)=>{
       const familyRuns=runs.filter(r=>r.agent===agent),kind=kinds[agent];
-      const finishes=familyRuns.reduce((n,r)=>n+(r.finished_tasks||[]).length,0);
-      const col=el("g",{"data-kind-tally":agent,"data-run-count":String(familyRuns.length)},ledger);
-      el("title",{},col,`${kind.name} · ${familyRuns.length} ${familyRuns.length===1?"run":"runs"} · ${finishes} task ${finishes===1?"finish":"finishes"}`);
+      const facts=runFamilyFacts(agent);
+      const count=facts?facts.runs||0:familyRuns.length;
+      const finishes=facts?facts.finishes||0:familyRuns.reduce((n,r)=>n+(r.finished_tasks||[]).length,0);
+      const col=el("g",{"data-kind-tally":agent,"data-run-count":String(count)},ledger);
+      const label=!facts&&frame.run_totals?" shown":"";
+      el("title",{},col,`${kind.name} · ${count} ${count===1?"run":"runs"}${label} · ${finishes} task ${finishes===1?"finish":"finishes"}${label}`);
       const px=x+34+i*36;
       line(col,[[px,y+25,16],[px,y+25,52]],"#d8c28d",2);
-      for(let b=0;b<Math.min(familyRuns.length,4);b++) {
+      for(let b=0;b<Math.min(count,4);b++) {
         box(col,px-5,y+22,10,6,4,[kind.color,"#544f43",kind.color],18+b*8);
       }
     });
     box(ledger,x+46,y+64,86,40,23,["#b69462","#705d43","#93784f"]);
     polygon(ledger,[[x+58,y+70,24],[x+89,y+70,24],[x+89,y+95,24],[x+58,y+95,24]],"#e6d7ae");
     polygon(ledger,[[x+89,y+70,24],[x+120,y+70,24],[x+120,y+95,24],[x+89,y+95,24]],"#d2c399");
-    caption(ledger,x+90,y+118,0,`${runs.length} ${runs.length===1?"run":"runs"} tallied`,"resident-label interior-caption");
+    caption(ledger,x+90,y+118,0,`${total} ${total===1?"run":"runs"} tallied`,"resident-label interior-caption");
   } else if(room === "salvage") {
     const bench=el("g",{"data-interior":"salvage"},g);
     el("title",{},bench,"Recovery practice bench · invented archive, not a visitor's backup");
@@ -488,7 +510,8 @@ function furnishings(g, room, x, y, lit, residents) {
     const reviews=(frame.runs||[]).filter(r=>r.assignment?.lane==="review"&&(!Number.isInteger(r.sequence)||r.sequence<=frame.seq));
     const commits=(Array.isArray(data?.commits)?data.commits:[]).filter(c=>Number.isFinite(c.at)&&(!Number.isFinite(frame.at)||c.at<=frame.at));
     const bench=el("g",{"data-interior":"assay"},g);
-    el("title",{},bench,`Assay bench · ${reviews.length} recorded ${reviews.length===1?"review":"reviews"} · ${commits.length} source ${commits.length===1?"commit":"commits"} at this moment`);
+    const total=frame.run_totals?.reviews??reviews.length;
+    el("title",{},bench,`Assay bench · ${total} recorded ${total===1?"review":"reviews"} · ${commits.length} source ${commits.length===1?"commit":"commits"} at this moment`);
     box(bench,x+18,y+12,144,10,50,["#a8926a","#465852","#736b52"]);
     reviews.slice(-6).forEach((rev,i)=>{
       const kind=kinds[rev.agent]||kinds.unrecorded,px=x+27+i*22;
@@ -500,7 +523,7 @@ function furnishings(g, room, x, y, lit, residents) {
     box(bench,x+44,y+64,90,42,22,["#b4915d","#6f5c42","#8f754d"]);
     polygon(bench,[[x+56,y+71,23],[x+86,y+71,23],[x+86,y+97,23],[x+56,y+97,23]],"#e6d7ae");
     polygon(bench,[[x+92,y+71,23],[x+122,y+71,23],[x+122,y+97,23],[x+92,y+97,23]],"#c8d6cc");
-    caption(bench,x+90,y+118,0,`${reviews.length} ${reviews.length===1?"review":"reviews"} · ${commits.length} source ${commits.length===1?"commit":"commits"}`,"resident-label interior-caption");
+    caption(bench,x+90,y+118,0,`${total} ${total===1?"review":"reviews"} · ${commits.length} source ${commits.length===1?"commit":"commits"}`,"resident-label interior-caption");
   } else if(room === "steward") {
     const desk=el("g",{"data-interior":"steward"},g);
     el("title",{},desk,"Steward's desk · standing orders, wishes and asks from the selected moment");
@@ -1377,6 +1400,8 @@ function workshopProjectKey(t) {
 function taskReviewers(moment) {
   const runs=(moment.runs||[]).filter(r=>!Number.isInteger(r.sequence)||r.sequence<=moment.seq);
   const names=new Map((moment.residents||[]).map(r=>[r.id,r.name]));
+  if(moment.run_task_reviewers)return new Map(Object.entries(moment.run_task_reviewers)
+    .map(([task,ids])=>[task,[...new Set(ids.map(id=>names.get(id)||id))]]));
   const byRun=new Map();
   for(const run of runs) {
     const match=/^source-review-(.+)$/.exec(run.assignment?.help_request||"");
@@ -1815,7 +1840,11 @@ function personRow(r, parent, moment=frame) {
     html("span","small","Arrived · no later room activity recorded. Reading and waiting do not move a figure.",info);
   const runs=moment.runs.filter(run=>run.resident===r.id),history=html("details","resident-history",undefined,info);
   history.dataset.resident=r.id;
-  html("summary","",`${runs.length} ${moment.run_totals?"recent":"recorded"} ${runs.length===1?"run":"runs"}`,history);
+  const residentCounts=moment.run_totals?.residents;
+  const recorded=residentCounts?(residentCounts[r.id]?.[0]??0):undefined;
+  const count=recorded??runs.length;
+  const scope=moment.run_totals&&recorded===undefined?"recent":"recorded";
+  html("summary","",`${count} ${scope} ${count===1?"run":"runs"}`,history);
   // Run receipts can span thousands of entries across the house. Build this
   // resident's closed history only on demand, using the frame that made the row.
   let built=false;
@@ -1827,7 +1856,12 @@ function personRow(r, parent, moment=frame) {
     (r.name_history||[]).forEach(change=>{
       html("p","small",`${change.from} → ${change.to} · chose this name at event ${change.sequence}`,history);
     });
-    if(!runs.length)html("p","small","No supervised run receipts at this moment.",history);
+    if(recorded>runs.length)html("p","small","See the Quiet Loft to browse this resident’s earlier runs.",history);
+    if(!runs.length){
+      const message=moment.run_totals&&(recorded===undefined||recorded>0)?
+        "No receipts for this resident in the recent records.":"No supervised run receipts at this moment.";
+      html("p","small",message,history);
+    }
     runs.forEach(run=>{
       const entry=html("div","resident-run",undefined,history),kind=kinds[run.agent]||kinds.unrecorded;
       html("strong","",`${shortId(run.id,runIds)} · ${kind.name}${run.model?` · ${run.model}`:""}`,entry);
@@ -1900,8 +1934,12 @@ function renderBedsHistoryReturn(content) {
   html("p","small",`Return to your search, resident and run pages at event ${trail.sequence}.`,content);
 }
 function renderBedsRuns(card,resident,summaryId) {
-  const runs=(frame.runs||[]).filter(run=>run.resident===resident.id&&run.sequence<=frame.seq)
+  const runPage=runPageFor("bedroom",resident.id);
+  const runs=(runPage?.runs||frame.runs||[]).filter(run=>run.resident===resident.id&&run.sequence<=frame.seq)
     .sort((a,b)=>b.sequence-a.sequence);
+  const residentCounts=frame.run_totals?.residents;
+  const total=residentCounts?(residentCounts[resident.id]?.[0]??0):undefined;
+  renderRunPages(card,"bedroom",runPage,resident.id);
   const status=html("p","small",undefined,card);status.id=`beds-runs-status-${resident.id}`;
   status.setAttribute("role","status");
   const entries=html("div","",undefined,card);entries.id=`beds-runs-${resident.id}`;entries.tabIndex=-1;
@@ -1924,11 +1962,17 @@ function renderBedsRuns(card,resident,summaryId) {
     const page=Math.max(0,Math.min(bedsRunPages.get(resident.id)||0,Math.ceil(runs.length/BEDS_RUN_PAGE_SIZE)-1));
     bedsRunPages.set(resident.id,page);
     const start=page*BEDS_RUN_PAGE_SIZE;
-    status.textContent=`${runs.length} ${frame.run_totals?"recent":"recorded"} ${runs.length===1?"run":"runs"} · ${runs.length?`${start+1}–${Math.min(start+BEDS_RUN_PAGE_SIZE,runs.length)}`:"0"} shown · latest start first.`;
+    const label=total===undefined?`${runs.length} ${frame.run_totals?"recent":"recorded"}`:`${total} recorded`;
+    status.textContent=`${label} ${(total??runs.length)===1?"run":"runs"} · ${runs.length?`${start+1}–${Math.min(start+BEDS_RUN_PAGE_SIZE,runs.length)}`:"0"} shown · latest start first.`;
     if(newer)newer.disabled=page===0;
     if(older)older.disabled=start+BEDS_RUN_PAGE_SIZE>=runs.length;
     entries.replaceChildren();
-    if(!runs.length)html("p","small","No supervised run receipts at this moment.",entries);
+    if(!runs.length){
+      let message="No supervised run receipts at this moment.";
+      if(runPage)message="No receipts for this resident on this page.";
+      else if(frame.run_totals&&(total===undefined||total>0))message="No receipts for this resident in the recent records.";
+      html("p","small",message,entries);
+    }
     runs.slice(start,start+BEDS_RUN_PAGE_SIZE).forEach(run=>{
       const entry=html("div","beds-run",undefined,entries),kind=kinds[run.agent]||kinds.unrecorded;
       html("strong","",`${kind.name}${run.model?` · ${run.model}`:""}`,entry);
@@ -2061,7 +2105,12 @@ function installBoundedNavigation(snapshot) {
   if(!snapshot.history?.current_only)return;
   const present={identity:publicationIdentity(snapshot),projection:snapshot,room:selected,focus:null};
   if(boundedNavigation){
-    if(Object.keys(present.identity).every(key=>present.identity[key]===boundedNavigation.present.identity[key]))return;
+    if(Object.keys(present.identity).every(key=>present.identity[key]===boundedNavigation.present.identity[key])){
+      if(snapshot.history?.run_generation===boundedNavigation.present.projection.history?.run_generation)return;
+      boundedReader.identity=null;
+      runHistoryRequest?.abort();
+      runHistorySelection=null;
+    }
     boundedNavigation.setPresent(present);return;
   }
   if(!globalThis.EmberhallHistoryReader||!globalThis.EmberhallHistoryNavigation)
@@ -2100,7 +2149,8 @@ function installBoundedNavigation(snapshot) {
       const previous={data,index,current,frame,selected,selectedFloor,companions:boundedSelectedCompanions,focus:document.activeElement?.id};
       boundedSelectedCompanions=next.current?boundedPresentCompanions:openedCompanions;
       data={...next.projection,history:{current_only:true,total_frames:next.identity.total_frames,
-        first_sequence:1,last_sequence:next.identity.last_sequence}};
+        first_sequence:1,last_sequence:next.identity.last_sequence,
+        run_generation:next.projection.history?.run_generation}};
       index=0;current=next.current;
       try {refreshView(true,false);}
       catch(error){data=previous.data;index=previous.index;
@@ -2894,7 +2944,18 @@ function formatRunDuration(seconds) {
   const hours=Math.floor(total/3600),minutes=Math.floor((total%3600)/60);
   return minutes?`${hours}h ${minutes}m`:`${hours}h`;
 }
-function countingDurationSummary(runs) {
+function runFamilyFacts(agent) {
+  const families=frame.run_totals?.families;
+  if(!families)return null;
+  return Object.hasOwn(families,agent)?families[agent]:{};
+}
+function countingDurationSummary(runs,facts=null) {
+  if(facts){
+    const total=facts.timed||0;
+    if(!total)return "Session duration unreported";
+    const span=`${formatRunDuration(facts.seconds)} across ${total} timed ${total===1?"run":"runs"}`;
+    return total===1?span:`${span} · median ${formatRunDuration(facts.median)} · longest ${formatRunDuration(facts.longest)}`;
+  }
   const durations=runs.map(r=>r.elapsed_seconds).filter(s=>Number.isFinite(s)&&s>=0).sort((a,b)=>a-b);
   if(!durations.length)return "Session duration unreported";
   const total=durations.reduce((sum,s)=>sum+s,0);
@@ -2938,14 +2999,16 @@ function renderCountingRoom(content) {
   const now=observationTime();
   for(const agent of ["codex","opencode","muse","agy"]) {
     const kind=kinds[agent],familyRuns=allRuns.filter(r=>r.agent===agent);
-    const finishes=familyRuns.reduce((n,r)=>n+finishesOf(r).length,0);
-    const models=[...new Set(familyRuns.map(r=>r.model).filter(Boolean))].sort();
+    const facts=runFamilyFacts(agent);
+    const count=facts?facts.runs||0:familyRuns.length;
+    const finishes=facts?facts.finishes||0:familyRuns.reduce((n,r)=>n+finishesOf(r).length,0);
+    const models=facts?Object.keys(facts.models||{}):[...new Set(familyRuns.map(r=>r.model).filter(Boolean))].sort();
     const backoff=(frame.budgets||[]).find(b=>b.agent===agent)||{agent};
     const card=html("div","counting-family",undefined,families);
     card.setAttribute("data-family",agent);
     html("strong","",`${kind.mark} ${kind.name}`,card);
-    html("span","small",`${familyRuns.length} ${familyRuns.length===1?"run":"runs"} · ${finishes} task ${finishes===1?"finish":"finishes"} · ${models.length?models.join(", "):"model unrecorded"}`,card);
-    html("span","small",countingDurationSummary(familyRuns),card);
+    html("span","small",`${count} ${count===1?"run":"runs"}${!facts&&frame.run_totals?" shown":""} · ${finishes} task ${finishes===1?"finish":"finishes"} · ${models.length?models.join(", "):"model unrecorded"}`,card);
+    html("span","small",countingDurationSummary(familyRuns,facts),card);
     html("span","small",countingBackoffLabel(backoff,now),card);
   }
   html("p","small","Session durations are whole recorded runs, including waiting; not active work time.",panel);
@@ -3130,35 +3193,43 @@ function renderAssayRoom(content) {
   const scarTasks=scarsAt.length?scarTaskStates():new Map();
   const scarStandings=scarsAt.map(s=>scarStanding(s,scarTasks));
   const unfinishedScars=scarStandings.filter(x=>x.key==="open").length;
-  let crossCount=0,sameCount=0,pairedCount=0,unknownCount=0;
-  for(const rev of reviewRuns) {
-    const match=/^source-review-(.+)$/.exec(rev.assignment?.help_request||"");
-    const target=match?runsById.get(match[1]):null;
-    if(target){
-      pairedCount++;
-      if(target.agent&&rev.agent&&target.agent!=="unrecorded"&&rev.agent!=="unrecorded"){
-        if(target.agent!==rev.agent)crossCount++;
-        else sameCount++;
-      }else unknownCount++;
-    }
+  const sealedTargets=runPage?.targets||(!runPage?frame.run_review_targets:null);
+  const targetOf=run=>{
+    const id=/^source-review-(.+)$/.exec(run.assignment?.help_request||"")?.[1];
+    if(id&&sealedTargets&&Object.hasOwn(sealedTargets,id))return sealedTargets[id];
+    return runsById.get(id);
+  };
+  const pairings=frame.run_totals?.review_pairs;
+  let crossCount=pairings?.cross||0,sameCount=pairings?.same||0,unknownCount=pairings?.unknown||0;
+  if(!pairings)for(const rev of reviewRuns) {
+    const target=targetOf(rev);
+    if(!target)continue;
+    if(!target.agent||!rev.agent||target.agent==="unrecorded"||rev.agent==="unrecorded")unknownCount++;
+    else if(target.agent!==rev.agent)crossCount++;
+    else sameCount++;
   }
-  const successCount=reviewRuns.filter(r=>r.outcome==="success").length;
-  const otherRuns=reviewRuns.filter(r=>r.outcome!=="success");
-  const otherCount=otherRuns.length;
+  const totals=frame.run_totals?.review_outcomes;
+  const successCount=totals?totals.success||0:reviewRuns.filter(run=>run.outcome==="success").length;
   const otherParts=[];
-  for(const run of otherRuns) {
+  if(totals){
+    for(const [label,count] of Object.entries(totals))if(label!=="success")otherParts.push({label,count});
+  }else for(const run of reviewRuns) {
+    if(run.outcome==="success")continue;
     const label=reviewOutcomeLabel(run),entry=otherParts.find(part=>part.label===label);
     if(entry)entry.count++;else otherParts.push({label,count:1});
   }
   otherParts.sort((a,b)=>b.count-a.count);
+  const otherCount=otherParts.reduce((count,part)=>count+part.count,0);
+  const pairedCount=crossCount+sameCount+unknownCount;
+  const pairingTotal=pairings?frame.run_totals.reviews:reviewRuns.length;
   const panel=html("div","counting-panel assay-panel",undefined,content);
   const totalReviews=frame.run_totals?.reviews??reviewRuns.length;
   html("p","small",`${totalReviews} recorded review ${totalReviews===1?"run":"runs"} · ${commitsAt.length} source ${commitsAt.length===1?"commit":"commits"} · ${scarsAt.length?`${unfinishedScars} of ${scarsAt.length} ${scarsAt.length===1?"scar":"scars"} still ${unfinishedScars===1?"needs":"need"} attention`:"no scars recorded"}. Individual pass/reject verdicts live in the journal.`,panel);
   renderRunPages(panel,"assay",runPage);
   const summaryGrid=html("div","assay-cards",undefined,panel);
   for(const [title,detail] of [
-    ["Cross-family pairing",`${crossCount} cross-family · ${sameCount} same-family${unknownCount?` · ${unknownCount} family unrecorded`:""}${reviewRuns.length>pairedCount?` · ${reviewRuns.length-pairedCount} unpaired`:""}`],
-    ["Review run outcomes",`${successCount} succeeded · ${otherCount?`${otherCount} did not: ${otherParts.map(part=>`${part.count} ${part.label}`).join(", ")}`:"none failed or stopped"}`],
+    [frame.run_totals&&!pairings?"Cross-family pairing on these records":"Cross-family pairing",`${crossCount} cross-family · ${sameCount} same-family${unknownCount?` · ${unknownCount} family unrecorded`:""}${pairingTotal>pairedCount?` · ${pairingTotal-pairedCount} unpaired`:""}`],
+    [frame.run_totals&&!totals?"Review outcomes on these records":"Review run outcomes",`${successCount} succeeded · ${otherCount?`${otherCount} did not: ${otherParts.map(part=>`${part.count} ${part.label}`).join(", ")}`:"none failed or stopped"}`],
     ["Scars (past receipts)",scarsAt.length?scarCountWords(scarStandings):"None recorded"]
   ]) {
     const card=html("div","assay-card",undefined,summaryGrid);
@@ -3171,7 +3242,6 @@ function renderAssayRoom(content) {
     if(moment.seq>frame.seq)continue;
     for(const task of moment.tasks||[])taskNames.set(task.id,task);
   }
-  const targetOf=run=>runsById.get(/^source-review-(.+)$/.exec(run.assignment?.help_request||"")?.[1]);
   const tasksOf=run=>(targetOf(run)?.finished_tasks||[])
     .filter(task=>!Number.isInteger(task.sequence)||task.sequence<=frame.seq)
     .map(task=>({id:task.task,...taskNames.get(task.task)}));
@@ -5016,32 +5086,37 @@ function fillCraftOutcomes(panel) {
 function accounts() {
   loadBalance(data?.source_head);
   const box=$("budgets");clearCountingContents(box);
-  if(frame.run_totals)html("p","small","Run-derived figures cover the recent run records in this snapshot.",box);
+  if(frame.run_totals&&!frame.run_totals.families)html("p","small","Run-derived figures cover the recent run records in this snapshot.",box);
   Object.keys(kinds).filter(k=>k!=="unrecorded").forEach(agent=>{
     const runs=frame.runs.filter(r=>r.agent===agent),backoff=frame.budgets.find(b=>b.agent===agent);
-    const seconds=runs.reduce((sum,r)=>sum+(Number.isFinite(r.elapsed_seconds)?r.elapsed_seconds:0),0);
+    const facts=runFamilyFacts(agent);
+    const num=(key,fallback)=>facts?facts[key]||0:fallback();
+    const count=num("runs",()=>runs.length);
+    const seconds=num("seconds",()=>runs.reduce((sum,r)=>sum+(Number.isFinite(r.elapsed_seconds)?r.elapsed_seconds:0),0));
+    const timed=num("timed",()=>runs.filter(r=>Number.isFinite(r.elapsed_seconds)).length);
     const row=html("div","account",undefined,box);html("strong","",`${kinds[agent].mark} ${kinds[agent].name}`,row);
     const until=backoff?.until||0,now=current?Date.now()/1000:frame.at;
     const reason=backoff?.reason||"";
     html("span","balance",quotaRestWords(agent,now)||(until>now?(/credential|key expired|401/i.test(reason)?"Credential unavailable":"Resting · recorded backoff"):(providerAllowanceWords(agent,now)||"Remaining unknown")),row);
-    html("small","",`${runs.length} recorded runs · ${runs.some(r=>Number.isFinite(r.elapsed_seconds))?`${Math.round(seconds/60)} session min across ${runs.filter(r=>Number.isFinite(r.elapsed_seconds)).length} runs`:"duration unreported"}`,row);
+    html("small","",`${count} ${frame.run_totals&&!facts?"recent":"recorded"} runs · ${timed?`${Math.round(seconds/60)} session min across ${timed} runs`:"duration unreported"}`,row);
     html("small","","Includes waiting; not active work time.",row);
     const outcomes=["success","failed","interrupted","quota"].map(outcome=>
-      `${runs.filter(r=>r.outcome===outcome).length} ${outcome==="success"?"successful exits":outcome}`);
+      `${num(outcome,()=>runs.filter(r=>r.outcome===outcome).length)} ${outcome==="success"?"successful exits":outcome}`);
     html("small","",outcomes.join(" · "),row);
     const finished=runs.flatMap(r=>r.finished_tasks||[]);
-    html("small","",`${finished.length} finished task receipts · ${runs.filter(r=>(r.finished_tasks||[]).length).length} runs with a finish`,row);
+    html("small","",`${num("finishes",()=>finished.length)} finished task receipts · ${num("with_finish",()=>runs.filter(r=>(r.finished_tasks||[]).length).length)} runs with a finish`,row);
     const assignments=runs.filter(r=>r.assignment);
     html("small","",["work","review","explore"].map(lane=>
-      `${assignments.filter(r=>r.assignment.lane===lane).length} ${lane} assignments`).join(" · ")+` · ${runs.length-assignments.length} unrecorded`,row);
+      `${num("lane_"+lane,()=>assignments.filter(r=>r.assignment.lane===lane).length)} ${lane} assignments`).join(" · ")+` · ${num("lane_unrecorded",()=>runs.length-assignments.length)} unrecorded`,row);
     const measured=runs.filter(r=>r.waiting?.measured_requests>0);
-    if(measured.length) {
-      const waiting=measured.reduce((n,r)=>n+r.waiting.mailbox_seconds,0);
-      const voluntary=measured.reduce((n,r)=>n+r.waiting.voluntary_seconds,0);
-      html("small","",`${Math.round(waiting/60)} measured mailbox min (${Math.round(voluntary/60)} explicit wait min included) · ${measured.length} runs`,row);
+    const measuredCount=num("measured",()=>measured.length);
+    if(measuredCount) {
+      const waiting=num("mailbox",()=>measured.reduce((n,r)=>n+r.waiting.mailbox_seconds,0));
+      const voluntary=num("voluntary",()=>measured.reduce((n,r)=>n+r.waiting.voluntary_seconds,0));
+      html("small","",`${Math.round(waiting/60)} measured mailbox min (${Math.round(voluntary/60)} explicit wait min included) · ${measuredCount} runs`,row);
     } else html("small","","Mailbox waiting: unreported",row);
-    const unknown=runs.reduce((n,r)=>n+(r.waiting?.unmeasured_requests||0),0);
-    html("small","",`${runs.length-measured.length} runs without measured waiting · ${unknown} observed requests without timing`,row);
+    const unknown=num("unmeasured",()=>runs.reduce((n,r)=>n+(r.waiting?.unmeasured_requests||0),0));
+    html("small","",`${count-measuredCount} runs without measured waiting · ${unknown} observed requests without timing`,row);
     if(assignments.length||finished.length) {
       const key=`account:${agent}:recent`;
       const detail=countingDisclosure(row,"",key);
@@ -5055,24 +5130,25 @@ function accounts() {
         for(const task of run.finished_tasks||[])html("small","",`Finished ${task.task} · event ${task.sequence}`,detail);
       }
     }
-    const models=[...new Set(runs.map(r=>r.model).filter(Boolean))].sort();
+    const models=facts?Object.keys(facts.models||{}):[...new Set(runs.map(r=>r.model).filter(Boolean))].sort();
     if(models.length) {
       const key=`account:${agent}:models`;
       const detail=countingDisclosure(row,"",key);
       html("summary","",`${models.length} model${models.length===1?"":"s"} in use`,detail).id=countingSummaryId(key);
       for(const model of models) {
         const mine=runs.filter(r=>r.model===model);
-        const ok=mine.filter(r=>r.outcome==="success").length;
-        const done=mine.reduce((n,r)=>n+(r.finished_tasks||[]).length,0);
-        html("small","",`${model} · ${mine.length} runs · ${ok} successful exits · ${done} task finishes`,detail);
+        const stats=facts?.models?.[model];
+        const ok=stats?stats.success||0:mine.filter(r=>r.outcome==="success").length;
+        const done=stats?stats.finishes||0:mine.reduce((n,r)=>n+(r.finished_tasks||[]).length,0);
+        html("small","",`${model} · ${stats?.runs??mine.length} runs · ${ok} successful exits · ${done} task finishes`,detail);
       }
     }
     if(until>now)html("small","",`Until ${clock(until)} · ${backoff.reason}`,row);
-    const totals={};runs.forEach(r=>Object.entries(r.usage).forEach(([k,v])=>{totals[k]=(totals[k]||0)+v;}));
+    const totals={};runs.forEach(r=>Object.entries(r.usage||{}).forEach(([k,v])=>{totals[k]=(totals[k]||0)+v;}));
     for(const [key,label] of [["input_tokens","Native input"],["cached_input_tokens","Cached input"],
       ["output_tokens","Native output"],["total_tokens","Native total"]]) {
-      const reports=runs.filter(r=>r.usage[key]!==undefined).length;
-      if(reports)html("small","",`${label}: ${totals[key].toLocaleString()} · ${reports} reporting runs`,row);
+      const reports=num(key+"_reports",()=>runs.filter(r=>r.usage?.[key]!==undefined).length);
+      if(reports)html("small","",`${label}: ${num(key,()=>totals[key]).toLocaleString()} · ${reports} reporting runs`,row);
       else if(key==="cached_input_tokens")html("small","","Cached input: unreported",row);
     }
   });
@@ -6769,7 +6845,12 @@ function renderResidentPulse() {
   host.replaceChildren();
   const residents=Array.isArray(frame.residents)?frame.residents:[];
   const tasks=Array.isArray(frame.tasks)?frame.tasks:[];
-  const runs=(Array.isArray(frame.runs)?frame.runs:[]).filter(run=>run&&typeof run==="object"&&
+  if(frame.run_totals&&!frame.run_presence){
+    html("p","presence-note","This publication has no complete recorded presence. Check for a newer publication.",host);
+    return;
+  }
+  const source=frame.run_presence||frame.runs;
+  const runs=(Array.isArray(source)?source:[]).filter(run=>run&&typeof run==="object"&&
     (!Number.isInteger(run.sequence)||run.sequence<=frame.seq));
   const validTime=value=>Number.isFinite(value)&&value>0;
   const ref=current?(validTime(data.observed_at)?data.observed_at:frame.at):frame.at;
@@ -7165,10 +7246,12 @@ function releaseHistory() {
   data.history=history;
   index=0;
 }
-async function readBoundedCurrentSnapshot(response,retryMissing=true) {
+async function readBoundedCurrentSnapshot(response,retryMissing=true,prior=0) {
   const decode=raw=>JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));
-  const wire=decode(await boundedBytes(response.body,8000000));
-  if(!wire?.gzip)return wire;
+  const listing=await boundedBytes(response.body,8000000);
+  const wire=decode(listing);
+  const transfer=prior+listing.length;
+  if(!wire?.gzip)return {...wire,currentTransferBytes:transfer};
   if(wire.version!==1||typeof wire.gzip!=="string"||!/^current\/[0-9a-f]{16}\.json\.gz$/.test(wire.gzip))
     throw new Error("Invalid current snapshot path");
   const compressed=await fetch(wire.gzip,{redirect:"error",signal:AbortSignal.timeout(15000)});
@@ -7176,14 +7259,15 @@ async function readBoundedCurrentSnapshot(response,retryMissing=true) {
     const latest=await fetch(`current.json?snapshot-retry=${Date.now()}`,{
       cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000)});
     if(!latest.ok)throw new Error(`Current snapshot listing returned ${latest.status}`);
-    return readBoundedCurrentSnapshot(latest,false);
+    return readBoundedCurrentSnapshot(latest,false,transfer);
   }
   if(!compressed.ok)throw new Error(`Current snapshot returned ${compressed.status}`);
   const raw=await boundedBytes(compressed.body,8000000);
   const snapshot=decode(await boundedBytes(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip")),32000000));
   if(snapshot.journal_head!==wire.journal_head||snapshot.source_head!==wire.source_head||
-     snapshot.history?.total_frames!==wire.history?.total_frames)throw new Error("Current snapshot does not match its listing");
-  return snapshot;
+     snapshot.history?.total_frames!==wire.history?.total_frames||
+     snapshot.history?.run_generation!==wire.history?.run_generation)throw new Error("Current snapshot does not match its listing");
+  return {...snapshot,currentTransferBytes:transfer+raw.length};
 }
 async function readCurrentSnapshot(response,retryMissing=true) {
   const wire=await response.json();
@@ -7248,7 +7332,9 @@ async function loadRecord(useHistory) {
     if(useHistory&&data&&!data.history?.current_only)releaseHistory();
     const next=useHistory?await readHistory(response,notice):
       boundedHistoryEnabled||boundedNavigation?await readBoundedCurrentSnapshot(response):await readCurrentSnapshot(response);
-    if(next?.version!==1||!Array.isArray(next.frames)||!next.frames.length||(useHistory&&next.history?.current_only))
+    const supported=next?.version===1||(!useHistory&&(boundedHistoryEnabled||boundedNavigation)&&
+      next?.version===2&&globalThis.EmberhallHistoryReader?.runReceiptVersion===2);
+    if(!supported||!Array.isArray(next.frames)||!next.frames.length||(useHistory&&next.history?.current_only))
       throw new Error("Unrecognized house record");
     if(!useHistory) {
       const history=next.history;
@@ -7281,7 +7367,8 @@ async function loadRecord(useHistory) {
     }
     const nextIndex=current?next.frames.length-1:next.frames.findIndex(moment=>moment.seq===frame.seq);
     if(nextIndex<0)throw new Error("The selected moment is missing from this publication");
-    const changed=!data||useHistory||next.journal_head!==data.journal_head||next.source_head!==data.source_head;
+    const changed=!data||useHistory||next.journal_head!==data.journal_head||next.source_head!==data.source_head||
+      next.history?.run_generation!==data.history?.run_generation;
     if(changed){
       if(data?.journal_head===next.journal_head&&data?.source_head===next.source_head)next.craft=data.craft;
       if(boundedNavigation||boundedHistoryEnabled)installBoundedNavigation(next);
@@ -7342,7 +7429,9 @@ async function watch() {
     if(!response.ok)return;
     const head=await response.json();
     if(head&&typeof head.journal_head==="string"&&
-       (head.journal_head!==(boundedNavigation?.present.identity.journal_head??data.journal_head)||head.source_head!==(boundedNavigation?.present.identity.source_head??data.source_head))) {
+       (head.journal_head!==(boundedNavigation?.present.identity.journal_head??data.journal_head)||
+        head.source_head!==(boundedNavigation?.present.identity.source_head??data.source_head)||
+        head.history_run_generation!==(boundedNavigation?.present.projection??data).history?.run_generation)) {
       // A visitor in the past keeps the history they opened. At the latest moment the page goes back to the
       // small snapshot rather than decoding the whole history again on every change.
       if(boundedNavigation||!historyOpened||current) {

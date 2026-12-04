@@ -55,18 +55,27 @@ byte bound; checking after an unlimited fetch is insufficient.
 ## Earlier run records
 
 Current snapshots and bounded history portions keep up to 32 recent runs in
-at most 160,000 bytes of decoded run JSON, along with totals for runs, reviews
-and task finishes. Counting and Assay can open earlier run records one page at
-a time. Each sealed page covers 32 run positions and keeps their revisions so
-the reader can show the values as they stood at the selected event. Filters
-and details apply to the records shown. Each run directory is limited to
-128,000 bytes, and each run page to 500,000 compressed and 4,000,000 decoded
-bytes. The publisher verifies its private source prefix before reusing its
-checkpoint and reseals only pages whose runs changed.
+at most 160,000 bytes of decoded preview run JSON. The publisher derives run
+totals, resident and family counts, presence receipts, and Workshop reviewers
+from the full selected run state. Assay pages contain the small target records
+and revision timelines needed to describe reviews of runs on other pages.
+The Quiet Loft can open earlier pages for a resident, and tells visitors when
+the selected house page has none of that resident's runs.
 
-Previously sealed portions and the complete legacy history remain readable.
-Cached older pages reading a compact snapshot can show its recent runs.
-Reload the page to browse earlier runs and see the full totals.
+Each sealed page covers 32 run positions. The directory is limited to 128,000
+bytes and pages to 500,000 compressed and 4,000,000 decoded bytes. The publisher
+reuses checked run revisions and reseals only pages affected by a run or a
+reviewed target change. A directory is rechecked before each visit. The reader
+charges the current snapshot transfer when opening earlier runs from Latest.
+Kept compressed current snapshots have priority when retaining run directories
+within the retention budget. If an older compact publication's optional run
+directory has expired, check for a newer publication and open Latest.
+
+Current payloads and portion listings now use version 2 for this format. Older
+renderers refuse it through their existing recovery path. Reload for the new
+script. New readers also open version 1 files. Earlier compact version 1
+publications lack the restored presence, full family totals and cross-page
+review details.
 
 This split stops past runs from accumulating in an individual bounded frame.
 Other public collections, such as the Shelf and Council, remain in the frame.

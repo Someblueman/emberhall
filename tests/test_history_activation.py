@@ -378,8 +378,10 @@ class CommittedHistoryActivationTests(HouseCase):
         result = publisher.publish(self.record)
         blob = lambda path: self.record.git('show', result['commit'] + ':' + path)
         head = json.loads(blob('head.json'))
-        for key in ('history_portions_version', 'history_archive_version', 'history_runs_version'):
-            self.assertEqual(head.get(key), 1, key)
+        self.assertEqual(head.get('history_portions_version'), 2)
+        self.assertEqual(head.get('history_archive_version'), 1)
+        self.assertEqual(head.get('history_runs_version'), history_runs.VERSION)
+        self.assertRegex(head['history_run_generation'], r'^[0-9a-f]{64}$')
         self.assertEqual(head['history_companions_version'], ranges.VERSION)
         listing = json.loads(blob('history-portions.json'))
         identity = listing['identity']
@@ -404,6 +406,13 @@ class CommittedHistoryActivationTests(HouseCase):
         self.assertEqual(blob('house.js'), (ROOT / 'site/house.js').read_bytes())
         self.assertEqual(blob('index.html'), (ROOT / 'site/index.html').read_bytes())
         self.assertFalse(publisher.publish(self.record)['changed'])
+        from unittest.mock import patch
+        with patch.object(history_runs, 'source_generation', return_value='e' * 64):
+            replacement = publisher.publish(self.record)
+            self.assertTrue(replacement['changed'])
+            self.assertEqual(json.loads(self.record.git('show', replacement['commit'] + ':head.json'))
+                             ['history_run_generation'], 'e' * 64)
+            self.assertFalse(publisher.publish(self.record)['changed'])
         self.task()
         appended = publisher.publish(self.record)
         self.assertEqual(self.record.git('show', appended['commit'] + ':' + run_directory), blob(run_directory))
