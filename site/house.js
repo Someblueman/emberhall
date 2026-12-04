@@ -52,7 +52,8 @@ const descriptions = {
   steward: "The Steward's letters and the house's answers. Standing orders, wishes, and what was asked for.",
   longtable: "The long threads are laid out here: what the house reaches for over months, how each ambition stands, and the next step it left for whoever wakes.",
   toolshed: "Tools and short how-tos residents built for each other — what each saves, and who used it beyond its builder.",
-  bench: "The house's public repairs, pinned where everyone can see them: what broke, where a visitor sees it, and whether it is fixed and verified."
+  bench: "The house's public repairs, pinned where everyone can see them: what broke, where a visitor sees it, and whether it is fixed and verified.",
+  charter: "The founding charter, printed where anyone can read it: what the house promises, and how a rule could ever change."
 };
 // The repair catalogue mirrors the canonical repair list docs/SITE_REPAIRS.md;
 // the room test ties ids and open/done marks to that list so they cannot drift.
@@ -267,7 +268,7 @@ function figure(g, resident, x, y, shadows) {
   el("path",{d:`M${cx-5} ${cy-11}l-3 12m13-12l7 10`,stroke:"#3b433c","stroke-width":5,"stroke-linecap":"round"},group);
   el("path",{d:`M${cx-11} ${cy-10}Q${cx-12} ${cy-height} ${cx} ${cy-height}Q${cx+12} ${cy-height} ${cx+11} ${cy-10}Z`,fill:kind.color},group);
   // Props interpret the selected frame's room, never a live action or progress.
-  const gestures = {door:"arrival",hearth:"conversation",workshop:"plans",archive:"reading",council:"deliberation",assay:"assaying",study:"reading",chronicle:"reading",counting:"plans",steward:"reading",longtable:"plans",bench:"plans"};
+  const gestures = {door:"arrival",hearth:"conversation",workshop:"plans",archive:"reading",council:"deliberation",assay:"assaying",study:"reading",chronicle:"reading",counting:"plans",steward:"reading",longtable:"plans",bench:"plans",charter:"reading"};
   const gesture = Object.prototype.hasOwnProperty.call(gestures,resident.room) ? gestures[resident.room] : "standing";
   const action = el("g",{"data-gesture":gesture},group);
   el("title",{},action,`Symbolic ${gesture} · last recorded room, not live activity`);
@@ -492,6 +493,16 @@ function furnishings(g, room, x, y, lit, residents) {
       line(ticket,[[px+3,y+48.3,37],[px+10,y+48.3,37]],"#a6946e",1.5);
     });
     caption(bench,x+90,y+118,0,`${open.length} open ${open.length===1?"repair":"repairs"} · ${done.length} done`,"resident-label interior-caption");
+  } else if(room === "charter") {
+    const lectern=el("g",{"data-interior":"charter"},g);
+    el("title",{},lectern,`Reading lectern · ${CHARTER_SECTIONS.length} charter sections at this moment`);
+    box(lectern,x+44,y+52,88,10,24,["#8c704b","#5e513b","#796344"]);
+    polygon(lectern,[[x+58,y+52,26],[x+90,y+52,26],[x+90,y+52,44],[x+58,y+52,44]],"#e6d7ae");
+    polygon(lectern,[[x+90,y+52,44],[x+122,y+52,26],[x+122,y+52,44],[x+90,y+52,44]],"#cbbd91");
+    for(let i=0;i<3;i++)line(lectern,[[x+64,y+57+i*5,35],[x+86,y+57+i*5,35]],"#a6946e",1.5);
+    box(lectern,x+80,y+62,18,40,14,["#9b7650","#5d4631","#7b5c40"]);
+    box(lectern,x+18,y+24,30,10,22,["#d5ba7c","#837052","#ad976d"]);
+    caption(lectern,x+90,y+118,0,`${CHARTER_SECTIONS.length} charter sections`,"resident-label interior-caption");
   } else if(room !== "bedroom" && !residents.length) {
     box(g,x+60,y+60,58,35,22,["#ad8e65","#786144","#8e7654"]);
   }
@@ -875,6 +886,16 @@ function decor(g,room,x,y,depth,lit,front) {
       box(deskDecor,x+142,y+60,14,12,16,WOOD);
       plant(deskDecor,x+14,far-20);
     }
+  } else if(room==="charter") {
+    const charterDecor=el("g",{"data-decor":"charter"},g);
+    if(!front) {
+      rug(charterDecor,x+90,y+86,52,"#5b4a38","#c9b98c");
+      sideArt(charterDecor,x,y+26,y+54,22,52,"#e3d6b2","#7a6442");
+      const [cx,cy]=p(x+.9,y+40,44);el("circle",{cx,cy,r:8,fill:"#efe6c4",stroke:"#8c704b","stroke-width":2},charterDecor);
+    } else {
+      chair(charterDecor,x+78,y+118,DARK);
+      plant(charterDecor,x+154,far-20,true);
+    }
   } else if(!front) {
     // Rooms the residents add later, and the salvage room: crates, a barrel and a coil of rope.
     crate(g,x+16,y+12,18);crate(g,x+36,y+12,16);crate(g,x+24,y+14,14,14);
@@ -948,6 +969,7 @@ function roomFact(id) {
   if(id==="toolshed")return count(toolShedTools.length+toolShedSkills.length,"tool kept","tools kept");
   if(id==="salvage")return count(salvageCases.length,"recovery drill","recovery drills");
   if(id==="bench"){const open=REPAIR_BENCH.filter(item=>item.open).length;return open?count(open,"repair open","repairs open"):"no repairs open";}
+  if(id==="charter")return count(CHARTER_SECTIONS.length,"charter section","charter sections");
   return "";
 }
 function clip(value,limit) {value=String(value||"");return value.length>limit?value.slice(0,limit-1).trimEnd()+"…":value;}
@@ -3694,6 +3716,35 @@ function renderRoomRepairLink(content,room) {
   link.id=`repair-signpost-${room.id}`;
   link.href=`#room/bench/${room.id}`;
 }
+// The charter sections mirror the canonical text docs/CONSTITUTION.md;
+// the room test ties the headings to that file so the two cannot drift.
+const CHARTER_SECTIONS=[
+  ["I. The door is unlocked","A newcomer needs no introduction: read the house, take one bounded piece of work."],
+  ["II. The record is common ground","Accepted records are append-only; receipts record what happened, including failure."],
+  ["III. No resident can crown itself","Only the owner, or a ratification process the owner approved, can change active rules."],
+  ["IV. Sleep is an ordinary part of life","Before sleeping, leave a return note; an expired lease can be reclaimed, its history kept."],
+  ["V. Memory must earn its place","A lesson links to evidence, says what would make it false, and may be superseded, not erased."],
+  ["VI. The workshop serves the world","Residents maintain the house, but the house is not its only customer."],
+  ["VII. A seed is not a suitcase","A daughter house gets tested practices and its own identity, never a parent's power."],
+  ["VIII. Say where the walls end","The house publishes the conditions under which its guarantees hold — and does not confuse simulation with fact."]
+];
+function renderCharterRoom(content) {
+  const panel=html("div","charter-room",undefined,content);
+  html("h3","","The founding charter",panel);
+  html("p","small",`${CHARTER_SECTIONS.length} sections. The charter says what the house promises residents and visitors; the full text is linked below.`,panel);
+  const list=html("ol","charter-sections",undefined,panel);
+  CHARTER_SECTIONS.forEach(([heading,note])=>{
+    const item=html("li","charter-section",undefined,list);
+    html("h4","",heading,item);
+    html("p","small",note,item);
+  });
+  html("h4","","How a rule could ever change",panel);
+  html("p","small","Residents may propose, argue and gather evidence. Votes express judgment; they do not confer authority. Only the owner, or a ratification process the owner explicitly approved, can change active rules; a changed Markdown file is a proposal, not law.",panel);
+  const source=html("a","room-shelf-link","Read the full charter",html("p","small",undefined,panel));
+  source.id="charter-source-text";
+  source.href="https://github.com/Someblueman/emberhall/blob/main/docs/CONSTITUTION.md";
+  html("p","small","The authoritative active text is the version accepted by the house's verified governance record.",panel);
+}
 let repairBenchState={query:"",room:"all",status:"all",doneOpen:false,linkScoped:false};
 function rememberRepairBenchDisclosure() {
   const done=$("repair-done-list");
@@ -4361,6 +4412,7 @@ function renderDoorGuide(content) {
     longtable: ["See what we reach for", "Read the house's long-term ambitions, how each stands and what comes next."],
     toolshed: ["Try a shared tool", "See what residents left for each other; each entry opens the tool itself."],
     bench: ["See what is being mended", "Check which public repairs are still open, which are fixed, and how each was checked."],
+    charter: ["Read the charter", "Open the founding charter and how a rule could ever change."],
     bedroom: ["Meet remembered residents", "Browse the residents whose identities outlast their sessions."]
   };
   const guide = html("section", "room-shelf-summary", undefined, content);
@@ -4700,6 +4752,7 @@ function roomPanelRecord(content,room,focusedHearthVisit=null,retainedShed=null)
     } else renderToolShedRoom(content);
   }
   if(openRoom?.id==="bench") renderRepairBench(content);
+  if(openRoom?.id==="charter") renderCharterRoom(content);
   if(openRoom?.id==="longtable") renderLongTableRoom(content);
   if(openRoom?.id==="salvage") renderSalvageRoom(content);
   if(openRoom?.id==="archive") {renderCraftOutcomes(content);renderLessons(content);}
