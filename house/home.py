@@ -2545,8 +2545,8 @@ class Coordinator:
                         break
                     at = max(time.time(), state["at"])
                     planning = demand.get("planning_projects", {})
-                    requests = state["life"]["requests"]
-                    planning_due = planning and not any("review_run" in requests[key] for key in demand["pending_help"])
+                    requests = state.get("life", {}).get("requests", {})
+                    planning_due = planning and not any("review_run" in requests.get(key, {}) for key in demand["pending_help"])
                     review_due = project_work.review_turn_exhausted(state)
                     room, limits = staffing.review_room(state), staffing.capacity(state)
                     building = None
