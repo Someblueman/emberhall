@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import gc
 import hashlib
+import heapq
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,7 @@ import sys
 import tempfile
 import time
 
-from .history_portions import Archive, HISTORY_CONTRACT_VERSION, MAX_COMPRESSED, MAX_FRAMES, MAX_LISTING, _validate_file, json_bytes, validate_listing
+from .history_portions import Archive, HISTORY_CONTRACT_VERSION, MAX_COMPRESSED, MAX_FRAMES, MAX_LISTING, MAX_NODES, _validate_file, json_bytes, validate_listing
 from .public_history import join_parts, sealed_node_bytes
 
 CACHE_VERSION = 2
@@ -27,6 +28,39 @@ RETAINED_INDEX = "history-portions-retained.json"
 LISTING_PATH = re.compile(r"history-portion-listings/[0-9a-f]{64}\.json\Z")
 RETAINED_BYTES = 32_000_000
 RETAINED_LISTINGS = 16
+
+
+class FileBlob:
+    """An already checked publisher-owned blob, kept on disk until Git reads it."""
+    def __init__(self, path, size, digest, check=None):
+        self.path, self.size, self.digest = path, size, digest
+        self.check = check
+
+    def __len__(self):
+        return self.size
+
+    def read(self):
+        data = self.path.read_bytes()
+        if len(data) != self.size or hashlib.sha256(data).hexdigest() != self.digest:
+            raise ValueError("A checked public blob changed")
+        return data
+
+    def unchanged(self):
+        try:
+            return self.check is not None and file_stamp(self.path) == self.check
+        except OSError:
+            return False
+
+
+def file_stamp(path):
+    info = path.stat()
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
+def blob_signature(body):
+    if isinstance(body, FileBlob):
+        return len(body), body.digest
+    return len(body), hashlib.sha256(body).hexdigest()
 
 
 def node_fingerprints(nodes):
@@ -65,12 +99,15 @@ def atomic_write(path, body):
 class CachedArchive(Archive):
     def __init__(self, wire, parts, cache, codec_identity):
         super().__init__(wire, parts)
+        self.init_cache(cache, codec_identity)
+        self.fingerprints = node_fingerprints(self.nodes)
+
+    def init_cache(self, cache, codec_identity):
         if not isinstance(codec_identity, str) or not codec_identity:
             raise ValueError("Missing codec identity")
         self.cache = Path(cache)
         self.cache.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.codec_identity = codec_identity
-        self.fingerprints = node_fingerprints(self.nodes)
         self.paths = {}
         self.stats = {"encoded": 0, "cache_hits": 0, "cache_repairs": 0}
 
@@ -85,16 +122,25 @@ class CachedArchive(Archive):
             "version": CACHE_VERSION, "codec": self.codec_identity,
             "frames": [self.fingerprints[frame["ref"]] for frame in self.frames[first:stop]],
         })).hexdigest()
+        return self.cached_portion(first, stop, key if complete else None,
+                                   lambda: super(CachedArchive, self).portion(first, stop))
+
+    def cached_portion(self, first, stop, key, encode, *, disk=False):
+        if key is None:
+            self.stats["encoded"] += 1
+            return encode()
         entry_path = self.cache / f"{key}.entry.json"
         body_path = self.cache / f"{key}.json.gz"
         existed = entry_path.exists() or body_path.exists()
-        if complete and existed:
+        if existed:
             try:
                 if entry_path.stat().st_size > 4096 or body_path.stat().st_size > MAX_COMPRESSED:
                     raise ValueError("Oversized cache file")
                 saved = json.loads(entry_path.read_bytes())
                 entry = saved["entry"]
                 envelope = {"version": saved["version"], "key": saved["key"], "entry": entry}
+                if "blob_stat" in saved:
+                    envelope["blob_stat"] = saved["blob_stat"]
                 if hashlib.sha256(json_bytes(envelope)).hexdigest() != saved.get("checksum"):
                     raise ValueError("Corrupt cache descriptor")
                 _validate_file(entry)
@@ -102,21 +148,28 @@ class CachedArchive(Archive):
                         type(entry.get("first")) is not int or type(entry.get("last")) is not int or
                         (entry["first"], entry["last"]) != (first + 1, stop)):
                     raise ValueError("Wrong cache binding")
-                body = body_path.read_bytes()
-                if len(body) != entry["bytes"] or hashlib.sha256(body).hexdigest() != entry["sha256"]:
-                    raise ValueError("Corrupt cached portion")
+                checked = FileBlob(body_path, entry["bytes"], entry["sha256"], saved.get("blob_stat"))
+                if disk and checked.unchanged():
+                    body = checked
+                else:
+                    body = checked.read()
+                    if disk:
+                        body = FileBlob(body_path, len(body), entry["sha256"], file_stamp(body_path))
                 self.paths[(first + 1, stop)] = (entry_path.name, body_path.name)
                 self.stats["cache_hits"] += 1
                 return entry, body
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 self.stats["cache_repairs"] += 1
-        entry, body = super().portion(first, stop)
+        entry, body = encode()
         self.stats["encoded"] += 1
-        if complete:
-            atomic_write(body_path, body)
-            envelope = {"version": CACHE_VERSION, "key": key, "entry": entry}
-            atomic_write(entry_path, json_bytes({**envelope, "checksum": hashlib.sha256(json_bytes(envelope)).hexdigest()}))
-            self.paths[(first + 1, stop)] = (entry_path.name, body_path.name)
+        atomic_write(body_path, body)
+        envelope = {"version": CACHE_VERSION, "key": key, "entry": entry}
+        if disk:
+            envelope["blob_stat"] = file_stamp(body_path)
+        atomic_write(entry_path, json_bytes({**envelope, "checksum": hashlib.sha256(json_bytes(envelope)).hexdigest()}))
+        self.paths[(first + 1, stop)] = (entry_path.name, body_path.name)
+        if disk:
+            body = FileBlob(body_path, entry["bytes"], entry["sha256"], envelope["blob_stat"])
         return entry, body
 
     def prune(self, listing):
@@ -126,6 +179,79 @@ class CachedArchive(Archive):
         for path in self.cache.iterdir():
             if CACHE_NAME.fullmatch(path.name) and path.name not in used and path.is_file():
                 path.unlink()
+
+
+class LocalPortion(Archive):
+    """Resolve a selected closure in descending node order, once per part."""
+    def __init__(self, nodes, root, frames):
+        self.nodes, self.root, self.frames = nodes, root, frames
+
+    def _closure(self, refs):
+        queued = set(refs)
+        pending = [-ref for ref in queued]
+        heapq.heapify(pending)
+        selected, children = {}, {}
+        while pending:
+            ref = -heapq.heappop(pending)
+            queued.remove(ref)
+            node = selected[ref] = self.nodes[ref]
+            if isinstance(node, list) and len(node) == 1 and isinstance(node[0], list):
+                direct = node[0]
+            else:
+                values = node.values() if isinstance(node, dict) else node
+                direct = [value["ref"] for value in values if isinstance(value, dict)]
+            children[ref] = direct
+            for child in direct:
+                if child not in selected and child not in queued:
+                    if len(selected)+len(queued) >= MAX_NODES:
+                        raise ValueError("Portion exceeds decoded allocation budget")
+                    queued.add(child)
+                    heapq.heappush(pending, -child)
+        self.nodes, self.children = selected, children
+        return selected
+
+
+class RunPortionArchive(CachedArchive):
+    def __init__(self, view, blocks, cache, codec_identity, *, disk):
+        self.init_cache(cache, codec_identity)
+        self.view, self.blocks, self.disk = view, blocks, disk
+        self.frames = view.frame_refs
+        self.identity = {**view.identity, "first_sequence": 1, "last_sequence": view.frame_count,
+                         "total_frames": view.frame_count}
+
+    def metadata(self):
+        return LocalPortion(self.view.nodes, self.view.root, ()).metadata()
+
+    def portion(self, first, stop):
+        block = self.blocks.key(first, stop)
+        key = None
+        if block is not None:
+            key = hashlib.sha256(json_bytes(["run-block", self.codec_identity, block, first, stop])).hexdigest()
+        return self.cached_portion(first, stop, key, lambda: self.encode(first, stop), disk=self.disk)
+
+    def encode(self, first, stop):
+        from .history_run_blocks import Overlay
+        from .public_history import Encoder
+
+        nodes = Overlay(self.view.nodes)
+        encoder = Encoder(nodes, chunked=True)
+        frames, encoded = [], {}
+        for ref, row in zip(self.frames[first:stop], self.blocks.rows(first, stop), strict=True):
+            if row is None:
+                frames.append({"ref": ref})
+                continue
+            selected, totals, context = row
+            # The preview uses references to the already encoded public runs.
+            recent = encoder.sequence([{"ref": item} for item in selected])
+            fields = {}
+            for key, value in (("run_totals", totals), *context.items()):
+                if id(value) not in encoded:
+                    encoded[id(value)] = encoder.value(value)
+                fields[key] = encoded[id(value)]
+            frames.append(encoder.intern({**nodes[ref], "runs": recent, **fields}))
+        local = LocalPortion(nodes, self.view.root, frames)
+        ids = local.reachable(0, len(frames))
+        return local._file(ids, {"version": 1}, frames, {"first": first+1, "last": stop})
 
 
 def with_public_nodes(wire, nodes):
@@ -202,6 +328,37 @@ def portion_files_from_wire(wire, parts, cache, *, codec_identity, overhead=0,
     return files, archive.stats
 
 
+def segmented_portion_files(view, cache, *, codec_identity, overhead=0, run_generation=None, disk=False):
+    from . import history_runs
+    from .history_run_blocks import InvalidRunBlock
+
+    def build(rebuild):
+        blocks, files = history_runs.prepare(None, Path(cache).parent, codec_identity, view=view, rebuild=rebuild)
+        path = next(path for path in files if path.endswith(".json"))
+        path, generation = history_runs.bind_directory(files, path, run_generation)
+        directory = files[path]
+        pages = json.loads(directory)["pages"]
+        run_transfer = len(directory) + max((row[2] for row in pages), default=0)
+
+        def reserve(first, stop):
+            base = overhead(first, stop) if callable(overhead) else overhead
+            return base + run_transfer
+
+        archive = RunPortionArchive(view, blocks, cache, codec_identity, disk=disk)
+        listing = archive.export(files.__setitem__, overhead=reserve, version=HISTORY_CONTRACT_VERSION,
+                                 run_generation=generation)
+        files["history-portions.json"] = json_bytes(listing)
+        archive.prune(listing)
+        blocks.prune()
+        archive.stats["run_transfer"] = run_transfer
+        return files, archive.stats
+
+    try:
+        return build(False)
+    except InvalidRunBlock:
+        return build(True)
+
+
 def retain_listings(contents, read_previous, *, max_bytes=RETAINED_BYTES, max_listings=RETAINED_LISTINGS):
     """Retain complete prior snapshots within a bounded extra-byte allowance.
 
@@ -266,7 +423,7 @@ def retain_listings(contents, read_previous, *, max_bytes=RETAINED_BYTES, max_li
                 valid = False
                 break
             if target not in verified:
-                verified[target] = (len(data), hashlib.sha256(data).hexdigest())
+                verified[target] = blob_signature(data)
             if verified[target] != (entry["bytes"], entry["sha256"]):
                 valid = False
                 break

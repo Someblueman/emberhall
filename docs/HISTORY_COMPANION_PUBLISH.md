@@ -59,8 +59,8 @@ changes speed, never index bytes. Borrowed views are internal and read-only.
 | Entire serialized source, legacy adapter | 320,000,000 bytes |
 | Source nodes / source slots, legacy adapter | 1,500,000 / 20,000,000 |
 | Nodes / slots per sealed part or tail, ranged publisher | 200,000 / 2,000,000 |
-| Entire serialized source, ranged publisher | 320,000,000 bytes |
-| Entire source nodes / slots, ranged publisher | 1,500,000 / 20,000,000 |
+| Entire serialized source, disk-backed ranged publisher | 1,200,000,000 bytes |
+| Entire nodes / slots / sealed parts, disk-backed ranged publisher | 5,000,000 / 75,000,000 / 512 |
 | Frame ordinals, legacy adapter | 225,000 |
 | Frames per core range, ranged publisher | 4,096 |
 | Projected frame slots / JSON bytes | 100,000 / 4,000,000 |
@@ -70,12 +70,13 @@ changes speed, never index bytes. Borrowed views are internal and read-only.
 | Room and summary companions and listings, legacy adapter | 3,000,000 bytes |
 | Complete cold visit, when supplied | 6,000,000 bytes |
 
-The ranged publisher still checks raw seals and frame order. Its private source
-cache reuses structural validation and order-sensitive content fingerprints for
-an unchanged chain of sealed parts, then prunes receipts for superseded seals.
-The tail and any new part are validated on every relevant publication. A tail
-using the publisher's in-memory nodes must match the ordered wire bytes. The
-legacy room and summary adapter keeps its original aggregate bounds.
+The disk-backed publisher checks source seals and frame order. Per-part receipts
+hold the verified node offsets and ordered prefix fingerprints for the same
+chain of seals. New parts and the tail are validated afresh. Closed room and
+summary ranges keep a compressed prefix in the private checkpoint, so a new
+publication only adds its identity as the last block of the same gzip member.
+The browser still checks the ordinary gzip seal and the full identity. The
+whole-source adapters keep their original aggregate bounds.
 
 The two index modules enforce their own additional text/record/inflation limits.
 The frame-list scan has one traversal allowance for the entire list. A tiny

@@ -32,6 +32,12 @@ MAX_SOURCE_SLOTS = 20_000_000
 MAX_RANGED_SOURCE_BYTES = 320_000_000
 MAX_RANGED_SOURCE_NODES = 1_500_000
 MAX_RANGED_SOURCE_SLOTS = 20_000_000
+# The current publisher uses disk-backed sealed parts and compact frame blocks.
+# Keep the original aggregates for adapters that still join the source in memory.
+MAX_STREAMED_SOURCE_BYTES = 1_200_000_000
+MAX_STREAMED_SOURCE_NODES = 5_000_000
+MAX_STREAMED_SOURCE_SLOTS = 75_000_000
+MAX_STREAMED_PARTS = 512
 MAX_FRAME_SLOTS = 100_000
 MAX_FRAME_BYTES = 4_000_000
 MAX_VIEW_NODES = 20_000
@@ -455,6 +461,8 @@ def node_fingerprint(node, hashes):
 
 def prefix_fingerprints(archive, boundary):
     """Hash public frame identities without expanding their views."""
+    if hasattr(archive, "prefix_digest"):
+        return archive.prefix_digest(boundary), archive.prefix_digest(archive.frame_count)
     hashes, marks = archive.hashes, archive.fingerprints
     if not hashes:
         for node in archive.nodes:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from bisect import bisect_left, insort
+from collections import OrderedDict
 from fractions import Fraction
 import gzip
 import hashlib
@@ -380,6 +381,8 @@ def source_generation(parts, nodes):
 
 def _prefix(source, count):
     """Authenticate cached node IDs against the exact sealed frame prefix."""
+    if hasattr(source, "prefix_digest"):
+        return source.prefix_digest(count)
     digest = hashlib.sha256()
     end = source.frames[count - 1]["ref"] + 1
     digest.update(json_bytes(source.frames[:count]))
@@ -411,14 +414,16 @@ def _restore(source, path, revision):
 
 
 def _leaves(nodes, ref, leaves, cache):
+    if ref in cache:
+        leaves.extend(cache[ref])
+        return
     node = nodes[ref]
     if len(node) == 1 and isinstance(node[0], list):
         for child in node[0]:
             _leaves(nodes, child, leaves, cache)
     else:
-        if ref not in cache:
-            cache[ref] = [tuple(item["ref"] for item in node[first:first + CHUNK])
-                          for first in range(0, len(node), CHUNK)]
+        cache[ref] = [tuple(item["ref"] for item in node[first:first + CHUNK])
+                      for first in range(0, len(node), CHUNK)]
         leaves.extend(cache[ref])
 
 
@@ -476,14 +481,38 @@ def _page(source, encoder, first, timelines, targets=None):
         encoder.forget()
 
 
-def prepare(wire, private, revision):
+class RunSource(Archive):
+    """The run reducer needs frame references and a temporary encoding tail."""
+    def __init__(self, view):
+        from .history_run_blocks import Overlay
+
+        self.nodes = Overlay(view.nodes)
+        self.frames = [{"ref": ref} for ref in view.frame_refs]
+        self.identity = view.identity
+        self.prefix_digest = view.prefix_digest
+
+
+def prepare(wire, private, revision, *, view=None, rebuild=False):
     """Reuse prior run timelines and page bytes after checking the raw public prefix."""
     from .history_portion_publish import atomic_write
 
-    source = Archive(wire)
-    cache = private / "history-runs.cache"
+    blocks = None
+    if view is None:
+        source = Archive(wire)
+        cache = private / "history-runs.cache"
+    else:
+        from .history_run_blocks import RunBlocks
+
+        source = RunSource(view)
+        cache = private / "history-run-state.cache"
+        blocks = RunBlocks(private / "history-run-blocks", view)
     revision = f"run-facts-v2:{revision}"
-    state = _restore(source, cache, revision)
+    state = None if rebuild else _restore(source, cache, revision)
+    if blocks is not None and state is not None:
+        try:
+            blocks.restore(state)
+        except (KeyError, TypeError, ValueError):
+            state = None
     if state is None:
         state = {"count": 0, "previews": {}, "active": [], "timelines": [], "pages": {},
                  "targets": {}, "dependents": {}, "facts": [], "last": None}
@@ -492,8 +521,8 @@ def prepare(wire, private, revision):
     last = state["last"]
     touched = set()
     reader = _FrameReader(source.frames, source.nodes)
-    info = {}
-    leaf_cache = {}
+    info = OrderedDict()
+    leaf_cache = OrderedDict() if blocks is not None else {}
     facts = RunFacts()
 
     def details(ref):
@@ -502,15 +531,26 @@ def prepare(wire, private, revision):
                 reader._memo.clear()
             value = reader._resolve({"ref": ref})
             info[ref] = value, len(json_bytes(value))
+            if blocks is not None and len(info) > 1024:
+                info.popitem(last=False)
+        info.move_to_end(ref)
         return info[ref]
 
-    initial = {}
-    for page, leaf in enumerate(active):
-        for offset, ref in enumerate(leaf):
-            run, _ = details(ref)
-            initial[run["id"]] = (page*CHUNK + offset, run)
-    facts.update({}, initial)
-    totals = facts_at[-1][0] if facts_at else None
+    if blocks is None:
+        initial = {}
+        for page, leaf in enumerate(active):
+            for offset, ref in enumerate(leaf):
+                run, _ = details(ref)
+                initial[run["id"]] = (page*CHUNK + offset, run)
+        facts.update({}, initial)
+    elif "accumulator" in state:
+        facts.__dict__.update(state["accumulator"])
+        for row in facts.families.values():
+            for key, value in row.items():
+                if isinstance(value, tuple):
+                    row[key] = Fraction(*value)
+    totals, previous = state.get("latest_facts", facts_at[-1] if facts_at else (None, None))
+    selected = state.get("selected", [])
     finish_tasks = {}
     count = state["count"]
     for ordinal in range(_workshop_start(count+1)-1, count):
@@ -519,6 +559,8 @@ def prepare(wire, private, revision):
             finish_tasks[task] = ordinal+1
     workshop_start = _workshop_start(count+1)
     for ordinal in range(count, len(source.frames)):
+        if blocks is not None and len(reader._memo) > 32_000:
+            reader._memo.clear()
         node = reader._raw(ordinal)
         seq = node["seq"]
         ref = node.get("runs", {}).get("ref")
@@ -526,6 +568,8 @@ def prepare(wire, private, revision):
             leaves = []
             if ref is not None:
                 _leaves(source.nodes, ref, leaves, leaf_cache)
+                if blocks is not None and len(leaf_cache) > 4096:
+                    leaf_cache.clear()
             updates = [{}, {}]
             for page in range(max(len(leaves), len(active))):
                 older = active[page] if page < len(active) else ()
@@ -560,7 +604,8 @@ def prepare(wire, private, revision):
             facts.update(*({key: (pos, run) for key, (pos, _, run) in changed.items()} for changed in updates))
             active = leaves
             selected = _recent([item for leaf in leaves[-2:] for item in leaf], lambda item: details(item)[1])
-            previews[ref] = selected
+            if blocks is None:
+                previews[ref] = selected
             totals = facts.totals(totals) if len(selected) != len(facts.runs) else None
             last = ref
 
@@ -574,16 +619,19 @@ def prepare(wire, private, revision):
         context = None
         if totals is not None:
             ids = set(finish_tasks) | {task["id"] for task in reader.tasks(ordinal)}
-            recent = [details(item)[0] for item in previews[ref]]
+            recent = [details(item)[0] for item in selected]
             context = facts.context(recent, node.get("at"), ids)
-            previous = facts_at[-1][1] if facts_at else None
             if previous is not None:
                 if context == previous:
                     context = previous
                 else:
                     for key in ("run_presence", "run_task_reviewers"):
                         context[key] = unchanged(context[key], previous[key])
-        facts_at.append((totals, context))
+        if blocks is None:
+            facts_at.append((totals, context))
+        else:
+            blocks.add(selected, totals, context)
+        previous = context
 
     encoder = Encoder(source.nodes, chunked=True)
     for first in sorted(touched):
@@ -597,12 +645,22 @@ def prepare(wire, private, revision):
 
     count = len(source.frames)
     state.update(count=count, prefix=_prefix(source, count), revision=revision, active=active, last=last)
+    if blocks is not None:
+        accumulator = dict(vars(facts))
+        accumulator["families"] = {family: {
+            key: (value.numerator, value.denominator) if isinstance(value, Fraction) else value
+            for key, value in row.items()} for family, row in facts.families.items()}
+        state.update(blocks=blocks.closed, tail=blocks.tail, selected=selected, latest_facts=(totals, previous),
+                     accumulator=accumulator)
     payload = marshal.dumps(state)
     if len(payload) <= CACHE_DECODED:
         payload = b"z" + zlib.compress(payload, level=1)
         if len(payload) + 65 <= CACHE_BYTES:
             private.mkdir(exist_ok=True, parents=True)
             atomic_write(cache, hashlib.sha256(payload).hexdigest().encode() + b"\n" + payload)
+
+    if blocks is not None:
+        return blocks, files
 
     frames = []
     encoded = {}

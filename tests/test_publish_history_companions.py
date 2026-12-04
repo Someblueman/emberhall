@@ -76,7 +76,7 @@ class CompanionPublicationTests(HouseCase):
             self.assertEqual(self.shown(kind + '.json'), module.packed(listing))
             self.assertEqual(self.shown(listing['path']), body)
         self.assertEqual(calls[0]['expected_identity'], {key: full[key] for key in summaries.IDENTITY})
-        self.assertIsInstance(calls[0]['public_nodes'], list)
+        self.assertIsNone(calls[0]['public_nodes'])
         self.assertEqual(calls[0]['extra_transfer_bytes'], 0)  # Changes are now inside the combined producer budget.
 
     def test_portions_only_publication_migrates_same_heads_once(self):
@@ -201,22 +201,22 @@ class CompanionPublicationTests(HouseCase):
                     self.assertEqual(self.shown(path, first), body)
 
             real_git = self.record.git
-            real_emit = ranges.emit_range
+            real_segment = ranges.range_segment
 
             def needs_rebuild(*args, **kwargs):
                 if args == ('ls-tree', first, '--', ranges.LISTING):
                     return b''
                 return real_git(*args, **kwargs)
 
-            def revised_range(values, index, files, start, stop):
-                summary = values[1]
-                if summary['activity']:
-                    summary['activity'][0][1]['title'] = 'Rebuilt public activity'
-                real_emit(values, index, files, start, stop)
+            def revised_range(value):
+                if value.get('activity'):
+                    value['activity'][0][1]['title'] = 'Rebuilt public activity'
+                return real_segment(value)
 
             with (
                 patch.object(self.record, 'git', side_effect=needs_rebuild),
-                patch.object(ranges, 'emit_range', side_effect=revised_range),
+                patch.object(publisher, 'read_companion_checkpoint', return_value=None),
+                patch.object(ranges, 'range_segment', side_effect=revised_range),
             ):
                 rebuilt = publisher.publish(self.record)['commit']
 

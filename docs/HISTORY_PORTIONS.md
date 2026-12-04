@@ -65,9 +65,11 @@ the selected house page has none of that resident's runs.
 Each sealed page covers 32 run positions. The directory is limited to 128,000
 bytes and pages to 500,000 compressed and 4,000,000 decoded bytes. The publisher
 reuses checked run revisions and reseals only pages affected by a run or a
-reviewed target change. Unchanged summaries share storage in the private run
-checkpoint, which is capped at 64,000,000 compressed bytes and 256,000,000
-decoded bytes. A current snapshot or portion listing names its run generation.
+reviewed target change. It saves compact frame facts in independently checked
+256-frame blocks. An append uses closed portion files directly and only encodes
+the changed block and any newly closed blocks. The private run checkpoint for
+the live reducer, page table and active block is capped at 64,000,000 compressed
+bytes and 256,000,000 decoded bytes. A current snapshot or portion listing names its run generation.
 The reader checks that generation against its immutable directory before opening
 a page and charges the transfer for the snapshot or portion still on screen.
 Kept compressed current snapshots have priority when retaining run directories.
@@ -88,24 +90,24 @@ review details.
 
 This split stops past runs from accumulating in an individual bounded frame.
 Other public collections, such as the Shelf and Council, remain in the frame.
-The ranged publisher validates the legacy source by immutable part and inline
-tail. The writer and reader enforce 16,000,000 bytes, 200,000 nodes and
-2,000,000 slots per part or tail. The ranged source also has aggregate caps of
-320,000,000 bytes, 1,500,000 nodes and 20,000,000 slots, the same as the
-legacy whole-source limits. The publisher still decodes the whole source on
-every build, so its memory grows with history (about 3 GB peak at 121 MB of
-source); these caps stop a build before it outgrows that envelope.
-On upgrade the writer recuts its private parts without replaying the journal.
+The writer and reader enforce 16,000,000 bytes, 200,000 nodes and
+2,000,000 slots per source part or tail. The disk-backed publisher allows
+1,200,000,000 source bytes, 5,000,000 nodes, 75,000,000 slots and 512 sealed parts.
+The whole-source adapters keep their original 320,000,000-byte,
+1,500,000-node and 20,000,000-slot limits.
+The writer imports an existing private frame cache into a disk-backed node
+table once. Its private journal spool is bound to the verified foundation,
+head and runtime revision. It uses the existing journal verifier in batches
+and replays only an extending suffix after restart.
 If the temporary tail forces an extra part, that part is published for the
 current view only. It cannot set the cuts for later publications.
 
-The publisher verifies raw part seals and the ordered frame prefix, with at most
-1,000,000 traversal steps to discover the entire frame list. It reuses checked
-fingerprints of sealed parts when their preceding seals match, and removes
-superseded fingerprint files after validating the new source. The mutable tail
-is always validated afresh. Companion, Archive and portion preparation share
-the verified source. The source fingerprint table is released before building
-the portions.
+Per-part receipts carry the ordered source fingerprint, frame-list entries and
+node offsets. The publisher rechecks the inline tail, uses those offsets for
+lookups into sealed parts, and verifies the old frame prefix before restoring
+derived state. Companion, Archive and portion preparation share that source.
+Sealed files stay on disk and unchanged Git blobs are reused from the preceding
+published tree. The public formats and reader scripts are unchanged.
 
 ## Reproduce offline
 

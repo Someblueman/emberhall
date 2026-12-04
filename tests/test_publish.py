@@ -171,7 +171,7 @@ class PublishInPartsTests(HouseCase):
         import marshal
         self.speak(12)
         with patch("house.publish.PART_TARGET", 800):
-            publish(self.record)
+            publisher.history(self.record, self.private)
             cache_path = self.private / publisher.HISTORY_CACHE
             cache = marshal.loads(cache_path.read_bytes())
             names = [part["path"] for part in cache["parts"]]

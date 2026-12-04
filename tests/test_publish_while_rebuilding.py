@@ -91,8 +91,11 @@ class PublishWhileRebuildingTests(HouseCase):
             with self.assertRaises(KeyError):
                 publisher.publish(self.record, rebuild_budget=60)
         advance.assert_called_once()
-        self.assertEqual("new-code", marshal.loads(private.joinpath(publisher.HISTORY_CACHE).read_bytes())["code"],
-                         "the finished rebuild replaced the cache the new code could not extend")
+        from house.history_writer_store import WriterStore
+
+        with WriterStore(private, private / publisher.HISTORY_CACHE) as writer:
+            self.assertEqual("new-code", writer.load()["code"],
+                             "the finished rebuild replaced the cache the new code could not extend")
 
     def test_publish_advances_the_rebuild_only_after_serving_an_old_cache(self):
         (self.record.common / "house-home").mkdir(exist_ok=True)
