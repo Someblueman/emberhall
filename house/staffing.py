@@ -49,10 +49,13 @@ def codex_room(state: dict) -> bool:
 # place to every limit, so reviewers come on top of the building runs rather than in their place. The
 # coordinator offers waiting help, reviews included, the first start of each round.
 REVIEW_SLOTS = 8
+LIGHTER_REVIEW_SLOTS = 3  # from providers.REVIEW_LOAD
 
 
 def review_slots(state: dict) -> int:
-    from .providers import review_queue_changed, routes_changed
+    from .providers import review_load_changed, review_queue_changed, routes_changed
+    if review_load_changed(state):
+        return LIGHTER_REVIEW_SLOTS
     if review_queue_changed(state):
         return REVIEW_SLOTS
     if routes_changed(state):

@@ -140,6 +140,13 @@ def execute(record, workspace, resident, run, argv, requestid):
         with patch.object(self.record, "read_state", side_effect=migrated):
             self.assert_inspection_slots(6)
 
+    def test_lighter_load_upgrade_keeps_three_inspections_and_lets_earlier_ones_finish(self):
+        queue = {"maintenance": {"migrations": {providers.REVIEW_QUEUE: {}}}}
+        lighter = {"maintenance": {"migrations": {providers.REVIEW_QUEUE: {}, providers.REVIEW_LOAD: {}}}}
+        self.assertEqual(6, mailbox_jobs.lane_slots("inspection", queue))
+        self.assertEqual(3, mailbox_jobs.lane_slots("inspection", lighter))
+        self.assertEqual(1, mailbox_jobs.lane_slots("worker", lighter))
+
     def assert_inspection_slots(self, count):
         self.paused_runtime()
         looks = [self.enqueue(f"inspection-{n}", "--inspect", *(["--path", "note.md"] if n % 2 else []))
