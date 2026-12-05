@@ -2167,7 +2167,8 @@ function installBoundedNavigation(snapshot) {
   const present={identity:publicationIdentity(snapshot),projection:snapshot,room:selected,focus:null};
   if(boundedNavigation){
     if(Object.keys(present.identity).every(key=>present.identity[key]===boundedNavigation.present.identity[key])){
-      if(snapshot.history?.run_generation===boundedNavigation.present.projection.history?.run_generation)return;
+      if(snapshot.history?.run_generation===boundedNavigation.present.projection.history?.run_generation&&
+         snapshot.craft_sha256===boundedNavigation.present.projection.craft_sha256)return;
       boundedReader.identity=null;
       runHistoryRequest?.abort();
       runHistorySelection=null;
@@ -5086,9 +5087,20 @@ async function loadCraftOutcomes(snapshot,retry=false) {
   craftPending=snapshot;
   if(retry)document.querySelectorAll?.(".craft-outcomes")?.forEach(fillCraftOutcomes);
   try {
-    const response=await fetch("craft.json",{cache:"no-cache",signal:AbortSignal.timeout(5000)});
+    const digest=snapshot.craft_sha256;
+    if(digest!==undefined&&(typeof digest!=="string"||!/^[0-9a-f]{64}$/.test(digest)))
+      throw new Error("Invalid work counts address");
+    const path=digest?`craft/${digest}.json`:"craft.json";
+    const response=await fetch(path,{cache:"no-cache",signal:AbortSignal.timeout(5000)});
     if(!response.ok)throw new Error("Work counts unavailable");
-    const report=await response.json();
+    let report;
+    if(digest){
+      const bytes=await boundedBytes(response.body,2000000);
+      const actual=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),
+        byte=>byte.toString(16).padStart(2,"0")).join("");
+      if(actual!==digest)throw new Error("Work counts failed verification");
+      report=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+    }else report=await response.json();
     if(!craftMatches(report,snapshot))
       throw new Error("Work counts belong to a different publication");
     snapshot.craft=report;
@@ -5197,6 +5209,11 @@ function fillCraftOutcomes(panel) {
       button.setAttribute("aria-disabled",String(pending));
       button.addEventListener("click",()=>loadCraftOutcomes(data,true));
       if(retryFocused)button.focus({preventScroll:true});
+      if(data.craft_sha256){
+        const reload=html("button","quiet-button","Reload the house",panel);
+        reload.type="button";
+        reload.addEventListener("click",()=>location.reload());
+      }
     }
     return;
   }
@@ -7589,9 +7606,11 @@ async function loadRecord(useHistory) {
     const nextIndex=current?next.frames.length-1:next.frames.findIndex(moment=>moment.seq===frame.seq);
     if(nextIndex<0)throw new Error("The selected moment is missing from this publication");
     const changed=!data||useHistory||next.journal_head!==data.journal_head||next.source_head!==data.source_head||
+      next.craft_sha256!==data.craft_sha256||
       next.history?.run_generation!==data.history?.run_generation;
     if(changed){
-      if(data?.journal_head===next.journal_head&&data?.source_head===next.source_head)next.craft=data.craft;
+      if(data?.journal_head===next.journal_head&&data?.source_head===next.source_head&&
+         data.craft_sha256===next.craft_sha256)next.craft=data.craft;
       if(boundedNavigation||boundedHistoryEnabled)installBoundedNavigation(next);
       if(boundedNavigation&&current)await boundedNavigation.latest();
       else {data=next;index=nextIndex;}
@@ -7659,6 +7678,7 @@ async function watch() {
     if(head&&typeof head.journal_head==="string"&&
        (head.journal_head!==(boundedNavigation?.present.identity.journal_head??data.journal_head)||
         head.source_head!==(boundedNavigation?.present.identity.source_head??data.source_head)||
+        head.craft_sha256!==(boundedNavigation?.present.projection??data).craft_sha256||
         head.history_run_generation!==(boundedNavigation?.present.projection??data).history?.run_generation)) {
       // A visitor in the past keeps the history they opened. At the latest moment the page goes back to the
       // small snapshot rather than decoding the whole history again on every change.
