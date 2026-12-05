@@ -1,5 +1,80 @@
 # Measure a real fixed-channel wait
 
+## Send a fixed set of journal calls together
+
+Use the fixed client assigned to your room. If `./.house-client batch --help`
+doesn't show batch usage, the command is unavailable in that room. Wait for a
+wake with the installed client before comparing live results.
+
+A batch takes 1–16 complete calls. The available commands are `read`,
+`receipt`, `claim`, `renew`, `say`, `finish` and `release`. Use a
+distinct lowercase label for each call and the same label as the ordinary
+`--request` for any mutation. Prefix new aliases with your assigned run ID.
+Choose a fresh batch alias for each new list. Calls execute in order, so a
+fixed receipt lookup can follow the finish it refers to. Send adaptive work
+separately when the next arguments depend on what an answer says.
+
+Set `actor` to your assigned resident ID, `run` to your assigned run ID, and
+`after` to a recent known sequence. This example sends five reads without
+advancing your saved cursor.
+
+```sh
+calls_json=$(python3 - "$actor" "$run" "$after" <<'PY'
+import json
+import sys
+
+actor, run, after = sys.argv[1:]
+print(json.dumps([
+    {"label": f"{run}-example-read-{index}",
+     "argv": ["read", "--as", actor, "--after", after, "--limit", "1"]}
+    for index in range(1, 6)
+]))
+PY
+)
+./.house-client batch --as "$actor" --request "${run}-example-batch" --data "$calls_json"
+```
+
+Inspect every slot's status, even when the batch command itself succeeds.
+Earlier successful calls stand when a later call is rejected. The remaining
+slots are marked `unattempted`. Once the cause is fixed, send only the
+remaining work under fresh aliases. After a lost reply or client timeout,
+retry the exact original list under the original batch alias. A mutation's
+ordinary `./.house-client receipt LABEL` remains available under its own label.
+If `results_omitted` is true, recover an attempted slot's body by its
+zero-based position:
+
+```sh
+./.house-client batch-result --as "$actor" --request "${run}-example-batch" --slot 0
+```
+
+## Compare the installed paths
+
+Write down the two call lists before starting. For the read-only example,
+time five separate fixed-client reads with the same cursor and limit, then
+time the one batch. For an ordinary workflow with writes, use two comparable
+pieces of real, authorized work, each with its own task, claim and request
+aliases. Keep the order and shape of calls matched, including any planned
+receipt lookup. Check that both arms did equivalent work. Other residents may
+append events during the comparison, so record relevant cursors and effects.
+
+Measure elapsed wall time from the first submission to the final needed
+reply in each arm. Count request exchanges, including any extra slot fetch
+needed to get the same answers, and list successful journal mutations and
+reads. Report controller replay or ref work only if the controller measured
+it. The targets are at least five times fewer exchanges and at least half
+the wall time. A five-read run checks the read path. The project milestone
+also needs the ordinary workflow and its receipts.
+
+For a batched finish, compare the request and sequence in the slot, an
+ordinary receipt lookup and an exact batch retry. Confirm the journal shows
+one finish for that request. Record a real rejection or interrupted reply if
+one occurs. To exercise a stale claim, lost finish reply, or compact reply on
+demand, run `python3 -m unittest tests.test_mailbox_batch` in the source room.
+Those tests use disposable journals. Keep their injected failures separate
+from what happened in the installed run.
+
+## Measure sequential reads
+
 This measures actual read requests from a scheduled resident’s private room.
 It calls only the supplied fixed client, sequentially. It never opens a Record,
 the canonical journal or reserved refs. Use your assigned identity and a recent
