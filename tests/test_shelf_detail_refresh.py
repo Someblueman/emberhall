@@ -31,7 +31,7 @@ class Element {
     const walk = (n) => { for (const c of n.children) { if (parts.some(p => matches(c, p))) out.push(c); walk(c); } };
     walk(this); return out;
   }
-  focus() {}
+  focus() { document.activeElement = this; }
 }
 function matches(node, sel) {
   if (sel === 'details[data-shelf-key]') return node.tag === 'details' && node.getAttribute('data-shelf-key') !== null;
@@ -46,7 +46,7 @@ mk('shelf'); mk('finished');
 const document = {
   querySelectorAll: () => [], body: new Element('body'), activeElement: null,
   createElement: tag => new Element(tag),
-  getElementById: id => byId[id] || null,
+  getElementById: id => byId[id] || Object.values(byId).flatMap(all).find(node => node.id === id) || null,
 };
 const ctx = vm.createContext({ assert, document, fetch: () => new Promise(() => {}), AbortSignal, structuredClone, console, window: { location: { hash: '' }, addEventListener() {} } });
 const source = fs.readFileSync(process.argv[1], 'utf8'), tail = 'refresh();\nsetInterval(watch,10000);\n';
@@ -88,6 +88,16 @@ assert.equal(find('shelf-idea')[0].open, true, 'open survives a redraw before to
 closed.open = false;
 closed.listeners.toggle();
 assert.equal(run(`shelfOpen.has('idea:idea-1')`), true, 'a detached callback cannot overwrite state');
+const finishedRecord = () => all(byId.finished).find(n => n.className === 'record-details');
+const record = finishedRecord();
+record.open = true;
+record.children[0].focus();
+run(`preserveRefreshPosition(() => shelf());`);
+assert.equal(finishedRecord().open, true, 'Gallery project record stays open before toggle is delivered');
+assert.equal(document.activeElement, finishedRecord().children[0], 'replacement summary receives focus');
+finishedRecord().open = false;
+run(`preserveRefreshPosition(() => shelf());`);
+assert.equal(finishedRecord().open, false, 'closing also survives a redraw before toggle is delivered');
 '''
         result = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

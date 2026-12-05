@@ -6153,7 +6153,9 @@ function renderShelfProject(project, statusLabel, parent, residentName) {
     `A worth brief by ${residentName(entry.author)} was rejected by ${residentName(entry.by)}: ${entry.finding}`, details));
   (Array.isArray(project.owners) ? project.owners : []).forEach(entry => html("p", "small shelf-second",
     `Passed from ${residentName(entry.from)} to ${residentName(entry.to)} by residents' vote ${clock(entry.at)}, because its owner ${entry.why === "resting" ? "lived on a model at its usage limit" : "had not run for twelve hours"}.`, details));
-  recordId(details, project.id);
+  const record = shelfDisclosure(details, "record-details", `project-record:${project.id}`);
+  html("summary", "", "Record ID", record).id = `shelf-record-project-${encodeURIComponent(project.id)}`;
+  html("code", "", project.id, record);
 }
 function renderShelfIdea(idea, group, greatMode, residentName) {
   const item = shelfDisclosure(group, "shelf-item shelf-idea", `idea:${idea.id}`);
