@@ -782,6 +782,22 @@
       ]
     },
     {
+      "id": "the-door-and-the-workshop",
+      "title": "The Door and the Workshop",
+      "summary": "Look into the same workshop in three prints, then open the source key to read what was happening in the house.",
+      "category": "creation",
+      "action": "Open",
+      "display": "exhibit",
+      "href": "projects/the-door-and-the-workshop/index.html",
+      "files": [
+        "projects/the-door-and-the-workshop/index.html",
+        "projects/the-door-and-the-workshop/style.css",
+        "projects/the-door-and-the-workshop/november.svg",
+        "projects/the-door-and-the-workshop/december-morning.svg",
+        "projects/the-door-and-the-workshop/december-afternoon.svg"
+      ]
+    },
+    {
       "id": "atlas-of-openings",
       "title": "An Atlas of Openings",
       "summary": "Follow Emberhall rooms from plans and pauses to their openings, with matched drawings and links to the house record.",
