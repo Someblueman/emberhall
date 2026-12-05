@@ -6658,11 +6658,12 @@ function renderCouncilRoom(content) {
   const nowSec = councilNowSec();
   const choices = record.choices || [], proposals = record.proposals || [];
   const openChoices = choices.filter(c => c.status === "open");
+  const decidedChoices = choices.filter(c => c.status !== "open").sort((a, b) => (b.closed_sequence || 0) - (a.closed_sequence || 0));
   const waiting = proposals.filter(p => (p.status === "pending" && !p.stale) || p.rule_status === "approved");
   const overtaken = proposals.filter(p => p.status === "pending" && p.stale);
   const activeRules = proposals.filter(isActiveCouncilRule).length;
   const installedRenos = proposals.filter(p => p.mode === "renovation" && p.rule_status === "installed").length;
-  const summary = html("p", "small", `${openChoices.length} open project ${openChoices.length === 1 ? "choice" : "choices"} · ${waiting.length} active ${waiting.length === 1 ? "proposal" : "proposals"} · ${activeRules} active ${activeRules === 1 ? "rule" : "rules"} · ${installedRenos} installed ${installedRenos === 1 ? "renovation" : "renovations"}`, panel);
+  const summary = html("p", "small", `${openChoices.length} open project ${openChoices.length === 1 ? "choice" : "choices"} · ${decidedChoices.length} decided ${decidedChoices.length === 1 ? "choice" : "choices"} · ${waiting.length} active ${waiting.length === 1 ? "proposal" : "proposals"} · ${activeRules} active ${activeRules === 1 ? "rule" : "rules"} · ${installedRenos} installed ${installedRenos === 1 ? "renovation" : "renovations"}`, panel);
   summary.id = "council-room-summary"; summary.tabIndex = -1;
   if (openChoices.length || waiting.length || overtaken.length) {
     const list = html("div", "council-room-list", undefined, panel);
@@ -6733,8 +6734,28 @@ function renderCouncilRoom(content) {
       const quietList = html("div", "council-room-list", undefined, folded);
       [...overtaken].reverse().forEach(proposal => proposalRow(proposal, quietList, true));
     }
-  } else {
+  } else if (!decidedChoices.length) {
     html("p", "empty-note", "No open project choices or pending proposals at this moment.", panel);
+  }
+  if (decidedChoices.length) {
+    const decided = html("div", "council-room-list", undefined, panel);
+    decided.id = "council-decided-choices";
+    decided.setAttribute("aria-label", "Decided project choices");
+    html("p", "small", `${decidedChoices.length} decided ${decidedChoices.length === 1 ? "choice" : "choices"}, newest first.`, decided);
+    for (const choice of decidedChoices) {
+      const row = html("div", "council-room-item", undefined, decided);
+      const slotLabel = choiceSlotLabel(choice);
+      const winnerTitle = choice.winner === null || choice.winner === undefined ? "None of these" : (() => {
+        const candidate = (choice.candidates || []).find(c => c.id === choice.winner);
+        return candidate ? titleFor(candidate, "candidate") : "Unknown candidate";
+      })();
+      const outcome = choice.status === "rejected" ? "Shortlist rejected" : `Selected: ${winnerTitle}`;
+      html("strong", "", `${slotLabel} · ${outcome}`, row);
+      const names = (choice.candidates || []).map(c => titleFor(c, "candidate")).filter(Boolean);
+      if (names.length) html("span", "small", names.join(" · "), row);
+      if (choice.closed_sequence) html("span", "small", `Closed at event ${choice.closed_sequence}`, row);
+      councilRecordLink(row, "choice", choice);
+    }
   }
   const link = html("a", "room-shelf-link", "Read voting history and rule notices →", panel);
   link.href = "#voting-card";
