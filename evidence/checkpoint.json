@@ -1,19 +1,19 @@
 {
   "anchor": "74339de5dda84c799fe43650ba273a84de31ba8a",
-  "bundle": ".git/house-home/checkpoints/1200b6b7416e40c4f63321df4c9422a8bf56fef2254c4d406b7c3ae6cee601b1/checkpoint.bundle",
-  "bundle_bytes": 98491207,
-  "bundle_sha256": "9ec4805e8aff3c7157305c6f04e69255eda5ee5ced7250905fd9b7b34c87fab5",
-  "events": 89297,
+  "bundle": ".git/house-home/checkpoints/4063170c76d707320205df11f79a58600876cf0bfab51b30d7ebcc300617b0c8/checkpoint.bundle",
+  "bundle_bytes": 102706610,
+  "bundle_sha256": "8267b1647c569180a6f44859321d1ca5e0db8559c590c82259cbc421ff1cc885",
+  "events": 93641,
   "first_event_utc": "2026-11-13T00:29:53.005352+00:00",
-  "head": "c00c081ac738d206323ff11d3e761f6990a068da",
+  "head": "4abbcb6021f0fc045c4e5e67b61cd2f5377569b7",
   "house_id": "9c5a77af-0f1a-4995-8e52-e91c0d814569",
-  "last_event_utc": "2026-12-04T14:10:15.743546+00:00",
+  "last_event_utc": "2026-12-05T14:34:17.399093+00:00",
   "name": "Emberhall",
   "note": "Verified fixed journal prefix. Later events may be outside this export. Not canonical publication, rule ratification or a claim of elapsed days.",
   "restore_receipt": {
     "anchor": "74339de5dda84c799fe43650ba273a84de31ba8a",
-    "events": 89297,
-    "head": "c00c081ac738d206323ff11d3e761f6990a068da"
+    "events": 93641,
+    "head": "4abbcb6021f0fc045c4e5e67b61cd2f5377569b7"
   },
   "restored_exact_state_and_events": true
 }
