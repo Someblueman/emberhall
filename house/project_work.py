@@ -1,12 +1,108 @@
 """Explicit project associations and finite scheduling hints; never task ownership."""
 from __future__ import annotations
 
+import json
+import re
+
 from . import shelf
 from .model import require, string
 
 SCOPE = "project-work-routing-20261114"
 ADMISSION_SECONDS = 900
 PLANNING_RETRY_HOURS = (3, 6, 12, 24)
+STALL_HOURS = 48
+INTEGRATION_NOTICE = "house-integration-v1 "
+
+
+def _integrated_run(event: dict, runs: dict, sequence: int) -> dict | None:
+    """Recognize the journal notice emitted for a successful terminal receipt."""
+    if event["op"] != "say" or not event["data"]["text"].startswith(INTEGRATION_NOTICE):
+        return None
+    try:
+        receipt = json.loads(event["data"]["text"][len(INTEGRATION_NOTICE):])
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(receipt, dict) or receipt.get("status") != "integrated":
+        return None
+    run_id = receipt.get("run")
+    if not isinstance(run_id, str):
+        return None
+    run = runs.get(run_id)
+    if (not run or run["status"] != "completed" or run["ended_sequence"] >= sequence
+            or event["actor"] == run["resident"] or event["actor"] != receipt.get("actor")):
+        return None
+    if type(receipt.get("test_exit")) is not int or receipt["test_exit"] != 0:
+        return None
+    if not all(isinstance(receipt.get(key), str) and re.fullmatch(r"[0-9a-f]{40}", receipt[key])
+               for key in ("base", "contribution")):
+        return None
+    # Ordinary integration appends a generated ID. Recovery uses a stable ID.
+    # A scheduled resident quoting a receipt uses a run-prefixed mailbox ID.
+    request = event["id"]
+    if (request != "integrated-for-review-install:" + run_id and not
+            re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", request)):
+        return None
+    return run
+
+
+def stalled_projects(state: dict, events: list[dict], at: float, *, owner: str | None = None) -> dict:
+    """Find stalled projects from verified journal state and its ordered events."""
+    from . import providers
+    if not providers.efficiency_changed(state):
+        return {}
+    cutoff = at - STALL_HOURS * 3600
+    store = state.get("shelf", {})
+    projects = {key: project for key, project in store.get("projects", {}).items()
+                if project["status"] == "active" and (owner is None or owner == project["owner"])
+                and events[project["started_sequence"] - 1]["at"] <= cutoff}
+    if not projects:
+        return {}
+    progress = {key: events[project["started_sequence"] - 1]["at"] for key, project in projects.items()}
+    task_projects = {}
+    for task_id, task in state["tasks"].items():
+        project = task.get("project")
+        if project not in projects:
+            continue
+        task_projects[task_id] = project
+        if task["status"] == "done" and any(not path.startswith(("evidence/", "research/", "docs/"))
+                                            for path in task["artifacts"]):
+            progress[project] = max(progress[project], events[task["finished_at"] - 1]["at"])
+
+    # Private receipts can be pruned. Their journal notices are durable, and
+    # only a newer integration can beat the start/finish times already found.
+    pending = {key for key in task_projects.values() if progress[key] <= cutoff}
+    if pending:
+        earliest = min(progress[key] for key in pending)
+        life = state.get("life", {})
+        runs = life.get("runs", {})
+        requests = life.get("requests", {})
+        for index in range(len(events) - 1, -1, -1):
+            event = events[index]
+            if not pending or event["at"] <= earliest:
+                break
+            run = _integrated_run(event, runs, index + 1)
+            if run is None:
+                continue
+            task = run.get("task")
+            if task is None and run["mode"] == "work":
+                task = requests.get(run.get("help_request"), {}).get("task")
+            linked = {task_projects.get(task)} & pending
+            # Unassigned runs can pick up project work. Use actual claims or
+            # finishes by the contributor within that run, including old runs
+            # with no task recorded at admission.
+            if linked != pending:
+                for work in events[run["started_sequence"]:run["ended_sequence"] - 1]:
+                    if work["op"] in {"claim", "finish"} and work["actor"] == run["resident"]:
+                        project = task_projects.get(work["data"]["task"])
+                        if project in pending:
+                            linked.add(project)
+            for project in linked:
+                progress[project] = max(progress[project], event["at"])
+            pending.difference_update(linked)
+
+    return {key: {"owner": project["owner"], "title": store["ideas"][project["idea"]]["title"],
+                  "last_progress_at": progress[key], "hours": int((at - progress[key]) // 3600)}
+            for key, project in projects.items() if progress[key] <= cutoff}
 
 
 def enabled(state: dict) -> bool:
