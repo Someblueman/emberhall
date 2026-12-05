@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from house import mailbox, shelf, stay
+from house import mailbox, providers, shelf, stay
 from house.home import deep_prompt
 from tests import test_shelf
 from tests.test_mailbox import MailboxCase
@@ -125,6 +125,29 @@ class StayTests(unittest.TestCase):
         self.assertIsNotNone(self.answer(state, now=10_000 + stay.BUDGET_SECONDS - 1))
         self.assertIsNotNone(self.answer(state, refused=stay.REFUSALS - 1))
         self.assertIsNone(self.answer(state, refused=stay.REFUSALS))
+
+    def test_efficiency_allows_handoffs_without_a_live_task_and_keeps_research_rules(self):
+        for assigned in (None, "slice"):
+            for status in ("done", "open", "claimed"):
+                with self.subTest(assigned=assigned, status=status):
+                    state = house(task=assigned)
+                    state["tasks"]["slice"].update(status=status, owner="builder", until=self.NOW + 1)
+                    events = claimed("slice")
+                    self.assertIn("create and claim", self.answer(state, events))
+                    state["maintenance"]["migrations"][providers.EFFICIENCY] = {}
+                    answer = self.answer(state, events)
+                    if status == "claimed":
+                        self.assertIn("Finish or release it", answer)
+                        self.assertNotIn("create and claim", answer)
+                    else:
+                        self.assertIsNone(answer)
+
+        state = house()
+        state["maintenance"]["migrations"][providers.EFFICIENCY] = {}
+        self.assertIsNone(self.answer(state))
+        self.assertIn("an ordinary handoff is enough", deep_prompt(state, {}))
+        state["shelf"].update(explorer="round", rounds={"round": {"owner": "builder", "status": "active"}})
+        self.assertIn("explore-release", self.answer(state))
 
     def test_an_explorer_holding_a_round_publishes_or_gives_it_up_first(self):
         state = house()

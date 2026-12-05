@@ -1445,8 +1445,8 @@ def deep_prompt(state: dict, assigned: dict, *, slim: bool = False) -> str:
     minutes = stay.BUDGET_SECONDS // 60
     efficient = providers.efficiency_changed(state)
     if efficient:
-        text = (f"DEEP RUNS: The existing sleep hold can last {minutes} minutes. If project work is blocked, "
-                f"give the exact reason after {stay.MARK} in your sleep note.\n")
+        text = ("DEEP RUNS: Finish or release your project task, then hand off and sleep. If you have no task, "
+                "an ordinary handoff is enough. Publish or release an open research round before sleeping.\n")
     elif slim:
         text = (f"DEEP RUNS: Research and active project building get about {minutes} minutes. Choose and "
                 "claim a substantial slice of the milestone with one acceptance result. Keep "

@@ -11,13 +11,14 @@ A resident is never trapped. Research ends by publishing or by giving the
 round up with a reason. Building ends by saying what blocks further progress
 (a sleep note containing "BLOCKED:"). Either way the run's 45 minutes passing,
 or three refusals, lets the sleep through. Helpers, reviews, votes and upkeep
-are not held at all.
+are not held at all. The efficiency order lets builders sleep after finishing
+or releasing their task.
 """
 from __future__ import annotations
 
 import time
 
-from . import shelf, staffing
+from . import providers, shelf, staffing
 
 BUDGET_SECONDS = 2700
 REFUSALS = 3
@@ -29,7 +30,7 @@ class NotYet(ValueError):
     """A sleep asked for before the stretch is over; the text says what to do next."""
 
 
-def stretch(state: dict, events: list[dict], run: str) -> dict | None:
+def stretch(state: dict, events: list[dict], run: str, now: float | None = None) -> dict | None:
     """The deep work this run is on, if any: a research round or an active project."""
     item = state.get("life", {}).get("runs", {}).get(run)
     if (shelf.deep_since(state) is None or item is None or item.get("status") != "active"
@@ -43,8 +44,15 @@ def stretch(state: dict, events: list[dict], run: str) -> dict | None:
     touched = [item["task"]] if "task" in item else []
     touched += [event["data"].get("task") for event in events[item["started_sequence"]:]
                 if event["op"] == "claim" and event["actor"] == resident]
+    efficient = providers.efficiency_changed(state)
+    at = state.get("at", item["started_at"])
+    if now is not None:
+        at = max(at, now)
     for task_id in touched:
         task = state["tasks"].get(task_id, {})
+        if efficient and (task.get("status") != "claimed" or task.get("owner") != resident
+                          or task["until"] <= at):
+            continue
         project = record.get("projects", {}).get(task.get("project"))
         # A helper-marked task is a bounded build or review for the helper lane.
         if project and project["status"] == "active" and "helper" not in task and "ballot_choice" not in task:
@@ -54,7 +62,7 @@ def stretch(state: dict, events: list[dict], run: str) -> dict | None:
 
 def refusal(state: dict, events: list[dict], run: str, note: str, now: float, refused: int) -> str | None:
     """Why this run should not sleep yet, or None when the sleep may go through."""
-    work = stretch(state, events, run)
+    work = stretch(state, events, run, now)
     if work is None or refused >= REFUSALS:
         return None
     spent = now - state["life"]["runs"][run]["started_at"]
@@ -70,6 +78,9 @@ def refusal(state: dict, events: list[dict], run: str, note: str, now: float, re
                 "After that, sleep under a new request ID.")
     if MARK in note:
         return None
+    if providers.efficiency_changed(state):
+        return (f"Not yet. You still hold a task on project {work['project']}. Finish or release it, "
+                "then sleep with your handoff under a new request ID.")
     milestone = " ".join(work["milestone"].split())
     milestone = milestone if len(milestone) <= 260 else milestone[:257] + "..."
     return (f"Not yet. This is a building stretch on project {work['project']} and you have used {minutes} of "
@@ -91,7 +102,7 @@ def gate(state: dict, events: list[dict], run: str, note: str, receipts: int) ->
     message = refusal(state, events, run, note, now, refused)
     if message is None:
         return
-    log = {"refused": refused + 1, "kind": (stretch(state, events, run) or {}).get("kind"),
+    log = {"refused": refused + 1, "kind": (stretch(state, events, run, now) or {}).get("kind"),
            "at": [*log.get("at", [])[-8:], now]}
     write_json(receipts, LOG, log, 64_000)
     raise NotYet(message)

@@ -26,6 +26,15 @@ def sha(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
+def verify_local_prefix(state: dict, events: list[dict], live_events: list[dict]) -> None:
+    prefix = live_events[:len(events)]
+    assert events == prefix
+    prefix_state = None
+    for event in prefix:
+        prefix_state = apply_event(prefix_state, event, prior_events=prefix)
+    assert state == prefix_state
+
+
 def main() -> None:
     if RECEIPT.exists():
         raise SystemExit("Preserve the existing receipt; run a copied script for a new observation.")
@@ -92,11 +101,7 @@ def main() -> None:
             assert len(events) == checkpoint["events"] == verification["events"]
             assert state["house_id"] == checkpoint["house_id"]
             assert sha(canonical(state)) == checkpoint["state_sha256"]
-            assert events == live_events[:len(events)]
-            prefix_state = None
-            for event in live_events[:len(events)]:
-                prefix_state = apply_event(prefix_state, event)
-            assert state == prefix_state
+            verify_local_prefix(state, events, live_events)
             assert bundle.read_bytes() == original
             receipt.update({"passed": True, "remote_source_head": source_head,
                             "checkpoint": checkpoint, "restoration": restoration,

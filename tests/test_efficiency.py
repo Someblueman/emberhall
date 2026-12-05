@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import runpy
 from unittest.mock import patch
 
 from house import body, checks, council, home, life, maintenance, project_work, providers, shelf
@@ -120,6 +121,8 @@ class EfficiencyTests(HouseCase):
             result = home.inspect(Record(self.record.root))["stalled_projects"]["later"]
             self.assertEqual(self.started, result["last_progress_at"])
             self.assertEqual(49, result["hours"])
+            self.notice("measurement", "integrated")
+            self.assertNotIn("later", home.inspect(self.record)["stalled_projects"])
 
     def test_council_tidy_replays_and_closes_only_earlier_pending_proposals(self):
         base = {"reason": "Fixture", "base": self.record.read_state()["rule_revision"]}
@@ -167,12 +170,20 @@ class EfficiencyTests(HouseCase):
                            "title": "Rename again", "text": "A new proposal"})
         self.assertEqual("pending", Record(self.record.root).read_state()["proposals"]["rename-again"]["status"])
 
-    def drop_vote(self, actor, reason="No remaining milestone"):
-        return self.record.append("shelf", actor, {"kind": "project-drop-vote", "project": "later", "reason": reason})
+        tail = self.record.read()[1]
+        board = runpy.run_path(str(SOURCE / "projects/waymark-review-board/waymark.py"))["read_board"]
+        source = board(str(self.record.root), "alice", through=len(events))["source"]
+        self.assertEqual(len(events), source["through"])
+        self.assertTrue(source["incomplete_prefix"])
+        recovery = runpy.run_path(str(SOURCE / "evidence/remote-recovery/verify_remote.py"))
+        recovery["verify_local_prefix"](state, events, tail)
 
-    def reject_drop_vote(self, actor, message):
+    def drop_vote(self, actor, reason="No remaining milestone", *, project="later"):
+        return self.record.append("shelf", actor, {"kind": "project-drop-vote", "project": project, "reason": reason})
+
+    def reject_drop_vote(self, actor, message, *, project="later"):
         with self.assertRaisesRegex(ValueError, message):
-            self.drop_vote(actor)
+            self.drop_vote(actor, project=project)
 
     def test_three_non_owner_votes_drop_at_72_hours_and_wake_offers_it(self):
         self.upgrade(maintenance.KEEP_MOVING_SCOPE)
@@ -232,7 +243,7 @@ class EfficiencyTests(HouseCase):
         new = Record(self.record.root).read_state()["shelf"]["projects"]["new-project"]
         self.assertEqual(at + HOUR, new["last_progress_at"])
 
-    def test_historical_and_new_progress_use_the_same_stall_clock(self):
+    def test_only_the_first_integration_counts_across_the_migration(self):
         self.upgrade(maintenance.KEEP_MOVING_SCOPE)
         self.upgrade()
         for task in ("first-build", "late-integration", "new-build", "new-notes"):
@@ -250,6 +261,7 @@ class EfficiencyTests(HouseCase):
             self.notice("first-build", "integrated")
         at = self.started + 74 * HOUR
         with patch("house.record.time.time", return_value=at - 1):
+            self.notice("first-build", "integrated")
             state, events, _ = self.record.read()
             stalls = project_work.stalled_projects(state, events, at - 1)
             self.upgrade(providers.COUNCIL_STALLS)
@@ -260,6 +272,7 @@ class EfficiencyTests(HouseCase):
         with patch("house.record.time.time", return_value=at):
             self.drop_vote("bob")
             self.finish("new-notes", "dana", "docs/decision.md")
+            self.notice("first-build", "integrated", "integrated-for-review-install:first-build")
             self.reject_drop_vote("bob", "already voted")
             self.notice("late-integration", "integrated", "integrated-for-review-install:late-integration")
             self.reject_drop_vote("carol", "72 hours")
@@ -268,15 +281,23 @@ class EfficiencyTests(HouseCase):
             self.assertEqual(at, state["shelf"]["projects"]["later"]["last_progress_at"])
         with patch("house.record.time.time", return_value=at + 72 * HOUR):
             self.drop_vote("bob")
-            self.finish("new-build", "dana", "docs/notes.md", "house/new.py")
+            author = self.start("new-build")
+            self.record.append("arrive", author, {"name": "New builder"})
+            self.finish("new-build", author, "docs/notes.md", "house/new.py")
+            self.end("new-build")
+            state = Record(self.record.root).read_state()
+            self.assertIn("later", project_work.stalled_projects(state, [], at + 72 * HOUR))
+            self.drop_vote("carol")
+            self.notice("new-build", "integrated")
+        with patch("house.record.time.time", return_value=at + 73 * HOUR):
+            self.notice("new-build", "integrated", "integrated-for-review-install:new-build")
             self.reject_drop_vote("carol", "72 hours")
             state = Record(self.record.root).read_state()
-            self.assertNotIn("later", project_work.stalled_projects(state, [], at + 72 * HOUR))
-            self.assertNotIn("drop_votes", state["shelf"]["projects"]["later"])
-            self.notice("measurement", "integrated")
-            self.assertNotIn("later", home.inspect(self.record)["stalled_projects"])
+            project = state["shelf"]["projects"]["later"]
+            self.assertEqual(at + 72 * HOUR, project["last_progress_at"])
+            self.assertNotIn("drop_votes", project)
 
-    def test_real_finish_and_later_integration_count_as_progress(self):
+    def test_ordinary_finishes_do_not_count_but_first_integration_does(self):
         self.task("build", "later")
         self.task("other-build", "earlier")
         with patch("house.record.time.time", return_value=self.started + 2 * HOUR):
@@ -287,7 +308,7 @@ class EfficiencyTests(HouseCase):
         with patch("house.record.time.time", return_value=self.started + 49 * HOUR):
             self.upgrade()
             self.start("owner-wake", resident=OWNER)
-            self.assertNotIn("Your project later", self.prompt("owner-wake", OWNER))
+            self.assertIn("Your project later", self.prompt("owner-wake", OWNER))
             self.assertIn("Your project earlier", self.prompt("owner-wake", OWNER))
         with patch("house.record.time.time", return_value=self.started + 52 * HOUR):
             self.assertIn("Your project later", self.prompt("owner-wake", OWNER))
@@ -295,6 +316,76 @@ class EfficiencyTests(HouseCase):
             self.assertNotIn("Your project later", self.prompt("owner-wake", OWNER))
             self.assertIn("earlier", home.inspect(Record(self.record.root))["stalled_projects"])
         with patch("house.record.time.time", return_value=self.started + 101 * HOUR):
+            self.notice("builder", "integrated")
             result = home.inspect(self.record)["stalled_projects"]["later"]
             self.assertEqual(self.started + 52 * HOUR, result["last_progress_at"])
             self.assertEqual(49, result["hours"])
+
+    def test_milestone_advances_and_completion_reset_the_stall_and_votes(self):
+        self.upgrade(maintenance.KEEP_MOVING_SCOPE)
+        self.upgrade()
+
+        def send(kind, actor="alice", **data):
+            self.record.append("shelf", actor, {"kind": kind, **data})
+
+        send("explore-start", round="great", expect=1, token="great", seconds=shelf.RESEARCH_LEASE_SECONDS)
+        candidates = ("first-great", "second-great")
+        send("explore-publish", round="great", token="great",
+             ideas=[idea(key) | {"scale": "great"} for key in candidates])
+        send("choice-open", choice="great", slot="great", milestones={
+            key: [{"milestone": stage} for stage in ("First", "Second", "Third")] for key in candidates})
+        for actor in ("bob", "carol", "dana"):
+            send("choice-vote", actor, choice="great", idea=candidates[0], reason="Useful")
+
+        with patch("house.record.time.time", return_value=self.started + HOUR):
+            send("project-done", project="great", evidence="trial")
+        state, events, _ = self.record.read()
+        self.assertNotIn("last_progress_at", state["shelf"]["projects"]["great"])
+        self.assertNotIn("great", project_work.stalled_projects(state, events, self.started + 48 * HOUR))
+        at = self.started + 73 * HOUR
+        with patch("house.record.time.time", return_value=at):
+            self.upgrade(providers.COUNCIL_STALLS)
+            great = self.record.read_state()["shelf"]["projects"]["great"]
+            self.assertEqual(self.started + HOUR, great["last_progress_at"])
+            self.drop_vote("bob", project="great")
+            self.drop_vote("carol", project="great")
+            send("project-done", project="great", evidence="trial")
+            self.reject_drop_vote("dana", "72 hours", project="great")
+        great = Record(self.record.root).read_state()["shelf"]["projects"]["great"]
+        self.assertEqual(("active", 2, at), (great["status"], great["stage"], great["last_progress_at"]))
+        self.assertNotIn("drop_votes", great)
+        with patch("house.record.time.time", return_value=at + 72 * HOUR):
+            self.drop_vote("bob", project="great")
+            send("project-done", project="great", evidence="trial")
+        great = Record(self.record.root).read_state()["shelf"]["projects"]["great"]
+        self.assertEqual(("done", at + 72 * HOUR), (great["status"], great["last_progress_at"]))
+        self.assertNotIn("drop_votes", great)
+
+    def test_owner_change_discards_all_votes_and_requires_three_current_non_owners(self):
+        self.upgrade(maintenance.KEEP_MOVING_SCOPE)
+        self.upgrade(shelf.SHARED)
+        self.upgrade()
+        self.upgrade(providers.COUNCIL_STALLS)
+        for actor in ("bob", "carol", "dana"):
+            self.record.append("life", actor, {"kind": "identity", "agent": "codex", "model": "gpt-6.1-sol"})
+        at = self.started + 72 * HOUR
+        with patch("house.record.time.time", return_value=at):
+            self.drop_vote("bob", "Before the transfer")
+            self.drop_vote("dana", "Future owner's vote")
+            for actor in ("bob", "carol", "dana"):
+                self.record.append("shelf", actor, {"kind": "project-vote", "project": "later", "verdict": "continue",
+                                                   "reason": "The milestone is still useful and can be tested. The new owner can "
+                                                             "finish the working example and ask another resident to try it."})
+            self.reject_drop_vote("carol", "72 hours")
+        project = Record(self.record.root).read_state()["shelf"]["projects"]["later"]
+        self.assertEqual(("dana", at), (project["owner"], project["last_progress_at"]))
+        self.assertNotIn("drop_votes", project)
+        with patch("house.record.time.time", return_value=at + 72 * HOUR):
+            self.reject_drop_vote("dana", "owner cannot vote")
+            self.drop_vote("bob", "First fresh vote")
+            self.drop_vote("carol", "Second fresh vote")
+            self.assertEqual("active", self.record.read_state()["shelf"]["projects"]["later"]["status"])
+            self.drop_vote("alice", "Third fresh vote")
+        project = Record(self.record.root).read_state()["shelf"]["projects"]["later"]
+        self.assertEqual("dropped", project["status"])
+        self.assertEqual("First fresh vote\nSecond fresh vote\nThird fresh vote", project["lesson"])
