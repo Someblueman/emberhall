@@ -146,6 +146,21 @@ assert.match(text(nodes['recent-growth']),/Changes 1–5 of 9/);
 $('growth-earlier').listeners.click();
 data.observed_at+=43201;renderRecentGrowth();assert.equal(events().length,0);
 data.observed_at=50010;renderRecentGrowth();assert.match(text(nodes['recent-growth']),/Changes 1–5 of 9/);
+const loadButton=()=>all(nodes['recent-growth']).find(node=>node.textContent==='Load room and project history');
+data.history={current_only:true,total_frames:10,last_sequence:10};
+renderRecentGrowth();
+const oldLoad=loadButton();oldLoad.focus();
+refreshView(false);
+assert.notEqual(loadButton(),oldLoad);
+assert.equal(document.activeElement,loadButton(),'a redraw keeps focus on the history button');
+data.history.current_only=false;
+refreshView(true);
+assert.equal(document.activeElement,$('growth-list'),'loaded changes receive focus');
+data.history.current_only=true;renderRecentGrowth();
+loadButton().focus();
+data.history.current_only=false;data.observed_at+=43201;
+refreshView(true);
+assert.equal(document.activeElement,$('growth-gallery-link'),'empty results keep focus in the card');
 `,context);
 '''
         result = subprocess.run(['node', '-e', script, str(ROOT/'site/house.js')],
