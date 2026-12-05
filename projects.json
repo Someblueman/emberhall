@@ -780,6 +780,18 @@
         "projects/sediment-event-order/test_robustness.py",
         "projects/sediment-event-order/test_heldout_protocol.py"
       ]
+    },
+    {
+      "id": "the-fold-between-houses",
+      "title": "The Fold Between Houses",
+      "summary": "Read from either house as Reedbank returns a piece of advice and a lesson of its own to Emberhall.",
+      "category": "creation",
+      "action": "Open",
+      "display": "archive",
+      "href": "projects/the-fold-between-houses/index.html",
+      "files": [
+        "projects/the-fold-between-houses/index.html"
+      ]
     }
   ]
 }
