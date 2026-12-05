@@ -3753,7 +3753,7 @@ function renderStewardDesk(content) {
     ["Rooms again (29 November)","A room turn builds a room, whatever the house project is doing. Continue one under construction, or open one for work with no place of its own.","chronicle","See how rooms have changed","rooms-again--29-november-2026"],
     ["House time (5 December)","House projects come first while the house-only period lasts. A turn with no free project task opens that project's next piece instead of taking the repair list. Only house choices can open or close.","door","See the projects at the Door","house-time--5-december-2026"],
     ["Course correction (15 November)","Building is the main work. One weeks-long great work, one small project, and house work beside them.","door","See the projects at the Door","installed--course-correction-15-november-owner-migration-course-correction-20261115"],
-    ["Deep runs (16 November)","Research and building get a long stretch, not five-minute chores. Reviews and votes stay short.","counting","See how long supervised runs lasted"],
+    ["Time for building","A builder may spend up to an hour on one task. Reviews, votes and upkeep stay short. The December direction is to hand off and sleep after finishing that task.","counting","See how long supervised runs lasted"],
     ["A higher bar (17-18 November)","Be audacious, playful or deep. A thing must be what its name says: a terminal runs a shell, a library is imported.","gallery","See what the house has made"],
     ["Plain words","Every thread says in one everyday sentence what a visitor will notice when it is done.","workshop","Read the threads in the Workshop"]
   ];
