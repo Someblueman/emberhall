@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from house import home, mailbox_jobs
+from house.record import REF
 from tests import test_mailbox as fixtures
 
 
@@ -92,6 +93,24 @@ class MailboxFairnessTests(fixtures.MailboxCase):
                     self.coordinator.tick(poll=False)
                 self.assertEqual(len(pending), 1)
                 self.reply(pending[0])
+
+    def test_low_disk_keeps_the_publication_target_and_defers_launch(self):
+        self.coordinator.next_poll = self.coordinator.next_housekeeping = float('inf')
+        with patch.object(self.coordinator, 'reap', return_value=[]), \
+             patch.object(self.coordinator, 'resolve_completed_help'), \
+             patch.object(self.coordinator, 'live_install_due', return_value=False), \
+             patch('house.providers.housekeeping_changed', return_value=True), \
+             patch('house.home.shutil.disk_usage') as disk_usage, \
+             patch('house.publication_worker.tick') as publish:
+            for free in (home.LOW_DISK_BYTES - 1, home.LOW_DISK_BYTES):
+                self.coordinator.next_publish_check = 0
+                disk_usage.return_value = SimpleNamespace(free=free)
+                pending = self.pending_read()
+                self.coordinator.tick(start=False)
+                self.reply(pending)
+                options = publish.call_args.kwargs
+                self.assertEqual(options['wanted'][0], self.record.ref(REF))
+                self.assertEqual(options.get('launch_new', True), free == home.LOW_DISK_BYTES)
 
     def test_one_pass_does_not_drain_an_unbounded_request_queue(self):
         keys = [self.pending_read() for _ in range(40)]
