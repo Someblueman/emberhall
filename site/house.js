@@ -4490,15 +4490,7 @@ function renderChronicleRoom(content) {
         openRoom.id=`chronicle-open-${encodeURIComponent(event.roomId)}-${event.sequence}`;
         openRoom.type="button";
         openRoom.setAttribute("aria-label",`${status==="open"?"Open":"Visit"} ${targetRoom.name} at this moment`);
-        openRoom.addEventListener("click",()=>{
-          const previousFloor=selectedFloor;
-          selectedFloor=targetRoom.floor??0;
-          if(previousFloor!==selectedFloor&&$("floor-picker"))floorControls();
-          choose(targetRoom.id);
-          const card=document.querySelector?.(".room-card");
-          card?.focus({preventScroll:true});
-          card?.scrollIntoView?.({block:"start"});
-        });
+        openRoom.addEventListener("click",()=>choose(targetRoom.id));
       }
       if(canVisitMoment) {
         const visit=html("button","quiet-button","Visit this moment →",actions);
