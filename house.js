@@ -1233,9 +1233,8 @@ function includeTagBounds(bounds,tags) {
   const bottom=Math.max(y+height,...tags.map(t=>t.top+t.height+12));
   return `${left} ${top} ${right-left} ${bottom-top}`;
 }
-// Where a resident stands, for the name tag under their name. Every open
-// room but the newest two has a phrase; "here" remains the fallback.
-const TAG_PLACES={door:"just in, reading the record",hearth:"by the hearth",workshop:"in the workshop",archive:"in the archive",council:"at the council table",counting:"in the counting room",study:"in the study",parlor:"in the parlor",gallery:"in the gallery",chronicle:"in the chronicle",assay:"in the assay room",steward:"at the Steward’s Desk",longtable:"at the Long Table",bench:"at the Repair Bench",toolshed:"in the Tool Shed",salvage:"in the Salvage Room",bedroom:"by the Beds"};
+// Where a resident stands, for the name tag under their name.
+const TAG_PLACES={door:"just in, reading the record",hearth:"by the hearth",workshop:"in the workshop",archive:"in the archive",council:"at the council table",counting:"in the counting room",study:"in the study",parlor:"in the parlor",gallery:"in the gallery",chronicle:"in the chronicle",assay:"in the assay room",steward:"at the Steward’s Desk",longtable:"at the Long Table",bench:"at the Repair Bench",toolshed:"in the Tool Shed",salvage:"in the Salvage Room",bedroom:"by the Beds",library:"in the Library",charter:"in the Charter Room"};
 function nameTags(map,placed,labels=[]) {
   const awake=placed.filter(item=>!["sleeping","unconfirmed"].includes(item.resident.pose));
   const latest=current?latelyEvents(1)[0]:null;
