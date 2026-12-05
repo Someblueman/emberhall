@@ -325,6 +325,9 @@ class HousekeepingTests(unittest.TestCase):
         self.runs["busy"] = {"status": "completed"}
         old = NOW - housekeeping.RECORD_SECONDS - 10
         keys = ("newest-a", "newest-b", "newest-c", "busy", "tracked", "stuck", "expired")
+        for name in ("partial-a", "partial-b", "partial-c"):
+            # Unfinished attempts without metadata never take a newest place.
+            (checkpoints / name).mkdir(parents=True)
         for index, key in enumerate(keys):
             folder = checkpoints / key
             folder.mkdir(parents=True)
@@ -349,7 +352,7 @@ class HousekeepingTests(unittest.TestCase):
         self.assertEqual(1, applied["checkpoints"]["jobs"])
         self.assertEqual(1, applied["kept"].get("checkpoint could not be removed"))
         left = {path.name for path in checkpoints.iterdir()}
-        self.assertEqual(set(keys) - {"expired"}, left)
+        self.assertEqual(set(keys) - {"expired"} | {"partial-a", "partial-b", "partial-c"}, left)
 
     def test_prunes_only_old_unlocked_checkpoints_without_recovery_references(self):
         checkpoints = self.private / "checkpoints"

@@ -264,17 +264,30 @@ CHECKPOINTS_KEPT = 3  # The newest few stay even unnamed: a recovery note may st
 
 def _named_checkpoints(root: Path, keys: list[str]) -> set[str] | None:
     """Keys that the shared checkout's docs or evidence name, or None if unknown."""
-    if not keys:
-        return set()
+    named = set()
+    for start in range(0, len(keys), 200):  # Stay well inside the argument limit.
+        batch = keys[start:start + 200]
+        try:
+            found = subprocess.run(["git", "grep", "-h", "-o", "-F", *[arg for key in batch for arg in ("-e", key)],
+                                    "--", "docs", "evidence"],
+                                   cwd=root, capture_output=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if found.returncode not in (0, 1):
+            return None
+        named.update(found.stdout.decode("ascii", "replace").split())
+    return named
+
+
+def _checkpoint_age_key(path: Path) -> float:
+    """Newest first by job metadata; folders without readable metadata sort last."""
     try:
-        found = subprocess.run(["git", "grep", "-h", "-o", "-F", *[arg for key in keys for arg in ("-e", key)],
-                                "--", "docs", "evidence"],
-                               cwd=root, capture_output=True, timeout=120)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if found.returncode not in (0, 1):
-        return None
-    return set(found.stdout.decode("ascii", "replace").split())
+        metadata = path / "job.json"
+        if metadata.is_symlink() or not metadata.is_file():
+            return 0.0
+        return metadata.stat().st_mtime
+    except OSError:
+        return 0.0
 
 
 def tidy_checkpoints(record: Record, state: dict, private: Path, now: float, report: dict,
@@ -284,8 +297,7 @@ def tidy_checkpoints(record: Record, state: dict, private: Path, now: float, rep
     if root.is_symlink() or not root.is_dir() or "*" in jobs:
         return
     folders = [path for path in root.iterdir() if not path.is_symlink() and path.is_dir()]
-    folders.sort(key=lambda path: (path / "job.json").stat().st_mtime if (path / "job.json").is_file() else now,
-                 reverse=True)
+    folders.sort(key=_checkpoint_age_key, reverse=True)
     named = _named_checkpoints(record.root, [path.name for path in folders])
     try:
         # The recovery guide may name a bundle before that edit is committed.
