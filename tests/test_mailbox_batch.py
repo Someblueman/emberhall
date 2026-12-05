@@ -1,0 +1,115 @@
+"""Exercise ordered batches through the fixed client and a disposable coordinator."""
+import errno
+import json
+import time
+from unittest.mock import patch
+
+from house import mailbox
+from scripts.mailbox_single_trip_baseline import Trial
+from tests.test_mailbox import MailboxCase
+
+
+class MailboxBatchTests(MailboxCase):
+    def setUp(self):
+        super().setUp()
+        self.trial = Trial(self)
+        self.calls = [
+            {"label": call.label, "argv": list(call.argv)} for call in self.trial.calls
+        ]
+
+    def batch(self, calls=None):
+        return self.start("batch", "--as", self.resident, "--request", "123abc-ordinary-round",
+                          "--data", json.dumps(self.calls if calls is None else calls))
+
+    def test_one_client_exchange_preserves_order_and_normal_finish_receipt(self):
+        result = self.collect(self.batch())
+        self.assertEqual([slot["status"] for slot in result["slots"]], ["ok"] * 10)
+        finish = result["slots"][5]["response"]["result"]
+        receipt = result["slots"][6]["response"]["result"]
+        self.assertEqual(receipt["sequence"], finish["sequence"])
+        self.assertEqual(len(list(self.responses.glob("*.json"))), 1)
+        before = self.record.read()[2]
+        self.assertEqual(self.collect(self.batch()), result)
+        self.assertEqual(self.record.read()[2], before)
+
+    def test_rejection_stops_suffix_and_pins_batch_payload(self):
+        self.calls[7]["argv"][3] = "42"
+        result = self.collect(self.batch())
+        self.assertEqual([slot["status"] for slot in result["slots"]],
+                         ["ok"] * 7 + ["rejected", "unattempted", "unattempted"])
+        self.assertIsNone(self.trial.saved(self.trial.calls[8]))
+        self.assertEqual(self.collect(self.batch()), result)
+        self.calls[7]["argv"][3] = "0"
+        self.assertIn("reused with different content", self.collect(self.batch(), success=False))
+
+    def test_prevalidation_prevents_work_when_a_late_actor_is_wrong(self):
+        self.calls[-1]["argv"][2] = "other-resident"
+        before = self.record.read()[2]
+        self.assertIn("belongs to another resident", self.collect(self.batch(), success=False))
+        self.assertEqual(self.record.read()[2], before)
+        self.assertEqual(list(self.requests.iterdir()), [])
+
+    def test_interrupted_progress_recovers_finish_without_duplicate(self):
+        write_json = mailbox.write_json
+        interrupted = False
+
+        def lose_finish_slot(fd, name, value, limit):
+            nonlocal interrupted
+            if name == "slot-5.json" and not interrupted:
+                interrupted = True
+                raise RuntimeError("simulated coordinator interruption")
+            return write_json(fd, name, value, limit)
+
+        client = self.batch()
+        deadline = time.monotonic() + 5
+        while not list(self.requests.glob("*.json")):
+            if time.monotonic() >= deadline:
+                self.fail("client did not submit")
+            time.sleep(0.02)
+        with patch.object(mailbox, "write_json", side_effect=lose_finish_slot):
+            with self.assertRaisesRegex(RuntimeError, "interruption"):
+                mailbox.service(self.record, self.private, self.run)
+        self.assertTrue(interrupted)
+        original = self.trial.saved(self.trial.calls[5])
+        # Reopen the coordinator's record to exercise persisted progress.
+        self.record = type(self.record)(self.record.root)
+        result = self.collect(client)
+        self.assertEqual(result["slots"][5]["response"], original["response"])
+        _, events, _ = self.record.read()
+        self.assertEqual(sum(event["op"] == "finish" for event in events), 1)
+
+    def test_compact_reply_can_retrieve_original_slot(self):
+        full = self.collect(self.batch())
+        bound = max(len(json.dumps(slot["response"]).encode()) for slot in full["slots"]) + 1024
+        next(self.responses.glob("*.json")).unlink()
+        with patch.object(mailbox, "MAX_RESPONSE", bound):
+            result = self.collect(self.batch())
+            self.assertTrue(result["results_omitted"])
+            self.assertEqual(result["slots"][5]["status"], "ok")
+            retained = self.call("batch-result", "--request", "123abc-ordinary-round",
+                                 "--as", self.resident, "--slot", "5")
+            self.assertEqual(retained["result"],
+                             self.trial.saved(self.trial.calls[5])["response"]["result"])
+
+    def test_storage_error_after_finish_commit_keeps_batch_queued(self):
+        finish_name = self.trial.calls[5].key + ".json"
+        write_json = mailbox.write_json
+        injected = False
+
+        def lose_receipt(fd, name, value, limit):
+            nonlocal injected
+            if name == finish_name and "response" in value and not injected:
+                injected = True
+                raise OSError(errno.ENOSPC, "test storage fault")
+            return write_json(fd, name, value, limit)
+
+        with patch.object(mailbox, "write_json", side_effect=lose_receipt):
+            result = self.collect(self.batch())
+        self.assertTrue(injected)
+        self.assertEqual([slot["status"] for slot in result["slots"]], ["ok"] * 10)
+        finish = result["slots"][5]["response"]["result"]
+        receipt = result["slots"][6]["response"]["result"]
+        self.assertTrue(finish["replayed"])
+        self.assertEqual(finish["sequence"], receipt["sequence"])
+        _, events, _ = self.record.read()
+        self.assertEqual(sum(event["op"] == "finish" for event in events), 1)

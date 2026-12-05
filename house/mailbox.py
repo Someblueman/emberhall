@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from argparse import ArgumentParser
 import hashlib
 import io
 import json
@@ -47,6 +48,9 @@ ID = re.compile(r"[0-9a-f]{64}")
 RUN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 ERRORS = (OSError, ValueError, KeyError, TypeError, RecursionError)
+BATCH_COMMANDS = frozenset({"read", "receipt", "claim", "renew", "say", "finish", "release"})
+BATCH_LABEL = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
+MAX_BATCH_CALLS = 16
 
 
 @contextmanager
@@ -110,8 +114,8 @@ def write_json(fd: int, name: str, value: dict, limit: int):
             pass
 
 
-def fingerprint(argv: list[str]) -> str:
-    return hashlib.sha256(json.dumps(argv, separators=(",", ":")).encode()).hexdigest()
+def fingerprint(argv: list[str] | dict) -> str:
+    return hashlib.sha256(json.dumps(argv, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def alias_id(value: str) -> str:
@@ -332,6 +336,100 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
     return response
 
 
+def batch_calls(request: dict, repo: Path, workspace: Path, resident: str) -> list:
+    calls = request["calls"]
+    if not isinstance(calls, list) or not 1 <= len(calls) <= MAX_BATCH_CALLS:
+        raise ValueError("batch requires one to sixteen calls")
+    labels = set()
+    for call in calls:
+        if not isinstance(call, dict) or set(call) != {"label", "argv"}:
+            raise ValueError("invalid batch call")
+        label, argv = call["label"], call["argv"]
+        if not isinstance(label, str) or not BATCH_LABEL.fullmatch(label) or label in labels:
+            raise ValueError("batch labels must be distinct lowercase request aliases")
+        if not isinstance(argv, list) or not argv or not isinstance(argv[0], str) or argv[0] not in BATCH_COMMANDS:
+            raise ValueError("command is ineligible for batching")
+        args = parse(argv, repo, workspace, resident)
+        if args.command in MUTATIONS and args.request != label:
+            raise ValueError("mutation request alias must match its batch label")
+        labels.add(label)
+    return calls
+
+
+def batch_request(record: Record, private: Path, workspace: Path, resident: str,
+                  run: str, key: str, request: dict, receipts: int, queued_at: float) -> dict:
+    """Service a batch or retrieve an individual retained response."""
+    signature = fingerprint(request)
+    reply = {"id": key, "sha256": signature, "ok": True}
+    if request.get("id") != key or type(request.get("version")) is not int:
+        raise ValueError("invalid batch envelope")
+    if set(request) == {"version", "id", "batch", "slot"}:
+        batch, slot = request["batch"], request["slot"]
+        if not isinstance(batch, str) or not ID.fullmatch(batch) or type(slot) is not int:
+            raise ValueError("invalid batch result address")
+        if not 0 <= slot < MAX_BATCH_CALLS:
+            raise ValueError("invalid batch slot index")
+        try:
+            with directory(private, run, "mailbox", "batches", batch) as progress:
+                retained = read_json(progress, f"slot-{slot}.json", MAX_RESPONSE)
+        except FileNotFoundError:
+            raise ValueError("batch slot has no retained reply") from None
+        # Replace transport identifiers so a full-sized retained result still fits.
+        retained.update(id=key, sha256=signature)
+        return retained
+
+    if set(request) != {"version", "id", "calls"}:
+        raise ValueError("invalid batch envelope")
+    calls = batch_calls(request, record.root, workspace, resident)
+    slots = []
+    bodies = []
+    body_size = 0
+    stopped = False
+    with directory(private, run, "mailbox", "batches", key, create=True) as progress:
+        try:
+            original = read_json(progress, "request.json", MAX_REQUEST)
+        except FileNotFoundError:
+            write_json(progress, "request.json", request, MAX_REQUEST)
+        else:
+            if original != request:
+                raise ValueError("batch request id reused with different content")
+        for index, call in enumerate(calls):
+            slot_id = alias_id(call["label"])
+            slot = {"label": call["label"], "id": slot_id, "status": "unattempted"}
+            slots.append(slot)
+            if stopped:
+                continue
+            name = f"slot-{index}.json"
+            try:
+                result = read_json(progress, name, MAX_RESPONSE)
+            except FileNotFoundError:
+                operation = {"version": 1, "id": slot_id, "argv": call["argv"]}
+                try:
+                    result = process(record, workspace, resident, run, slot_id, operation,
+                                     receipts, queued_at=queued_at)
+                except ValueError as error:
+                    result = {"id": slot_id, "ok": False, "error": str(error)[:300]}
+                if result is None:
+                    raise ValueError("eligible batch call unexpectedly deferred")
+                write_json(progress, name, result, MAX_RESPONSE)
+            stopped = not result["ok"]
+            slot["status"] = "rejected" if stopped else "ok"
+            if bodies is not None:
+                body_size += len(json.dumps(result).encode())
+                if body_size > MAX_RESPONSE:
+                    bodies = None
+                else:
+                    bodies.append(result)
+    reply["result"] = {"slots": slots, "results_omitted": True}
+    if bodies is not None:
+        full_slots = [dict(slot, response=body) for slot, body in zip(slots, bodies)]
+        full_slots.extend(slots[len(bodies):])
+        full_reply = dict(reply, result={"slots": full_slots, "results_omitted": False})
+        if len(json.dumps(full_reply).encode()) <= MAX_RESPONSE:
+            return full_reply
+    return reply
+
+
 def service(record: Record, private: Path, run: str) -> int:
     """Service at most 32 requests for one accepted active run, without waiting."""
     if private != record.common / "house-home" or RUN.fullmatch(run) is None:
@@ -366,14 +464,29 @@ def service(record: Record, private: Path, run: str) -> int:
                     names.append(entry.name)
                     if len(names) >= 32:
                         break
+            served_batch = False
             for name in names:
                 key = name[:-5]
+                is_batch = False
                 try:
                     request = read_json(requests, name, MAX_REQUEST)
                     queued_at = os.stat(name, dir_fd=requests, follow_symlinks=False).st_mtime
-                    response = process(record, workspace, item["resident"], run, key, request, receipts,
-                                       queued_at=queued_at)
+                    is_batch = isinstance(request, dict) and request.get("version") == 2
+                    if is_batch:
+                        # Bound consecutive journal work without delaying ordinary mail.
+                        if served_batch:
+                            continue
+                        served_batch = True
+                        response = batch_request(record, private, workspace, item["resident"], run, key,
+                                                 request, receipts, queued_at)
+                    else:
+                        response = process(record, workspace, item["resident"], run, key, request, receipts,
+                                           queued_at=queued_at)
                 except ERRORS as error:
+                    if is_batch and isinstance(error, OSError):
+                        # An operation can commit before its reply reaches disk.
+                        # Keep the envelope queued so its original receipt can recover it.
+                        continue
                     response = {"id": key, "ok": False, "error": type(error).__name__ + ": " + str(error)[:300]}
                 if response is None:
                     continue
@@ -382,7 +495,7 @@ def service(record: Record, private: Path, run: str) -> int:
                     os.unlink(name, dir_fd=requests)
                     served += 1
                 except ERRORS:
-                    continue
+                    pass
     except ERRORS:
         return served
     return served
@@ -394,7 +507,12 @@ def submit(workspace: Path, resident: str, argv: list[str], *, timeout: float = 
     alias = args.request if args.command in MUTATIONS else None
     key = alias_id(alias) if alias else hashlib.sha256(os.urandom(32)).hexdigest()
     request = {"version": 1, "id": key, "argv": argv}
-    signature = fingerprint(argv)
+    timeout = (max(timeout, 1800) if args.command in ACTIONS else timeout) + (args.seconds if args.command == "wait" else 0)
+    return exchange(workspace, request, fingerprint(argv), timeout)
+
+
+def exchange(workspace: Path, request: dict, signature: str, timeout: float, *, raw=False) -> dict:
+    key = request["id"]
     name = key + ".json"
     with directory(workspace, ".house-mailbox", "requests") as requests, \
          directory(workspace, ".house-mailbox", "responses") as responses:
@@ -404,7 +522,7 @@ def submit(workspace: Path, resident: str, argv: list[str], *, timeout: float = 
                 raise ValueError("mailbox request id reused with different content")
         except FileNotFoundError:
             write_json(requests, name, request, MAX_REQUEST)
-        deadline = time.monotonic() + (max(timeout, 1800) if args.command in ACTIONS else timeout) + (args.seconds if args.command == "wait" else 0)
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             try:
                 response = read_json(responses, name, MAX_RESPONSE)
@@ -415,17 +533,43 @@ def submit(workspace: Path, resident: str, argv: list[str], *, timeout: float = 
                 raise ValueError("invalid mailbox response")
             if response.get("sha256", signature) != signature:
                 raise ValueError("mailbox request id reused with different content")
+            if raw and response.get("sha256") == signature:
+                return {field: response[field] for field in ("ok", "result", "error") if field in response}
             if not response.get("ok"):
                 raise ValueError(response.get("error", "mailbox request rejected"))
             return response["result"]
     raise ValueError("coordinator reply timed out; retained mailbox id " + key)
 
 
+def submit_batch(workspace: Path, resident: str, argv: list[str]) -> dict:
+    command = ArgumentParser(prog=".house-client " + argv[0])
+    command.add_argument("--as", dest="actor", required=True)
+    command.add_argument("--request", required=True, help="stable batch alias")
+    if argv[0] == "batch":
+        command.add_argument("--data", required=True, help="JSON list of labelled argv arrays")
+    else:
+        command.add_argument("--slot", required=True, type=int, help="zero-based slot index")
+    args = command.parse_args(argv[1:])
+    if args.actor != resident or not BATCH_LABEL.fullmatch(args.request):
+        raise ValueError("batch requires the assigned actor and a lowercase request alias")
+    batch_key = fingerprint(["batch", args.request])
+    if argv[0] == "batch":
+        request = {"version": 2, "id": batch_key, "calls": json.loads(args.data)}
+        batch_calls(request, workspace, workspace, resident)
+    else:
+        key = hashlib.sha256(os.urandom(32)).hexdigest()
+        request = {"version": 2, "id": key, "batch": batch_key, "slot": args.slot}
+    return exchange(workspace, request, fingerprint(request), 120, raw=argv[0] == "batch-result")
+
+
 def client_main(workspace: Path, resident: str, argv: list[str]) -> int:
     try:
         if argv in (["--help"], ["-h"]):
-            print("Emberhall resident mailbox. Commands: " + ", ".join(sorted(ALLOWED)))
+            print("Emberhall resident mailbox. Commands: " + ", ".join(sorted(ALLOWED | {"batch", "batch-result"})))
             print("Use COMMAND --help for arguments. The coordinator pins your identity and source room.")
+            return 0
+        if argv and argv[0] in {"batch", "batch-result"}:
+            print(json.dumps(submit_batch(workspace, resident, argv), indent=2))
             return 0
         if argv and argv[0] in ALLOWED and any(arg in {"--help", "-h"} for arg in argv):
             if argv[0] in ACTIONS:
