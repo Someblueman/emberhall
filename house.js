@@ -4762,8 +4762,11 @@ function roomCreationUrl(entry) {
 }
 function reconcileRoomCreation(inHouseView=true) {
   if(!roomCreation)return;
+  // A new publication clears the catalogue before its replacement arrives.
+  // Keep checking the current record against the exhibit already opened.
+  const entries=catalog??[roomCreation.entry];
   if(inHouseView&&current&&selected==="gallery"&&frame.rooms?.some(room=>room.id==="gallery"&&roomStatus(room)==="open")&&
-      completedCatalog().some(entry=>entry.id===roomCreation.id&&roomCreationUrl(entry)===roomCreation.href))return;
+      completedCatalog(entries).some(entry=>entry.id===roomCreation.entry.id&&roomCreationUrl(entry)===roomCreation.href))return;
   roomCreation.restore=false;roomCreation.dialog.close();
 }
 function openRoomCreation(entry,opener) {
@@ -4773,7 +4776,7 @@ function openRoomCreation(entry,opener) {
       !completedCatalog().some(item=>item.id===entry.id&&collectionUrl(item)===collectionUrl(entry)&&roomCreationUrl(item)===href))return;
   const dialog=html("dialog","room-creation",undefined,document.body);
   dialog.id="room-creation";dialog.setAttribute("aria-labelledby","room-creation-title");
-  const state={dialog,id:entry.id,href,restore:true,opener:opener.id,scroll:window.scrollY};roomCreation=state;
+  const state={dialog,entry,href,restore:true,opener:opener.id,scroll:window.scrollY};roomCreation=state;
   const header=html("div","room-creation-head",undefined,dialog);
   const title=html("h2","",entry.title,header);title.id="room-creation-title";
   const close=workshopButton(header,"Close and return to the Gallery",()=>dialog.close());
@@ -5434,6 +5437,7 @@ function loadCatalog(sourceHead) {
       if(!stillCurrent())return false;
       catalog=next.projects.filter(entry=>entry&&typeof entry.id==="string"&&typeof entry.title==="string"&&typeof entry.summary==="string"&&collectionUrl(entry));
       catalogSource=sourceHead;
+      reconcileRoomCreation();
       updateMountedRoom("catalog");
       return true;
     } catch {
@@ -5684,10 +5688,10 @@ function renderCreationCard(entry,parent) {
   link.id=`gallery-action-${parent.id==="gallery-room-display"?"room":"collection"}-${encodeURIComponent(entry.id)}`;
   link.href=collectionUrl(entry);
 }
-function completedCatalog() {
+function completedCatalog(entries=catalog??[]) {
   if(typeof boundedNavigation!=="undefined"&&boundedNavigation) {
     const [value,ordinal]=companionContext("summary");
-    return EmberhallHistoryCompanions.completedCatalog(value,ordinal,frame,catalog||[]);
+    return EmberhallHistoryCompanions.completedCatalog(value,ordinal,frame,entries);
   }
   const allProjects=frame.shelf?.projects||[];
   const projects=allProjects.filter(project=>project.status==="done");
@@ -5732,7 +5736,7 @@ function completedCatalog() {
     previous=moment;
   }
   if(Array.isArray(frame.rooms)&&frame.rooms.some(r=>r&&r.id==="assay"&&roomStatus(r)==="open"))completed.add("assay-room");
-  return (catalog||[]).filter(entry=>completed.has(entry.id)&&collectionUrl(entry))
+  return entries.filter(entry=>completed.has(entry.id)&&collectionUrl(entry))
     .sort((a,b)=>(sequence.get(b.id)||0)-(sequence.get(a.id)||0))
     .map(entry=>chapters.has(entry.id)?{...entry,...chapters.get(entry.id)}:entry);
 }
