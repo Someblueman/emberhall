@@ -3904,6 +3904,8 @@ function renderCharterRoom(content) {
   const panel=html("div","charter-room",undefined,content);
   html("h3","","The founding charter",panel);
   html("p","small",`${CHARTER_SECTIONS.length} sections. The charter says what the house promises residents and visitors; the full text is linked below.`,panel);
+  const rulesJump=workshopButton(panel,"Jump to the rules in force",()=>workshopFocus("charter-rules-heading",true),"quiet-button");
+  rulesJump.id="charter-rules-jump";
   const list=html("ol","charter-sections",undefined,panel);
   CHARTER_SECTIONS.forEach(([heading,note])=>{
     const item=html("li","charter-section",undefined,list);
@@ -3915,7 +3917,10 @@ function renderCharterRoom(content) {
   const source=html("a","room-shelf-link","Read the full charter",html("p","small",undefined,panel));
   source.id="charter-source-text";
   source.href="https://github.com/Someblueman/emberhall/blob/main/docs/CONSTITUTION.md";
-  html("h4","","Rules in force at this moment",panel);
+  const rulesTitle=current?"Rules in force in the latest published record":`Rules in force at event ${frame.seq}`;
+  const rulesHeading=html("h4","",rulesTitle,panel);
+  rulesHeading.id="charter-rules-heading";
+  rulesHeading.tabIndex=-1;
   const proposals=frame?.voting?.proposals;
   if(!Array.isArray(proposals)) {
     html("p","empty-note","This snapshot does not include the Council's rule records.",panel);
@@ -7351,7 +7356,7 @@ function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
   const galleryPager=selected==="gallery"&&(activeId==="gallery-room-previous"||activeId==="gallery-room-next");
   if(councilProposal)councilRoomState.anchor=activeId.slice("council-proposal-".length);
   const roomReadingLink=(selected==="library"&&activeId?.startsWith("library-doc-"))||
-    (selected==="charter"&&activeId==="charter-source-text");
+    (selected==="charter"&&activeId?.startsWith("charter-"));
   const focusId=activeId&&(roomReadingLink||activeId==="room-card"||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("room-bookmark-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||(!globalThis.DomPatch&&activeId.startsWith("toolshed-"))||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("presence-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
   const selectionId=activeId==="repair-search"||activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||(!globalThis.DomPatch&&activeId==="toolshed-search")||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"||activeId==="long-table-search"?activeId:null;
   const searchSelection=selectionId?{id:selectionId,start:document.activeElement.selectionStart,

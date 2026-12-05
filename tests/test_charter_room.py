@@ -113,12 +113,33 @@ assert.deepEqual(opened,['proposal','old',4]);
     def test_panel_distinguishes_unavailable_and_empty_rule_records(self):
         self.run_js(r'''
 run(`
-const root=new Element('div');
+const root=get('charter-test-root');
 frame={seq:4,council:{enacted:1}};
 renderCharterRoom(root);
 assert.match(text(root),/snapshot does not include the Council's rule records/);
+const jump=get('charter-rules-jump');
+assert.equal(jump.type,'button');
+assert.match(get('charter-rules-heading').textContent,/latest published record/);
+selected='charter';
+jump.focus();
+const rebuild=()=>{root.replaceChildren();renderCharterRoom(root);};
+preserveRefreshPosition(rebuild);
+assert.notEqual(document.activeElement,jump);
+assert.equal(document.activeElement,get('charter-rules-jump'));
+document.activeElement.listeners.click();
+assert.equal(document.activeElement,get('charter-rules-heading'));
+assert.equal(document.activeElement.tabIndex,-1);
+const heading=document.activeElement;
+preserveRefreshPosition(rebuild);
+assert.notEqual(document.activeElement,heading);
+assert.equal(document.activeElement,get('charter-rules-heading'));
+assert.equal(selected,'charter');
+assert.equal(frame.seq,4);
+current=false;
 frame={seq:5,voting:{proposals:[]}};
-root.replaceChildren();renderCharterRoom(root);
+preserveRefreshPosition(rebuild);
+assert.equal(document.activeElement,get('charter-rules-heading'));
+assert.match(document.activeElement.textContent,/at event 5/);
 assert.match(text(root),/snapshot lists no active Council rules/);
 `);
 ''')
