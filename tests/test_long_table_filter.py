@@ -6,6 +6,27 @@ from tests import test_long_table_room
 class LongTableFilterTests(unittest.TestCase):
     run_js = test_long_table_room.LongTableRoomTests.run_js
 
+    def test_search_matches_printed_event_number_in_the_current_frame(self):
+        self.run_js(r'''
+frame.ambitions=[
+ {id:'river',title:'River study',status:'growing',sequence:40},
+ {id:'bridge',title:'Bridge study',status:'growing',sequence:4},
+ {id:'undated',title:'Undated',status:'growing'},
+];
+renderLongTableRoom(root);
+const search=nodes['long-table-search'];
+const titles=()=>all(root).filter(n=>n.tag==='article').map(n=>text(n));
+search.value='4';search.listeners.input();
+assert.equal(titles().length,1);
+assert.match(titles()[0],/Bridge study/);
+search.value='River 40';search.listeners.input();
+assert.equal(titles().length,1);
+assert.match(titles()[0],/recorded at event 40/);
+frame={...frame,seq:39};root.replaceChildren();renderLongTableRoom(root);
+assert.equal(nodes['long-table-search'].value,'River 40');
+assert.equal(titles().length,0);
+''')
+
     def test_searches_all_words_across_fields_without_replacing_controls(self):
         self.run_js(r'''
 frame.ambitions=[...ambitions.slice(0,2),
