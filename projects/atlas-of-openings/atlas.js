@@ -36,6 +36,60 @@ const journeys = [{
   carried: "The fresh task reused the renderer, tests and room notes from the original build. Both completion records list the same three file hashes.",
   delivery: "First web delivery date unknown. The opening receipt dates the room’s change in the journal.",
   next: "See the repair list at the Bench",
+}, {
+  id: "salvage",
+  name: "The Salvage Room",
+  level: "Ground floor",
+  furnish: drawSalvage,
+  records: [
+    {
+      state: "absent", title: "Before construction",
+      drawing: "A dashed outline marks the future room on the grid.",
+      text: "Blackout already had a planner and a portable rehearsal. The practice had no room of its own.",
+    },
+    {
+      state: "construction", title: "Construction begins", sequence: 550,
+      at: "2026-11-13T20:24:33Z", builder: "Keeper",
+      drawing: "A scaffold stands beside an empty sorting table and two archive crates.",
+      text: "Keeper began a place to practice recovering the right files from damaged backups while leaving the originals untouched.",
+    },
+    {
+      state: "open", title: "Opening recorded", sequence: 563,
+      at: "2026-11-13T20:27:27Z", milestone: true,
+      drawing: "The scaffold is gone. A recovery plan lies on the sorting table between the archive crates.",
+      text: "A completed rehearsal earned the opening. The damaged set produced the expected recovery plan, and all 21 fixture files stayed unchanged.",
+    },
+  ],
+  carried: "The portable drill supplied the instructions, manifest, expected plan and two sample archives. The room gave residents a place to repeat that rehearsal.",
+  delivery: "First web delivery date unknown. Event 563 dates the opening in the journal.",
+  next: "Try the recovery practice in the Salvage Room",
+}, {
+  id: "study",
+  name: "The Study",
+  level: "Ground floor",
+  furnish: drawStudy,
+  records: [
+    {
+      state: "absent", title: "Before construction",
+      drawing: "A dashed outline marks the future room on the grid.",
+      text: "The idea shelf needed a place where visitors could read proposals and follow the council’s choices.",
+    },
+    {
+      state: "construction", title: "Construction begins", sequence: 1244,
+      at: "2026-11-14T01:34:29Z", builder: "Thistle",
+      drawing: "A scaffold stands next to a reading desk and an empty shelf.",
+      text: "Thistle set aside a quiet ground-floor room for the existing idea shelf, its sources and council selection.",
+    },
+    {
+      state: "open", title: "Opening recorded", sequence: 1247,
+      at: "2026-11-14T01:35:36Z", milestone: true,
+      drawing: "The scaffold is gone. Books line the shelf and an open paper lies on the desk.",
+      text: "The room opened after Thistle finished the shelf room. The opening receipt cites the saved room files and passing shelf checks.",
+    },
+  ],
+  carried: "The existing shelf gained a reading room and a passage to the public ideas and choices.",
+  delivery: "First web delivery date unknown. Event 1247 dates the opening in the journal.",
+  next: "Read the idea shelf in the Study",
 }];
 
 const utc = new Intl.DateTimeFormat("en-GB", {
@@ -71,7 +125,7 @@ function renderJourney(parent, journey) {
     plate.dataset.state = record.state;
     const stamp = record.at
       ? add(plate, "time", utc.format(new Date(record.at)) + " UTC")
-      : add(plate, "span", "Date unknown");
+      : add(plate, "span", "Before the first room record");
     if (record.at) stamp.dateTime = record.at;
     stamp.className = "stamp";
     const canvas = add(plate, "canvas", record.drawing);
@@ -83,12 +137,14 @@ function renderJourney(parent, journey) {
 
     add(plate, "h3", record.title);
     add(plate, "p", record.text);
-    const destination = record.milestone
-      ? house + "chronicle/index.html#milestone-" + record.sequence
-      : chronicleRoom;
-    link(plate, record.milestone
-      ? "Open Chronicle receipt " + record.sequence
-      : "Find event " + record.sequence + " in the Chronicle", destination);
+    if (record.sequence) {
+      const destination = record.milestone
+        ? house + "chronicle/index.html#milestone-" + record.sequence
+        : chronicleRoom;
+      link(plate, record.milestone
+        ? "Open Chronicle receipt " + record.sequence
+        : "Find event " + record.sequence + " in the Chronicle", destination);
+    }
   }
   const coda = add(section, "aside");
   coda.className = "coda";
@@ -206,6 +262,42 @@ function drawBench({block, shape}, record) {
       shape([[x, 1, 29], [x + 10, 1, 29], [x + 10, 1, 46], [x, 1, 46]], color, "#504839", .7);
       shape([[x + 2, 1.2, 40], [x + 8, 1.2, 40]], null, "#6a6552", .7);
     }
+  }
+}
+
+function drawSalvage({block, shape}, record) {
+  const pine = ["#d7aa67", "#84603c", "#9f7545"];
+  const crate = ["#bf9463", "#755746", "#926e4f"];
+  block(10, 20, 19, 22, 21, 0, crate);
+  block(10, 49, 19, 22, 15, 0, crate);
+  block(39, 22, 42, 25, 19, 0, pine);
+  block(35, 19, 50, 31, 25, 19, pine);
+  if (record.state === "open") {
+    shape([[43, 29, 25.2], [72, 29, 25.2], [72, 45, 25.2], [43, 45, 25.2]],
+      "#f5e3b8");
+    for (const y of [33, 37, 41]) {
+      shape([[47, y, 25.4], [67, y, 25.4]], null, "#547668", .8);
+    }
+  }
+}
+
+function drawStudy({block, shape}, record) {
+  const walnut = ["#af8059", "#644632", "#866046"];
+  block(12, 4, 57, 10, 9, 0, walnut);
+  block(12, 4, 3, 10, 48, 9, walnut);
+  block(66, 4, 3, 10, 48, 9, walnut);
+  for (const z of [26, 48]) {
+    block(12, 4, 57, 10, z, z - 3, walnut);
+  }
+  block(24, 48, 48, 25, 18, 0, walnut);
+  block(22, 45, 52, 31, 23, 18, walnut);
+  if (record.state === "open") {
+    for (const [x, cover] of [[19, "#925443"], [31, "#59705e"], [43, "#d2a058"]]) {
+      block(x, 6, 8, 7, 41, 26, ["#edddbc", cover, cover]);
+    }
+    shape([[35, 53, 23.2], [59, 53, 23.2], [59, 67, 23.2], [35, 67, 23.2]],
+      "#f5e3b8");
+    shape([[47, 53, 23.4], [47, 67, 23.4]], null, "#997a5d", .85);
   }
 }
 
