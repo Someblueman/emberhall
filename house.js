@@ -1863,7 +1863,7 @@ function showViewForHash(hash, focusTarget=false) {
   if(repairArea)Object.assign(repairBenchState,{query:"",room:repairArea,status:"open",linkScoped:true});
   if(repairEntry)Object.assign(repairBenchState,{query:repairEntry,room:"all",status:"all",linkScoped:true});
   if(targetId==="room/bench")clearRepairLinkScope();
-  pendingRoomTarget=focusTarget&&!frame&&(wish||repairEntry)?{wish,repair:repairEntry}:null;
+  pendingRoomTarget=focusTarget&&!frame&&roomRoute?{wish,repair:repairEntry}:null;
   const routes={"house-view":"house-view","projects-view":"projects-view","shelf-card":"projects-view",
     "gallery-view":"gallery-view","creations-card":"gallery-view","finished-card":"gallery-view",
     "council-view":"council-view","voting-card":"council-view","accounts-view":"accounts-view"};
