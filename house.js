@@ -1547,6 +1547,10 @@ let councilRoomState={moment:null,page:0,anchor:null,overtakenOpen:false};
 let votingOpened=new Set();
 const WORKSHOP_PAGE_SIZE=4;
 function workshopSearchText(value) {return (value||"").trim().replace(/\s+/g," ").toLowerCase();}
+function matchesRecordId(id, query) {
+  const recordId = workshopSearchText(id);
+  return Boolean(query) && (recordId === query || (query.length >= 4 && recordId.includes(query)));
+}
 function workshopOrder(a,b) {return (b.finishedSeq||b.events.at(-1)?.seq||0)-(a.finishedSeq||a.events.at(-1)?.seq||0);}
 function workshopStatus(t) {
   if(t.state==="done") {
@@ -1673,7 +1677,7 @@ function renderWorkshopTasks(content) {
       return (workshopState.filter==="all"||(workshopState.filter==="unfinished"?t.state!=="done":t.state===workshopState.filter))&&
         (workshopState.readiness==="all"||ready===workshopState.readiness)&&
         (workshopState.project==="all"||workshopProjectKey(t)===workshopState.project)&&
-        (!query||[t.title,names.get(t.owner),...t.events.flatMap(e=>[names.get(e.actorId),e.actor!==e.actorId?e.actor:null])]
+        (!query||matchesRecordId(t.id,query)||[t.title,names.get(t.owner),...t.events.flatMap(e=>[names.get(e.actorId),e.actor!==e.actorId?e.actor:null])]
           .some(value=>workshopSearchText(value).includes(query)));
     });
     clear.disabled=!workshopState.query;
@@ -3497,7 +3501,7 @@ function renderStudyDesk(content, dataShelf) {
     focusAfterUpdate(id) {return id;},
     addFailureLink(stage) {roomPassages(stage,"study");},
     paint(stage,asset) {
-      asset.render(stage,{html,$,workshopButton,workshopSearchText,workshopFocus,renderShelfIdea,
+      asset.render(stage,{html,$,workshopButton,workshopSearchText,matchesRecordId,workshopFocus,renderShelfIdea,
         isGreatWorkShelf,residentName,titleFor,workSizeName,ideaScale,safeHttpUrl,houseWorkOn,observationTime},
         {shelf:dataShelf,state:studyState,pageSize:STUDY_PAGE_SIZE});
     }};
