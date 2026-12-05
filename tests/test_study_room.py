@@ -141,6 +141,25 @@ root.replaceChildren();renderStudyDesk(root,{...shelfData,ideas:[{...ideas[3],gr
 assert.match(text(root),/Who asked\?/);assert.doesNotMatch(text(root),/Researched/);
 ''')
 
+    def test_record_id_search(self):
+        self.run_js(r'''
+const records=[
+ {id:'archive-42-first',title:'First idea',status:'shelved'},
+ {id:'archive-42-second',title:'Second idea',status:'shelved'},
+ {id:'42',title:'Third idea',status:'shelved'},
+ {id:'archive-42-retired',title:'Retired idea',status:'graveyard'}
+];
+renderStudyDesk(root,{...shelfData,ideas:records});
+const search=(query,count)=>{
+ change('study-search',query,'input');
+ assert.match(text(root),new RegExp(count+' of 3 ideas match'));
+};
+search('  ARCHIVE-42-SECOND  ',1);assert.match(text(root),/Second idea/);
+search('ive-',2);
+search('ive',0);
+search('42',1);assert.match(text(root),/Third idea/);
+''')
+
     def test_refresh_keeps_search_focus_and_selection(self):
         self.run_js(r'''
 renderStudyDesk(root,shelfData);

@@ -2,7 +2,7 @@
 (() => {
   function render(content, services, {shelf, state, pageSize}) {
     const {
-      html, $, workshopButton, workshopSearchText, workshopFocus, renderShelfIdea,
+      html, $, workshopButton, workshopSearchText, matchesRecordId, workshopFocus, renderShelfIdea,
       isGreatWorkShelf, residentName, titleFor, workSizeName, ideaScale, safeHttpUrl,
       houseWorkOn, observationTime,
     } = services;
@@ -172,7 +172,7 @@ function studyReadiness(idea) {
       const query=workshopSearchText(state.query);
       const matches=ideas.filter(idea=>(state.filter==="all"||studyReadiness(idea)===state.filter)&&
         (state.scale==="all"||ideaScale(idea)===state.scale)&&
-        (!query||studySearchValues(idea).some(value=>workshopSearchText(value).includes(query))));
+        (!query||matchesRecordId?.(idea.id,query)||studySearchValues(idea).some(value=>workshopSearchText(value).includes(query))));
       const pages=Math.ceil(matches.length/pageSize);
       state.page=Math.min(state.page,Math.max(0,pages-1));
       reset.disabled=state.filter==="all"&&state.scale==="all"&&!state.query;

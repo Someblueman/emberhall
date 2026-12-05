@@ -41,6 +41,21 @@ assert.equal($('workshop-filter').value,'unassigned');
 assert.equal($('workshop-readiness').value,'ready');
 ''')
 
+    def test_record_id_search(self):
+        self.run_renderer(SEARCH + r'''
+draw([
+ {id:'archive-42-first',title:'First task',status:'open'},
+ {id:'archive-42-second',title:'Second task',status:'open'},
+ {id:'42',title:'Third task',status:'open'}
+]);
+searchFor('  ARCHIVE-42-SECOND  ');assert.equal(cards().length,1);
+assert.match(text(cards()[0]),/Second task/);
+searchFor('ive-');assert.equal(cards().length,2);
+searchFor('ive');assert.equal(cards().length,0);
+searchFor('42');assert.equal(cards().length,1);
+assert.match(text(cards()[0]),/Third task/);
+''')
+
     def test_paging_resets_on_query_and_clear(self):
         self.run_renderer(SEARCH + r'''
 draw(Array.from({length:13},(_,i)=>({id:'t'+i,title:'Thread '+i,status:'open'})));
