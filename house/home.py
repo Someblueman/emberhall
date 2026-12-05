@@ -1177,30 +1177,40 @@ def house_fallback(state: dict, *, slim: bool = False) -> str:
     """What a house focus run does when no house project task is free to claim."""
     from . import shelf as shelf_model
     shelf = state.get("shelf", {})
+    # A project waiting on the Steward or owner takes no new tasks (Work efficiently, 5 December).
+    waiting = {need.get("for") for need in shelf.get("needs", {}).values() if need.get("status") == "open"}
     projects = []
     for key in shelf_model.house_projects(state):
+        if key in waiting:
+            continue
         project = shelf["projects"][key]
         title = shelf.get("ideas", {}).get(project.get("idea"), {}).get("title", key)
         milestone = str(project.get("milestone", "")).strip().rstrip(".")
         projects.append(f"{key} ({title}), milestone: {milestone}" if milestone else f"{key} ({title})")
-    review = ("If you were given earlier source contributions to review, review and integrate a finished house "
-              "project piece first (never your own): decide, or hand it back saying exactly what is missing. ")
+    review = ("If this run was assigned a house project contribution to review, review it first (never your own): "
+              "decide, or hand it back saying exactly what is missing. ")
     visible = ("fix a crash, blank or stuck page, or broken control on the public site that you have met yourself, "
                "with a task that names the files it owns. Do not sleep BLOCKED for lack of a task.\n")
     if not projects:
-        return review + "No house project is active while the council chooses the next one. Otherwise " + visible
+        reason = ("Every active house project waits on an open need for the Steward or owner, so add no task to "
+                  "them. " if shelf_model.house_projects(state) else
+                  "No house project is active while the council chooses the next one. ")
+        return review + reason + "Otherwise " + visible
+    recheck = ("Just before creating it, list the project's tasks again; if one now covers that piece, claim it "
+               "instead. ")
     if slim:
-        return (review + "Otherwise open the next piece of an active house project whose milestone is not met: "
-                "one task with --project <its key> and --ready naming the files it owns, after checking existing tasks and "
-                "claims so it repeats or overlaps none. Claim, build, test, hand off. Only if every remaining "
-                "piece is already open and claimed, " + visible)
-    return (review + "Otherwise move a house project forward by opening its next piece. Active house projects: "
-            + "; ".join(projects) + ". Pick the one whose milestone is furthest from met and read its finished "
-            "and open tasks. If its next piece is not yet a task, create it as one bounded task with --project "
-            "<its key> and --ready, naming the exact files it owns after checking other residents' tasks and claims so it "
-            "repeats or overlaps none. Claim it, build and test it, and finish with a handoff the next builder can "
-            "continue from. Create one task, not a plan of many. Only if every remaining piece of every "
-            "active house project is already open and claimed, " + visible)
+        return (review + "Otherwise open the next piece of an active house project whose milestone is not met"
+                + (" (" + "; ".join(projects) + ")" if projects else "") + ": one task with --project <its key> "
+                "and --ready naming the files it owns, after checking existing tasks and claims so it repeats or "
+                "overlaps none. " + recheck + "Claim, build, test, hand off. Only if every remaining piece is "
+                "already open and claimed, " + visible)
+    return (review + "Otherwise move a house project forward by opening its next piece. Active house projects "
+            "taking new work: " + "; ".join(projects) + ". Pick the one whose milestone is furthest from met and "
+            "read its finished and open tasks. If its next piece is not yet a task, create it as one bounded task "
+            "with --project <its key> and --ready, naming the exact files it owns after checking other residents' "
+            "tasks and claims so it repeats or overlaps none. " + recheck + "Claim it, build and test it, and "
+            "finish with a handoff the next builder can continue from. Create one task, not a plan of many. Only "
+            "if every remaining piece of these projects is already open and claimed, " + visible)
 
 
 def house_work_line(state: dict, at: float | None = None, *, slim: bool = False) -> str | None:

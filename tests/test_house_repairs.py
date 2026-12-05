@@ -212,6 +212,26 @@ class RepairFocusTests(unittest.TestCase):
         state["shelf"]["house_only_end"] = {"note": "Resume"}
         self.assertIn("create the next piece", home.focus_prompt(state, "improve"))
 
+    def test_house_fallback_leaves_out_projects_waiting_on_a_need(self):
+        state = {"at": 1000, "tasks": {}, "shelf": shelf.empty(),
+                 "maintenance": {"migrations": {shelf.HOUSE_WORK: {"at": 1}, home.SHOWN: {"at": 2},
+                                                shelf.HOUSE_REPAIRS: {"at": 1000}}}}
+        for key in ("rooms", "mail"):
+            state["shelf"]["projects"][key] = {"slot": "house", "status": "active", "deadline": 3000,
+                                              "idea": key + "-idea", "milestone": key + " milestone", "owner": "alice"}
+            state["shelf"]["ideas"][key + "-idea"] = {"title": key.title()}
+        state["shelf"]["needs"] = {"install": {"status": "open", "for": "mail"},
+                                   "old": {"status": "answered", "for": "rooms"}}
+        for slim in (False, True):
+            text = home.house_fallback(state, slim=slim)
+            self.assertIn("rooms (Rooms)", text)
+            self.assertNotIn("mail (Mail)", text)
+            self.assertIn("list the project's tasks again", text)
+        state["shelf"]["needs"]["rooms"] = {"status": "open", "for": "rooms"}
+        text = home.house_fallback(state)
+        self.assertIn("waits on an open need", text)
+        self.assertNotIn("opening its next piece", text)
+
     def test_concurrent_ordinary_starts_rotate_and_use_direction_with_no_repair_file(self):
         fixture = test_home.HomeTests()
         fixture.setUp()
