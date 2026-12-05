@@ -67,6 +67,27 @@ assert.doesNotMatch(text(root),/Room 2|Room 8/);assert.equal(JSON.stringify(fram
 change('chronicle-room','door');assert.match(text(root),/No room changes.*No opening date is guessed/);
 ''')
 
+    def test_enter_brings_search_results_into_view_without_interrupting_composition(self):
+        self.run_js(r'''
+draw();
+const search=get('chronicle-search'),list=get('chronicle-entries');
+let scroll;
+list.scrollIntoView=options=>{scroll=options.block;};
+for(const [query,expected] of [['Rowan',/7 of 7/],['unmatched phrase',/No room changes match/]]) {
+  search.focus();search.value=query;search.listeners.input();
+  assert.match(text(root),expected);
+  for(const keyEvent of [{key:'Escape'},{key:'Enter',isComposing:true},{key:'Enter',keyCode:229}]) {
+    search.listeners.keydown({...keyEvent,preventDefault(){assert.fail('Unexpected prevention');}});
+    assert.equal(document.activeElement,search);
+  }
+  let prevented=false;scroll=undefined;
+  search.listeners.keydown({key:'Enter',preventDefault(){prevented=true;}});
+  assert.equal(prevented,true);
+  assert.equal(document.activeElement,list);
+  assert.equal(scroll,'start');
+}
+''')
+
     def test_opening_shows_elapsed_time_from_its_recorded_construction(self):
         self.run_js(r'''
 const history=rooms[1].history;

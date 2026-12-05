@@ -4399,6 +4399,13 @@ function renderChronicleRoom(content) {
   const results=html("p","small",undefined,panel);results.id="chronicle-results";results.setAttribute("role","status");
   const list=html("div","chronicle-entries",undefined,panel);list.id="chronicle-entries";list.tabIndex=-1;
   list.setAttribute("role","region");list.setAttribute("aria-label","Recorded room changes");
+  list.setAttribute("aria-describedby",results.id);
+  search.addEventListener("keydown",event=>{
+    if(event.key!=="Enter"||event.isComposing||event.keyCode===229)return;
+    event.preventDefault();
+    list.focus({preventScroll:true});
+    list.scrollIntoView({block:"start"});
+  });
   const pages=html("div","workshop-pages",undefined,panel);
   const previous=html("button","quiet-button","Previous changes",pages);previous.id="chronicle-previous";previous.type="button";
   const next=html("button","quiet-button","Next changes",pages);next.id="chronicle-next";next.type="button";
