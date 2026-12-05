@@ -1,4 +1,4 @@
-"""Room descriptions stay readable across the real refresh and panel boundaries."""
+"""Room disclosures and reading links survive browser refresh boundaries."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -90,7 +90,18 @@ run("data.frames=[{...frame,rooms:frame.rooms.map(r=>({...r,history:[]}))}];refr
 assert.equal(history(),null);assert(about().open);assert.equal(document.activeElement,body);
 // About summary itself also has a stable room-scoped refresh address.
 about().children[0].focus();run('refreshView();');assert.equal(document.activeElement,about().children[0]);
-console.log('Both refresh paths, new descriptions, per-room memory, closes, outside focus and missing history pass.');
+run(`frame.rooms.push({id:'library',name:'The Library'},{id:'charter',name:'The Charter Room'});
+selected='library';roomPanel();`);
+const libraryLink=all(body).find(n=>n.id.startsWith('library-doc-'));
+libraryLink.focus();run('refreshView(true);');
+const rebuiltLink=document.getElementById(libraryLink.id);
+assert.notEqual(rebuiltLink,libraryLink);assert.equal(rebuiltLink.href,libraryLink.href);
+assert.equal(document.activeElement,rebuiltLink);
+run("selected='charter';roomPanel();");
+document.getElementById('charter-source-text').focus();run('refreshView();');
+assert.equal(document.activeElement,document.getElementById('charter-source-text'));
+outside.focus();run('refreshView(true);');assert.equal(document.activeElement,outside);
+console.log('Both refresh paths preserve room reading state and focus.');
 '''
 
 
