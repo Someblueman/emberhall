@@ -116,13 +116,14 @@ class Record:
                 "events": summaries}
         return copy.deepcopy(page), head
 
-    def _verified_read(self) -> tuple[dict, list[dict], str]:
+    def _verified_read(self, *, extension_only: bool = False) -> tuple[dict, list[dict], str]:
         """Internal borrowed replay; public readers must copy before returning it.
 
         Every read used to replay all events from the foundation: about three seconds at 28,700 events, and
         each write threw that away, so the coordinator answered residents about once a minute (21 November).
         A Record now keeps its own last verified replay, never handed out, and applies only the commits that
-        extend it; any other history is replayed from the foundation, and any failure discards the replay."""
+        extend it; any other history is replayed from the foundation, and any failure discards the replay.
+        A retained inspection can require an extension and leave a full replay to a fresh worker."""
         record_work.bump(self, 0)
         head = self.ref(REF)
         anchor = self.ref(ANCHOR)
@@ -136,6 +137,7 @@ class Record:
                 and commits[:len(kept["commits"])] == kept["commits"]):
             done, state, events = len(kept["commits"]), kept["state"], kept["events"]
         else:
+            require(not extension_only or kept is None, "journal no longer extends retained replay")
             done, state, events = 0, None, []
         state, events = self._replay_from(commits, done, state, events)
         self._replay = {"commits": commits, "state": state, "events": events}

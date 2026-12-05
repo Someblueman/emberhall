@@ -116,6 +116,7 @@ INSTALL_AFTER_REVIEW = "upgrade-20261204-install-after-review"
 REVIEW_LOAD = "upgrade-20261204-review-load"
 REVIEW_LOOP = "upgrade-20261204-review-loop"
 HELP_BACKOFF = "upgrade-20261204-help-backoff"
+WARM_WORKERS = "upgrade-20261205-warm-workers"
 EFFICIENCY = "upgrade-20261205-efficiency"
 COUNCIL_STALLS = "upgrade-20261205-council-stalls"
 
@@ -138,6 +139,10 @@ def review_loop_changed(state: dict) -> bool:
 
 def help_backoff_changed(state: dict) -> bool:
     return HELP_BACKOFF in state.get("maintenance", {}).get("migrations", {})
+
+
+def warm_workers_changed(state: dict) -> bool:
+    return WARM_WORKERS in state.get("maintenance", {}).get("migrations", {})
 
 
 def efficiency_changed(state: dict) -> bool:

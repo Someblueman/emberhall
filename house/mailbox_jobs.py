@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import fcntl
 import hashlib
 import json
@@ -18,7 +18,7 @@ import time
 from .mailbox import directory, read_json, write_json, parse, MAX_RESPONSE, ERRORS, ID
 from .record import Record
 from . import record_work
-from .providers import install_after_review, review_load_changed, review_queue_changed
+from .providers import install_after_review, review_load_changed, review_queue_changed, warm_workers_changed
 from .resident_actions import ACTIONS, execute, known_result, parse as parse_action
 from .files import workspace_path
 from .watch import group_members, group_stopped, kill_group
@@ -29,6 +29,10 @@ JOB_CACHE_BYTES = 4_000_000
 RETAINED_READS = {"status", "wake-prompt"}
 RETAINED_MARKER = "--retained-read-worker"
 RETAIN_READS_ENV = "EMBERHALL_RETAIN_MAILBOX_READS"
+READER_SLOTS = ("reader.lock", "reader-1.lock")
+# Each retained replay holds the whole journal in memory (about 1.5 GB). Keep one
+# for inspections; overflow uses the lane's ordinary cold slots.
+INSPECTION_READERS = READER_SLOTS[:1]
 BOOT = "import sys;sys.path.insert(0,sys.argv[1]);from house.mailbox_jobs import main;raise SystemExit(main(sys.argv[2:]))"
 
 
@@ -38,6 +42,26 @@ class ReadWorker:
     runtime: str
     digest: str
     marker: str
+    inspection: bool
+
+
+class ColdInspection(Exception):
+    """A retained inspection needs a fresh process and a full replay."""
+
+
+class ReaderRecord(Record):
+    inspection = False
+
+    def _verified_read(self):
+        if not self.inspection:
+            return super()._verified_read()
+        try:
+            verified = super()._verified_read(extension_only=True)
+        except (*ERRORS, subprocess.SubprocessError) as error:
+            raise ColdInspection from error
+        if not warm_workers_changed(verified[0]):
+            raise ColdInspection
+        return verified
 
 
 def write(path: Path, value: dict):
@@ -266,12 +290,11 @@ def complete(record: Record, item: dict, response: dict):
 
 def _stop_process(record: Record, item: dict) -> None:
     if item.get("retained"):
-        worker = getattr(record, "_mailbox_reader", None)
-        if (worker is not None and worker.process.pid == item["pgid"]
-                and worker.marker == item["retained"]):
-            close_reader(record, interrupt=True)
+        slot = reader_slot(item)
+        if owns_reader(getattr(record, "_mailbox_readers", {}).get(slot), item):
+            close_reader(record, slot, interrupt=True)
             return
-        if not lock_held(record.common / "house-home" / "jobs" / "reader.lock"):
+        if not lock_held(record.common / "house-home" / "jobs" / slot):
             return
     if item.get("pgid"):
         members = group_members(item["pgid"])
@@ -288,10 +311,13 @@ def _stop_process(record: Record, item: dict) -> None:
         child.wait(timeout=5)
 
 
-def _finish_interrupted(record: Record, item: dict) -> None:
+def _finish_interrupted(record: Record, item: dict, *, retry_retained: bool = False) -> None:
     path = record.common / "house-home" / "jobs" / item["id"]
     if (path / "result.json").exists():
         response = read(path / "result.json")
+    elif retry_retained and item.get("retained") and lane(record, item) == "inspection":
+        retry_inspection(path.parent, item)
+        return
     else:
         previous = known_result(record, item["resident"], item["run"], item["argv"], item["requestid"])
         response = ({"ok": True, "result": previous} if previous is not None else
@@ -308,16 +334,17 @@ def recover(record: Record, *, before_finalize=None):
     running = [item for item in jobs(record) if item["status"] == "running"]
     if before_finalize is None:
         for item in running:
-            interrupt(record, item)
-        close_reader(record)
+            _stop_process(record, item)
+            _finish_interrupted(record, item, retry_retained=True)
+        close_readers(record)
     else:
         # Stopped workers release integration.lock before receipt recovery reads their results.
         for item in running:
             _stop_process(record, item)
-        close_reader(record)
+        close_readers(record)
         before_finalize()
         for item in running:
-            _finish_interrupted(record, item)
+            _finish_interrupted(record, item, retry_retained=True)
 
 
 def stop(record: Record, run: str, *, running: bool = True):
@@ -414,13 +441,13 @@ def _tick(record: Record, root: Path, *, launch_new: bool) -> None:
     all_jobs = jobs(record)
     running, occupied = _running_lanes(record, all_jobs)
     processes = getattr(record, "_mailbox_processes", {})
-    # Keep existing fresh-worker deployments and their profiling baseline intact
-    # until a reviewed coordinator launch opts in.
+    # The environment opt-in still controls the original council reads.
     retain_reads = os.environ.get(RETAIN_READS_ENV) == "1"
-    reader = getattr(record, "_mailbox_reader", None)
-    if reader is not None and reader.process.poll() is not None:
-        close_reader(record)
-        reader = None
+    readers = getattr(record, "_mailbox_readers", {})
+    for slot, worker in list(readers.items()):
+        if worker.process.poll() is not None:
+            close_reader(record, slot)
+    busy_readers = set()
     running_ids = {item["id"] for item in running}
     for job, child in list(processes.items()):
         if job not in running_ids and child.poll() is not None:
@@ -428,19 +455,24 @@ def _tick(record: Record, root: Path, *, launch_new: bool) -> None:
     for item in running:
         if item.get("retained"):
             path = root / item["id"]
+            slot = reader_slot(item)
+            name = lane(record, item)
             if (path / "result.json").exists():
                 complete(record, item, read(path / "result.json"))
-            elif reader is not None and reader.process.pid == item["pgid"]:
+            elif owns_reader(readers.get(slot), item) and readers[slot].process.poll() is None:
                 if time.time() - item["started_at"] < 1200:
+                    busy_readers.add(slot)
                     continue
                 interrupt(record, item)
-                reader = None
-            elif lock_held(root / "reader.lock"):
+            elif lock_held(root / slot):
                 # A second tick can observe this job but cannot interrupt its owner.
+                busy_readers.add(slot)
                 continue
             else:
-                _finish_interrupted(record, item)
-            occupied[lane(record, item)] -= 1
+                # The result may have landed just before the worker released
+                # its lock. Check again before retrying a read.
+                _finish_interrupted(record, item, retry_retained=True)
+            occupied[name] -= 1
             continue
         child = processes.get(item["id"])
         if child is not None and child.poll() is None and time.time() - item["started_at"] < 1200:
@@ -449,10 +481,17 @@ def _tick(record: Record, root: Path, *, launch_new: bool) -> None:
             continue
         interrupt(record, item)
         occupied[lane(record, item)] -= 1
-    if reader is not None and not occupied.get("worker", 0):
-        selected = getattr(record, "_mailbox_runtime", reader.runtime)
-        if not retain_reads or str(selected) != reader.runtime:
-            close_reader(record)
+    for slot, worker in list(readers.items()):
+        if slot in busy_readers:
+            continue
+        if not worker.inspection and occupied.get("worker", 0):
+            continue
+        selected = Path(getattr(record, "_mailbox_runtime", worker.runtime))
+        if worker.inspection:
+            if not reader_runtime_matches(record, selected, worker):
+                close_reader(record, slot)
+        elif not retain_reads or selected != Path(worker.runtime):
+            close_reader(record, slot)
     if not launch_new:
         return
     pending = sorted((item for item in all_jobs if item["status"] == "queued"), key=lambda item: (item["created_at"], item["id"]))
@@ -474,18 +513,45 @@ def _tick(record: Record, root: Path, *, launch_new: bool) -> None:
             complete(record, item, {"ok": False, "error": "requesting resident has stopped"})
             continue
         runtime = Path(item["runtime"])
-        if runtime.is_symlink() or not runtime.is_file() or hashlib.sha256(runtime.read_bytes()).hexdigest() != item["runtime_sha256"]:
+        if not runtime_matches(runtime, item["runtime_sha256"]):
             complete(record, item, {"ok": False, "error": "trusted action runtime bytes changed before launch"})
             continue
         current = getattr(record, "_mailbox_runtime", runtime)
+        inspection = name == "inspection" and warm_workers_changed(state)
+        active = None
+        if inspection:
+            try:
+                active = installed_runtime(record)
+            except ERRORS:
+                inspection = False
+            if active is not None:
+                current = Path(active["entry"])
         if install_after_review(state) and runtime != current:
             # Queued jobs have no live worker yet. Use the selected archive so
             # they can replay the install event written while they were queued.
-            from .runtime import selected
-            active = selected(record)
+            if active is None:
+                from .runtime import selected
+                active = selected(record)
             item.update(runtime=active["entry"], runtime_sha256=active["runtime_sha256"])
-        launched = (start_reader(record, root, item) if retain_reads and retained_read(args)
-                    else start(record, item, name, processes, limit=limit))
+        launched = False
+        # One replay stays resident. Overflow still gets the rest of the
+        # inspection lane's existing capacity through the usual cold slots.
+        if inspection and not item.get("retained_fallback") and Path(item["runtime"]) == Path(current):
+            for slot in INSPECTION_READERS:
+                if slot not in busy_readers and start_reader(record, root, item, slot, inspection=True):
+                    busy_readers.add(slot)
+                    launched = True
+                    break
+                if item.get("retained_fallback"):
+                    break
+        if not launched:
+            if retain_reads and retained_read(args):
+                slot = READER_SLOTS[0]
+                if slot not in busy_readers and start_reader(record, root, item):
+                    busy_readers.add(slot)
+                    launched = True
+            else:
+                launched = start(record, item, name, processes, limit=limit)
         if launched:
             occupied[name] = occupied.get(name, 0) + 1
 
@@ -499,8 +565,56 @@ def lock_held(path: Path) -> bool:
     return False
 
 
-def close_reader(record: Record, *, interrupt: bool = False) -> None:
-    worker = getattr(record, "_mailbox_reader", None)
+def reader_slot(item: dict) -> str:
+    slot = item.get("slot", READER_SLOTS[0])
+    if slot not in READER_SLOTS:
+        raise ValueError("invalid retained worker slot")
+    return slot
+
+
+def owns_reader(worker: ReadWorker | None, item: dict) -> bool:
+    return (worker is not None and worker.process.pid == item["pgid"]
+            and worker.marker == item["retained"])
+
+
+def runtime_matches(runtime: Path, digest: str) -> bool:
+    return (not runtime.is_symlink() and runtime.is_file()
+            and hashlib.sha256(runtime.read_bytes()).hexdigest() == digest)
+
+
+def installed_runtime(record: Record) -> dict | None:
+    if (record.common / "house-home" / "active-runtime.json").exists():
+        from .runtime import selected
+        return selected(record)
+    return None
+
+
+def reader_runtime_matches(record: Record, runtime: Path, worker: ReadWorker) -> bool:
+    try:
+        active = installed_runtime(record)
+        if active is not None:
+            return (worker.runtime, worker.digest) == (active["entry"], active["runtime_sha256"])
+        return runtime == Path(worker.runtime) and runtime_matches(runtime, worker.digest)
+    except ERRORS:
+        return False
+
+
+def retry_inspection(root: Path, item: dict) -> None:
+    # Only a read-only job without a durable result may be sent again.
+    for field in ("pgid", "started_at", "slot", "retained"):
+        item.pop(field, None)
+    item.update(status="queued", retained_fallback=True)
+    write(root / item["id"] / "job.json", item)
+
+
+def close_readers(record: Record) -> None:
+    for slot in list(getattr(record, "_mailbox_readers", {})):
+        close_reader(record, slot)
+
+
+def close_reader(record: Record, slot: str, *, interrupt: bool = False) -> None:
+    readers = getattr(record, "_mailbox_readers", {})
+    worker = readers.get(slot)
     if worker is None:
         return
     child = worker.process
@@ -512,19 +626,21 @@ def close_reader(record: Record, *, interrupt: bool = False) -> None:
     except subprocess.TimeoutExpired:
         kill_group(child.pid)
         child.wait(timeout=5)
-    record._mailbox_reader = None
+    readers.pop(slot)
 
 
-def start_reader(record: Record, root: Path, item: dict) -> bool:
+def start_reader(record: Record, root: Path, item: dict, slot: str = READER_SLOTS[0],
+                 *, inspection: bool = False) -> bool:
     runtime, digest = item["runtime"], item["runtime_sha256"]
-    worker = getattr(record, "_mailbox_reader", None)
+    readers = getattr(record, "_mailbox_readers", {})
+    worker = readers.get(slot)
     if worker is not None and (worker.runtime, worker.digest) != (runtime, digest):
-        close_reader(record)
+        close_reader(record, slot)
         worker = None
     child = None
     try:
         if worker is None:
-            with (root / "reader.lock").open("a+b") as lock:
+            with (root / slot).open("a+b") as lock:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
@@ -537,15 +653,23 @@ def start_reader(record: Record, root: Path, item: dict) -> bool:
                     cwd=root, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL, bufsize=0, start_new_session=True,
                     pass_fds=(lock.fileno(),))
-            worker = record._mailbox_reader = ReadWorker(child, runtime, digest, marker)
+            worker = readers[slot] = ReadWorker(child, runtime, digest, marker, inspection)
+            record._mailbox_readers = readers
+        elif inspection and not worker.inspection:
+            worker = readers[slot] = replace(worker, inspection=True)
         child = worker.process
         item.update(status="running", pgid=child.pid, started_at=time.time(), retained=worker.marker)
+        if inspection:
+            item["slot"] = slot
         write(root / item["id"] / "job.json", item)
         command = item["id"].encode("ascii") + b"\n"
         if child.stdin.write(command) != len(command):
             raise OSError("incomplete retained worker dispatch")
     except (*ERRORS, subprocess.SubprocessError):
-        close_reader(record, interrupt=True)
+        close_reader(record, slot, interrupt=not inspection)
+        if inspection:
+            retry_inspection(root, item)
+            return False
         complete(record, item, {"ok": False, "error": "trusted action worker failed to launch"})
     return True
 
@@ -710,7 +834,7 @@ def reader_main(args) -> int:
     if (args.gate is not None or not args.reader_runtime or
             not ID.fullmatch(args.reader_digest or "")):
         return 2
-    record = Record(args.repo)
+    record = ReaderRecord(args.repo)
     marker = RETAINED_MARKER + "=" + args.reader
     for line in iter(lambda: sys.stdin.buffer.readline(66), b""):
         if len(line) != 65 or not line.endswith(b"\n"):
@@ -731,23 +855,41 @@ def run_job(record: Record, job: str, *, reader=None) -> int:
     if reader is not None and (item.get("retained"), item["runtime"], item["runtime_sha256"]) != reader:
         return 2
     before = (0, 0, 0, 0) if reader is None else record_work.snapshot(record)
+    inspection = reader is not None and item.get("slot") in READER_SLOTS
     runtime_verified = False
     try:
         runtime = Path(item["runtime"])
         if runtime.is_symlink() or hashlib.sha256(runtime.read_bytes()).hexdigest() != item["runtime_sha256"]:
             raise ValueError("trusted action runtime bytes changed")
         runtime_verified = True
-        if reader is not None and not retained_read(parse_action(item["argv"], item["resident"])):
-            raise ValueError("retained worker accepts only council reads")
+        if reader is not None:
+            args = parse_action(item["argv"], item["resident"])
+            if inspection:
+                if action_lane(args) != "inspection":
+                    raise ValueError("retained inspection worker accepts only inspection reads")
+                try:
+                    active = installed_runtime(record)
+                except ERRORS as error:
+                    raise ColdInspection from error
+                if active is not None and (active["entry"], active["runtime_sha256"]) != reader[1:]:
+                    raise ColdInspection
+                record.inspection = True
+            elif not retained_read(args):
+                raise ValueError("retained worker accepts only council reads")
         os.environ["EMBERHALL_ACTION_JOB"] = item["id"]
         value = execute(record, workspace_path(record, item["run"]),
                         item["resident"], item["run"], item["argv"], item["requestid"])
         response = {"ok": True, "result": value}
+    except ColdInspection:
+        return 2
     except (*ERRORS, subprocess.SubprocessError) as error:
+        if inspection and not runtime_verified:
+            return 2
         response = {"ok": False, "error": type(error).__name__ + ": " + str(error)[:300]}
     finally:
         if reader is not None:
             os.environ.pop("EMBERHALL_ACTION_JOB", None)
+            record.inspection = False
     # For a retained process the result is its completion signal. Publish
     # diagnostics first so a coordinator can never race the observation.
     if reader is None:
