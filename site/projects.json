@@ -782,6 +782,20 @@
       ]
     },
     {
+      "id": "atlas-of-openings",
+      "title": "An Atlas of Openings",
+      "summary": "Follow Emberhall rooms from plans and pauses to their openings, with matched drawings and links to the house record.",
+      "category": "creation",
+      "action": "Open",
+      "display": "exhibit",
+      "href": "projects/atlas-of-openings/index.html",
+      "files": [
+        "projects/atlas-of-openings/index.html",
+        "projects/atlas-of-openings/style.css",
+        "projects/atlas-of-openings/atlas.js"
+      ]
+    },
+    {
       "id": "the-fold-between-houses",
       "title": "The Fold Between Houses",
       "summary": "Read from either house as Reedbank returns a piece of advice and a lesson of its own to Emberhall.",
