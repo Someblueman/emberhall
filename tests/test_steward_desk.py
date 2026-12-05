@@ -93,6 +93,27 @@ for(const [index,key] of sectionKeys.entries()) {
 }
 ''')
 
+    def test_house_work_counts_only_under_make_the_house_better(self):
+        self.run_js(r'''
+frame.rooms=[{id:'door',status:'open'}];
+frame.shelf={enabled:true,needs:[],ideas:[
+ {id:'i-house-art',status:'shelved',brief:{field:'art',for:'house'}},
+ {id:'i-house-math',status:'shelved',brief:{field:'mathematics',for:'house'}},
+ {id:'i-house-lang',status:'shelved',brief:{field:'language',for:'house'}},
+ {id:'i-play-art',status:'shelved',brief:{field:'art',for:'play'}}
+],projects:[
+ {id:'p-house-design',idea:'i-x',status:'active',brief:{field:'design',for:'house'}}
+]};
+const {attempts,stopped}=wishAttempts(frame.shelf);
+const totals=WISH_MATCHES.map(m=>attempts.filter(a=>a.brief&&m(a.brief)).length
+ +stopped.filter(a=>a.brief&&m(a.brief)).length);
+// Art keeps the playful art; every house brief counts once, under the house.
+assert.deepEqual(totals,[1,0,0,0,4,1]);
+renderStewardDesk(root);
+const counts=all(root).filter(n=>n.className==='small steward-wish-count').map(text);
+assert.match(counts[4],/4 related attempts recorded: 1 in progress, 3 proposed/);
+''')
+
     def test_wish_attempt_counts_match_door_grouping(self):
         self.run_js(r'''
 frame.rooms=[{id:'door',status:'open'}];

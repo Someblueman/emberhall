@@ -3665,10 +3665,12 @@ function renderToolShedRoom(content) {
 // One matching rule for the six wishes, shared by the Door's attempt groups
 // and the Steward Desk's per-wish counts so the two rooms cannot drift.
 // The order matches the wish lists in both renderers.
+// House work counts only under "Make the house better" (Steward, 5 December):
+// a house brief still names a field, but that field is not one of its wishes.
 const WISH_MATCHES=[
-  b=>b.field==="art",
-  b=>b.field==="mathematics",
-  b=>b.field==="language",
+  b=>b.for!=="house"&&b.field==="art",
+  b=>b.for!=="house"&&b.field==="mathematics",
+  b=>b.for!=="house"&&b.field==="language",
   b=>b.for==="field"&&!["art","mathematics","language"].includes(b.field),
   b=>b.for==="house",
   b=>b.for==="play"
@@ -6174,7 +6176,11 @@ function renderShelfIdea(idea, group, greatMode, residentName) {
   // Since the who-asked test an idea stands only once a second resident has checked its askers.
   const ungrounded = idea.grounded === false;
   const asked = Array.isArray(idea.brief?.asked) && idea.brief.asked.length > 0;
-  const fieldLabel = idea.brief?.field ? idea.brief.field[0].toUpperCase() + idea.brief.field.slice(1) : null;
+  // A house brief is labelled as house work, not by the field it names.
+  const houseBrief = idea.brief?.for === "house";
+  const houseScaleTag = (greatMode || idea.scale) && idea.scale === "house";
+  const fieldLabel = houseBrief ? (houseScaleTag ? null : "House work")
+    : idea.brief?.field ? idea.brief.field[0].toUpperCase() + idea.brief.field.slice(1) : null;
   const worthTag = idea.brief?.worth ? idea.brief.worth[0].toUpperCase() + idea.brief.worth.slice(1) : null;
   const summaryTags = [
     (greatMode || idea.scale) ? (idea.scale === "great" ? {text: "Great work", cls: "shelf-tag shelf-tag-great"}
