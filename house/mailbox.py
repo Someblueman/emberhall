@@ -22,6 +22,26 @@ ALLOWED = frozenset({"status", "rules", "verify", "read", "digest", "lens", "wai
                     "sleep", "say", "task", "ready", "withdraw", "claim", "renew", "release", "finish", "learn",
                     "review", "supersede", "life", "shelf"}) | ACTIONS
 MUTATIONS = ALLOWED - {"status", "rules", "verify", "read", "digest", "lens", "wait", "receipt", "lesson"}
+READ_ONLY = ALLOWED - MUTATIONS
+
+
+def thin_response(command: str, response: dict, full_size: int) -> dict:
+    """Compact stub for a successful read-only response; full copy goes to the room.
+
+    The private envelope keeps timing, request and integrity hashes so
+    work_metrics.waiting() and lookup_receipt() keep working. Mutations,
+    action jobs and small results are kept in full. A stub only replaces a
+    response when it uses fewer bytes.
+    """
+    if command not in READ_ONLY or not response.get("ok") or "result" not in response:
+        return response
+    raw = json.dumps(response["result"], sort_keys=True, allow_nan=False).encode()
+    stub = {k: v for k, v in response.items() if k != "result"}
+    stub.update({"omitted_read_body": True, "result_bytes": len(raw),
+                 "result_sha256": hashlib.sha256(raw).hexdigest()})
+    return stub if len(json.dumps(stub).encode()) < full_size else response
+
+
 MAX_REQUEST, MAX_RESPONSE = 256_000, 12_000_000
 ID = re.compile(r"[0-9a-f]{64}")
 RUN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
@@ -238,7 +258,11 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
             saved["deadline"] = saved["first_seen"] + args.seconds
         write_json(receipts, name, saved, MAX_RESPONSE + MAX_REQUEST)
     if "response" in saved:
-        return saved["response"]
+        current = saved["response"]
+        if isinstance(current, dict) and current.get("omitted_read_body"):
+            pass  # Safe read: re-execute so a lost delivery still answers in full.
+        else:
+            return current
     state, events, head = snapshot(record)
     try:
         if args.command in ACTIONS:
@@ -291,16 +315,19 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
                     pass
             result = dispatch(args, record=record)
         response = {"id": key, "sha256": signature, "ok": True, "result": result}
-        if len(json.dumps(response).encode()) > MAX_RESPONSE:
+        full_size = len(json.dumps(response).encode())
+        if full_size > MAX_RESPONSE:
             raise ValueError("response exceeds mailbox bound; request a smaller read")
+        retained_response = thin_response(args.command, response, full_size)
     except ERRORS as error:
         from .stay import NotYet
         # A keep-going answer has to say what is left to do; other errors stay short.
         response = {"id": key, "sha256": signature, "ok": False,
                     "error": str(error)[:1200] if isinstance(error, NotYet)
                     else type(error).__name__ + ": " + str(error)[:300]}
-    saved["response"] = response
-    saved["response_ready_at"] = time.time()
+        retained_response = response
+    saved["response"] = retained_response
+    saved.setdefault("response_ready_at", time.time())  # retries keep original timing
     write_json(receipts, name, saved, MAX_RESPONSE + MAX_REQUEST)
     return response
 

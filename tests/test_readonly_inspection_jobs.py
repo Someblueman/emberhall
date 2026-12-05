@@ -222,12 +222,12 @@ def execute(record, workspace, resident, run, argv, requestid):
                 self.assertIsNone(self.record._mailbox_processes[job].poll())
                 self.assertEqual(self.metadata(job)["status"], "running")
             (self.workspace / "proceed").touch()
-        # Publication keeps its existing admitted-reviewer contract; inspection
-        # still rechecks an awake independent reviewer when it reads the source.
+            # Observe the source refusal before the writer can record a decision.
+            inspected = self.wait_result(inspection)
+            self.assertFalse(inspected["ok"], inspected)
+            self.assertIn("different, awake resident", inspected["error"])
+        # The admitted writer can still finish after its requester stops.
         self.assertTrue(self.wait_result(writer)["ok"])
-        inspected = self.wait_result(inspection)
-        self.assertFalse(inspected["ok"], inspected)
-        self.assertIn("different, awake resident", inspected["error"])
         stopped = self.enqueue("after-requester-exit", "--inspect")
         self.assertIn("stopped", self.wait_result(stopped)["error"])
 

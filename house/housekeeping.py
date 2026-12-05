@@ -340,11 +340,252 @@ def tidy_records(state: dict, private: Path, now: float, report: dict, *, apply:
         report["records"]["runs"] += 1
 
 
+# --- Bounded run retention (copy-trial slice of keep-only-what-the-house-reads) ---
+# Dry-run-first helpers that operate only on an explicitly passed private root
+# and run map. Nothing here touches live data: callers pass disposable copies
+# (or state read from the Record) and choose whether to report or apply.
+# Read-only commands mirror house/mailbox.py: MUTATIONS is ALLOWED minus these.
+READONLY_COMMANDS = frozenset({"status", "rules", "verify", "read", "digest",
+                               "lens", "wait", "receipt", "lesson"})
+OPENCODE_FILES = ("opencode.db", "opencode.db-wal", "opencode.db-shm",
+                  "opencode.db-journal")
+
+
+def _command_of(item) -> str | None:
+    if not isinstance(item, dict):
+        return None
+    request = item.get("request")
+    if not isinstance(request, dict):
+        return None
+    argv = request.get("argv")
+    if isinstance(argv, list) and argv and isinstance(argv[0], str):
+        return argv[0]
+    return None
+
+
+def classify_envelope(item) -> tuple[str, str]:
+    """Return ("strip", reason) or ("keep", reason) for one mailbox envelope.
+
+    Only successful read-only responses lose their body. Mutations, errors,
+    pending (crash-before-delivery, no response yet) and malformed envelopes
+    are always kept byte for byte.
+    """
+    command = _command_of(item)
+    response = item.get("response") if isinstance(item, dict) else None
+    if not isinstance(response, dict):
+        return "keep", "no response yet (re-executable); keep"
+    if response.get("ok") is not True or "result" not in response:
+        return "keep", "mutation or error receipt; keep"
+    if command not in READONLY_COMMANDS:
+        return "keep", "state-changing command; keep"
+    if command is None:
+        return "keep", "unreadable envelope; keep"
+    return "strip", "successful read-only body; safe to thin"
+
+
+def _stub_bytes(item: dict) -> tuple[dict, int, int]:
+    """Return (thinned envelope, bytes_before, bytes_after)."""
+    before = len(json.dumps(item, sort_keys=True, allow_nan=False).encode())
+    response = item["response"]
+    result = response.get("result")
+    result_raw = json.dumps(result, sort_keys=True, allow_nan=False).encode()
+    stub = dict(item)
+    stub_response = {k: v for k, v in response.items() if k != "result"}
+    stub_response.update({
+        "omitted_read_body": True,
+        "result_bytes": len(result_raw),
+        "result_sha256": hashlib.sha256(result_raw).hexdigest(),
+    })
+    stub["response"] = stub_response
+    after = len(json.dumps(stub, sort_keys=True, allow_nan=False).encode())
+    return stub, before, after
+
+
+def thin_envelope(item: dict) -> tuple[dict, int, int]:
+    """Strip one successful read-only body; keep timing, request and hashes."""
+    kind, _ = classify_envelope(item)
+    if kind != "strip":
+        raw = len(json.dumps(item, sort_keys=True, allow_nan=False).encode())
+        return item, raw, raw
+    return _stub_bytes(item)
+
+
+def _mailbox_files(folder: Path) -> list[Path]:
+    mailbox = folder / "mailbox"
+    if not mailbox.is_dir() or mailbox.is_symlink():
+        return []
+    try:
+        from .mailbox import ID
+    except (ImportError, ValueError):
+        pattern = re.compile(r"[0-9a-f]{64}")
+    else:
+        pattern = ID
+    out = []
+    try:
+        for name in sorted(mailbox.iterdir()):
+            if name.is_file() and not name.is_symlink() and pattern.fullmatch(name.stem or ""):
+                out.append(name)
+    except OSError:
+        return []
+    return out
+
+
+def _file_bytes(path: Path) -> int:
+    try:
+        if path.is_dir() and not path.is_symlink():
+            return _size(path)
+        return 0 if path.is_symlink() else path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _failed_hold() -> set[str]:
+    try:
+        from .maintenance import FAILED_ATTEMPTS
+    except (ImportError, ValueError):
+        return set()
+    return {proof.run for proof in FAILED_ATTEMPTS.values()}
+
+
+def _has_run_folder(private: Path, run: str) -> bool:
+    if not re.fullmatch(r"[0-9a-f]{32}", run):
+        return False
+    folder = private / run
+    return not folder.is_symlink() and folder.is_dir()
+
+
+def _eligible_runs(state: dict, private: Path, now: float, record_seconds: int,
+                   held: set[str]) -> dict[str, dict]:
+    """Successful, old enough, unheld runs that own a private folder."""
+    runs = (state.get("life", {}) or {}).get("runs", {}) if isinstance(state, dict) else {}
+    out = {}
+    for run, item in runs.items():
+        if run in held or not isinstance(item, dict) or not _has_run_folder(private, run):
+            continue
+        # Every recorded run-finish outcome has status "completed".
+        if item.get("status") != "completed" or item.get("outcome") != "success":
+            continue
+        ended = item.get("ended_at")
+        if not isinstance(ended, (int, float)) or not ended == ended:
+            continue
+        if now - ended < record_seconds:
+            continue
+        out[str(run)] = item
+    return out
+
+
+def retention_report(state: dict, private: Path, *, now: float | None = None,
+                     record_seconds: int = RECORD_SECONDS,
+                     held: set[str] | None = None) -> dict:
+    """Dry-run byte budget for closed-run retention. Never writes."""
+    now = time.time() if now is None else float(now)
+    held = _failed_hold() if held is None else set(held)
+    private = Path(private)
+    eligible = _eligible_runs(state, private, now, record_seconds, held)
+    runs_out: dict[str, dict] = {}
+    total = reclaim = 0
+    for run in sorted(eligible):
+        folder = private / run
+        envelopes, thin_bytes, keep_bytes = [], 0, 0
+        for path in _mailbox_files(folder):
+            try:
+                item = json.loads(path.read_bytes())
+            except (OSError, ValueError):
+                keep_bytes += _file_bytes(path)
+                envelopes.append({"key": path.stem, "action": "keep",
+                                  "reason": "unreadable; keep"})
+                continue
+            kind, reason = classify_envelope(item)
+            _, before, after = thin_envelope(item) if kind == "strip" else (item, _file_bytes(path), _file_bytes(path))
+            envelopes.append({"key": path.stem, "action": kind, "reason": reason,
+                              "before": before, "after": after})
+            if kind == "strip":
+                thin_bytes += before - after
+            else:
+                keep_bytes += before
+        opencode_bytes = sum(_file_bytes(folder / n) for n in OPENCODE_FILES
+                             if (folder / n).exists() or (folder / n).is_symlink())
+        stdout_bytes = _file_bytes(folder / "stdout.jsonl")
+        reclaimable = thin_bytes + opencode_bytes + stdout_bytes
+        total += sum(e.get("before", 0) for e in envelopes) + opencode_bytes + stdout_bytes
+        reclaim += reclaimable
+        runs_out[run] = {"envelopes": envelopes, "thin_savings": thin_bytes,
+                         "keep_bytes": keep_bytes, "opencode_bytes": opencode_bytes,
+                         "stdout_bytes": stdout_bytes, "reclaimable_bytes": reclaimable}
+    return {"applied": False, "held_runs": sorted(run for run in held if _has_run_folder(private, run)),
+            "runs": runs_out, "total_bytes": total, "reclaimable_bytes": reclaim}
+
+
+def apply_retention(state: dict, private: Path, *, now: float | None = None,
+                    record_seconds: int = RECORD_SECONDS,
+                    held: set[str] | None = None) -> dict:
+    """Thin read-only bodies and reclaim spent copies for eligible runs only.
+
+    Only old successful runs without a hold are eligible. Mutation and
+    error envelopes are rewritten never; only successful read-only bodies are
+    replaced (atomic same-dir replace) and only closed clean copies removed.
+    """
+    now = time.time() if now is None else float(now)
+    held = _failed_hold() if held is None else set(held)
+    private = Path(private)
+    report = retention_report(state, private, now=now,
+                              record_seconds=record_seconds, held=held)
+    report["applied"] = True
+    eligible = _eligible_runs(state, private, now, record_seconds, held)
+    from . import mailbox
+
+    limit = mailbox.MAX_RESPONSE + mailbox.MAX_REQUEST
+    applied = 0
+    for run in eligible:
+        folder = private / run
+        paths = _mailbox_files(folder)
+        if paths:
+            try:
+                with mailbox.directory(folder, "mailbox") as receipts:
+                    for path in paths:
+                        try:
+                            item = mailbox.read_json(receipts, path.name, limit)
+                            if classify_envelope(item)[0] == "strip":
+                                stub, _, _ = thin_envelope(item)
+                                mailbox.write_json(receipts, path.name, stub, limit)
+                                applied += 1
+                        except (OSError, ValueError):
+                            continue
+            except OSError:
+                pass
+        for name in [*OPENCODE_FILES, "stdout.jsonl"]:
+            target = folder / name
+            try:
+                if target.is_symlink():
+                    target.unlink()
+                elif target.is_file():
+                    target.unlink()
+            except OSError:
+                pass
+    report["thin_applied"] = applied
+    return report
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", type=Path, default=Path("."))
     parser.add_argument("--apply", action="store_true", help="remove what the report lists")
+    parser.add_argument("--budget", action="store_true",
+                        help="dry-run retention byte budget; never writes")
     args = parser.parse_args()
+    if args.budget:
+        try:
+            record = Record(args.repo)
+            state = record.read()[0]
+        except (OSError, ValueError) as error:
+            print(f"housekeeping: {error}", file=sys.stderr)
+            return 2
+        budget = retention_report(state, record.common / "house-home")
+        print(json.dumps({"applied": False, "runs": len(budget["runs"]),
+                          "total_bytes": budget["total_bytes"],
+                          "reclaimable_bytes": budget["reclaimable_bytes"],
+                          "held_runs": budget["held_runs"]}, indent=2))
+        return 0
     try:
         report = sweep(Record(args.repo), apply=args.apply)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
