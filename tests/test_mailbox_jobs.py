@@ -1,4 +1,5 @@
 """Real trusted worker processes; synthetic house fixtures, never live approvals."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -10,9 +11,9 @@ import time
 import unittest
 import uuid
 import zipfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from house import council, mailbox, mailbox_jobs, resident_actions
+from house import council, mailbox, mailbox_jobs, renovation, resident_actions
 from house.record import Record
 from tests.support import SOURCE
 from tests.test_council import approval
@@ -547,6 +548,72 @@ class InspectionPagingJobTests(MailboxCase):
             with self.assertRaises(ValueError):
                 resident_actions.execute(self.record, self.workspace, self.resident, self.run,
                                          base + bad, "bad-req")
+
+
+class CheckpointLaneTests(MailboxCase):
+    def setUp(self):
+        super().setUp()
+        self.record.append("arrive", self.resident, {"name": "Checkpoint fixture"})
+        self.record._mailbox_runtime = self.runtime
+
+    def enqueue(self, request, argv):
+        job = mailbox_jobs.enqueue(self.record, self.run, argv, request)
+        return self.private / "jobs" / job / "job.json"
+
+    def checkpoint(self, request):
+        return self.enqueue(request, ["checkpoint", "--as", self.resident,
+                                      "--task", "checkpoint-work", "--token", "checkpoint-token"])
+
+    def test_checkpoint_starts_while_publish_holds_worker_slot(self):
+        publish = self.enqueue("publish", ["integrate", self.run, "--as", self.resident, "--publish"])
+        item = mailbox_jobs.read(publish)
+        item.update(status="running", started_at=time.time(), slot="worker.lock")
+        mailbox_jobs.write(publish, item)
+        first = self.checkpoint("first-checkpoint")
+        second = self.checkpoint("second-checkpoint")
+        lock_path = self.private / "jobs" / "worker.lock"
+        launch = mailbox_jobs.launch
+
+        def launch_fixture(*args):
+            with patch.object(mailbox_jobs.subprocess, "Popen", return_value=Mock(pid=123)):
+                return launch(*args)
+
+        with lock_path.open("a+b") as lock, \
+             patch.object(mailbox_jobs, "launch", side_effect=launch_fixture) as spawn:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            mailbox_jobs.tick(self.record)
+        spawn.assert_called_once()
+        self.assertEqual("running", mailbox_jobs.read(publish)["status"])
+        started = mailbox_jobs.read(first)
+        self.assertEqual("running", started["status"])
+        self.assertEqual("checkpoint.lock", started["slot"])
+        self.assertEqual("queued", mailbox_jobs.read(second)["status"])
+
+    def test_checkpoint_blocks_sleep_and_legacy_install_drain(self):
+        path = self.checkpoint("checkpoint-only")
+        item = mailbox_jobs.read(path)
+        state, _, head = self.record.read()
+        for status in ("queued", "running"):
+            with self.subTest(status=status):
+                item["status"] = status
+                mailbox_jobs.write(path, item)
+                key = self.raw(["sleep", "--as", self.resident, "--through", str(state["sequence"]),
+                                "--note", "After checkpoint", "--request", "sleep-" + status])
+                with patch("house.providers.housekeeping_changed", return_value=True):
+                    mailbox.service(self.record, self.private, self.run)
+                reply = mailbox_jobs.read(self.responses / (key + ".json"))
+                self.assertFalse(reply["ok"], reply)
+                self.assertIn("checkpoint request is still " + status, reply["error"])
+                self.assertEqual(head, self.record.read()[2])
+                # With no active rooms, the job alone determines the legacy drain.
+                with patch.object(self.record, "read", return_value=({"life": {"runs": {}}}, [], head)):
+                    self.assertFalse(renovation.drained(self.record, self.private))
+                # A live install preserves the queue across restart and waits for running workers.
+                self.assertEqual(status == "queued", renovation.workers_idle(self.record))
+        mailbox_jobs.complete(self.record, item, {"ok": True, "result": {}})
+        with patch.object(self.record, "read", return_value=({"life": {"runs": {}}}, [], head)):
+            self.assertTrue(renovation.drained(self.record, self.private))
+        self.assertTrue(renovation.workers_idle(self.record))
 
 
 class ArchivedWorkerEvidenceTests(MailboxCase):

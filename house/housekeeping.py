@@ -11,6 +11,8 @@ were first kept as a verified git bundle in the run's private folder. An
 integration checkout is removed once the review receipt that names it is final,
 or, if no receipt names it, once it is old and no integration is running.
 The sweep holds the integration lock, so it never races an integration.
+Old private checkpoints stay while their run is active, their job is locked,
+or the shared recovery instructions name them.
 
     python3 -m house.housekeeping            # report what would be removed
     python3 -m house.housekeeping --apply    # remove it
@@ -25,6 +27,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -188,7 +191,8 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
           now: float | None = None, limit: int | None = None) -> dict:
     private = record.common / "house-home" if private is None else private
     now = time.time() if now is None else now
-    report = {"rooms": [], "checkouts": [], "kept": {}, "bytes": 0, "applied": apply}
+    report = {"rooms": [], "checkouts": [], "checkpoints": {"jobs": 0, "bytes": 0},
+              "kept": {}, "bytes": 0, "applied": apply}
     with (private / "integration.lock").open("a+b") as lock:
         try:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -242,7 +246,9 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
                 _remove(path)
             report["checkouts"].append({"name": name, "status": status, "bytes": size})
             report["bytes"] += size
-    if providers.housekeeping_changed(state):
+        # Read RESUME.md and prune while source integration is excluded.
+        tidy_checkpoints(record, state, private, now, report, apply=apply, jobs=jobs)
+    if retained:
         # Outside the integration lock: packing must never hold up a merge.
         with (private / "records.lock").open("a+b") as lock:
             try:
@@ -251,6 +257,95 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
                 return report
             tidy_records(state, private, now, report, apply=apply)
     return report
+
+
+CHECKPOINTS_KEPT = 3  # The newest few stay even unnamed: a recovery note may still be under review.
+
+
+def _named_checkpoints(root: Path, keys: list[str]) -> set[str] | None:
+    """Keys that the shared checkout's docs or evidence name, or None if unknown."""
+    named = set()
+    for start in range(0, len(keys), 200):  # Stay well inside the argument limit.
+        batch = keys[start:start + 200]
+        try:
+            found = subprocess.run(["git", "grep", "-h", "-o", "-F", *[arg for key in batch for arg in ("-e", key)],
+                                    "--", "docs", "evidence"],
+                                   cwd=root, capture_output=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if found.returncode not in (0, 1):
+            return None
+        named.update(found.stdout.decode("ascii", "replace").split())
+    return named
+
+
+def _checkpoint_age_key(path: Path) -> float:
+    """Newest first by job metadata; folders without readable metadata sort last."""
+    try:
+        metadata = path / "job.json"
+        if metadata.is_symlink() or not metadata.is_file():
+            return 0.0
+        return metadata.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def tidy_checkpoints(record: Record, state: dict, private: Path, now: float, report: dict,
+                     *, apply: bool, jobs: set[str]) -> None:
+    """Remove old private checkpoints that no active run, open job or recovery note needs."""
+    root = private / "checkpoints"
+    if root.is_symlink() or not root.is_dir() or "*" in jobs:
+        return
+    folders = [path for path in root.iterdir() if not path.is_symlink() and path.is_dir()]
+    folders.sort(key=_checkpoint_age_key, reverse=True)
+    named = _named_checkpoints(record.root, [path.name for path in folders])
+    try:
+        # The recovery guide may name a bundle before that edit is committed.
+        resume = (record.root / "docs" / "RESUME.md").read_text()
+    except (OSError, ValueError):
+        return
+    if named is None:
+        return
+    named |= {path.name for path in folders if path.name in resume}
+    runs = state.get("life", {}).get("runs", {})
+    for path in folders[CHECKPOINTS_KEPT:]:
+        if path.name in named:
+            continue
+        metadata = path / "job.json"
+        if metadata.is_symlink() or not metadata.is_file():
+            continue
+        try:
+            fd = os.open(path / "job.lock", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            continue
+        try:
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    continue
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if now - metadata.stat().st_mtime <= RECORD_SECONDS:
+                    continue
+            except OSError:
+                continue
+            job = _json(metadata)
+            binding = job.get("binding") if job else None
+            run = binding.get("run") if isinstance(binding, dict) else None
+            if (not isinstance(run, str) or not run or run in jobs
+                    or runs.get(run, {}).get("status") == "active"):
+                continue
+            size = _size(path)
+            if apply:
+                try:
+                    _remove(path)
+                except OSError:
+                    reason = "checkpoint could not be removed"
+                    report["kept"][reason] = report["kept"].get(reason, 0) + 1
+                    continue
+            report["checkpoints"]["jobs"] += 1
+            report["checkpoints"]["bytes"] += size
+            report["bytes"] += size
+        finally:
+            os.close(fd)
 
 
 def _archive_covers(folder: Path, archive: Path) -> bool:
@@ -593,6 +688,7 @@ def main() -> int:
         return 2
     print(json.dumps({"applied": report["applied"], "rooms": len(report["rooms"]),
                       "integration_checkouts": len(report["checkouts"]),
+                      "checkpoints": report["checkpoints"],
                       "gigabytes": round(report["bytes"] / 1e9, 2), "kept": report["kept"],
                       **({"skipped": report["skipped"]} if "skipped" in report else {})}, indent=2))
     return 0

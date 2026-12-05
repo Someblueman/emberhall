@@ -1,4 +1,4 @@
-"""A serialized action worker and bounded read-only source inspectors."""
+"""A serialized action worker, a checkpoint worker and bounded read-only source inspectors."""
 from __future__ import annotations
 
 import argparse
@@ -24,8 +24,8 @@ from .files import workspace_path
 from .watch import group_members, group_stopped, kill_group
 
 LIMIT = MAX_RESPONSE + 300_000
-JOB_CACHE_ENTRIES = 4096
-JOB_CACHE_BYTES = 4_000_000
+JOB_CACHE_ENTRIES = 65_536
+JOB_CACHE_BYTES = 64_000_000
 RETAINED_READS = {"status", "wake-prompt"}
 RETAINED_MARKER = "--retained-read-worker"
 RETAIN_READS_ENV = "EMBERHALL_RETAIN_MAILBOX_READS"
@@ -205,6 +205,7 @@ def enqueue(record: Record, run: str, argv: list[str], requestid: str) -> str:
         # A retry must never replace durable process ownership with a duplicate
         # answer, even if another admission was interrupted after its queued write.
         if item["status"] == "running":
+            record._mailbox_jobs_pending = True
             return job
         if repair_duplicate(record, item):
             return job
@@ -225,6 +226,8 @@ def enqueue(record: Record, run: str, argv: list[str], requestid: str) -> str:
     owner = pending_publish(record, item, target) if target is not None else None
     if owner is not None:
         duplicate_response(record, item, owner)
+    if item["status"] == "queued":
+        record._mailbox_jobs_pending = True
     return job
 
 
@@ -371,6 +374,8 @@ def lane(record: Record, item: dict) -> str:
 
 
 def action_lane(args) -> str:
+    if args.command == "checkpoint":
+        return "checkpoint"
     # Looking at a page or reading the house's public site changes nothing, so both share the read-only lane
     # and never wait behind an integration.
     if args.command == "reedbank":
@@ -388,7 +393,7 @@ def unfinished_changes(record: Record, run: str) -> list[dict]:
             job_lane = lane(record, item)
         except ValueError:
             job_lane = "worker"
-        if job_lane == "worker":
+        if job_lane != "inspection":
             changes.append(item)
     return changes
 
@@ -396,8 +401,8 @@ def unfinished_changes(record: Record, run: str) -> list[dict]:
 # Read-only looks run side by side (Steward, 21 November: "Still can't see anything different really?").
 # One inspection at a time took 20 to 60 seconds each; a reviewer asking for ten paths held the lane for up to
 # fifteen minutes, and five reviews that afternoon gave up with nothing decided. Inspections change nothing, so
-# three may run at once, each holding its own lock; actions that change the house still go one at a time.
-SLOTS = {"worker": 1, "inspection": 6}
+# three may run at once, each holding its own lock. Checkpoint exports have a separate slot.
+SLOTS = {"worker": 1, "checkpoint": 1, "inspection": 6}
 LEGACY_INSPECTION_SLOTS = 3
 
 
@@ -423,11 +428,17 @@ def _running_lanes(record: Record, all_jobs: list[dict]) -> tuple[list[dict], di
     return running, occupied
 
 
+def poll_needed(record: Record) -> bool:
+    """An in-process hint for extra polls between the regular dispatch scans."""
+    return getattr(record, "_mailbox_jobs_pending", False)
+
+
 def tick(record: Record, *, launch_new: bool = True) -> None:
     root = record.common / "house-home" / "jobs"
     if not root.exists():
         # Validate the job snapshot without creating a dispatch lock for an idle house.
         _running_lanes(record, jobs(record))
+        record._mailbox_jobs_pending = False
         return
     with (root / "dispatch.lock").open("a+b") as lock:
         try:
@@ -484,7 +495,7 @@ def _tick(record: Record, root: Path, *, launch_new: bool) -> None:
     for slot, worker in list(readers.items()):
         if slot in busy_readers:
             continue
-        if not worker.inspection and occupied.get("worker", 0):
+        if not worker.inspection and (occupied.get("worker") or occupied.get("checkpoint")):
             continue
         selected = Path(getattr(record, "_mailbox_runtime", worker.runtime))
         if worker.inspection:
@@ -493,6 +504,7 @@ def _tick(record: Record, root: Path, *, launch_new: bool) -> None:
         elif not retain_reads or selected != Path(worker.runtime):
             close_reader(record, slot)
     if not launch_new:
+        record._mailbox_jobs_pending = any(item["status"] != "done" for item in all_jobs)
         return
     pending = sorted((item for item in all_jobs if item["status"] == "queued"), key=lambda item: (item["created_at"], item["id"]))
     for item in pending:
@@ -554,6 +566,7 @@ def _tick(record: Record, root: Path, *, launch_new: bool) -> None:
                 launched = start(record, item, name, processes, limit=limit)
         if launched:
             occupied[name] = occupied.get(name, 0) + 1
+    record._mailbox_jobs_pending = any(item["status"] != "done" for item in all_jobs)
 
 
 def lock_held(path: Path) -> bool:
