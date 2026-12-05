@@ -50,6 +50,7 @@
       draw();
     }
     const link=html("a","room-shelf-link","Explore all creations in the Gallery →",panel);
+    link.id="gallery-room-collection-link";
     link.href="#gallery-view";
     roomPassages(panel,"gallery");
   }
