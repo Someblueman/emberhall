@@ -41,9 +41,13 @@ const moment=(seq,rooms)=>({seq,at:1000+seq,event:{op:'say',actor:'a'},rooms,
 const ground={id:'hearth',name:'Hearth'},upper={id:'sun room',name:'Sun room',floor:1};
 data={timezone:'UTC',observed_at:1020,journal_head:'head',commits:[],
  frames:[moment(1,[ground]),moment(2,[ground,upper])]};
-index=1;bindControls();render();
+index=1;bindControls();
+assert.equal(document.activeElement,null,'An unopened bookmark does not focus the placeholder');
+refreshView(true);
 assert.equal(selected,'sun room');assert.equal(selectedFloor,1);
 assert.equal($('room-title').textContent,'Sun room');
+assert.equal(document.activeElement,$('room-card'),'The freshly opened room receives focus');
+assert.equal($('room-card').scrolled,true,'The rendered room is scrolled into view');
 assert.equal($('house-view').hidden,false);assert.equal(links[0].attrs['aria-current'],'page');
 `);
 assert(all(get('room-content')).some(n=>n.tag==='a'&&n.href==='#room/sun%20room'));
@@ -142,6 +146,12 @@ assert.equal(window.location.hash,'#house-view');assert.equal(run('selected'),nu
 run("choose('hearth');");
 window.location.hash='';listeners.hashchange(); // Back to the original unfragmented page
 assert.equal(run('selected'),null);assert.equal(get('house-view').hidden,false);
+run("frame=undefined; window.location.hash='#room/hearth';");
+listeners.hashchange();
+window.location.hash='#projects-view';listeners.hashchange();
+run('refreshView(true);');
+assert.equal(get('projects-view').hidden,false);
+assert.equal(document.activeElement,get('projects-view'),'Leaving before load cancels the room landing');
 '''
         result = subprocess.run(
             ["node", "-e", script, str(Path(__file__).parents[1] / "site/house.js")],
