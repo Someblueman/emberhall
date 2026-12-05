@@ -6494,6 +6494,7 @@ function councilNowSec() {
 // A pending proposal that can no longer proceed is closed: nothing is asked of anyone.
 function proposalClosure(proposal) {
   const closure = proposal.closure || {};
+  if (proposal.status === "lapsed") return { tag: "Lapsed", label: closure.reason || "Lapsed" };
   // The Steward's own upgrade already put these files in place: name the upgrade, not a council rule.
   if (closure.how === "delivered" && closure.via === "upgrade") {
     const when = Number.isFinite(closure.at) && typeof data !== "undefined" && data ? ` of ${clock(closure.at)}` : "";
@@ -6510,6 +6511,7 @@ function proposalClosure(proposal) {
 }
 // What a proposal is waiting for, in one plain line, from the fields the record publishes.
 function proposalWaitingLine(proposal, nowSec) {
+  if (proposal.status === "lapsed") return { key: "closed", text: proposalClosure(proposal).label };
   if (proposal.stale) return { key: "overtaken", text: proposalClosure(proposal).upgrade ? "Nothing left to do" : "Overtaken by a later decision" };
   if (proposal.rule_status === "approved") return { key: "waiting", text: "Enacted: waiting to be installed" };
   if (proposal.status !== "pending") return null;
@@ -6525,7 +6527,7 @@ function proposalWaitingLine(proposal, nowSec) {
   return { key: "ready", text: "Ready: any resident can enact it" };
 }
 function proposalStatusLabel(proposal) {
-  if (proposal.stale) return proposalClosure(proposal).label;
+  if (proposal.stale || proposal.status === "lapsed") return proposalClosure(proposal).label;
   if (proposal.status === "pending" && !proposal.rule_status) {
     const line = proposalWaitingLine(proposal, councilNowSec());
     if (line) return line.text;
@@ -6540,7 +6542,7 @@ function proposalSummaryTags(proposal, nowSec) {
   const modeText = modeLabels[proposal.mode] || (proposal.mode ? String(proposal.mode) : null);
   const tags = [];
   if (modeText) tags.push({ text: modeText, cls: proposal.mode === "renovation" ? "shelf-tag shelf-tag-great" : "shelf-tag" });
-  if (proposal.stale) {
+  if (proposal.stale || proposal.status === "lapsed") {
     tags.push({ text: proposalClosure(proposal).tag, cls: "shelf-tag" });
   } else if (proposal.status === "pending") {
     if (proposal.notice) {
@@ -6674,7 +6676,7 @@ function renderCouncilRoom(content) {
   const openChoices = choices.filter(c => c.status === "open");
   const decidedChoices = choices.filter(c => c.status !== "open").sort((a, b) => (b.closed_sequence || 0) - (a.closed_sequence || 0));
   const waiting = proposals.filter(p => (p.status === "pending" && !p.stale) || p.rule_status === "approved");
-  const overtaken = proposals.filter(p => p.status === "pending" && p.stale);
+  const overtaken = proposals.filter(p => p.status === "lapsed" || (p.status === "pending" && p.stale));
   const activeRules = proposals.filter(isActiveCouncilRule).length;
   const installedRenos = proposals.filter(p => p.mode === "renovation" && p.rule_status === "installed").length;
   const summary = html("p", "small", `${openChoices.length} open project ${openChoices.length === 1 ? "choice" : "choices"} · ${decidedChoices.length} decided ${decidedChoices.length === 1 ? "choice" : "choices"} · ${waiting.length} active ${waiting.length === 1 ? "proposal" : "proposals"} · ${activeRules} active ${activeRules === 1 ? "rule" : "rules"} · ${installedRenos} installed ${installedRenos === 1 ? "renovation" : "renovations"}`, panel);
@@ -6744,7 +6746,11 @@ function renderCouncilRoom(content) {
         if(folded.isConnected===false)return;
         councilRoomState.overtakenOpen=folded.open;
       });
-      html("summary", "small", `${overtaken.some(proposal => proposalClosure(proposal).upgrade) ? "Closed, overtaken or already installed" : "Overtaken by a later decision"} · ${overtaken.length}`, folded).id="council-overtaken-toggle";
+      let closedLabel = "Overtaken by a later decision";
+      if (overtaken.some(proposal => proposal.status === "lapsed" || proposalClosure(proposal).upgrade)) {
+        closedLabel = "Closed, overtaken or already installed";
+      }
+      html("summary", "small", `${closedLabel} · ${overtaken.length}`, folded).id="council-overtaken-toggle";
       const quietList = html("div", "council-room-list", undefined, folded);
       [...overtaken].reverse().forEach(proposal => proposalRow(proposal, quietList, true));
     }
@@ -6948,7 +6954,7 @@ function voting() {
     html("p", "small", "Endorsements witness a trial; they are separate from project ballots. A proposal is not law until ratified or enacted.", lists);
     if (proposals.length && !filteredProposals.length) html("p", "empty-note", "No proposals match this search at this moment. Clear search to look again.", lists);
     for (const proposal of filteredProposals) {
-      const item = html("details", `vote-round${proposal.stale ? " council-quiet" : ""}`, undefined, lists);
+      const item = html("details", `vote-round${proposal.stale || proposal.status === "lapsed" ? " council-quiet" : ""}`, undefined, lists);
       item.id = `vote-rule-${proposal.id}`;
       item.setAttribute("tabindex","-1");
       item.setAttribute("style","scroll-margin-top:120px");
