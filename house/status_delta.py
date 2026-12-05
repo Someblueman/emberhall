@@ -131,7 +131,7 @@ def status_delta(state, events, journal_head, since, base_at, base_sha256, obser
     if since != sequence:
         base_state = None
         for index in range(since):
-            base_state = apply_event(base_state, events[index])
+            base_state = apply_event(base_state, events[index], prior_events=events)
 
     before = briefing(base_state, observed_at=base_at)
     if digest(before) != base_sha256:

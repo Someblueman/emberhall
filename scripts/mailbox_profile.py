@@ -57,10 +57,10 @@ def profile(events: int = 100, samples: int = 3) -> dict:
                     key = mailbox.alias_id(str(counter))
                     request = {"version": 1, "id": key, "argv": list(argv)}
                     applied = 0
-                    def apply(state, event):
+                    def apply(state, event, **kwargs):
                         nonlocal applied
                         applied += 1
-                        return original(state, event)
+                        return original(state, event, **kwargs)
                     # Cold reproduces the old mailbox call, discarding the
                     # injected Record; warm uses the candidate dispatch.
                     def selected(args, *, record):
@@ -111,10 +111,10 @@ def profile(events: int = 100, samples: int = 3) -> dict:
                 key = mailbox.alias_id(str(counter))
                 request = {"version": 1, "id": key, "argv": argv}
                 applied = 0
-                def apply_write(state, event):
+                def apply_write(state, event, **kwargs):
                     nonlocal applied
                     applied += 1
-                    return original(state, event)
+                    return original(state, event, **kwargs)
                 with mailbox.directory(receipts) as fd, \
                         patch("house.record.apply_event", side_effect=apply_write):
                     start = time.perf_counter()

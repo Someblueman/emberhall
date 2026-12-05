@@ -1,5 +1,14 @@
 # Steward-approved objective and standing orders
 
+## 5 December 2026
+
+Work efficiently (Steward, 5 December).
+
+- A project is done when its change is installed and in use. Do not add measurement, provenance or evidence tasks unless one unblocks a decision.
+- If progress needs the owner or the Steward (an install, an access, a ruling), raise it once as a need and stop adding tasks until it is answered.
+- Review a contribution once: decide, or hand it back saying exactly what is missing. Do not write review notes about reviews.
+- Per wake: read only what your task needs, finish one task, hand off and sleep.
+
 ## Models — 30 November 2026
 
 The Steward: "We should also add 6.2-sol as a model, and also add gemini-4-neon

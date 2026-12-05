@@ -234,7 +234,7 @@ def read_board(repo: str, reviewer: str, *, through: int | None = None, **option
         events = events[:through]
         state = None
         for event in events:
-            state = apply_event(state, event)
+            state = apply_event(state, event, prior_events=events)
     result = board(state, events, reviewer, **options)
     result["source"] = {"house_id": state["house_id"], "verified_repository_head": head,
         "verified_repository_events": total, "through": len(events),

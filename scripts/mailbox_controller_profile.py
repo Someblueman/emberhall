@@ -84,10 +84,10 @@ def trial(template: Path, destination: Path, mode: str, rounds: int) -> dict:
     original = record_module.apply_event
     applied = 0
 
-    def apply(state, event):
+    def apply(state, event, **kwargs):
         nonlocal applied
         applied += 1
-        return original(state, event)
+        return original(state, event, **kwargs)
 
     def selected(args, *, record):
         # Freeze only command semantics, never receipt/elapsed clocks. Both

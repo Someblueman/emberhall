@@ -67,12 +67,13 @@ def integer(data: dict, key: str, minimum: int, maximum: int) -> int:
     return value
 
 
-def apply_event(previous: dict | None, event: dict) -> dict:
+def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
     """Update a caller-owned disposable projection; discard it on any exception.
 
     Only Record publishes validated events. No caller may reuse a projection after
     failed validation, or share it with a persisted cache or another operation.
     Event data stays independent from the derived mutable projection.
+    Only the council-stalls migration uses the verified event prefix.
     """
     require(set(event) == {"id", "op", "actor", "at", "data"}, "invalid event envelope")
     string(event, "id", 200)
@@ -111,7 +112,7 @@ def apply_event(previous: dict | None, event: dict) -> dict:
         resident = state["residents"][actor]
         if op in {"owner-migrate", "owner-provider-release"}:
             from .maintenance import apply
-            apply(state, event)
+            apply(state, event, prior_events=prior_events)
         elif op in {"renovation-request", "renovation-install", "renovation-failed", "renovation-delivered"}:
             from .renovation import apply
             apply(state, event)
@@ -354,6 +355,11 @@ def apply_event(previous: dict | None, event: dict) -> dict:
     if "shelf" in state or "shelf_trials" in state:
         from .shelf_gate import advance
         advance(state, at, seq)
+    if op in {"claim", "finish", "say", "shelf"}:
+        from .providers import council_stalls_changed
+        if council_stalls_changed(state):
+            from .project_work import track_progress
+            track_progress(state, event, seq)
     state.update(sequence=seq, at=at)
     state["receipts"][event["id"]] = seq
     return state

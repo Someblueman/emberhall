@@ -122,7 +122,7 @@ def build_trace(state: dict, events: list[dict], head: str, *, task: str | None 
             expiry = {"kind": "expired lease before reclaim", "generation": prior["generation"],
                       "lease_until": prior["until"], "compared_at": event["at"],
                       "basis": "clock inference, not a recorded expiry event or process observation"}
-        projection = apply_event(projection, event)
+        projection = apply_event(projection, event, prior_events=events)
         data = event_data(event)
         direct = ((task is not None and data.get("task") == task)
                   or (resident is not None and event["actor"] == resident))

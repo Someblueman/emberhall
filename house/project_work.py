@@ -1,12 +1,201 @@
 """Explicit project associations and finite scheduling hints; never task ownership."""
 from __future__ import annotations
 
+import json
+import re
+
 from . import shelf
 from .model import require, string
 
 SCOPE = "project-work-routing-20261114"
 ADMISSION_SECONDS = 900
 PLANNING_RETRY_HOURS = (3, 6, 12, 24)
+STALL_HOURS = 48
+DROP_VOTE_HOURS = STALL_HOURS + 24
+INTEGRATION_NOTICE = "house-integration-v1 "
+
+
+def _integrated_run(event: dict, runs: dict, sequence: int) -> str | None:
+    """Recognize the journal notice emitted for a successful terminal receipt."""
+    if event["op"] != "say" or not event["data"]["text"].startswith(INTEGRATION_NOTICE):
+        return None
+    try:
+        receipt = json.loads(event["data"]["text"][len(INTEGRATION_NOTICE):])
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(receipt, dict) or receipt.get("status") != "integrated":
+        return None
+    run_id = receipt.get("run")
+    if not isinstance(run_id, str):
+        return None
+    run = runs.get(run_id)
+    if (not run or run["status"] != "completed" or run.get("ended_sequence", sequence) >= sequence
+            or event["actor"] == run["resident"] or event["actor"] != receipt.get("actor")):
+        return None
+    if type(receipt.get("test_exit")) is not int or receipt["test_exit"] != 0:
+        return None
+    if not all(isinstance(receipt.get(key), str) and re.fullmatch(r"[0-9a-f]{40}", receipt[key])
+               for key in ("base", "contribution")):
+        return None
+    # Ordinary integration appends a generated ID. Recovery uses a stable ID.
+    # A scheduled resident quoting a receipt uses a run-prefixed mailbox ID.
+    request = event["id"]
+    if (request != "integrated-for-review-install:" + run_id and not
+            re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", request)):
+        return None
+    return run_id
+
+
+def _assigned_task(run: dict, requests: dict) -> str | None:
+    task = run.get("task")
+    if task is None and run["mode"] == "work":
+        return requests.get(run.get("help_request"), {}).get("task")
+    return task
+
+
+def _integration_tasks(event: dict, sequence: int, life: dict, run_tasks: dict, integrated_runs: dict):
+    runs = life.get("runs", {})
+    run = _integrated_run(event, runs, sequence)
+    if run is None or run in integrated_runs:
+        return ()
+    integrated_runs[run] = sequence
+    assigned = _assigned_task(runs[run], life.get("requests", {}))
+    worked = run_tasks.get(run, {})
+    if assigned is None or assigned in worked:
+        return worked
+    return (assigned, *worked)
+
+
+def _historical_progress(state: dict, events, projects: dict) -> tuple[dict, dict, dict]:
+    """Read progress and first integration receipts using the links at each receipt."""
+    progress = {}
+    for key, project in projects.items():
+        sequence = project["started_sequence"]
+        for field in ("completed", "owners"):
+            if project.get(field):
+                sequence = max(sequence, project[field][-1]["sequence"])
+        progress[key] = events[sequence - 1]["at"]
+
+    run_tasks, integrated_runs = {}, {}
+    life = state.get("life", {})
+    runs = life.get("runs", {})
+    if not runs:
+        return progress, run_tasks, integrated_runs
+    active, task_projects = {}, {}
+    for sequence, event in enumerate(events, 1):
+        op, data, actor = event["op"], event["data"], event["actor"]
+        if op == "life" and data["kind"] == "run-start":
+            active[data["resident"]] = data["run"]
+        elif op == "life" and data["kind"] == "run-finish":
+            active.pop(runs[data["run"]]["resident"], None)
+        elif op in {"task", "ready"}:
+            if "project" in data:
+                task_projects[data["task"]] = data["project"]
+            elif data.get("clear_project"):
+                task_projects.pop(data["task"], None)
+        elif op in {"claim", "finish"} and actor in active:
+            run_tasks.setdefault(active[actor], {})[data["task"]] = True
+        elif op == "say":
+            for task in _integration_tasks(event, sequence, life, run_tasks, integrated_runs):
+                key = task_projects.get(task)
+                if key in progress:
+                    progress[key] = max(progress[key], event["at"])
+    return progress, run_tasks, integrated_runs
+
+
+def seed_progress(state: dict, events) -> None:
+    """Recover clocks and integration bookkeeping from the verified migration prefix."""
+    through = state["sequence"]
+    require(len(events) >= through, "council-stalls migration requires the verified journal prefix")
+    projects = {key: project for key, project in state.get("shelf", {}).get("projects", {}).items()
+                if project["status"] == "active"}
+    progress, state["project_run_tasks"], state["project_integrated_runs"] = _historical_progress(
+        state, events[:through], projects)
+    for key, at in progress.items():
+        projects[key]["last_progress_at"] = at
+
+
+def _reset_progress(project: dict, at: float) -> None:
+    project["last_progress_at"] = at
+    project.pop("drop_votes", None)
+
+
+def track_progress(state: dict, event: dict, sequence: int) -> None:
+    """Keep project progress in state so vote validation needs only the current clock."""
+    op, data, at = event["op"], event["data"], event["at"]
+    if op == "shelf" and "trial" not in data:
+        projects = state["shelf"]["projects"]
+        kind = data["kind"]
+        if kind == "choice-vote":
+            project = projects.get(data["choice"])
+            if project and project["status"] == "active" and project["started_sequence"] == sequence:
+                _reset_progress(project, at)
+        elif kind == "project-done":
+            _reset_progress(projects[data["project"]], at)
+        elif kind == "project-vote":
+            project = projects[data["project"]]
+            owners = project.get("owners", [])
+            if owners and owners[-1]["sequence"] == sequence:
+                _reset_progress(project, at)
+    elif op in {"claim", "finish"}:
+        for run_id, run in state.get("life", {}).get("runs", {}).items():
+            if run["status"] == "active" and run["resident"] == event["actor"]:
+                state["project_run_tasks"].setdefault(run_id, {})[data["task"]] = True
+                break
+    elif op == "say":
+        tasks = _integration_tasks(event, sequence, state.get("life", {}), state["project_run_tasks"],
+                                   state["project_integrated_runs"])
+        projects = state.get("shelf", {}).get("projects", {})
+        for task in tasks:
+            project = projects.get(state["tasks"].get(task, {}).get("project"))
+            if project and project["status"] == "active":
+                _reset_progress(project, at)
+
+
+def stalled_for(project: dict, at: float, hours: int) -> bool:
+    progress = project.get("last_progress_at")
+    return project["status"] == "active" and progress is not None and at - progress >= hours * 3600
+
+
+def drop_vote_projects(state: dict, at: float, resident: str) -> list[str]:
+    from . import providers, shelf_gate
+    if not providers.council_stalls_changed(state) or not shelf_gate.enabled(state) or not shelf_gate.policy(state):
+        return []
+    eligible = []
+    for key, project in state.get("shelf", {}).get("projects", {}).items():
+        if resident == project["owner"] or resident in project.get("drop_votes", {}):
+            continue
+        if not stalled_for(project, at, DROP_VOTE_HOURS) or active_project(state, key, at) is None:
+            continue
+        due = shelf.project_due(state, project)
+        if due is None or at < due:
+            eligible.append(key)
+    return eligible
+
+
+def stalled_projects(state: dict, events: list[dict], at: float, *, owner: str | None = None) -> dict:
+    """Find stalled projects from verified journal state and its ordered events."""
+    from . import providers
+    store = state.get("shelf", {})
+    if providers.council_stalls_changed(state):
+        return {key: {"owner": project["owner"], "title": store["ideas"][project["idea"]]["title"],
+                      "last_progress_at": project["last_progress_at"],
+                      "hours": int((at - project["last_progress_at"]) // 3600)}
+                for key, project in store.get("projects", {}).items()
+                if (owner is None or owner == project["owner"]) and stalled_for(project, at, STALL_HOURS)}
+    if not providers.efficiency_changed(state):
+        return {}
+    cutoff = at - STALL_HOURS * 3600
+    projects = {key: project for key, project in store.get("projects", {}).items()
+                if project["status"] == "active" and (owner is None or owner == project["owner"])
+                and events[project["started_sequence"] - 1]["at"] <= cutoff}
+    if not projects:
+        return {}
+    progress, _, _ = _historical_progress(state, events, projects)
+
+    return {key: {"owner": project["owner"], "title": store["ideas"][project["idea"]]["title"],
+                  "last_progress_at": progress[key], "hours": int((at - progress[key]) // 3600)}
+            for key, project in projects.items() if progress[key] <= cutoff}
 
 
 def enabled(state: dict) -> bool:

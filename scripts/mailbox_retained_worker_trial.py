@@ -33,9 +33,9 @@ def execute_plan(repo, plan, retain):
     applied = []
     apply_event = records.apply_event
 
-    def count_apply(state, event):
+    def count_apply(state, event, **kwargs):
         applied.append((event["op"], event["id"]))
-        return apply_event(state, event)
+        return apply_event(state, event, **kwargs)
 
     retained = records.Record(repo) if retain else None
     setup = records.Record(repo)
