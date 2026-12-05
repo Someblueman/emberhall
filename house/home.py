@@ -1783,9 +1783,9 @@ class Coordinator:
         efficient = providers.efficiency_changed(state)
         current, events, _ = self.record.read()
         assigned = current["life"]["runs"][run]
-        at = max(time.time(), current["at"])
         stalled = {}
         if efficient:
+            at = max(time.time(), current["at"])
             stalled = project_work.stalled_projects(current, events, at, owner=resident)
         # Only the journal's one-use admission selects the reviewed prose. The
         # assignment and the enacted policy still render from trusted state.
@@ -1840,8 +1840,8 @@ class Coordinator:
                     f"Your project {key} ({item['title']}) has had no installed or integrated change for "
                     f"{item['hours']} hours. Close it with project-done if the milestone is met, narrow it, "
                     "drop it, or raise one need naming what blocks it. Do not add measurement or evidence tasks.\n")
-        for key in project_work.drop_vote_projects(current, at, resident):
-            assignment += f"Project {key} has stalled. You may record a shelf project-drop-vote with a reason.\n"
+            for key in project_work.drop_vote_projects(current, at, resident):
+                assignment += f"Project {key} has stalled. You may record a shelf project-drop-vote with a reason.\n"
         person = state["residents"].get(resident)
         naming = state.get("maintenance", {}).get("resident_names") is True
         if person:
