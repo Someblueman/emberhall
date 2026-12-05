@@ -1,0 +1,20 @@
+[
+  {
+    "wait": 700
+  },
+  {
+    "click": "#room-link-gallery"
+  },
+  {
+    "focus": "#gallery-room-invite-tessera-loom"
+  },
+  {
+    "press": "Enter"
+  },
+  {
+    "wait": 300
+  },
+  {
+    "press": "Escape"
+  }
+]

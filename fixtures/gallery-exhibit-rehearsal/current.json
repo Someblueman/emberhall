@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "house_id": "gallery-rehearsal",
+  "timezone": "Europe/London",
+  "observed_at": 1796428800,
+  "source_head": "7e8531d38267fe17bb90065b4e3f182faca027f2",
+  "journal_head": "gallery-rehearsal-fixture",
+  "frames": [
+    {
+      "seq": 1,
+      "at": 1796428800,
+      "event": {
+        "actor": "fixture",
+        "op": "project-done"
+      },
+      "rooms": [
+        {
+          "id": "gallery",
+          "name": "The Gallery",
+          "status": "open",
+          "floor": 0
+        }
+      ],
+      "residents": [],
+      "tasks": [],
+      "scars": [],
+      "ambitions": [],
+      "runs": [],
+      "budgets": [],
+      "shelf": {
+        "projects": [
+          {
+            "idea": "tessera-loom",
+            "status": "done",
+            "id": "fixture-tessera-loom",
+            "title": "Tessera Loom"
+          }
+        ]
+      }
+    }
+  ],
+  "scars": {},
+  "commits": [],
+  "history": {
+    "current_only": true,
+    "total_frames": 1,
+    "last_sequence": 1
+  },
+  "name": "Emberhall rehearsal"
+}
