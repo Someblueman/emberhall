@@ -4,7 +4,7 @@ import time
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from house import home
+from house import home, mailbox_jobs
 from tests import test_mailbox as fixtures
 
 
@@ -15,7 +15,7 @@ class MailboxFairnessTests(fixtures.MailboxCase):
         self.coordinator = home.Coordinator(self.record, self.runtime, publish=True)
         # The run is accepted and launched in the real fixture journal. Phase
         # tests replace process reaping; they never supervise this test's PID.
-        self.coordinator.running[self.run] = object()
+        self.coordinator.running[self.run] = SimpleNamespace(process=Mock(poll=Mock(return_value=None)))
         self.addCleanup(self.coordinator.running.clear)
 
     def pending_read(self):
@@ -131,6 +131,66 @@ class MailboxFairnessTests(fixtures.MailboxCase):
         with patch('house.mailbox_jobs.tick', side_effect=lambda record: pending.append(self.pending_read())):
             self.assertEqual(self.coordinator.reap(), [])
         self.reply(pending[0])
+
+    def queued_action(self):
+        key = self.raw(['council', '--as', self.resident, 'status'])
+        self.coordinator.service_mailboxes(poll_workers=False)
+        job = next(item for item in mailbox_jobs.jobs(self.record)
+                   if item["requestid"] == "mailbox-" + self.run + "-" + key)
+        return key, job, self.private / "jobs" / job["id"]
+
+    def test_mailbox_checkpoint_collects_and_refills_before_reap(self):
+        key, finished, path = self.queued_action()
+        finished.update(status="running", retained="finished-reader")
+        mailbox_jobs.write(path / "job.json", finished)
+        mailbox_jobs.write(path / "result.json", {"ok": True, "result": {"finished": True}})
+        _, queued, _ = self.queued_action()
+        with patch.object(mailbox_jobs, "start", return_value=True) as start, \
+             patch.object(mailbox_jobs, "retained_read", return_value=False):
+            self.coordinator.service_mailboxes()
+        self.assertEqual({"finished": True}, self.reply(key)["result"])
+        self.assertEqual(queued["id"], start.call_args.args[1]["id"])
+        self.assertEqual("done", mailbox_jobs.read(path / "job.json")["status"])
+
+    def test_mailbox_checkpoint_collects_but_does_not_launch_during_install_pause(self):
+        key, finished, path = self.queued_action()
+        finished.update(status="running", retained="finished-reader")
+        mailbox_jobs.write(path / "job.json", finished)
+        mailbox_jobs.write(path / "result.json", {"ok": True, "result": {"finished": True}})
+        _, _, queued = self.queued_action()
+        with patch.object(self.coordinator, "live_install_due", return_value=True), \
+             patch.object(mailbox_jobs, "start") as start:
+            self.coordinator.service_mailboxes()
+        self.reply(key)
+        start.assert_not_called()
+        self.assertEqual("queued", mailbox_jobs.read(queued / "job.json")["status"])
+
+    def test_mailbox_checkpoint_skips_workers_while_stopping(self):
+        self.queued_action()
+        self.coordinator.stopping = True
+        with patch.object(mailbox_jobs, "tick") as tick:
+            self.coordinator.service_mailboxes()
+        tick.assert_not_called()
+
+    def test_mailbox_checkpoint_leaves_exited_resident_for_reap(self):
+        _, _, path = self.queued_action()
+        self.coordinator.running[self.run].process.poll.return_value = 0
+        with patch.object(mailbox_jobs, "start") as start:
+            self.coordinator.service_mailboxes()
+        start.assert_not_called()
+        self.assertEqual("queued", mailbox_jobs.read(path / "job.json")["status"])
+
+    def test_extra_worker_polls_are_spaced_and_capped(self):
+        self.queued_action()
+        with patch.object(mailbox_jobs, "tick") as tick, \
+             patch.object(home.time, "monotonic", return_value=0) as now:
+            self.coordinator.service_mailboxes()
+            self.coordinator.service_mailboxes()
+            tick.assert_called_once()
+            for step in range(1, home.ACTION_POLLS_PER_PASS + 1):
+                now.return_value = step * home.ACTION_POLL_SECONDS
+                self.coordinator.service_mailboxes()
+        self.assertEqual(home.ACTION_POLLS_PER_PASS, tick.call_count)
 
     def test_each_room_gets_one_turn_even_when_first_has_more_mail(self):
         self.coordinator.running.clear()

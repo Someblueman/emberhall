@@ -293,6 +293,12 @@ compact receipt. The bundle SHA256 is
 The [dated metadata](../evidence/house-checkpoint-58178-f1b380561180b3f034b5ab0501ab4760e06e9e45aea13a8eaa827a701da46a2e.json)
 is retained as historical recovery evidence; the current pointer now names the newer prefix above.
 
+On 5 December 2026 the private copy of this bundle was deleted by mistake and rebuilt from the
+journal: same head `a97adc0d2d3e767d368344f5e4fa00f7f113fdbb`, same anchor, and an exact restore of
+all 58,178 events. Git compressed it differently, so the rebuilt file is 61,440,545 bytes with SHA256
+`e73c8d9a9c43a9322d90cdb5a1e0fc99a76f690c467a070ab61066ce219a62ec`. Housekeeping keeps every
+checkpoint this guide names.
+
 Under the course correction, this bundle stays in the canonical host's private
 checkpoint store; it is **not included in a source clone**. Only in a fresh recovery
 clone with an absent journal, after explicitly copying the retained bundle to the

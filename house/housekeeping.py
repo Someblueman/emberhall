@@ -11,6 +11,8 @@ were first kept as a verified git bundle in the run's private folder. An
 integration checkout is removed once the review receipt that names it is final,
 or, if no receipt names it, once it is old and no integration is running.
 The sweep holds the integration lock, so it never races an integration.
+Old private checkpoints stay while their run is active, their job is locked,
+or the shared recovery instructions name them.
 
     python3 -m house.housekeeping            # report what would be removed
     python3 -m house.housekeeping --apply    # remove it
@@ -25,6 +27,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -188,7 +191,8 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
           now: float | None = None, limit: int | None = None) -> dict:
     private = record.common / "house-home" if private is None else private
     now = time.time() if now is None else now
-    report = {"rooms": [], "checkouts": [], "kept": {}, "bytes": 0, "applied": apply}
+    report = {"rooms": [], "checkouts": [], "checkpoints": {"jobs": 0, "bytes": 0},
+              "kept": {}, "bytes": 0, "applied": apply}
     with (private / "integration.lock").open("a+b") as lock:
         try:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -242,7 +246,9 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
                 _remove(path)
             report["checkouts"].append({"name": name, "status": status, "bytes": size})
             report["bytes"] += size
-    if providers.housekeeping_changed(state):
+        # Read RESUME.md and prune while source integration is excluded.
+        tidy_checkpoints(record, state, private, now, report, apply=apply)
+    if retained:
         # Outside the integration lock: packing must never hold up a merge.
         with (private / "records.lock").open("a+b") as lock:
             try:
@@ -251,6 +257,51 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
                 return report
             tidy_records(state, private, now, report, apply=apply)
     return report
+
+
+def tidy_checkpoints(record: Record, state: dict, private: Path, now: float, report: dict,
+                     *, apply: bool) -> None:
+    """Remove old private checkpoints that no active run or recovery entry needs."""
+    root = private / "checkpoints"
+    if root.is_symlink() or not root.is_dir():
+        return
+    try:
+        resume = (record.root / "docs" / "RESUME.md").read_text()
+    except (OSError, ValueError):
+        return
+    runs = state.get("life", {}).get("runs", {})
+    for path in root.iterdir():
+        if path.name in resume or path.is_symlink() or not path.is_dir():
+            continue
+        metadata = path / "job.json"
+        if metadata.is_symlink() or not metadata.is_file():
+            continue
+        try:
+            fd = os.open(path / "job.lock", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            continue
+        try:
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    continue
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if now - metadata.stat().st_mtime <= RECORD_SECONDS:
+                    continue
+            except OSError:
+                continue
+            job = _json(metadata)
+            binding = job.get("binding") if job else None
+            run = binding.get("run") if isinstance(binding, dict) else None
+            if not isinstance(run, str) or not run or runs.get(run, {}).get("status") == "active":
+                continue
+            size = _size(path)
+            if apply:
+                _remove(path)
+            report["checkpoints"]["jobs"] += 1
+            report["checkpoints"]["bytes"] += size
+            report["bytes"] += size
+        finally:
+            os.close(fd)
 
 
 def _archive_covers(folder: Path, archive: Path) -> bool:
@@ -593,6 +644,7 @@ def main() -> int:
         return 2
     print(json.dumps({"applied": report["applied"], "rooms": len(report["rooms"]),
                       "integration_checkouts": len(report["checkouts"]),
+                      "checkpoints": report["checkpoints"],
                       "gigabytes": round(report["bytes"] / 1e9, 2), "kept": report["kept"],
                       **({"skipped": report["skipped"]} if "skipped" in report else {})}, indent=2))
     return 0

@@ -1477,6 +1477,8 @@ def deep_prompt(state: dict, assigned: dict, *, slim: bool = False) -> str:
 
 PUBLISH_CHECK_SECONDS = 5
 HOUSEKEEPING_SECONDS = 600
+ACTION_POLL_SECONDS = 2
+ACTION_POLLS_PER_PASS = 3
 
 @dataclass
 class Running:
@@ -1511,6 +1513,8 @@ class Coordinator:
         self.next_poll = 0.0
         self.next_publish_check = 0.0
         self.next_housekeeping = 0.0
+        self.next_action_poll = 0.0
+        self.action_polls_left = ACTION_POLLS_PER_PASS
         self.focus = None
         self.stopping = False
         self.restarting = False
@@ -2337,8 +2341,17 @@ class Coordinator:
                     os.close(descriptor)
         return run
 
+    def poll_action_workers(self, *, launch_new: bool = True) -> None:
+        if self.stopping:
+            return
+        options = {}
+        if not launch_new or self.live_install_due():
+            options["launch_new"] = False
+        service_trace.call(self, "action_workers", mailbox_jobs.tick, self.record, **options)
+        self.next_action_poll = time.monotonic() + ACTION_POLL_SECONDS
+
     @service_trace.traced("service_mailboxes")
-    def service_mailboxes(self) -> None:
+    def service_mailboxes(self, *, poll_workers: bool = True) -> None:
         """One bounded pass between coordinator jobs; never drain until idle.
 
         Each active room gets the existing service limit (32 requests / 512
@@ -2346,13 +2359,22 @@ class Coordinator:
         writers and action-worker lifecycle ownership remain serialized.
         A single blocking job is still indivisible; there is no time bound.
         """
+        if (poll_workers and not self.stopping and self.action_polls_left
+                and time.monotonic() >= self.next_action_poll and mailbox_jobs.poll_needed(self.record)):
+            self.action_polls_left -= 1
+            # A resident can exit between passes. Leave admission to reap if
+            # any room needs its exit checked, including reconnected groups.
+            launch_new = all(running.process is not None and running.process.poll() is None
+                             for running in self.running.values())
+            self.poll_action_workers(launch_new=launch_new)
         for run in tuple(self.running):
             service_trace.call(self, "mailbox.service", mailbox.service,
                                self.record, self.private, run, trace_run=run)
 
     def reap(self) -> list[str]:
         ended = []
-        self.service_mailboxes()
+        self.action_polls_left = ACTION_POLLS_PER_PASS
+        self.service_mailboxes(poll_workers=False)
         for run, running in list(self.running.items()):
             # Deliver final finish/sleep before stopping and preserving the room.
             service_trace.call(self, "mailbox.service", mailbox.service,
@@ -2397,13 +2419,11 @@ class Coordinator:
             self.finish(run, result)
             del self.running[run]
             ended.append(run)
-            self.service_mailboxes()
+            self.service_mailboxes(poll_workers=False)
         # Reap residents first so their queued actions cannot start after exit.
         # Also poll when no residents remain, to finish or time out their worker.
-        if not self.stopping:
-            options = {"launch_new": False} if self.live_install_due() else {}
-            service_trace.call(self, "action_workers", mailbox_jobs.tick, self.record, **options)
-        self.service_mailboxes()
+        self.poll_action_workers()
+        self.service_mailboxes(poll_workers=False)
         return ended
 
     def home_focus(self, state: dict, idle: bool = False) -> str | None:
@@ -2911,16 +2931,18 @@ class Coordinator:
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
         self.service_mailboxes()
         if poll and not self.stopping and now >= self.next_housekeeping:
-            # Remove finished rooms and integration checkouts nothing needs any more.
+            # Remove finished rooms, integration checkouts and expired private checkpoints.
             self.next_housekeeping = now + HOUSEKEEPING_SECONDS
             from . import housekeeping
             try:
                 report = service_trace.call(self, "housekeeping", housekeeping.sweep, self.record, self.private, apply=True, limit=40)
                 records = report.get("records", {}).get("runs", 0)
-                if report["rooms"] or report["checkouts"] or records:
+                checkpoints = report.get("checkpoints", {"jobs": 0, "bytes": 0})
+                if report["rooms"] or report["checkouts"] or records or checkpoints["jobs"]:
                     write_private(self.private / "housekeeping.json", {"at": time.time(),
                         "rooms": len(report["rooms"]), "checkouts": len(report["checkouts"]),
-                        "records": records, "bytes": report["bytes"], "kept": report["kept"]})
+                        "records": records, "checkpoints": checkpoints,
+                        "bytes": report["bytes"], "kept": report["kept"]})
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 write_private(self.private / "housekeeping-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})

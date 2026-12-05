@@ -312,3 +312,49 @@ class HousekeepingTests(unittest.TestCase):
             report = self.sweep(apply=True)
         self.assertIn("skipped", report)
         self.assertTrue(room.exists())
+
+    def test_prunes_only_old_unlocked_checkpoints_without_recovery_references(self):
+        checkpoints = self.private / "checkpoints"
+        docs = self.root / "docs"
+        docs.mkdir()
+        (docs / "RESUME.md").write_text(
+            ".git/house-home/checkpoints/recovery/checkpoint.bundle\n")
+        self.runs["active"] = {"status": "active"}
+        self.runs["finished"] = {"status": "completed"}
+        for key in ("expired", "locked", "active", "recovery", "recent", "boundary",
+                    "invalid", "unbound", "missing"):
+            folder = checkpoints / key
+            folder.mkdir(parents=True)
+            (folder / "job.lock").touch()
+            (folder / "checkpoint.bundle").write_bytes(b"bundle")
+            if key == "missing":
+                continue
+            run = "active" if key == "active" else "finished"
+            body = json.dumps({"binding": {"run": run}})
+            if key == "invalid":
+                body = "{"
+            if key == "unbound":
+                body = "{}"
+            metadata = folder / "job.json"
+            metadata.write_text(body)
+            mtime = NOW - housekeeping.RECORD_SECONDS - 1
+            if key == "boundary":
+                mtime += 1
+            if key == "recent":
+                mtime = NOW
+            os.utime(metadata, (mtime, mtime))
+
+        expired = checkpoints / "expired"
+        size = sum(path.stat().st_size for path in expired.iterdir())
+        expected = {"jobs": 1, "bytes": size}
+        before = set(checkpoints.iterdir())
+        with (checkpoints / "locked" / "job.lock").open("rb") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            dry = self.sweep()
+            self.assertEqual(expected, dry["checkpoints"])
+            self.assertEqual(size, dry["bytes"])
+            self.assertEqual(before, set(checkpoints.iterdir()))
+            applied = self.sweep(apply=True)
+        self.assertEqual(expected, applied["checkpoints"])
+        self.assertEqual(size, applied["bytes"])
+        self.assertEqual(before - {expired}, set(checkpoints.iterdir()))
