@@ -442,7 +442,8 @@ class ReviewInstallTests(HouseCase):
     def test_owner_install_refuses_steward_only_and_ordinary_drift_after_request(self):
         self.migrate()
         for name, reason in (("house/council.py", "Steward-only house code changed"),
-                             ("house/example.py", "clean main tip")):
+                             ("house/example.py", "runtime code changed after the request"),
+                             ("docs/WATCH_PROMPT.md", "runtime code changed after the request")):
             with self.subTest(name=name):
                 self.queue_owner()
                 (self.repo / name).write_text("# Drift after owner approval\n")
@@ -452,6 +453,48 @@ class ReviewInstallTests(HouseCase):
                 self.assertIn(reason, error["reason"])
                 self.assertEqual(runtime.selected(self.record), self.active)
                 self.assertIsNone(owner_upgrade.pending_install(self.private))
+
+    def test_owner_install_includes_resident_work_that_leaves_the_runtime_unchanged(self):
+        self.migrate()
+        request = self.queue_owner()
+        self.candidate("one", "docs/note.md")
+        self.assertEqual(self.publish()["status"], "integrated")
+        self.assertTrue(self.install())
+        result = json.loads((self.private / "owner-install-result.json").read_text())
+        head = git(self.repo, "rev-parse", "HEAD")
+        self.assertNotEqual(head, request["source_commit"])
+        self.assertEqual(result["source_head"], head)
+        self.assertEqual(runtime.selected(self.record)["source_head"], head)
+        self.assertEqual(result["included_resident_changes"], [])
+        self.assertIsNone(owner_upgrade.pending_install(self.private))
+
+    def test_owner_install_refuses_resident_runtime_changes_after_request(self):
+        self.migrate()
+        self.queue_owner()
+        self.candidate("one", "house/example.py")
+        self.assertEqual(self.publish()["status"], "integrated")
+        self.assertFalse(self.install())
+        error = json.loads((self.private / "owner-install-error.json").read_text())
+        self.assertIn("runtime code changed after the request (house/example.py)", error["reason"])
+        self.assertEqual(runtime.selected(self.record), self.active)
+        self.assertIsNone(owner_upgrade.pending_install(self.private))
+
+    def test_owner_install_sees_runtime_renames_and_unusual_names_after_request(self):
+        self.migrate()
+        for change in ("rename", "space"):
+            with self.subTest(change=change):
+                request = owner_upgrade.request_install
+                with patch.object(owner_upgrade, "authenticate_owner"):
+                    request(self.record, "alice", f"upgrade-20261204-owner-{change}", "Owner fixture")
+                if change == "rename":
+                    git(self.repo, "mv", "house/example.py", "docs/example.txt")
+                else:
+                    (self.repo / "house/with space é.py").write_text("# Later runtime module\n")
+                self.commit("Later change")
+                self.assertFalse(self.install())
+                error = json.loads((self.private / "owner-install-error.json").read_text())
+                self.assertIn("runtime code changed after the request", error["reason"])
+                self.assertEqual(runtime.selected(self.record), self.active)
 
     def test_live_group_reconnects_and_its_original_client_still_works(self):
         self.migrate()
@@ -632,6 +675,21 @@ class ReviewInstallTests(HouseCase):
         self.assertEqual(selected["attestation"]["owner_migration"], request["scope"])
         self.assertIsNone(owner_upgrade.pending_install(self.private))
         self.assertEqual(self.record.read()[2], head)
+
+    def test_startup_clears_the_stale_request_of_an_owner_install_past_the_requested_commit(self):
+        self.migrate()
+        request = self.queue_owner()
+        (self.repo / "docs/later.md").write_text("Resident prose after the request\n")
+        self.commit("Later prose")
+        with patch.object(owner_upgrade, "atomic_json", side_effect=self.lose_runtime_pointer_write):
+            self.assertTrue(self.install())
+        recorded = self.record.read_state()["maintenance"]["migrations"][request["scope"]]
+        self.assertNotEqual(recorded["source_head"], request["source_commit"])
+        atomic_json(self.private / REQUEST, request)
+        coordinator = Coordinator(self.record, Path(self.active["entry"]))
+        self.assertEqual(coordinator.recover(), [])
+        self.assertEqual(runtime.selected(self.record)["runtime_sha256"], recorded["runtime_sha256"])
+        self.assertIsNone(owner_upgrade.pending_install(self.private))
 
     def test_startup_preserves_a_later_council_runtime_activation(self):
         self.migrate()

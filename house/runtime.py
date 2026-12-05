@@ -86,8 +86,9 @@ def recover_install(record: Record) -> bool:
         if kind == "owner_migration":
             try:
                 queued = pending_install(private)
-                if (queued and queued["scope"] == name and queued["source_commit"] == head
-                        and queued["actor"] == entry["actor"]):
+                # Upgrade names are never reused, and a live install may record a later
+                # main tip than the requested commit.
+                if queued and queued["scope"] == name and queued["actor"] == entry["actor"]:
                     (private / REQUEST).unlink(missing_ok=True)
             except (OSError, ValueError, KeyError):
                 if not changed:

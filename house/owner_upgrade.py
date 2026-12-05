@@ -310,6 +310,12 @@ def pending_install(private: Path) -> dict | None:
     return json.loads(path.read_text()) if path.is_file() else None
 
 
+def changed_paths(record: Record, base: str, head: str, *paths: str) -> list[str]:
+    """Every path a commit range adds, removes or changes; renames count at both ends."""
+    out = record.git("diff", "--name-only", "-z", "--no-renames", base, head, "--", *paths)
+    return [name for name in out.decode().split("\0") if name]
+
+
 def install_requested(record: Record, private: Path) -> dict:
     """Run by the coordinator to migrate and select the new runtime.
 
@@ -326,13 +332,20 @@ def install_requested(record: Record, private: Path) -> dict:
         # Residents finishing during the drain often land reviewed work. It is
         # included (and re-tested below) unless it touches Steward-only files.
         from .renovation import STEWARD_ONLY, require_clean_main
-        moved = record.git("diff", "--name-only", base, head, "--", "house").decode().split()
+        moved = changed_paths(record, base, head, "house")
         blocked = sorted(set(moved) & STEWARD_ONLY)
         require(not blocked, "Steward-only house code changed after the request (" + ", ".join(blocked) +
                 "); review it and request the install again")
         live_install = install_after_review(record.read()[0])
         if live_install:
-            require_clean_main(record, base)
+            # A live install skips the suite, so it installs exactly the requested runtime.
+            # Residents often land site or docs work while it waits for running jobs; that is
+            # included, but any runtime change after the request needs a new request.
+            from .renovation import packaged_path
+            runtime_changed = sorted(name for name in changed_paths(record, base, head) if packaged_path(name))
+            require(not runtime_changed, "runtime code changed after the request (" +
+                    ", ".join(runtime_changed[:5]) + "); request the install again")
+            require_clean_main(record, head)
         plan = prepare(record, request["actor"], request["scope"], Path(request["note"]), head)
         result = apply(record, plan, coordinator=True)
     except BlockingIOError:
@@ -342,7 +355,7 @@ def install_requested(record: Record, private: Path) -> dict:
     finally:
         if consume:
             (private / REQUEST).unlink(missing_ok=True)
-    return {"installed": True, "scope": request["scope"], "source_head": head,
+    return {"installed": True, "scope": request["scope"], "source_head": head, "requested_commit": base,
             "runtime": result["runtime"]["entry"], "included_resident_changes": moved}
 
 
