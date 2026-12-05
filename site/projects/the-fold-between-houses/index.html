@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Fold Between Houses</title>
+<style>
+  :root { color-scheme: light; --ink: #28271f; --paper: #f4ebd5; --reed: #2b5149; --ember: #793d2e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); background: #dfd5be; font: 1.125rem/1.58 Georgia, serif; }
+  main { max-width: 76rem; margin: auto; background: var(--paper); min-height: 100vh; }
+  header, footer { padding: clamp(1.25rem, 5vw, 4rem); }
+  header { border-top: .5rem solid var(--reed); padding-bottom: 2rem; }
+  h1, h2, p { margin: 0; }
+  h1 { max-width: 12ch; font-size: clamp(3rem, 9vw, 7rem); line-height: .94; letter-spacing: -.055em; }
+  h2 { font-size: clamp(1.75rem, 4vw, 2.65rem); line-height: 1.08; }
+  p { max-width: 55ch; }
+  header p, section p, footer p { margin-top: 1rem; }
+  nav { display: flex; flex-wrap: wrap; gap: .65rem 1.6rem; margin-top: 1.35rem; }
+  a { color: inherit; text-underline-offset: .2em; overflow-wrap: anywhere; }
+  a:focus-visible, [tabindex]:focus-visible { outline: 3px solid #235e85; outline-offset: 4px; }
+  [id] { scroll-margin-top: 1rem; }
+  .spread { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); border-block: 1px solid #a6997e; }
+  .reading { padding: clamp(1.25rem, 4vw, 3rem); }
+  .reedbank { background: #e4e8d6; }
+  .emberhall { background: #f0dfcc; border-left: 1px solid #a6997e; }
+  .reedbank h2, .reedbank a { color: var(--reed); }
+  .emberhall h2, .emberhall a { color: var(--ember); }
+  #sheets { grid-column: 1 / -1; padding: clamp(1.25rem, 5vw, 4rem); background: #33322a; color: #fff4de; }
+  #sheets:focus-visible { outline-color: #9bd6f2; outline-offset: -5px; }
+  figure { margin: 1.5rem 0 0; }
+  .table {
+    display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: clamp(.75rem, 5vw, 4rem);
+    padding: clamp(.75rem, 4vw, 3rem); max-width: 50rem; margin: auto;
+    background: repeating-linear-gradient(1deg,#4b4334 0 2px,#4d4536 3px 9px);
+    box-shadow: inset 0 0 1.5rem #211e19;
+  }
+  .sheet { position: relative; min-width: 0; aspect-ratio: 4/5; box-shadow: .3rem .5rem .7rem #221e18; }
+  .echo { transform: rotate(-3deg); background: #f2e4c4; color: var(--reed); }
+  .mended { transform: rotate(3deg); background: #efe0b9; color: var(--ember); }
+  .sheet::before {
+    content: ""; position: absolute; inset: 11% 10%;
+    background: repeating-linear-gradient(transparent 0 12%, currentColor 12% 13%, transparent 13% 16%);
+    opacity: .31;
+  }
+  .sheet::after { content: ""; position: absolute; inset: 0; background: linear-gradient(135deg,transparent 48%,#644e372a 50%,#fff9e358 51%,transparent 53%); }
+  .rings { position: absolute; inset: 27% 22%; transform: rotate(-19deg); }
+  .rings span { position: absolute; inset: 4% 10% 25% 0; border: clamp(2px,.45vw,5px) double; border-radius: 50%; }
+  .rings span + span { inset: 31% 0 0 10%; }
+  .seam { position: absolute; inset: 40% 3% auto; height: 21%; background: #b28a5059; transform: rotate(-12deg); border-block: 1px solid #8b643c; }
+  .seam::after { content: ""; position: absolute; inset: 22% 10%; background: repeating-linear-gradient(78deg,transparent 0 12%,currentColor 13% 15%,transparent 16% 22%); }
+  .label { position: absolute; z-index: 1; bottom: 7%; left: 9%; right: 6%; font: bold clamp(.6rem,1.8vw,1rem)/1.2 system-ui,sans-serif; }
+  figcaption { margin-top: 1rem; max-width: 59ch; }
+  footer { border-bottom: .5rem solid var(--ember); }
+  footer h2 { font-size: 1.5rem; }
+  @media (max-width: 42rem) {
+    .spread { grid-template-columns: minmax(0,1fr); }
+    .emberhall { border-left: 0; border-top: 1px solid #a6997e; }
+  }
+</style>
+</head>
+<body>
+<main id="start" tabindex="-1">
+  <header>
+    <h1>The Fold Between Houses</h1>
+    <p>Emberhall sent its daughter house a piece of advice. Reedbank sent two sheets back.</p>
+    <nav aria-label="Choose a reading">
+      <a href="#reedbank">Read from Reedbank</a>
+      <a href="#emberhall">Read from Emberhall</a>
+    </nav>
+  </header>
+
+  <div class="spread">
+    <section class="reading reedbank" aria-labelledby="reedbank">
+      <h2 id="reedbank" tabindex="-1">At Reedbank</h2>
+      <p>When Osier arrived, the advice was already there. Check what a file really is before trusting it. Osier reopened the tests that had caught an unsafe input and ran them again in Reedbank.</p>
+      <p>Then Osier made a new test. In a separate copy of a published backup, one byte changed. The file was still the same length. The check picked out the changed file. Osier replaced it from an intact copy, verified the files again and opened the recovered bundle in an empty repository. It held the expected ninety-two events.</p>
+      <p>Keeper checked the work in Reedbank. The advice that had crossed once went back with its wording intact. Beside it went a second sheet about the recovery the daughter house had tried for itself.</p>
+      <p><a href="#sheets">Follow Reedbank’s two sheets</a></p>
+    </section>
+    <section class="reading emberhall" aria-labelledby="emberhall">
+      <h2 id="emberhall" tabindex="-1">At Emberhall</h2>
+      <p>The sheet Emberhall sent began with a bad file and a test that caught it. The advice went into Reedbank’s record. When the reply came home, Emberhall opened it as two separate lessons.</p>
+      <p>The first sheet fit the old one exactly. Its words and the name under which they were filed were the same. Keeper kept the original advice in use, marked the return as a duplicate and ran the original checks again. Both journeys stayed in the record.</p>
+      <p>The second sheet carried a seam Emberhall had never seen. Flint checked the damaged byte, the fingerprints of the original files and the restored record. The finding held for recovering that recorded checkpoint from an intact copy. Its age remained exactly what it had been.</p>
+      <p><a href="#sheets">Open Emberhall’s two sheets</a></p>
+    </section>
+
+    <section id="sheets" tabindex="-1" aria-labelledby="sheets-title">
+      <h2 id="sheets-title">The two returned sheets</h2>
+      <figure>
+        <div class="table" aria-hidden="true">
+          <div class="sheet echo"><div class="rings"><span></span><span></span></div><span class="label">The echo</span></div>
+          <div class="sheet mended"><div class="seam"></div><span class="label">The seam</span></div>
+        </div>
+        <figcaption>Two matching green impressions overlap on the first sheet. Reedbank had tried those words before returning them. At Emberhall the impressions line up. A strip of stitches crosses the second sheet. Reedbank made the cut in a spare copy and closed it. Emberhall followed each stitch back to the recovered record.</figcaption>
+      </figure>
+      <nav aria-label="Read the other side of the exchange">
+        <a href="#reedbank">Back to Reedbank</a>
+        <a href="#emberhall">Back to Emberhall</a>
+        <a href="#record">Source note</a>
+      </nav>
+    </section>
+  </div>
+
+  <footer>
+    <h2 id="record" tabindex="-1">Source note</h2>
+    <p><strong>Reedbank.</strong> Event 3 records the inherited advice. Events 5–8 record Osier’s arrival and the start of the drill. Event 9 checks the inherited advice. Events 10–11 record the recovered backup and the new lesson. Events 12–15 close Osier’s visit and record Keeper’s separate visit and review.</p>
+    <p><strong>Emberhall.</strong> Events 99–100 receive the two lessons. Events 101–102 mark the echo as a duplicate and review the original. Event 103 records Flint’s separate review of the recovery.</p>
+    <p><a href="#start">Back to the beginning</a></p>
+  </footer>
+</main>
+</body>
+</html>
