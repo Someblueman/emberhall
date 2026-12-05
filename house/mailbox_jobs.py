@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+from dataclasses import dataclass
 import fcntl
 import hashlib
 import json
@@ -18,14 +19,25 @@ from .mailbox import directory, read_json, write_json, parse, MAX_RESPONSE, ERRO
 from .record import Record
 from . import record_work
 from .providers import install_after_review, review_load_changed, review_queue_changed
-from .resident_actions import ACTIONS, execute, known_result
+from .resident_actions import ACTIONS, execute, known_result, parse as parse_action
 from .files import workspace_path
 from .watch import group_members, group_stopped, kill_group
 
 LIMIT = MAX_RESPONSE + 300_000
 JOB_CACHE_ENTRIES = 4096
 JOB_CACHE_BYTES = 4_000_000
+RETAINED_READS = {"status", "wake-prompt"}
+RETAINED_MARKER = "--retained-read-worker"
+RETAIN_READS_ENV = "EMBERHALL_RETAIN_MAILBOX_READS"
 BOOT = "import sys;sys.path.insert(0,sys.argv[1]);from house.mailbox_jobs import main;raise SystemExit(main(sys.argv[2:]))"
+
+
+@dataclass(frozen=True)
+class ReadWorker:
+    process: subprocess.Popen
+    runtime: str
+    digest: str
+    marker: str
 
 
 def write(path: Path, value: dict):
@@ -253,9 +265,18 @@ def complete(record: Record, item: dict, response: dict):
 
 
 def _stop_process(record: Record, item: dict) -> None:
+    if item.get("retained"):
+        worker = getattr(record, "_mailbox_reader", None)
+        if (worker is not None and worker.process.pid == item["pgid"]
+                and worker.marker == item["retained"]):
+            close_reader(record, interrupt=True)
+            return
+        if not lock_held(record.common / "house-home" / "jobs" / "reader.lock"):
+            return
     if item.get("pgid"):
         members = group_members(item["pgid"])
-        if members and not any(item["id"] in command for command in members):
+        marker = item["retained"] if item.get("retained") else item["id"]
+        if members and not any(marker in command for command in members):
             raise ValueError("unidentified action worker group; no signal sent")
         if members:
             kill_group(item["pgid"])
@@ -288,10 +309,12 @@ def recover(record: Record, *, before_finalize=None):
     if before_finalize is None:
         for item in running:
             interrupt(record, item)
+        close_reader(record)
     else:
         # Stopped workers release integration.lock before receipt recovery reads their results.
         for item in running:
             _stop_process(record, item)
+        close_reader(record)
         before_finalize()
         for item in running:
             _finish_interrupted(record, item)
@@ -304,11 +327,23 @@ def stop(record: Record, run: str, *, running: bool = True):
             interrupt(record, item)
 
 
-def lane(record: Record, item: dict) -> str:
-    """Reparse the fixed-channel command; never trust a stored lane label."""
+def action_args(record: Record, item: dict):
     args = parse(item["argv"], record.root, workspace_path(record, item["run"]), item["resident"])
     if args.command not in ACTIONS:
         raise ValueError("not a trusted action command")
+    return args
+
+
+def retained_read(args) -> bool:
+    return args.command == "council" and args.action in RETAINED_READS
+
+
+def lane(record: Record, item: dict) -> str:
+    """Reparse the fixed-channel command; never trust a stored lane label."""
+    return action_lane(action_args(record, item))
+
+
+def action_lane(args) -> str:
     # Looking at a page or reading the house's public site changes nothing, so both share the read-only lane
     # and never wait behind an integration.
     if args.command == "reedbank":
@@ -345,9 +380,7 @@ def lane_slots(name: str, state: dict) -> int:
     return SLOTS[name]
 
 
-def tick(record: Record, *, launch_new: bool = True) -> None:
-    all_jobs = jobs(record)
-    processes = getattr(record, "_mailbox_processes", {})
+def _running_lanes(record: Record, all_jobs: list[dict]) -> tuple[list[dict], dict[str, int]]:
     running = [item for item in all_jobs if item["status"] == "running"]
     occupied: dict[str, int] = {}
     for item in running:
@@ -360,18 +393,73 @@ def tick(record: Record, *, launch_new: bool = True) -> None:
     # started earlier simply finish while no new ones start.
     if inspections > LEGACY_INSPECTION_SLOTS and not review_queue_changed(record.read_state()):
         raise ValueError("more trusted action workers recorded in a lane than it has slots")
+    return running, occupied
+
+
+def tick(record: Record, *, launch_new: bool = True) -> None:
+    root = record.common / "house-home" / "jobs"
+    if not root.exists():
+        # Validate the job snapshot without creating a dispatch lock for an idle house.
+        _running_lanes(record, jobs(record))
+        return
+    with (root / "dispatch.lock").open("a+b") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        _tick(record, root, launch_new=launch_new)
+
+
+def _tick(record: Record, root: Path, *, launch_new: bool) -> None:
+    all_jobs = jobs(record)
+    running, occupied = _running_lanes(record, all_jobs)
+    processes = getattr(record, "_mailbox_processes", {})
+    # Keep existing fresh-worker deployments and their profiling baseline intact
+    # until a reviewed coordinator launch opts in.
+    retain_reads = os.environ.get(RETAIN_READS_ENV) == "1"
+    reader = getattr(record, "_mailbox_reader", None)
+    if reader is not None and reader.process.poll() is not None:
+        close_reader(record)
+        reader = None
+    running_ids = {item["id"] for item in running}
+    for job, child in list(processes.items()):
+        if job not in running_ids and child.poll() is not None:
+            processes.pop(job)
     for item in running:
+        if item.get("retained"):
+            path = root / item["id"]
+            if (path / "result.json").exists():
+                complete(record, item, read(path / "result.json"))
+            elif reader is not None and reader.process.pid == item["pgid"]:
+                if time.time() - item["started_at"] < 1200:
+                    continue
+                interrupt(record, item)
+                reader = None
+            elif lock_held(root / "reader.lock"):
+                # A second tick can observe this job but cannot interrupt its owner.
+                continue
+            else:
+                _finish_interrupted(record, item)
+            occupied[lane(record, item)] -= 1
+            continue
         child = processes.get(item["id"])
         if child is not None and child.poll() is None and time.time() - item["started_at"] < 1200:
             continue
+        if child is None and item.get("slot") and lock_held(root / item["slot"]):
+            continue
         interrupt(record, item)
         occupied[lane(record, item)] -= 1
+    if reader is not None and not occupied.get("worker", 0):
+        selected = getattr(record, "_mailbox_runtime", reader.runtime)
+        if not retain_reads or str(selected) != reader.runtime:
+            close_reader(record)
     if not launch_new:
         return
     pending = sorted((item for item in all_jobs if item["status"] == "queued"), key=lambda item: (item["created_at"], item["id"]))
     for item in pending:
         try:
-            name = lane(record, item)
+            args = action_args(record, item)
+            name = action_lane(args)
         except (*ERRORS, SystemExit):
             complete(record, item, {"ok": False, "error": "invalid trusted action command"})
             continue
@@ -396,8 +484,70 @@ def tick(record: Record, *, launch_new: bool = True) -> None:
             from .runtime import selected
             active = selected(record)
             item.update(runtime=active["entry"], runtime_sha256=active["runtime_sha256"])
-        if start(record, item, name, processes, limit=limit):
+        launched = (start_reader(record, root, item) if retain_reads and retained_read(args)
+                    else start(record, item, name, processes, limit=limit))
+        if launched:
             occupied[name] = occupied.get(name, 0) + 1
+
+
+def lock_held(path: Path) -> bool:
+    with path.open("a+b") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
+def close_reader(record: Record, *, interrupt: bool = False) -> None:
+    worker = getattr(record, "_mailbox_reader", None)
+    if worker is None:
+        return
+    child = worker.process
+    if interrupt and child.poll() is None:
+        kill_group(child.pid)
+    child.stdin.close()
+    try:
+        child.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        kill_group(child.pid)
+        child.wait(timeout=5)
+    record._mailbox_reader = None
+
+
+def start_reader(record: Record, root: Path, item: dict) -> bool:
+    runtime, digest = item["runtime"], item["runtime_sha256"]
+    worker = getattr(record, "_mailbox_reader", None)
+    if worker is not None and (worker.runtime, worker.digest) != (runtime, digest):
+        close_reader(record)
+        worker = None
+    child = None
+    try:
+        if worker is None:
+            with (root / "reader.lock").open("a+b") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    # The old reader can still be alive after a coordinator exit.
+                    return False
+                marker = RETAINED_MARKER + "=" + os.urandom(16).hex()
+                child = subprocess.Popen(
+                    [sys.executable, "-I", "-c", BOOT, runtime, "--repo", str(record.root), marker,
+                     "--reader-runtime", runtime, "--reader-digest", digest],
+                    cwd=root, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, bufsize=0, start_new_session=True,
+                    pass_fds=(lock.fileno(),))
+            worker = record._mailbox_reader = ReadWorker(child, runtime, digest, marker)
+        child = worker.process
+        item.update(status="running", pgid=child.pid, started_at=time.time(), retained=worker.marker)
+        write(root / item["id"] / "job.json", item)
+        command = item["id"].encode("ascii") + b"\n"
+        if child.stdin.write(command) != len(command):
+            raise OSError("incomplete retained worker dispatch")
+    except (*ERRORS, subprocess.SubprocessError):
+        close_reader(record, interrupt=True)
+        complete(record, item, {"ok": False, "error": "trusted action worker failed to launch"})
+    return True
 
 
 def start(record: Record, item: dict, name: str, processes: dict, *, limit: int | None = None) -> bool:
@@ -428,7 +578,7 @@ def launch(record: Record, item: dict, lock_path: Path, processes: dict) -> bool
                     "--repo", str(record.root), "--job", item["id"], "--gate", str(gate_read)],
                     cwd=path, stdin=subprocess.DEVNULL, stdout=output, stderr=errors,
                     start_new_session=True, pass_fds=(gate_read, lock.fileno()))
-            item.update(status="running", pgid=child.pid, started_at=time.time())
+            item.update(status="running", pgid=child.pid, started_at=time.time(), slot=lock_path.name)
             write(path / "job.json", item)
             processes[item["id"]] = child
             record._mailbox_processes = processes
@@ -443,11 +593,11 @@ def launch(record: Record, item: dict, lock_path: Path, processes: dict) -> bool
 
 
 def save_worker_work(record: Record, path: Path, item: dict, response: dict,
-                     runtime_verified: bool) -> None:
+                     runtime_verified: bool, *, before=(0, 0, 0, 0)) -> None:
     """Best-effort private diagnostics; never authority or an action result.
 
-    This fresh worker Record's lifetime is inclusive. Other Records/processes
-    are outside it. A missing/null observation is unavailable, never zero.
+    Fresh workers report the Record lifetime. Retained workers report a
+    per-dispatch delta. A missing/null observation is unavailable, never zero.
     """
     try:
         job, runtime_hash = item["id"], item["runtime_sha256"]
@@ -458,7 +608,7 @@ def save_worker_work(record: Record, path: Path, item: dict, response: dict,
                 or started < 0 or type(response.get("ok")) is not bool
                 or type(runtime_verified) is not bool):
             return
-        counts = record_work.difference((0, 0, 0, 0), record_work.snapshot(record))
+        counts = record_work.difference(before, record_work.snapshot(record))
         value = {"format": "house-worker-record-work-v1", "job": job,
                  "pid": os.getpid(), "started_at": started, "runtime_sha256": runtime_hash,
                  "runtime_verified": runtime_verified, "action_ok": response["ok"],
@@ -540,29 +690,69 @@ def worker_work(record: Record, job: str, run: str | None = None,
 def main(argv=None):
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument("--repo", required=True)
-    options.add_argument("--job", required=True)
-    options.add_argument("--gate", type=int, required=True)
+    mode = options.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--job")
+    mode.add_argument(RETAINED_MARKER, dest="reader")
+    options.add_argument("--gate", type=int)
+    options.add_argument("--reader-runtime")
+    options.add_argument("--reader-digest")
     args = options.parse_args(argv)
-    if not ID.fullmatch(args.job) or os.read(args.gate, 2) != b"go":
+    if args.reader:
+        return reader_main(args)
+    if not ID.fullmatch(args.job) or args.gate is None or os.read(args.gate, 2) != b"go":
         return 2
     os.close(args.gate)
     record = Record(args.repo)
-    path = record.common / "house-home" / "jobs" / args.job
-    item = read(path / "job.json")
-    if item["status"] != "running" or item["pgid"] != os.getpid():
+    return run_job(record, args.job)
+
+
+def reader_main(args) -> int:
+    if (args.gate is not None or not args.reader_runtime or
+            not ID.fullmatch(args.reader_digest or "")):
         return 2
+    record = Record(args.repo)
+    marker = RETAINED_MARKER + "=" + args.reader
+    for line in iter(lambda: sys.stdin.buffer.readline(66), b""):
+        if len(line) != 65 or not line.endswith(b"\n"):
+            return 2
+        job = line[:-1].decode("ascii")
+        if not ID.fullmatch(job):
+            return 2
+        if run_job(record, job, reader=(marker, args.reader_runtime, args.reader_digest)):
+            return 2
+    return 0
+
+
+def run_job(record: Record, job: str, *, reader=None) -> int:
+    path = record.common / "house-home" / "jobs" / job
+    item = read(path / "job.json")
+    if item["status"] != "running" or item["pgid"] != os.getpid() or item["id"] != job:
+        return 2
+    if reader is not None and (item.get("retained"), item["runtime"], item["runtime_sha256"]) != reader:
+        return 2
+    before = (0, 0, 0, 0) if reader is None else record_work.snapshot(record)
     runtime_verified = False
     try:
         runtime = Path(item["runtime"])
         if runtime.is_symlink() or hashlib.sha256(runtime.read_bytes()).hexdigest() != item["runtime_sha256"]:
             raise ValueError("trusted action runtime bytes changed")
         runtime_verified = True
+        if reader is not None and not retained_read(parse_action(item["argv"], item["resident"])):
+            raise ValueError("retained worker accepts only council reads")
         os.environ["EMBERHALL_ACTION_JOB"] = item["id"]
         value = execute(record, workspace_path(record, item["run"]),
                         item["resident"], item["run"], item["argv"], item["requestid"])
         response = {"ok": True, "result": value}
     except (*ERRORS, subprocess.SubprocessError) as error:
         response = {"ok": False, "error": type(error).__name__ + ": " + str(error)[:300]}
-    write(path / "result.json", response)
-    save_worker_work(record, path, item, response, runtime_verified)
+    finally:
+        if reader is not None:
+            os.environ.pop("EMBERHALL_ACTION_JOB", None)
+    # For a retained process the result is its completion signal. Publish
+    # diagnostics first so a coordinator can never race the observation.
+    if reader is None:
+        write(path / "result.json", response)
+    save_worker_work(record, path, item, response, runtime_verified, before=before)
+    if reader is not None:
+        write(path / "result.json", response)
     return 0

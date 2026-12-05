@@ -5,6 +5,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import threading
 import time
 import unittest
 import uuid
@@ -255,6 +256,187 @@ class JobTests(MailboxCase):
         reply = mailbox_jobs.result(self.record, job)
         self.assertFalse(reply["ok"])
         self.assertIn("before launch", reply["error"])
+
+
+class RetainedReadTests(MailboxCase):
+    def setUp(self):
+        super().setUp()
+        self.record._mailbox_runtime = self.runtime
+        self.record.append("arrive", self.resident, {"name": "Reader fixture"})
+        self.enterContext(patch.dict(os.environ, {mailbox_jobs.RETAIN_READS_ENV: "1"}))
+        self.addCleanup(mailbox_jobs.recover, self.record)
+
+    def enqueue(self, request, action="status"):
+        return mailbox_jobs.enqueue(self.record, self.run,
+            ["council", "--as", self.resident, action], request)
+
+    def collect_job(self, job, record=None):
+        record = record or self.record
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            mailbox_jobs.tick(record)
+            response = mailbox_jobs.result(record, job)
+            if response is not None:
+                return response
+            time.sleep(0.01)
+        self.fail("mailbox result did not arrive")
+
+    def fresh(self, job):
+        item = mailbox_jobs.read(self.private / "jobs" / job / "job.json")
+        processes = {}
+        self.assertTrue(mailbox_jobs.start(self.record, item, "worker", processes))
+        self.assertEqual(processes[job].wait(timeout=10), 0)
+        mailbox_jobs._finish_interrupted(self.record, item)
+        self.record._mailbox_processes.pop(job)
+        return mailbox_jobs.result(self.record, job)
+
+    def hold_dispatch(self):
+        """Keep a published job in flight until the fixture writes its pipe message."""
+        original = subprocess.Popen
+        held = []
+
+        def spawn(*args, **kwargs):
+            child = original(*args, **kwargs)
+            if any(arg.startswith(mailbox_jobs.RETAINED_MARKER + "=") for arg in args[0]):
+                send = child.stdin.write
+
+                def hold(command):
+                    held.append(lambda: send(command))
+                    return len(command)
+
+                child.stdin.write = hold
+            return child
+
+        return held, patch("house.mailbox_jobs.subprocess.Popen", side_effect=spawn)
+
+    def test_fixed_client_reuses_verified_history_and_keeps_fresh_authority(self):
+        request = self.start("council", "--as", self.resident, "--request", "retained-first", "status")
+        deadline = time.monotonic() + 12
+        while request.poll() is None and time.monotonic() < deadline:
+            mailbox.service(self.record, self.private, self.run)
+            mailbox_jobs.tick(self.record)
+            time.sleep(0.01)
+        output, errors = request.communicate(timeout=2)
+        self.assertEqual(request.returncode, 0, errors)
+        first = mailbox_jobs.jobs(self.record)[0]["id"]
+        second = self.enqueue("unchanged")
+        self.assertEqual(self.collect_job(second)["result"], json.loads(output))
+        self.assertEqual(self.fresh(self.enqueue("fresh-control"))["result"], json.loads(output))
+        self.record.append("say", self.resident, {"text": "External append"})
+        appended = self.enqueue("after-append")
+        self.assertEqual(self.collect_job(appended)["result"], json.loads(output))
+        unchanged = self.enqueue("after-append-again")
+        self.assertTrue(self.collect_job(unchanged)["ok"])
+        observations = [mailbox_jobs.worker_work(self.record, job)
+                        for job in (first, second, appended, unchanged)]
+        self.assertEqual(len({work["pid"] for work in observations}), 1)
+        counts = [work["record_work"] for work in observations]
+        self.assertGreater(counts[0]["replay_apply_attempts"], 0)
+        self.assertEqual([work["replay_apply_attempts"] for work in counts[1:]], [0, 1, 0])
+        self.assertTrue(all(work["ref_checks"] > 0 and work["append_apply_attempts"] == 0 for work in counts))
+
+        self.record.append("sleep", self.resident, {"through": len(self.record.read()[1]), "note": "Fixture"})
+        refused = self.collect_job(self.enqueue("retained-refusal"))
+        self.assertEqual(refused, self.fresh(self.enqueue("fresh-refusal")))
+        self.assertFalse(refused["ok"])
+        self.assertIn("active, awake resident and fixed room", refused["error"])
+
+    def test_concurrent_ticks_leave_a_live_foreign_read_alone(self):
+        # Pause dispatch while it owns the filesystem lock, then make a
+        # competing tick both during dispatch and while the child owns the job.
+        job = self.enqueue("concurrent")
+        foreign = Record(self.repo)
+        entered, release = threading.Event(), threading.Event()
+        original = mailbox_jobs.start_reader
+        errors = []
+
+        def paused(*args):
+            entered.set()
+            if not release.wait(5):
+                raise RuntimeError("competing tick did not run")
+            return original(*args)
+
+        def owner_tick():
+            try:
+                mailbox_jobs.tick(self.record)
+            except Exception as error:
+                errors.append(error)
+
+        held, hold = self.hold_dispatch()
+        with hold, patch("house.mailbox_jobs.start_reader", side_effect=paused) as start:
+            thread = threading.Thread(target=owner_tick)
+            thread.start()
+            try:
+                self.assertTrue(entered.wait(5))
+                mailbox_jobs.tick(foreign)
+                self.assertEqual(mailbox_jobs.jobs(foreign)[0]["status"], "queued")
+            finally:
+                release.set()
+                thread.join(5)
+            self.assertFalse(thread.is_alive())
+            self.assertFalse(errors)
+            self.assertEqual(start.call_count, 1)
+        with patch("house.mailbox_jobs._stop_process", side_effect=AssertionError("foreign worker interrupted")):
+            started = time.monotonic()
+            mailbox_jobs.tick(foreign)
+            self.assertLess(time.monotonic() - started, 2)
+            self.assertIsNone(mailbox_jobs.result(foreign, job))
+            self.assertEqual(len(held), 1)
+            held.pop()()
+            self.assertTrue(self.collect_job(job, foreign)["ok"])
+        self.assertEqual(mailbox_jobs.worker_work(self.record, job)["pid"],
+                         self.record._mailbox_reader.process.pid)
+
+    def test_worker_death_runtime_replacement_and_shutdown(self):
+        job = self.enqueue("killed")
+        # Dispatch no command bytes, leaving a real child waiting on its pipe.
+        _, hold = self.hold_dispatch()
+        with hold:
+            mailbox_jobs.tick(self.record)
+        dead = self.record._mailbox_reader.process
+        dead.kill()
+        dead.wait(timeout=5)
+        self.assertIn("interrupted", self.collect_job(job)["error"])
+        recovered = self.enqueue("after-death")
+        self.assertTrue(self.collect_job(recovered)["ok"])
+        old = self.record._mailbox_reader.process
+        self.assertIsNot(dead, old)
+
+        replacement = self.private / "replacement.pyz"
+        replacement.write_bytes(self.runtime.read_bytes())
+        with zipfile.ZipFile(replacement, "a") as archive:
+            archive.comment = b"distinct pinned runtime"
+        self.record._mailbox_runtime = replacement
+        switched = self.enqueue("after-runtime-change")
+        self.assertTrue(self.collect_job(switched)["ok"])
+        new = self.record._mailbox_reader.process
+        self.assertEqual(old.returncode, 0)
+        self.assertIsNot(old, new)
+        work = mailbox_jobs.worker_work(self.record, switched)
+        self.assertEqual(work["pid"], new.pid)
+        self.assertGreater(work["record_work"]["replay_apply_attempts"], 0)
+        stale = self.enqueue("queued-before-bytes-change")
+        with zipfile.ZipFile(replacement, "a") as archive:
+            archive.comment = b"bytes changed after queueing"
+        self.assertIn("before launch", self.collect_job(stale)["error"])
+        updated = self.enqueue("after-bytes-change")
+        self.assertTrue(self.collect_job(updated)["ok"])
+        self.assertEqual(new.returncode, 0)
+        updated_reader = self.record._mailbox_reader.process
+        self.assertIsNot(updated_reader, new)
+        mailbox_jobs.recover(self.record)
+        self.assertEqual(updated_reader.returncode, 0)
+        self.assertIsNone(self.record._mailbox_reader)
+        self.assertFalse(mailbox_jobs.lock_held(self.private / "jobs" / "reader.lock"))
+
+        active = self.enqueue("shutdown-while-running")
+        _, hold = self.hold_dispatch()
+        with hold:
+            mailbox_jobs.tick(self.record)
+        closing = self.record._mailbox_reader.process
+        mailbox_jobs.recover(self.record)
+        self.assertIsNotNone(closing.returncode)
+        self.assertIn("interrupted", mailbox_jobs.result(self.record, active)["error"])
 
 
 class CouncilActionTests(MailboxCase):
