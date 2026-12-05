@@ -1,9 +1,11 @@
 """Review retry scheduling against a disposable journal and real source rooms."""
+import json
 import shutil
+import subprocess
 from unittest.mock import patch
 
 from house import council, home, home_work, life, maintenance, providers, source_delivery
-from house.integrate import inspect_contribution
+from house.integrate import contribution_source, inspect_contribution
 from tests.support import HouseCase
 from tests.test_helper_staffing import migrate
 from tests.test_project_work import projects, start_data
@@ -160,3 +162,73 @@ class HelpBackoffTests(HouseCase):
         start = self.next_start(at)
         self.assertIsNone(start.args[1])
         self.assertEqual("build", start.kwargs["task_id"])
+
+    def test_wait_for_current_inspection_evidence_across_restart(self):
+        missing = {}
+        for run in ("late", "other"):
+            room, _ = self.candidate(run)
+            oid = home_work.git(room, "rev-parse", "HEAD:note.txt")
+            blob = room / ".git" / "objects" / oid[:2] / oid[2:]
+            missing[run] = (blob, blob.read_bytes())
+            blob.unlink()
+            self.request("review-" + run, run)
+        self.candidate("healthy")
+        self.request("review-healthy", "healthy")
+        self.upgrade()
+
+        # Git can resolve the stopped HEAD and changed paths without either blob.
+        contribution_source(self.record, "late", self.record.read_state())
+        with self.assertRaisesRegex(ValueError, "contribution diff unavailable"):
+            inspect_contribution(self.record, "late", "alice")
+        self.assertEqual("review-healthy", self.next_start().args[1])
+        self.start("healthy-reviewer", help_request="review-healthy", mode="review")
+
+        self.coordinator = home.Coordinator(self.record, self.coordinator.runtime)
+        private = self.coordinator.private
+        report_path = private / "late" / "contribution.json"
+        original = report_path.read_text()
+        foreign = (private / "healthy" / "contribution.json").read_text()
+        receipt = private / "late" / "integration.json"
+        commit = json.loads(original)["commit"]
+        report_path.write_text("{}")
+        receipt.write_text(json.dumps({"run": "late", "status": "integrated"}))
+        self.coordinator.resolve_completed_help()
+        self.assertEqual("pending", self.record.read_state()["life"]["requests"]["review-late"]["status"])
+        report_path.write_text(original)
+        receipt.write_text(json.dumps({"run": "late", "status": "integrated",
+                                       "contribution": json.loads(foreign)["commit"]}))
+        self.coordinator.resolve_completed_help()
+        self.assertEqual("pending", self.record.read_state()["life"]["requests"]["review-late"]["status"])
+        self.assertEqual("Contribution diff is unavailable for inspection.",
+                         home.inspect(self.record)["deferred_reviews"]["review-late"]["reason"])
+        receipt.unlink()
+
+        blob, content = missing["late"]
+        blob.write_bytes(content)
+        report_path.write_text(foreign)
+        self.assertEqual("blocked", home.inspect(self.record)["deferred_reviews"]["review-late"]["status"])
+        report_path.write_text(original)
+        self.assertNotIn("review-late", home.inspect(self.record)["deferred_reviews"])
+        blob.unlink()
+        self.assertIn("review-late", home.inspect(self.record)["deferred_reviews"])
+        blob.write_bytes(content)
+        with patch("house.integrate.probe_inspection_diff",
+                   side_effect=subprocess.TimeoutExpired("git diff", 2)):
+            self.assertEqual("blocked", home.inspect(self.record)["deferred_reviews"]["review-late"]["status"])
+        self.assertEqual("review-late", self.next_start().args[1])
+        with self.assertRaisesRegex(ValueError, "source reviewer must be independent"):
+            self.start("author-attempt", resident="resident-late", help_request="review-late", mode="review")
+        self.start("late-reviewer", help_request="review-late", mode="review")
+        self.assertNotIn("review-late", home.inspect(self.record)["workload"]["pending_help"])
+        receipt.write_text(json.dumps({"run": "late", "status": "prepared", "contribution": commit}))
+        self.coordinator.resolve_completed_help()
+        self.assertEqual("assigned", self.record.read_state()["life"]["requests"]["review-late"]["status"])
+        receipt.write_text(json.dumps({"run": "late", "status": "integrated", "contribution": commit}))
+        self.coordinator.resolve_completed_help()
+        life_state = self.record.read_state()["life"]
+        requests = life_state["requests"]
+        self.assertEqual({"review-late", "review-other", "review-healthy"}, set(requests))
+        self.assertEqual("resolved", requests["review-late"]["status"])
+        self.assertEqual("pending", requests["review-other"]["status"])
+        self.assertEqual(["late-reviewer"], [run for run, item in life_state["runs"].items()
+                                            if item.get("help_request") == "review-late"])

@@ -28,6 +28,7 @@ from .providers import install_after_review, review_queue_changed
 
 
 INSPECTION_LIMIT = 64_000
+REVIEW_PROBE_TIMEOUT = 2
 PROSE_FILE_LIMIT = 64_000
 PROSE_TOTAL_LIMIT = 256_000
 PROSE_PATH_LIMIT = 64
@@ -77,6 +78,19 @@ def changed_paths(workspace: Path, base: str, commit: str) -> list[str]:
                              "--no-renames", "--name-only", "-z", base, commit, "--"],
                             cwd=workspace, capture_output=True, check=True, timeout=30).stdout
     return [p.decode("utf-8") for p in output.split(b"\0") if p]
+
+
+def inspection_diff_command(report: dict) -> list[str]:
+    return ["git", "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
+            "--no-renames", "--no-color", report["base"], report["commit"], "--"]
+
+
+def probe_inspection_diff(workspace: Path, report: dict) -> None:
+    """Check the current committed diff without retaining its output or fetching objects."""
+    subprocess.run(inspection_diff_command(report), cwd=workspace, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, env={**os.environ, "GIT_NO_LAZY_FETCH": "1",
+                                                  "GIT_NO_REPLACE_OBJECTS": "1"},
+                   check=True, timeout=REVIEW_PROBE_TIMEOUT)
 
 
 def require_resident_changes(workspace: Path, base: str, commit: str) -> None:
@@ -375,8 +389,7 @@ def inspect_contribution(
             if not chunk:
                 raise ValueError("bundle metadata exceeds response budget")
             chunk = chunk[:len(chunk) * 3 // 4]
-    command = ["git", "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
-               "--no-color", report["base"], report["commit"], "--"]
+    command = inspection_diff_command(report)
     if path is not None:
         command.append(path)
     diff_bytes, diff_has_more, _, _ = _stream_bounded_slice(
