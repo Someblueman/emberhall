@@ -21,7 +21,8 @@ assert.match(text(root),/Muse’s remaining allowance/);
 assert.match(text(root),/Independent reviews go oldest first/);
 const sourceLinks=()=>all(root).filter(node=>node.id?.startsWith('steward-order-source-'));
 const headings=['5-december-2026','models--30-november-2026','reviews-and-docs--30-november-2026',
-                'rooms-again--29-november-2026','house-time--5-december-2026'];
+                'rooms-again--29-november-2026','house-time--5-december-2026',
+                'installed--course-correction-15-november-owner-migration-course-correction-20261115'];
 assert.equal(sourceLinks().map(link=>link.href.split('#')[1]).join(),headings.join());
 
 root.replaceChildren();
