@@ -175,12 +175,14 @@ def execute(record, workspace, resident, run, argv, requestid):
         for argv in (base, base + ["--publish"], base + ["--reject", "No"],
                      base + ["--path", "note.md"],
                      ["council", "--as", self.resident, "status"],
-                     ["checkpoint", "--as", self.resident, "--task", "x", "--token", "x"],
                      ["runtime-refresh", "--as", self.resident, "--task", "x"],
                      ["runtime-test", "--as", self.resident, "--task", "x", "--token", "x"],
                      ["review-complete", "--as", self.resident, "--task", "x", "--token", "x"]):
             self.assertEqual(mailbox_jobs.lane(self.record, {
                 "argv": argv, "run": self.run, "resident": self.resident, "lane": "inspection"}), "worker")
+        self.assertEqual(mailbox_jobs.lane(self.record, {
+            "argv": ["checkpoint", "--as", self.resident, "--task", "x", "--token", "x"],
+            "run": self.run, "resident": self.resident, "lane": "worker"}), "checkpoint")
         for argv in (base + ["--inspect", "--publish"], base + ["--inspect", "--reject", "No"],
                      base + ["--inspect", "--repo", "/tmp"],
                      base + ["--inspect", "--artifacts-from=/tmp"],

@@ -139,18 +139,19 @@ class MailboxFairnessTests(fixtures.MailboxCase):
                    if item["requestid"] == "mailbox-" + self.run + "-" + key)
         return key, job, self.private / "jobs" / job["id"]
 
-    def test_mailbox_checkpoint_collects_and_refills_before_reap(self):
+    def test_mailbox_checkpoint_collects_before_reap_but_leaves_launch_to_reap(self):
         key, finished, path = self.queued_action()
         finished.update(status="running", retained="finished-reader")
         mailbox_jobs.write(path / "job.json", finished)
         mailbox_jobs.write(path / "result.json", {"ok": True, "result": {"finished": True}})
-        _, queued, _ = self.queued_action()
+        _, _, queued = self.queued_action()
         with patch.object(mailbox_jobs, "start", return_value=True) as start, \
              patch.object(mailbox_jobs, "retained_read", return_value=False):
             self.coordinator.service_mailboxes()
         self.assertEqual({"finished": True}, self.reply(key)["result"])
-        self.assertEqual(queued["id"], start.call_args.args[1]["id"])
         self.assertEqual("done", mailbox_jobs.read(path / "job.json")["status"])
+        start.assert_not_called()
+        self.assertEqual("queued", mailbox_jobs.read(queued / "job.json")["status"])
 
     def test_mailbox_checkpoint_collects_but_does_not_launch_during_install_pause(self):
         key, finished, path = self.queued_action()

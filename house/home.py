@@ -2362,11 +2362,9 @@ class Coordinator:
         if (poll_workers and not self.stopping and self.action_polls_left
                 and time.monotonic() >= self.next_action_poll and mailbox_jobs.poll_needed(self.record)):
             self.action_polls_left -= 1
-            # A resident can exit between passes. Leave admission to reap if
-            # any room needs its exit checked, including reconnected groups.
-            launch_new = all(running.process is not None and running.process.poll() is None
-                             for running in self.running.values())
-            self.poll_action_workers(launch_new=launch_new)
+            # Collect finished work only. New jobs start in reap, after exited
+            # residents are handled, so no queued action outlives its resident.
+            self.poll_action_workers(launch_new=False)
         for run in tuple(self.running):
             service_trace.call(self, "mailbox.service", mailbox.service,
                                self.record, self.private, run, trace_run=run)

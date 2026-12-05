@@ -111,7 +111,7 @@ def capture(root, archive, envelope):
             fixture.require(lifetime, 'coordinator did not launch the requested worker')
             child = target._mailbox_processes[job]
             try:
-                coordinator.service_mailboxes()
+                coordinator.service_mailboxes(poll_workers=False)
                 code = child.wait(timeout=30)
                 lifetime['terminal'] = time.monotonic_ns()
             finally:

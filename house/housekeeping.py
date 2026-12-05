@@ -247,7 +247,7 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
             report["checkouts"].append({"name": name, "status": status, "bytes": size})
             report["bytes"] += size
         # Read RESUME.md and prune while source integration is excluded.
-        tidy_checkpoints(record, state, private, now, report, apply=apply)
+        tidy_checkpoints(record, state, private, now, report, apply=apply, jobs=jobs)
     if retained:
         # Outside the integration lock: packing must never hold up a merge.
         with (private / "records.lock").open("a+b") as lock:
@@ -259,19 +259,45 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
     return report
 
 
-def tidy_checkpoints(record: Record, state: dict, private: Path, now: float, report: dict,
-                     *, apply: bool) -> None:
-    """Remove old private checkpoints that no active run or recovery entry needs."""
-    root = private / "checkpoints"
-    if root.is_symlink() or not root.is_dir():
-        return
+CHECKPOINTS_KEPT = 3  # The newest few stay even unnamed: a recovery note may still be under review.
+
+
+def _named_checkpoints(root: Path, keys: list[str]) -> set[str] | None:
+    """Keys that the shared checkout's docs or evidence name, or None if unknown."""
+    if not keys:
+        return set()
     try:
+        found = subprocess.run(["git", "grep", "-h", "-o", "-F", *[arg for key in keys for arg in ("-e", key)],
+                                "--", "docs", "evidence"],
+                               cwd=root, capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if found.returncode not in (0, 1):
+        return None
+    return set(found.stdout.decode("ascii", "replace").split())
+
+
+def tidy_checkpoints(record: Record, state: dict, private: Path, now: float, report: dict,
+                     *, apply: bool, jobs: set[str]) -> None:
+    """Remove old private checkpoints that no active run, open job or recovery note needs."""
+    root = private / "checkpoints"
+    if root.is_symlink() or not root.is_dir() or "*" in jobs:
+        return
+    folders = [path for path in root.iterdir() if not path.is_symlink() and path.is_dir()]
+    folders.sort(key=lambda path: (path / "job.json").stat().st_mtime if (path / "job.json").is_file() else now,
+                 reverse=True)
+    named = _named_checkpoints(record.root, [path.name for path in folders])
+    try:
+        # The recovery guide may name a bundle before that edit is committed.
         resume = (record.root / "docs" / "RESUME.md").read_text()
     except (OSError, ValueError):
         return
+    if named is None:
+        return
+    named |= {path.name for path in folders if path.name in resume}
     runs = state.get("life", {}).get("runs", {})
-    for path in root.iterdir():
-        if path.name in resume or path.is_symlink() or not path.is_dir():
+    for path in folders[CHECKPOINTS_KEPT:]:
+        if path.name in named:
             continue
         metadata = path / "job.json"
         if metadata.is_symlink() or not metadata.is_file():
@@ -292,11 +318,17 @@ def tidy_checkpoints(record: Record, state: dict, private: Path, now: float, rep
             job = _json(metadata)
             binding = job.get("binding") if job else None
             run = binding.get("run") if isinstance(binding, dict) else None
-            if not isinstance(run, str) or not run or runs.get(run, {}).get("status") == "active":
+            if (not isinstance(run, str) or not run or run in jobs
+                    or runs.get(run, {}).get("status") == "active"):
                 continue
             size = _size(path)
             if apply:
-                _remove(path)
+                try:
+                    _remove(path)
+                except OSError:
+                    reason = "checkpoint could not be removed"
+                    report["kept"][reason] = report["kept"].get(reason, 0) + 1
+                    continue
             report["checkpoints"]["jobs"] += 1
             report["checkpoints"]["bytes"] += size
             report["bytes"] += size

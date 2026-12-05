@@ -313,6 +313,44 @@ class HousekeepingTests(unittest.TestCase):
         self.assertIn("skipped", report)
         self.assertTrue(room.exists())
 
+    def test_checkpoint_pruning_keeps_open_jobs_named_and_newest_and_survives_errors(self):
+        checkpoints = self.private / "checkpoints"
+        (self.root / "docs").mkdir(exist_ok=True)
+        (self.root / "docs" / "RESUME.md").write_text("no checkpoints named here\n")
+        evidence = self.root / "evidence"
+        evidence.mkdir(exist_ok=True)
+        (evidence / "checkpoint.json").write_text('{"bundle": "checkpoints/tracked/checkpoint.bundle"}\n')
+        subprocess.run(["git", "add", "evidence/checkpoint.json"], cwd=self.root, check=True)
+        self.runs["finished"] = {"status": "completed"}
+        self.runs["busy"] = {"status": "completed"}
+        old = NOW - housekeeping.RECORD_SECONDS - 10
+        keys = ("newest-a", "newest-b", "newest-c", "busy", "tracked", "stuck", "expired")
+        for index, key in enumerate(keys):
+            folder = checkpoints / key
+            folder.mkdir(parents=True)
+            (folder / "job.lock").touch()
+            (folder / "checkpoint.bundle").write_bytes(b"bundle")
+            run = "busy" if key == "busy" else "finished"
+            (folder / "job.json").write_text(json.dumps({"binding": {"run": run}}))
+            mtime = old + (100 - index if key.startswith("newest") else -index)
+            os.utime(folder / "job.json", (mtime, mtime))
+        job = self.private / "jobs" / ("b" * 64)
+        job.mkdir(parents=True)
+        (job / "job.json").write_text(json.dumps({"run": "busy", "status": "running"}))
+        real_remove = housekeeping._remove
+
+        def remove(path):
+            if path.name == "stuck":
+                raise PermissionError("held")
+            real_remove(path)
+
+        with patch.object(housekeeping, "_remove", side_effect=remove):
+            applied = self.sweep(apply=True)
+        self.assertEqual(1, applied["checkpoints"]["jobs"])
+        self.assertEqual(1, applied["kept"].get("checkpoint could not be removed"))
+        left = {path.name for path in checkpoints.iterdir()}
+        self.assertEqual(set(keys) - {"expired"}, left)
+
     def test_prunes_only_old_unlocked_checkpoints_without_recovery_references(self):
         checkpoints = self.private / "checkpoints"
         docs = self.root / "docs"
