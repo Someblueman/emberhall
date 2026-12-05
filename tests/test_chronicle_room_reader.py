@@ -38,6 +38,7 @@ const before=JSON.stringify(frame);
 const change=(id,value)=>{get(id).value=value;get(id).listeners.change();};
 const draw=()=>{root.replaceChildren();renderChronicleRoom(root);};
 let visitedRoom=null,visitedSequence=null;
+const chooseRoom=choose;
 choose=id=>{visitedRoom=id;};jumpToSequence=(seq,afterJump)=>{visitedSequence=seq;afterJump?.();};
 `,ctx);
         vm.runInContext(process.argv[2],ctx);
@@ -65,6 +66,29 @@ change('chronicle-room','archive');assert.match(text(root),/1 of 7 recorded chan
 assert.equal(get('chronicle-next').disabled,true);assert.equal(all(root).filter(n=>n.tag==='article').length,1);
 assert.doesNotMatch(text(root),/Room 2|Room 8/);assert.equal(JSON.stringify(frame),before);
 change('chronicle-room','door');assert.match(text(root),/No room changes.*No opening date is guessed/);
+''')
+
+    def test_open_room_redraws_navigation_only_when_changing_floors(self):
+        self.run_js(r'''
+choose=chooseRoom;
+rooms[1].floor=1;
+selectedFloor=0;
+draw();
+document.querySelectorAll=()=>[];
+nodes.overview=new Element('button');
+const renderedFloors=[];
+const selectionUpdates=[];
+render=()=>renderedFloors.push(selectedFloor);
+drawHouse=selectionOnly=>selectionUpdates.push(selectionOnly);
+roomPanel=dormControls=()=>{};
+get('chronicle-open-study-8').listeners.click();
+assert.equal(selected,'study');
+assert.deepEqual(renderedFloors,[1]);
+assert.deepEqual(selectionUpdates,[]);
+assert.equal(document.activeElement,card);
+get('chronicle-open-study-8').listeners.click();
+assert.deepEqual(renderedFloors,[1]);
+assert.deepEqual(selectionUpdates,[true]);
 ''')
 
     def test_enter_brings_search_results_into_view_without_interrupting_composition(self):
@@ -288,6 +312,10 @@ rooms[0].history=[event(1)];
 rooms[1].floor=1;
 rooms[2].status='closed';
 rooms.push({id:'loft',name:'<script>Loft</script>',status:'construction',floor:2,history:[event(6,'room-plan')]});
+document.querySelectorAll=()=>[];
+nodes.overview=new Element('button');
+render=drawHouse=roomPanel=dormControls=()=>{};
+choose=id=>{visitedRoom=id;chooseRoom(id);};
 draw();
 // Event 4 is not in data.frames ([2,3,8]), yet Archive is present at the viewed moment.
 change('chronicle-room','archive');
