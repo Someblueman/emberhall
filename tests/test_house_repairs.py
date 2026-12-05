@@ -188,7 +188,8 @@ class RepairFocusTests(unittest.TestCase):
         state["tasks"]["finished-room-task"] = {"project": "rooms", "status": "done", "ready": True, "until": 0}
         owner_note = home.closing_line(state, "alice")
         self.assertIn("project-done", owner_note)
-        self.assertIn("fix a visible site bug", owner_note)
+        self.assertIn("Then use your house focus", owner_note)
+        self.assertNotIn("site bug", owner_note)
         self.assertIn("--project rooms and --ready", owner_note)
         self.assertIn("Do not sleep having done neither", owner_note)
         self.assertIn("No house project has a task you can claim now", home.focus_prompt(state, "room"))
@@ -198,8 +199,10 @@ class RepairFocusTests(unittest.TestCase):
             prompt = home.focus_prompt(state, "room")
             self.assertIn("No house project has a task you can claim now", prompt)
             self.assertNotIn("create the next piece", prompt)
-            for words in ("docs/SITE_REPAIRS.md", "first unchecked", "If the list is missing", "site/",
-                          "exact files it owns", "Claim it before editing", "Do not sleep BLOCKED"):
+            self.assertNotIn("docs/SITE_REPAIRS.md", prompt)
+            for words in ("opening its next piece", "rooms (Better rooms), milestone: Make the rooms legible.",
+                          "--project <its key> and --ready", "exact files it owns", "Only if every remaining piece",
+                          "broken control on the public site that you have met yourself", "Do not sleep BLOCKED"):
                 self.assertIn(words, prompt)
         state["tasks"]["room-task"].update(status="open", until=0)
         prompt = home.focus_prompt(state, "improve")
@@ -234,9 +237,9 @@ class RepairFocusTests(unittest.TestCase):
             private = coordinator.private / run
             prompt = (private / "prompt.txt").read_text()
             self.assertIn(f"HOUSE FOCUS for this run ({focus})", prompt)
-            self.assertIn("HOUSE REPAIRS (Steward, 26 November", prompt)
-            self.assertIn("the website keeps crashing", prompt)
-            self.assertIn("docs/SITE_REPAIRS.md", prompt)
+            self.assertIn("HOUSE TIME (Steward, 5 December", prompt)
+            self.assertIn("work on house projects instead of repairs", prompt)
+            self.assertNotIn("website keeps crashing", prompt)
         self.assertEqual(2, coordinator.focus_record()["count"])
 
     def test_house_research_takes_one_explorer_turn_before_repairs(self):

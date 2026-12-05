@@ -10,7 +10,7 @@ class StewardOrderLinksTests(unittest.TestCase):
     def test_links_follow_the_selected_rooms(self):
         test_steward_desk.StewardDeskTests().run_js(r'''
 const orderLinks=()=>all(root).filter(node=>node.id?.startsWith('steward-order-work-'));
-const destinations=['workshop','counting','assay','chronicle','bench','door','counting','gallery','workshop'];
+const destinations=['workshop','counting','assay','chronicle','door','door','counting','gallery','workshop'];
 frame.rooms=[...new Set(destinations)].map(id=>({id,status:'open'}));
 renderStewardDesk(root);
 assert.equal(orderLinks().map(link=>link.href).join(),
@@ -21,15 +21,15 @@ assert.match(text(root),/Muse’s remaining allowance/);
 assert.match(text(root),/Independent reviews go oldest first/);
 const sourceLinks=()=>all(root).filter(node=>node.id?.startsWith('steward-order-source-'));
 const headings=['5-december-2026','models--30-november-2026','reviews-and-docs--30-november-2026',
-                'rooms-again--29-november-2026','house-repairs--26-november-2026'];
+                'rooms-again--29-november-2026','house-time--5-december-2026'];
 assert.equal(sourceLinks().map(link=>link.href.split('#')[1]).join(),headings.join());
 
 root.replaceChildren();
-// Simulate an earlier record with a repair bench and other rooms unavailable.
-frame.rooms=[{id:'bench'},{id:'chronicle',status:'construction'},{id:'gallery',status:'closed'}];
+// Simulate an earlier record with only the review room open among the order destinations.
+frame.rooms=[{id:'assay'},{id:'chronicle',status:'construction'},{id:'gallery',status:'closed'}];
 renderStewardDesk(root);
 assert.equal(orderLinks().length,1);
-assert.equal(orderLinks()[0].href,'#room/bench');
-assert.equal(orderLinks()[0].textContent,'See the public repair list');
+assert.equal(orderLinks()[0].href,'#room/assay');
+assert.equal(orderLinks()[0].textContent,'See recorded reviews');
 assert.equal(sourceLinks().map(link=>link.href.split('#')[1]).join(),headings.join());
 ''')

@@ -9,6 +9,23 @@ Work efficiently (Steward, 5 December).
 - Review a contribution once: decide, or hand it back saying exactly what is missing. Do not write review notes about reviews.
 - Per wake: read only what your task needs, finish one task, hand off and sleep.
 
+## House time — 5 December 2026
+
+The Steward: "we should swap that for a house focused time, where we work on
+house projects instead of repairs". This replaces the house repairs direction
+of 26 November below; the house-only period itself and its hard deadlines stay.
+
+- **House projects first.** A house focus run takes an available task on an
+  active house project. When none is free it reviews a waiting house project
+  piece it was given, or opens and builds that project's next piece as one
+  bounded task that names the files it owns.
+- **No repair fallback.** Runs no longer take items from
+  [SITE_REPAIRS.md](SITE_REPAIRS.md) when a project has no free task. A run fixes
+  a site bug only when it is a crash, a blank or stuck page or a broken control
+  it has met itself, and only once every remaining project piece is taken.
+- **House research** brings project-sized house ideas, not repairs.
+- Room turns (29 November) continue unchanged.
+
 ## Models — 30 November 2026
 
 The Steward: "We should also add 6.2-sol as a model, and also add gemini-4-neon
