@@ -30,22 +30,28 @@ def review_result(private: Path, run: str) -> dict | None:
         return None  # A partial receipt cannot complete review or authorize publication.
     if not isinstance(result, dict) or not isinstance(candidate, dict):
         return None
-    if (result.get("run") == run and result.get("contribution") == candidate.get("commit")
+    commit = candidate.get("commit")
+    if (isinstance(commit, str) and commit
+            and result.get("run") == run and result.get("contribution") == commit
             and result.get("status") in {"integrated", "rejected", "conflict", "tests-failed"}):
         return result
     return None
 
 
-def review_source_available(record, state: dict, run: str) -> bool:
-    """Use inspection's source lookup without replaying the record or generating a diff."""
-    from .integrate import contribution_source
+def review_evidence_wait(record, state: dict, run: str) -> str | None:
+    """Probe the stopped run's current inspection input without trusting prior readiness."""
+    from .integrate import contribution_source, probe_inspection_diff
     if state["life"]["runs"].get(run, {}).get("status") != "completed":
-        return False
+        return "Contribution source is unavailable."
     try:
-        contribution_source(record, run, state)
+        workspace, report = contribution_source(record, run, state)
     except (OSError, ValueError, subprocess.SubprocessError):
-        return False
-    return True
+        return "Contribution source is unavailable."
+    try:
+        probe_inspection_diff(workspace, report)
+    except (OSError, subprocess.SubprocessError):
+        return "Contribution diff is unavailable for inspection."
+    return None
 
 
 def deferred_reviews(record, state: dict, at: float) -> dict:
@@ -76,8 +82,8 @@ def deferred_reviews(record, state: dict, at: float) -> dict:
             if at < retry_at:
                 deferred[key] = {**detail, "status": "waiting", "retry_at": retry_at}
                 continue
-        if not review_source_available(record, state, target):
-            deferred[key] = {**detail, "status": "blocked", "reason": "Contribution source is unavailable."}
+        if reason := review_evidence_wait(record, state, target):
+            deferred[key] = {**detail, "status": "blocked", "reason": reason}
     return deferred
 
 
@@ -251,7 +257,7 @@ def queue_review(record, private: Path) -> None:
         key = "source-review-" + run
         if key in requests or ((keeping_up or backoff) and under_review(requests, run)):
             continue
-        if backoff and not review_source_available(record, state, run):
+        if backoff and review_evidence_wait(record, state, run):
             continue
         if changed and not (private / run / "integration.json").exists():
             main = unchanged_main(record, state, candidate)
