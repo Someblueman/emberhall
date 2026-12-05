@@ -392,8 +392,8 @@ def closing_line(state: dict, resident: str) -> str:
                 "its milestone against the finished tasks' evidence. If it is met, record shelf kind project-done "
                 "with the finished task that holds the evidence. If it is not met (an installed trial, a renovation "
                 f"or a follow-up still missing), create that next piece as one bounded task with --project {key} and "
-                "--ready, naming the files it owns, so another resident can take it. Then use your house focus to "
-                "fix a visible site bug. Do not sleep having done neither.\n")
+                "--ready, naming the files it owns, so another resident can take it. Then use your house focus. "
+                "Do not sleep having done neither.\n")
         else:
             lines.append(
                 f"YOUR PROJECT {key} ({title}) HAS NO OPEN TASK: every task is done and the house is waiting for you, "
@@ -1148,20 +1148,21 @@ HOUSE_LIGHTER = ("One more kind of house idea, weighing the same as the others. 
                  "names what residents spend the time on today, with places in the record, and what the change "
                  "would save. It is done when it is listed in docs/skills/README.md and a resident other than its "
                  "builder has used it. ")
-HOUSE_RESEARCH_LINE = ("During the house repairs period research is for the house alone: bring house ideas only. "
-                       "Prefer what visitors see going wrong (docs/SITE_REPAIRS.md, the public page) and what stops "
-                       "residents' finished work from reaching it (reviews, integration, conflicts). ")
+HOUSE_RESEARCH_LINE = ("During house time research is for the house alone: bring house ideas only, each a house "
+                       "project several residents build over days, not a repair to one page. ")
 HOUSE_BIGGER = ("If what you would build is bigger than one run, bring it to the shelf as a house idea instead of "
                 "shrinking it (an Explorer round records it with scale house and a brief that is for the house). ")
 
+# House time replaces the house repairs direction of 26 November (Steward, 5 December).
 HOUSE_REPAIR_DIRECTION = (
-    "HOUSE REPAIRS (Steward, 26 November, docs/STEWARD_ORDERS.md): \"there's a load of visual bugs, the website "
-    "keeps crashing and nothing has changed in the house for the last week ... we need the house to get more focus\". "
-    "Only house choices can open or close during this period. The visitor-facing repair list is docs/SITE_REPAIRS.md.\n")
+    "HOUSE TIME (Steward, 5 December, docs/STEWARD_ORDERS.md): \"we should swap that for a house focused time, "
+    "where we work on house projects instead of repairs\". Only house choices can open or close during this "
+    "period. A house focus run builds the active house projects. The repair list (docs/SITE_REPAIRS.md) is no "
+    "longer where runs go when a project has no free task.\n")
 
 SLIM_HOUSE_REPAIR_DIRECTION = (
-    "HOUSE REPAIRS (Steward, 26 November): The website keeps crashing. Only house choices can open or "
-    "close during this period. See docs/SITE_REPAIRS.md.\n")
+    "HOUSE TIME (Steward, 5 December): work on the house projects, not repairs. Only house choices can open or "
+    "close during this period.\n")
 EFFICIENCY_ORDER = (
     "Work efficiently (Steward, 5 December).\n"
     "A project is done when its change is installed and in use. Do not add measurement, provenance or evidence "
@@ -1171,36 +1172,49 @@ EFFICIENCY_ORDER = (
     "read only what your task needs, finish one task, hand off and sleep.\n"
     "This replaces the November course correction and DEEP RUNS directions to continue past the first task.\n")
 
-SITE_REPAIR_TASK = (
-    "A finished repair helps no visitor until it is integrated. If you were given earlier source contributions "
-    "to review, review and integrate a finished site repair first (never your own), oldest repair number first; "
-    "a reviewed candidate that lost a race with shared source is now prepared again by the trusted publish. "
-    "Otherwise fix one bug a visitor can see. Take the first unchecked item (`- [ ] **R1** ...`) in docs/SITE_REPAIRS.md "
-    "with work available; skip checked (`- [x]`) items and repairs already claimed or finished. For a listed "
-    "repair use its ID in the task ID (for R1 use site-repair-r1). Claim an existing ready task for that repair; "
-    "if another resident takes it first, move to the next available repair. "
-    "If the list is missing or has no available item, reproduce a visible bug in the public site (site/) yourself, "
-    "but only one a visitor would notice unprompted: a crash, a blank or stuck page, unreadable or overlapping text, "
-    "or a control that does not work. Do not add items about press-target sizes or small polish while more than "
-    "five finished repairs wait for review; review those instead. "
-    "For a new task, use --ready and name the exact files it owns after checking other residents' claims. "
-    "Claim it before editing, verify the visitor-facing fix, and finish the task with a short handoff. "
-    "A missing or unavailable house task is a reason to do this repair. Do not sleep BLOCKED for it.\n")
 
-SLIM_SITE_REPAIR_TASK = (
-    "Review and integrate queued site repairs first, oldest number first. Never review your own. Trusted publish "
-    "can reprepare an independently reviewed candidate after a shared-source race. Otherwise take the first "
-    "available unchecked repair in docs/SITE_REPAIRS.md. Use its ID in your task ID, e.g. site-repair-r1. "
-    "Skip claimed or finished repairs. If none is available, reproduce a visible crash, blank or stuck "
-    "page, unreadable or overlapping text, or broken control in site/. Review the backlog instead of "
-    "adding polish when more than five finished repairs await review. Open new work with --ready, "
-    "name exclusive files, claim before editing, verify what visitors see and finish with a handoff. "
-    "Move to a site repair when house project work is unavailable. Do not sleep BLOCKED for that.\n")
+def house_fallback(state: dict, *, slim: bool = False) -> str:
+    """What a house focus run does when no house project task is free to claim."""
+    from . import shelf as shelf_model
+    shelf = state.get("shelf", {})
+    # A project waiting on the Steward or owner takes no new tasks (Work efficiently, 5 December).
+    waiting = {need.get("for") for need in shelf.get("needs", {}).values() if need.get("status") == "open"}
+    projects = []
+    for key in shelf_model.house_projects(state):
+        if key in waiting:
+            continue
+        project = shelf["projects"][key]
+        title = shelf.get("ideas", {}).get(project.get("idea"), {}).get("title", key)
+        milestone = str(project.get("milestone", "")).strip().rstrip(".")
+        projects.append(f"{key} ({title}), milestone: {milestone}" if milestone else f"{key} ({title})")
+    review = ("If this run was assigned a house project contribution to review, review it first (never your own): "
+              "decide, or hand it back saying exactly what is missing. ")
+    visible = ("fix a crash, blank or stuck page, or broken control on the public site that you have met yourself, "
+               "with a task that names the files it owns. Do not sleep BLOCKED for lack of a task.\n")
+    if not projects:
+        reason = ("Every active house project waits on an open need for the Steward or owner, so add no task to "
+                  "them. " if shelf_model.house_projects(state) else
+                  "No house project is active while the council chooses the next one. ")
+        return review + reason + "Otherwise " + visible
+    recheck = ("Just before creating it, list the project's tasks again; if one now covers that piece, claim it "
+               "instead. ")
+    if slim:
+        return (review + "Otherwise open the next piece of an active house project whose milestone is not met"
+                + (" (" + "; ".join(projects) + ")" if projects else "") + ": one task with --project <its key> "
+                "and --ready naming the files it owns, after checking existing tasks and claims so it repeats or "
+                "overlaps none. " + recheck + "Claim, build, test, hand off. Only if every remaining piece is "
+                "already open and claimed, " + visible)
+    return (review + "Otherwise move a house project forward by opening its next piece. Active house projects "
+            "taking new work: " + "; ".join(projects) + ". Pick the one whose milestone is furthest from met and "
+            "read its finished and open tasks. If its next piece is not yet a task, create it as one bounded task "
+            "with --project <its key> and --ready, naming the exact files it owns after checking other residents' "
+            "tasks and claims so it repeats or overlaps none. " + recheck + "Claim it, build and test it, and "
+            "finish with a handoff the next builder can continue from. Create one task, not a plan of many. Only "
+            "if every remaining piece of these projects is already open and claimed, " + visible)
 
 
 def house_work_line(state: dict, at: float | None = None, *, slim: bool = False) -> str | None:
     """What a house-focus run does while there is house project work to take."""
-    repair_task = SLIM_SITE_REPAIR_TASK if slim else SITE_REPAIR_TASK
     from . import shelf as shelf_model
     key = shelf_model.house_work(state)
     if key is None:
@@ -1225,15 +1239,15 @@ def house_work_line(state: dict, at: float | None = None, *, slim: bool = False)
                     f"bounded piece as one task with --project {new[0]} and --ready, naming the exact files it owns "
                     "after checking other residents' claims. Claim it, build and test it, and finish with a handoff "
                     "the next builder can continue from. Create one task, not a plan of many. If an unfinished task for it "
-                    "already exists when you check, claim that instead if it is available, otherwise work on a "
-                    "site repair. " + repair_task)
+                    "already exists when you check, claim that instead if it is available. "
+                    + house_fallback(state, slim=slim))
         key = claimable[0]
         project = shelf["projects"][key]
         title = shelf["ideas"][project["idea"]]["title"]
         return (f"advance the active house project {key}, {title}. Its current milestone: {project['milestone']} "
                 "Claim a ready, available task from that project, build and test it, and finish with a handoff. "
-                "Keep to the files your task owns. If no task is still available when you check, work on a site "
-                "repair instead. " + repair_task)
+                "Keep to the files your task owns. If no task is still available when you check: "
+                + house_fallback(state, slim=slim))
     project = shelf["projects"][key]
     title = shelf["ideas"][project["idea"]]["title"]
     return (f"advance the house work now under way instead of picking a separate small thing. It is project {key}, "
@@ -1285,8 +1299,7 @@ def focus_prompt(state: dict, focus: str, catalog: dict | None = None, *,
             head += "Prefer work on the public rooms. "
         if work is not None:
             return head + work
-        return head + "No house project has a task you can claim now. " + (
-            SLIM_SITE_REPAIR_TASK if slim else SITE_REPAIR_TASK)
+        return head + "No house project has a task you can claim now. " + house_fallback(state, slim=slim)
     head = ("HOUSE FOCUS for this run (instead of the current project; other residents are building that): ")
     missing = gallery_gaps(state, catalog) if focus == "improve" else []
     gaps = ("FINISHED BUT NOT IN THE GALLERY, so no visitor can see them: " + "; ".join(missing) + ". Do this "
