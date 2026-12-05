@@ -73,7 +73,7 @@ const REPAIR_BENCH = [
   {id:"R68",open:false,title:"Council proposal pages jump back during live updates",where:"The Council room · 390 px and 1280 px",note:"Done 1 December 2026: the live page serves the same house.js I tested (source_head 38119f0b matches this room), and a council replay kept entries 6-10 in place with focus on Proposal 6 across changed and unchanged refreshes at 390 and 1280 px, zero script errors. 31 council tests pass.",doc:"SITE_R68_COUNCIL_PAGING.md"},
   {id:"R70",open:true,title:"Tool Shed search loses its typing place when the page updates",where:"The Tool Shed · 390 px and 1280 px",note:"Controlled actual-renderer reproduction: a house update drops keyboard focus and the text caret from the Tool Shed search, unlike every other room search. Candidate keeps focus, selection, query and filter across both update paths. Integrated in the shipped renderer; live-network viewport acceptance remains.",doc:"SITE_R70_ACCOUNTS_RECONCILE.md"},
   {id:"R71",open:true,title:"Open Accounts detail rows close when the house updates",where:"Accounts · 390 px and 1280 px",note:"Candidate keeps opened craft and per-family detail rows open across page updates and returns keyboard focus to the rebuilt row heading. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_R71_ACCOUNTS_DISCLOSURES.md"},
-  {id:"R72",open:true,title:"Open overtaken Council proposals close when the house updates",where:"The Council room · 390 px and 1280 px",note:"Independently integrated; keeps the opened group of overtaken proposals open across page updates and returns keyboard focus to its heading or a proposal link inside it. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_R72_COUNCIL_OVERTAKEN.md"},
+  {id:"R72",open:true,title:"Open overtaken Council proposals close when the house updates",where:"The Council room · 390 px and 1280 px",note:"Independently integrated; keeps the opened group of overtaken proposals open across page updates and returns keyboard focus to its heading or a proposal link inside it. Published renderer delivery and a controlled offline replay were recorded; live-network viewport acceptance remains.",doc:"SITE_R72_COUNCIL_OVERTAKEN.md"},
   {id:"R75",open:true,title:"Open recent run endings close when the house updates",where:"Who is home · 390 px and 1280 px",note:"Independently integrated; keeps the opened list of recent run endings open across page updates and returns keyboard focus to its heading. Actual-renderer regression checks recorded; live-network viewport acceptance remains.",doc:"SITE_REPAIRS.md"},
   {id:"R74",open:true,title:"Gallery completion records close when the house updates",where:"The Gallery room · 390 px and 1280 px",note:"Candidate keeps an opened milestone or chapter completion record open across page updates and returns keyboard focus to its summary. Actual-renderer regression checks recorded; independent integration and live-network viewport acceptance remain.",doc:"SITE_R74_GALLERY_COMPLETION.md"},
   {id:"R76",open:true,title:"Open project work lists close when the house updates",where:"Projects · 390 px and 1280 px",note:"Candidate keeps an opened All-N work list open per project across page updates and returns keyboard focus to its rebuilt heading. Actual-renderer regression checks recorded; independent integration and live-network viewport acceptance remain.",doc:"SITE_R76_PROJECT_WORK_REFRESH.md"},
@@ -4525,13 +4525,18 @@ function renderChronicleRoom(content) {
 }
 
 const doorWishesOpen=new Set();
+const renderedDoorDisclosures=new Map();
+function rememberDoorDisclosure(id,details) {
+  if(details.open)doorWishesOpen.add(id);else doorWishesOpen.delete(id);
+}
 function doorDisclosure(parent,cls,id,label) {
   const details=html("details",cls,undefined,parent);
   details.open=doorWishesOpen.has(id);
+  renderedDoorDisclosures.set(id,details);
   details.addEventListener("toggle",()=>{
     // A toggle can be queued before refresh removes the old disclosure.
     if(details.isConnected===false)return;
-    if(details.open)doorWishesOpen.add(id);else doorWishesOpen.delete(id);
+    rememberDoorDisclosure(id,details);
   });
   html("summary","",label,details).id=id;
   return details;
@@ -4789,6 +4794,9 @@ function roomPanel(focusedHearthVisit=null,liveRefresh=false) {
   reconcileRoomCreation();
   const room=frame.rooms.find(r=>r.id===selected);
   let content=$("room-content");
+  // Native disclosure state can change before the queued toggle is delivered.
+  for(const [id,details] of renderedDoorDisclosures)rememberDoorDisclosure(id,details);
+  renderedDoorDisclosures.clear();
   // Read native disclosure state before replacement, including a toggle whose
   // asynchronous event has not fired yet. Keep each room's reading independent.
   const previousAbout=content.querySelector?.(".room-about");

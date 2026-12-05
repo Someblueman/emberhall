@@ -191,12 +191,14 @@ selected='door';roomPanel();
 const first=wishDetails();
 assert(first,'door wish disclosure rendered');
 assert.equal(first.open,false);
-first.open=true;first.listeners.toggle();
-assert(run("doorWishesOpen.has('door-wish-0')"));
-run('roomPanel()');
+first.open=true;
+// The browser updates .open immediately and delivers toggle in a later task.
+first.children[0].focus();
+run('refreshView(false)');
 const rebuilt=wishDetails();
 assert(rebuilt&&rebuilt!==first,'refresh rebuilds the disclosure');
 assert.equal(rebuilt.open,true,'opened list survives the update');
+assert.equal(document.activeElement,rebuilt.children[0],'focus stays on the rebuilt summary');
 // A toggle queued before the refresh, firing on the removed node, must not
 // close the list the reader is still reading.
 first.isConnected=false;first.open=false;first.listeners.toggle();
@@ -205,7 +207,9 @@ run('roomPanel()');
 assert(wishDetails().open);
 // And a stale open toggle must not reopen a list the reader closed.
 const live=wishDetails();
-live.open=false;live.listeners.toggle();
+live.open=false;
+run('roomPanel()');
+assert.equal(wishDetails().open,false,'a pending close survives the update');
 assert(!run("doorWishesOpen.has('door-wish-0')"));
 first.open=true;first.listeners.toggle();
 assert(!run("doorWishesOpen.has('door-wish-0')"),'stale toggle does not reopen the closed list');
