@@ -7417,6 +7417,19 @@ function latestHistoryVersion() {
   return reader?.historyContractVersion??reader?.runReceiptVersion??1;
 }
 const HISTORY_RELOAD="Reload this page to open the newer house record.";
+let recordNeedsReload=false;
+function showRecordReload() {
+  recordNeedsReload=true;
+  $("record-load").hidden=false;
+  const reload=$("record-reload");
+  if(reload)reload.hidden=false;
+  if($("error").textContent!==HISTORY_RELOAD)$("error").textContent=HISTORY_RELOAD;
+}
+function clearRecordReload() {
+  recordNeedsReload=false;
+  const reload=$("record-reload");
+  if(reload)reload.hidden=true;
+}
 async function readBoundedCurrentSnapshot(response,retryMissing=true,prior=0) {
   const decode=raw=>JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));
   const listing=await boundedBytes(response.body,8000000);
@@ -7482,6 +7495,7 @@ async function loadRecord(useHistory) {
       recovery.scrollIntoView({block:"start"});
     });
     retry.addEventListener("click",()=>{if(!refreshPending)return refresh(retryHistory);});
+    $("record-reload")?.addEventListener("click",()=>window.location.reload());
     recoveryReady=true;
   }
   retry.setAttribute("aria-disabled","true");retry.textContent="Trying…";
@@ -7523,14 +7537,14 @@ async function loadRecord(useHistory) {
     // Verify both history answers before replacing either the present or visible selection.
     if(boundedNavigation||boundedHistoryEnabled) {
       if(boundedNavigation?.snapshot().pendingSequence!=null) {
-        recovery.hidden=true;
+        if(!recordNeedsReload)recovery.hidden=true;
         return false;
       }
       const companions=await prepareHistoryCompanions(publicationIdentity(next));
       // Installing a publication cancels the reader for the previous one.
       // Let the visitor's pending event open before the next publication check.
       if(boundedNavigation?.snapshot().pendingSequence!=null) {
-        recovery.hidden=true;
+        if(!recordNeedsReload)recovery.hidden=true;
         return false;
       }
       boundedPresentCompanions=companions;
@@ -7540,7 +7554,8 @@ async function loadRecord(useHistory) {
     if(boundedNavigation&&!current) {
       installBoundedNavigation(next);
       updateHistoryBounds();
-      recovery.hidden=true;return true;
+      clearRecordReload();
+      recovery.hidden=true;$("error").textContent="";return true;
     }
     const nextIndex=current?next.frames.length-1:next.frames.findIndex(moment=>moment.seq===frame.seq);
     if(nextIndex<0)throw new Error("The selected moment is missing from this publication");
@@ -7566,7 +7581,9 @@ async function loadRecord(useHistory) {
       if(catalog)preserveRefreshPosition(()=>renderAuxiliaryViews(current));
     }
     const recovered=!recovery.hidden;
-    const recoveryHadFocus=document.activeElement===retry||document.activeElement===recovery;
+    const recoveryHadFocus=document.activeElement===retry||document.activeElement===recovery||
+      Boolean(document.activeElement&&document.activeElement===$("record-reload"));
+    clearRecordReload();
     recovery.hidden=true;$("error").textContent="";
     notice.textContent=recovered?"The house record is available again.":"";
     // The recovery panel is disappearing; leave its keyboard visitor in the loaded view.
@@ -7578,7 +7595,7 @@ async function loadRecord(useHistory) {
   }catch(error){
     retryHistory=useHistory;
     recovery.hidden=false;notice.textContent="";
-    if(error.message===HISTORY_RELOAD)$("error").textContent=HISTORY_RELOAD;
+    if(recordNeedsReload||error.message===HISTORY_RELOAD)showRecordReload();
     else if(data&&useHistory)$("error").textContent="The house history could not be loaded. The last remembered snapshot is still here.";
     else $("error").textContent=data?"A newer record could not be loaded. The last remembered snapshot is still here.":"The house record could not be loaded. You can try again now.";
     if(!data){
@@ -7607,7 +7624,7 @@ async function watch() {
     if(!response.ok)return;
     const head=await response.json();
     if(Number.isSafeInteger(head?.history_portions_version)&&head.history_portions_version>latestHistoryVersion()){
-      if($("error").textContent!==HISTORY_RELOAD)$("error").textContent=HISTORY_RELOAD;
+      showRecordReload();
       return;
     }
     if(head&&typeof head.journal_head==="string"&&
