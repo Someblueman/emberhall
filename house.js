@@ -2433,7 +2433,7 @@ function renderRecentGrowth() {
     link.href="#shelf-card";
   }
   if(!boundedNavigation&&data.history?.current_only&&historyLength()>1) {
-    workshopButton(box,"Load room and project history",ensureHistory);
+    workshopButton(box,"Load room and project history",ensureHistory).id="growth-load-history";
   }else if(changes.length)renderGrowthPages(box,changes,sameMoment?focusId:null);
   else {
     growthPage=0;
