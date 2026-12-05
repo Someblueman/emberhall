@@ -108,6 +108,18 @@ get('gallery-room-previous').listeners.click();
 refreshView();assert.equal(document.activeElement,get('gallery-room-display'));
 ''')
 
+    def test_refresh_keeps_focus_on_the_full_gallery_link(self):
+        self.run_renderer(r'''
+show();
+const collectionLink=()=>all(root).find(node=>node.href==='#gallery-view');
+const original=collectionLink();
+original.focus();
+roomPanel=show;lighting=accounts=drawHouse=renderViewContext=renderCollection=renderRecentGrowth=renderLately=()=>{};
+refreshView();
+assert.notEqual(collectionLink(),original);
+assert.ok(document.activeElement===collectionLink(),'The replacement Gallery link should keep keyboard focus');
+''')
+
     def test_room_content_only_appears_when_open(self):
         self.run_renderer(r'''
 for(const id of ['room-content','room-kicker','room-title','room-description','room-context'])nodes[id]=new Element('div');
