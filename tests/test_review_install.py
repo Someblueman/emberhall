@@ -479,6 +479,23 @@ class ReviewInstallTests(HouseCase):
         self.assertEqual(runtime.selected(self.record), self.active)
         self.assertIsNone(owner_upgrade.pending_install(self.private))
 
+    def test_owner_install_sees_runtime_renames_and_unusual_names_after_request(self):
+        self.migrate()
+        for change in ("rename", "space"):
+            with self.subTest(change=change):
+                request = owner_upgrade.request_install
+                with patch.object(owner_upgrade, "authenticate_owner"):
+                    request(self.record, "alice", f"upgrade-20261204-owner-{change}", "Owner fixture")
+                if change == "rename":
+                    git(self.repo, "mv", "house/example.py", "docs/example.txt")
+                else:
+                    (self.repo / "house/with space é.py").write_text("# Later runtime module\n")
+                self.commit("Later change")
+                self.assertFalse(self.install())
+                error = json.loads((self.private / "owner-install-error.json").read_text())
+                self.assertIn("runtime code changed after the request", error["reason"])
+                self.assertEqual(runtime.selected(self.record), self.active)
+
     def test_live_group_reconnects_and_its_original_client_still_works(self):
         self.migrate()
         self.candidate()
