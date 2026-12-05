@@ -3929,7 +3929,12 @@ function renderCharterRoom(content) {
   const records=html("ul","charter-sections",undefined,panel);
   for(const rule of rules) {
     const item=html("li","charter-section",undefined,records);
-    html("strong","",titleFor(rule,"proposal"),item);
+    html("h5","",titleFor(rule,"proposal"),item);
+    if(typeof rule.text==="string"&&rule.text.trim()) {
+      renderProposalWording(rule,item);
+    } else {
+      html("p","small","This snapshot does not include the rule wording.",item);
+    }
     councilRecordLink(html("div","",undefined,item),"proposal",rule);
   }
 }
