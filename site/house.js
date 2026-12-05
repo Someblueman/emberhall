@@ -4682,7 +4682,9 @@ function roomPassages(panel, from) {
   const nav=html("nav","room-passages",undefined,panel);
   nav.setAttribute("aria-label","Continue through the house");
   for(const [id,title] of destinations) {
-    const link=html("a","",`${title} →`,nav);link.href=`#room/${id}`;
+    const link=html("a","",`${title} →`,nav);
+    link.id=`room-link-passage-${from}-to-${id}`;
+    link.href=`#room/${id}`;
   }
 }
 function renderWorkshopInterior(content) {
