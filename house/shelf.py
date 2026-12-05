@@ -1232,7 +1232,7 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
     elif kind in {"need-raise", "need-withdraw", "need-answer"}:
         require(worth_since(state) is not None, "unknown shelf action")
         need_action(state, data, actor, at, sequence)
-    elif kind in {"project-done", "project-drop", "project-extend-vote"}:
+    elif kind in {"project-done", "project-drop", "project-extend-vote", "project-drop-vote"}:
         project_action(state, data, actor, at, sequence)
     else:
         raise ValueError("unknown shelf action")
@@ -1247,6 +1247,17 @@ def project_action(state: dict, data: dict, actor: str, at: float, sequence: int
     require(key in shelf["projects"] and shelf["projects"][key]["status"] == "active", "project is not active")
     project = shelf["projects"][key]
     note = text(data, detail)
+    if kind == "project-drop-vote":
+        from .project_work import DROP_VOTE_HOURS, stalled_for
+        require(actor != project["owner"], "project owner cannot vote to drop")
+        require(stalled_for(project, at, DROP_VOTE_HOURS),
+                f"project must have no progress for {DROP_VOTE_HOURS} hours before a drop vote")
+        votes = project.setdefault("drop_votes", {})
+        require(actor not in votes, "resident already voted to drop")
+        votes[actor] = {"reason": note, "sequence": sequence}
+        if len(votes) == 3:
+            drop(shelf, key, "\n".join(vote["reason"] for vote in votes.values()), at, sequence)
+        return
     steward = (kind == "project-drop" and checked_since(state) is not None
                and actor == state.get("council", {}).get("authorized_by"))
     if kind != "project-extend-vote":

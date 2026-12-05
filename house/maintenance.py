@@ -2,7 +2,7 @@
 
 These receipts are cooperative operator attribution, not cryptographic identity.
 The operator authenticates GitHub before appending; resident tools expose neither
-operation. Initial authorization and all council state remain untouched.
+operation. Initial authorization remains untouched.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from types import MappingProxyType
 from . import council
 from .governance import canonical, digest
 from .model import require
-from .providers import install_after_review
+from .providers import COUNCIL_STALLS, install_after_review
 
 OPENCODE_APPROVAL = (
     "Owner report, 13 November 2026: opencode should work now as well\n"
@@ -353,7 +353,7 @@ def enact_great_work(state: dict, event: dict) -> None:
     council.render(state, event, key)
 
 
-def apply(state: dict, event: dict) -> None:
+def apply(state: dict, event: dict, *, prior_events=()) -> None:
     _owner(state, event)
     data, scope = event["data"], event["data"]["scope"]
     seq = state["sequence"] + 1
@@ -444,6 +444,17 @@ def apply(state: dict, event: dict) -> None:
             current["resident_returns"] = True
         if scope == NAMING_SCOPE:
             current["resident_names"] = True
+        if scope == COUNCIL_STALLS:
+            from .project_work import seed_progress
+            seed_progress(state, prior_events)
+            for proposal in state["proposals"].values():
+                if proposal["status"] != "pending":
+                    continue
+                if proposal.get("mode") == "renovation":
+                    reason = "Installs now follow independent review and integration (4 December)."
+                else:
+                    reason = "Closed with the council tidy of 5 December; propose again if still wanted."
+                proposal.update(status="lapsed", lapse_reason=reason)
         if scope == GROWTH_SCOPE:
             from .building import initialize
             initialize(state)

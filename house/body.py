@@ -307,12 +307,16 @@ def voting_view(state: dict, identities: dict, event_times: dict, origins: dict 
         # A pending renovation whose every file the Steward's own upgrade has since installed asks nothing more.
         delivered = (installed_by_upgrade(state, proposal, proposed_at)
                      if closed is None and proposal["status"] == "pending" and "renovation" in proposal else None)
+        closure = delivered
+        if closed is not None:
+            closure = _closure(state, key, proposal, closed)
+        elif proposal["status"] == "lapsed":
+            closure = {"how": "lapsed", "reason": label(proposal["lapse_reason"], 200)}
         proposals.append({"id": key, "title": label(proposal.get("title", key), 200),
             "mode": proposal.get("mode", "legacy"), "author": person(proposal.get("author", origins.get(key, {}).get("actor", "unrecorded"))),
             "status": proposal["status"], "rule_status": rule.get("status"),
             "stale": closed is not None or delivered is not None,
-            **({"closure": _closure(state, key, proposal, closed)} if closed is not None else
-               {"closure": delivered} if delivered is not None else {}),
+            **({"closure": closure} if closure is not None else {}),
             "reason": label(proposal.get("reason", ""), 20000),
             "text": proposal["text"][:100000],
             "proposed_at": proposal.get("proposed_at", origins.get(key, {}).get("at")),
@@ -527,7 +531,7 @@ def replay(events: list, context: dict, *, lesson_sequences=None) -> list:
             except (ValueError, TypeError, AttributeError):
                 pass
         former_name = state["residents"].get(actor, {}).get("name") if state else None
-        state = apply_event(state, event)
+        state = apply_event(state, event, prior_events=events)
         if op == "rename":
             name_history.setdefault(actor, []).append({"from": label(former_name, 100),
                 "to": label(state["residents"][actor]["name"], 100), "sequence": seq, "at": at})

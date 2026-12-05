@@ -32,9 +32,9 @@ class WarmMailboxTests(HouseCase):
     def counted(self, callback):
         applied = []
         original = record_module.apply_event
-        def apply(state, event):
+        def apply(state, event, **kwargs):
             applied.append(event["id"])
-            return original(state, event)
+            return original(state, event, **kwargs)
         with patch("house.record.apply_event", side_effect=apply):
             result = callback()
         return result, applied

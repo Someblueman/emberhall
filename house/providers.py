@@ -117,6 +117,7 @@ REVIEW_LOAD = "upgrade-20261204-review-load"
 REVIEW_LOOP = "upgrade-20261204-review-loop"
 HELP_BACKOFF = "upgrade-20261204-help-backoff"
 EFFICIENCY = "upgrade-20261205-efficiency"
+COUNCIL_STALLS = "upgrade-20261205-council-stalls"
 
 
 def housekeeping_changed(state: dict) -> bool:
@@ -141,6 +142,10 @@ def help_backoff_changed(state: dict) -> bool:
 
 def efficiency_changed(state: dict) -> bool:
     return EFFICIENCY in state.get("maintenance", {}).get("migrations", {})
+
+
+def council_stalls_changed(state: dict) -> bool:
+    return COUNCIL_STALLS in state.get("maintenance", {}).get("migrations", {})
 
 
 def install_after_review(state: dict) -> bool:

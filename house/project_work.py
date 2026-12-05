@@ -11,10 +11,11 @@ SCOPE = "project-work-routing-20261114"
 ADMISSION_SECONDS = 900
 PLANNING_RETRY_HOURS = (3, 6, 12, 24)
 STALL_HOURS = 48
+DROP_VOTE_HOURS = STALL_HOURS + 24
 INTEGRATION_NOTICE = "house-integration-v1 "
 
 
-def _integrated_run(event: dict, runs: dict, sequence: int) -> dict | None:
+def _integrated_run(event: dict, runs: dict, sequence: int) -> str | None:
     """Recognize the journal notice emitted for a successful terminal receipt."""
     if event["op"] != "say" or not event["data"]["text"].startswith(INTEGRATION_NOTICE):
         return None
@@ -28,7 +29,7 @@ def _integrated_run(event: dict, runs: dict, sequence: int) -> dict | None:
     if not isinstance(run_id, str):
         return None
     run = runs.get(run_id)
-    if (not run or run["status"] != "completed" or run["ended_sequence"] >= sequence
+    if (not run or run["status"] != "completed" or run.get("ended_sequence", sequence) >= sequence
             or event["actor"] == run["resident"] or event["actor"] != receipt.get("actor")):
         return None
     if type(receipt.get("test_exit")) is not int or receipt["test_exit"] != 0:
@@ -42,16 +43,122 @@ def _integrated_run(event: dict, runs: dict, sequence: int) -> dict | None:
     if (request != "integrated-for-review-install:" + run_id and not
             re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", request)):
         return None
-    return run
+    return run_id
+
+
+def _assigned_task(run: dict, requests: dict) -> str | None:
+    task = run.get("task")
+    if task is None and run["mode"] == "work":
+        return requests.get(run.get("help_request"), {}).get("task")
+    return task
+
+
+def _has_work_artifact(task: dict) -> bool:
+    return any(not path.startswith(("evidence/", "research/", "docs/")) for path in task["artifacts"])
+
+
+def _mark_progress(state: dict, key: str | None, at: float) -> None:
+    project = state.get("shelf", {}).get("projects", {}).get(key)
+    if project and project["status"] == "active" and at > project["last_progress_at"]:
+        project["last_progress_at"] = at
+        project.pop("drop_votes", None)
+
+
+def _integration_progress(state: dict, event: dict, sequence: int) -> None:
+    life = state.get("life", {})
+    runs = life.get("runs", {})
+    run = _integrated_run(event, runs, sequence)
+    if run is None:
+        return
+    tasks = state["tasks"]
+    assigned = _assigned_task(runs[run], life.get("requests", {}))
+    _mark_progress(state, tasks.get(assigned, {}).get("project"), event["at"])
+    for key in state["project_run_tasks"].get(run, {}):
+        _mark_progress(state, tasks[key].get("project"), event["at"])
+
+
+def seed_progress(state: dict, events) -> None:
+    """Recover the clocks and run task links once, from the verified migration prefix."""
+    through = state["sequence"]
+    require(len(events) >= through, "council-stalls migration requires the verified journal prefix")
+    for project in state.get("shelf", {}).get("projects", {}).values():
+        if project["status"] == "active":
+            project["last_progress_at"] = events[project["started_sequence"] - 1]["at"]
+    for task in state["tasks"].values():
+        if "project" in task and task["status"] == "done" and _has_work_artifact(task):
+            _mark_progress(state, task["project"], events[task["finished_at"] - 1]["at"])
+
+    run_tasks = state["project_run_tasks"] = {}
+    runs = state.get("life", {}).get("runs", {})
+    if not runs:
+        return
+    active = {}
+    for sequence, event in enumerate(events[:through], 1):
+        op, data, actor = event["op"], event["data"], event["actor"]
+        if op == "life" and data["kind"] == "run-start":
+            active[data["resident"]] = data["run"]
+        elif op == "life" and data["kind"] == "run-finish":
+            active.pop(runs[data["run"]]["resident"], None)
+        elif op in {"claim", "finish"} and actor in active:
+            run_tasks.setdefault(active[actor], {})[data["task"]] = True
+        elif op == "say":
+            _integration_progress(state, event, sequence)
+
+
+def track_progress(state: dict, event: dict, sequence: int) -> None:
+    """Keep project progress in state so vote validation needs only the current clock."""
+    op, data, at = event["op"], event["data"], event["at"]
+    if op == "shelf" and data["kind"] == "choice-vote" and "trial" not in data:
+        project = state["shelf"]["projects"].get(data["choice"])
+        if project and project["status"] == "active" and project["started_sequence"] == sequence:
+            project["last_progress_at"] = at
+    elif op in {"claim", "finish"}:
+        key = data["task"]
+        for run_id, run in state.get("life", {}).get("runs", {}).items():
+            if run["status"] == "active" and run["resident"] == event["actor"]:
+                state["project_run_tasks"].setdefault(run_id, {})[key] = True
+                break
+        task = state["tasks"][key]
+        if op == "finish" and "project" in task and _has_work_artifact(task):
+            _mark_progress(state, task["project"], at)
+    elif op == "say":
+        _integration_progress(state, event, sequence)
+
+
+def stalled_for(project: dict, at: float, hours: int) -> bool:
+    progress = project.get("last_progress_at")
+    return project["status"] == "active" and progress is not None and at - progress >= hours * 3600
+
+
+def drop_vote_projects(state: dict, at: float, resident: str) -> list[str]:
+    from . import providers, shelf_gate
+    if not providers.council_stalls_changed(state) or not shelf_gate.enabled(state) or not shelf_gate.policy(state):
+        return []
+    eligible = []
+    for key, project in state.get("shelf", {}).get("projects", {}).items():
+        if resident == project["owner"] or resident in project.get("drop_votes", {}):
+            continue
+        if not stalled_for(project, at, DROP_VOTE_HOURS) or active_project(state, key, at) is None:
+            continue
+        due = shelf.project_due(state, project)
+        if due is None or at < due:
+            eligible.append(key)
+    return eligible
 
 
 def stalled_projects(state: dict, events: list[dict], at: float, *, owner: str | None = None) -> dict:
     """Find stalled projects from verified journal state and its ordered events."""
     from . import providers
+    store = state.get("shelf", {})
+    if providers.council_stalls_changed(state):
+        return {key: {"owner": project["owner"], "title": store["ideas"][project["idea"]]["title"],
+                      "last_progress_at": project["last_progress_at"],
+                      "hours": int((at - project["last_progress_at"]) // 3600)}
+                for key, project in store.get("projects", {}).items()
+                if (owner is None or owner == project["owner"]) and stalled_for(project, at, STALL_HOURS)}
     if not providers.efficiency_changed(state):
         return {}
     cutoff = at - STALL_HOURS * 3600
-    store = state.get("shelf", {})
     projects = {key: project for key, project in store.get("projects", {}).items()
                 if project["status"] == "active" and (owner is None or owner == project["owner"])
                 and events[project["started_sequence"] - 1]["at"] <= cutoff}
@@ -64,8 +171,7 @@ def stalled_projects(state: dict, events: list[dict], at: float, *, owner: str |
         if project not in projects:
             continue
         task_projects[task_id] = project
-        if task["status"] == "done" and any(not path.startswith(("evidence/", "research/", "docs/"))
-                                            for path in task["artifacts"]):
+        if task["status"] == "done" and _has_work_artifact(task):
             progress[project] = max(progress[project], events[task["finished_at"] - 1]["at"])
 
     # Private receipts can be pruned. Their journal notices are durable, and
@@ -80,12 +186,11 @@ def stalled_projects(state: dict, events: list[dict], at: float, *, owner: str |
             event = events[index]
             if not pending or event["at"] <= earliest:
                 break
-            run = _integrated_run(event, runs, index + 1)
-            if run is None:
+            run_id = _integrated_run(event, runs, index + 1)
+            if run_id is None:
                 continue
-            task = run.get("task")
-            if task is None and run["mode"] == "work":
-                task = requests.get(run.get("help_request"), {}).get("task")
+            run = runs[run_id]
+            task = _assigned_task(run, requests)
             linked = {task_projects.get(task)} & pending
             # Unassigned runs can pick up project work. Use actual claims or
             # finishes by the contributor within that run, including old runs

@@ -81,7 +81,7 @@ def prepare(record: Record, actor: str, scope: str, approval_file: Path, source_
             "wrong owner instruction bytes")
     snapshot = wake_policy.source_snapshot(record.root)
     require(snapshot["source_head"] == source_commit, "reviewed source commit changed")
-    state, _, _ = record.read()
+    state, events, _ = record.read()
     live_install = install_after_review(state)
     if live_install:
         from .renovation import require_clean_main
@@ -143,7 +143,7 @@ def prepare(record: Record, actor: str, scope: str, approval_file: Path, source_
         for run in preview.get("life", {}).get("runs", {}).values():
             run["status"] = "completed"
     apply_event(preview, {"op": "owner-migrate", "actor": actor, "id": "owner-upgrade-preview",
-                         "at": max(time.time(), state["at"]), "data": data})
+                         "at": max(time.time(), state["at"]), "data": data}, prior_events=events)
     plan_path = private / f"owner-upgrade-{scope}-{source_commit}.json"
     if plan_path.exists():
         existing = json.loads(plan_path.read_text())

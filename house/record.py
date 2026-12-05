@@ -179,7 +179,7 @@ class Record:
             event = json.loads(raw)
             require(canonical(event) == raw, "noncanonical event")
             record_work.bump(self, 2)
-            state = apply_event(state, event)
+            state = apply_event(state, event, prior_events=events)
             events.append(event)
             parent = oid
         assert state is not None
@@ -215,7 +215,7 @@ class Record:
                      "at": max(time.time(), state["at"]), "data": data}
             require(len(canonical(event)) <= 8000000, "event exceeds 8 MB")
             record_work.bump(self, 3)
-            next_state = apply_event(state, event)
+            next_state = apply_event(state, event, prior_events=events)
             oid = self.commit(event, head)
             self.git("update-ref", REF, oid, head)
             return {"request": request, "sequence": next_state["sequence"], "head": oid,

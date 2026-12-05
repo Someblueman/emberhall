@@ -79,7 +79,7 @@ def inspect(record: Record) -> dict:
         status["deferred_reviews"] = deferred_reviews(record, state, at)
         status["workload"] = review_demand(state, status["workload"], record.common / "house-home",
                                            False, status["deferred_reviews"])
-    if providers.efficiency_changed(state):
+    if providers.efficiency_changed(state) or providers.council_stalls_changed(state):
         status["stalled_projects"] = project_work.stalled_projects(state, events, at)
     return status
 
@@ -1781,13 +1781,12 @@ class Coordinator:
     def prompt(self, state: dict, run: str, resident: str, workspace: Path, client: Path,
                help_request: dict | None) -> str:
         efficient = providers.efficiency_changed(state)
+        current, events, _ = self.record.read()
+        assigned = current["life"]["runs"][run]
+        at = max(time.time(), current["at"])
         stalled = {}
         if efficient:
-            current, events, _ = self.record.read()
-            assigned = current["life"]["runs"][run]
-            stalled = project_work.stalled_projects(current, events, max(time.time(), current["at"]), owner=resident)
-        else:
-            assigned = self.record.read()[0]["life"]["runs"][run]
+            stalled = project_work.stalled_projects(current, events, at, owner=resident)
         # Only the journal's one-use admission selects the reviewed prose. The
         # assignment and the enacted policy still render from trusted state.
         slim = "candidate_wake" in assigned
@@ -1841,6 +1840,8 @@ class Coordinator:
                     f"Your project {key} ({item['title']}) has had no installed or integrated change for "
                     f"{item['hours']} hours. Close it with project-done if the milestone is met, narrow it, "
                     "drop it, or raise one need naming what blocks it. Do not add measurement or evidence tasks.\n")
+        for key in project_work.drop_vote_projects(current, at, resident):
+            assignment += f"Project {key} has stalled. You may record a shelf project-drop-vote with a reason.\n"
         person = state["residents"].get(resident)
         naming = state.get("maintenance", {}).get("resident_names") is True
         if person:

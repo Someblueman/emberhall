@@ -123,7 +123,7 @@ class VerifiedJournal:
             snapshot, state = 0, None
         try:
             for event in JournalEvents(self, snapshot, self.length):
-                state = apply_event(state, event)
+                state = apply_event(state, event, prior_events=self)
         except (EOFError, KeyError, TypeError, ValueError):
             self.reset()
             snapshot, state = 0, None

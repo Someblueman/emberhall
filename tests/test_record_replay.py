@@ -18,7 +18,10 @@ class IncrementalReplayTests(HouseCase):
         self.record.append("arrive", "carol", {"name": "Carol"})
         applied = []
         real = record_module.apply_event
-        with patch("house.record.apply_event", lambda state, event: applied.append(event) or real(state, event)):
+        def observe(state, event, **kwargs):
+            applied.append(event)
+            return real(state, event, **kwargs)
+        with patch("house.record.apply_event", observe):
             state, events, head = self.record.read()
         self.assertEqual(1, len(applied), "only Carol's arrival was replayed")
         self.assertEqual(self.fresh(), (state, events, head))

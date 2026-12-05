@@ -4,6 +4,7 @@ from __future__ import annotations
 from . import shelf
 from .governance import digest
 from .model import require
+from .providers import council_stalls_changed
 
 # Bind executable semantics to the exact resident-written proposal. A different
 # work-selection policy needs matching implementation, not a magic title or ID.
@@ -142,7 +143,7 @@ SUPPORTED_POLICIES = {POLICY_SHA256: 1, REVISED_POLICY_SHA256: 2, GREAT_POLICY_S
 RESEARCH = frozenset({"explore-start", "explore-publish", "explore-release"})
 ACTIONS = RESEARCH | {"choice-open", "choice-vote", "idea-return", "idea-brief", "idea-second", "project-brief", "project-second",
                       "need-raise", "need-withdraw", "need-answer",
-                      "project-done", "project-drop", "project-extend-vote",
+                      "project-done", "project-drop", "project-extend-vote", "project-drop-vote",
                       "project-vote", "idea-plain", "idea-drop", "house-only-end"}
 
 
@@ -161,6 +162,9 @@ def apply(state: dict, event: dict) -> None:
     require(enabled(state), "shelf runtime is not enabled")
     data = event["data"]
     require(data.get("kind") in ACTIONS, "unknown shelf action")
+    if data["kind"] == "project-drop-vote":
+        require(council_stalls_changed(state), "unknown shelf action")
+        require("trial" not in data, "drop votes require a real project")
     if data["kind"] == "house-only-end":
         shelf.apply(state, event)
         return
