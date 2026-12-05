@@ -4134,7 +4134,7 @@ function renderLongTableRoom(content) {
   searchLabel.setAttribute("for","long-table-search");
   const search=html("input","",undefined,searchLabel);search.id="long-table-search";
   search.type="search";search.value=longTableFilters.query;
-  search.placeholder="Words in its name, purpose or next step";
+  search.placeholder="Words or event number";
   const standingLabel=html("label","","Standing",controls);
   standingLabel.setAttribute("for","long-table-standing");
   const standing=html("select","",undefined,standingLabel);standing.id="long-table-standing";
@@ -4161,7 +4161,9 @@ function renderLongTableRoom(content) {
       const searchable=[ambition.id,ambition.title,ambition.description,ambition.next_step,ambition.status]
         .filter(Boolean).join(" ").toLocaleLowerCase();
       return (longTableFilters.standing==="all"||ambition.status===longTableFilters.standing)&&
-        words.every(word=>searchable.includes(word));
+        words.every(word=>searchable.includes(word)||(
+          Number.isInteger(ambition.sequence)&&word===String(ambition.sequence)
+        ));
     });
     if(longTableFilters.order==="newest") {
       // Sort a filtered copy; never reorder the published record. Stable ties
