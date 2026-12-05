@@ -144,6 +144,27 @@ openRoomCreation({...entry,files:[]},attempt());assert.equal(roomCreation,null);
 frame.shelf.projects=[];openRoomCreation(entry,attempt());assert.equal(roomCreation,null);
 ''')
 
+    def test_live_exhibit_survives_catalogue_refresh_until_a_replacement_withdraws_it(self):
+        self.check(r'''
+(async()=>{
+  show();attempt().listeners.click();
+  const dialog=get('room-creation');
+  data.source_head='next';
+  catalog=null;
+  reconcileRoomCreation();
+  assert(get('room-creation')===dialog,'A new publication temporarily clears the catalogue');
+  globalThis.fetch=async()=>({ok:true,json:async()=>manifest});
+  assert(await loadCatalog(data.source_head));
+  assert(get('room-creation')===dialog,'The same exhibit keeps its running frame');
+
+  data.source_head='withdrawn';
+  catalog=null;
+  globalThis.fetch=async()=>({ok:true,json:async()=>({version:1,projects:[]})});
+  assert(await loadCatalog(data.source_head));
+  assert.equal(get('room-creation'),null,'A replacement catalogue can withdraw the exhibit');
+})();
+''')
+
     def test_only_script_sandbox_compatible_exhibits_get_an_in_room_action(self):
         self.check(r'''
 frame.shelf.projects=frame.shelf.projects.map(project=>({...project,
