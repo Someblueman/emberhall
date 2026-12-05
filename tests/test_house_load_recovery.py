@@ -25,15 +25,16 @@ const links=views.map(id=>({hash:'#'+id,setAttribute(k,v){this[k]=v;},removeAttr
 const document={activeElement:null,getElementById:id=>nodes[id]||null,
  querySelector:selector=>selector==='.page-view:not([hidden])'?views.map(id=>nodes[id]).find(node=>!node.hidden):null,
  querySelectorAll:selector=>selector==='.page-view'?views.map(id=>nodes[id]):links};
-for(const id of ['skip-content','record-retry','record-load','record-load-status','error','presence-line','view-context','history',...views,'outside','moment-label','event-label','resident-pulse','present','previous','next']){
- nodes[id]={id,hidden:['record-load','projects-view','gallery-view'].includes(id),textContent:'',listeners:{},
+for(const id of ['skip-content','record-retry','record-reload','record-load','record-load-status','error','presence-line','view-context','history',...views,'outside','moment-label','event-label','resident-pulse','present','previous','next']){
+ nodes[id]={id,hidden:['record-load','record-reload','projects-view','gallery-view'].includes(id),textContent:'',listeners:{},
   setAttribute(k,v){this[k]=v;},addEventListener(k,fn){assert(!this.listeners[k]);this.listeners[k]=fn;},
   focus(){document.activeElement=this;},scrollIntoView(){this.scrolled=true;}};
 }
 let respond,calls=0;
 const fetch=()=>{calls++;return new Promise(resolve=>{respond=resolve;});};
 const listeners={};
-const window={location:{hash:'#projects-view'},addEventListener(k,fn){assert(!listeners[k]);listeners[k]=fn;}};
+let reloads=0;
+const window={location:{hash:'#projects-view',reload(){reloads++;}},addEventListener(k,fn){assert(!listeners[k]);listeners[k]=fn;}};
 const ctx=vm.createContext({document,window,fetch,AbortSignal});
 const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
 assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),ctx);
@@ -91,13 +92,39 @@ const skip=()=>{let handled=false;get('skip-content').listeners.click?.({prevent
  await answer(retry(),snapshot); // same-head recovery must also clear the failure
  assert.equal(get('record-load').hidden,true);assert.equal(document.activeElement,get('outside'));
  // Malformed and empty records remain failures, without replacing the valid record.
- await answer(ctx.refresh(),{version:99});assert.equal(get('record-load').hidden,false);
+ await answer(ctx.refresh(),{version:0});assert.equal(get('record-load').hidden,false);
  await answer(retry(),{...snapshot,frames:[]});assert.equal(get('record-load').hidden,false);
  assert.equal(run('data.journal_head'),'one');
  // Moving away during a retry wins over the disappearing retry button's focus handoff.
  get('record-retry').focus();const late=retry();get('outside').focus();await answer(late,snapshot);
  assert.equal(document.activeElement,get('outside'));assert.equal(get('record-load').hidden,true);
  assert.equal(get('record-retry')['aria-disabled'],'false');assert.equal(get('record-load')['aria-busy'],'false');
+ // A poll can discover a newer format without replacing a usable snapshot.
+ await answer(ctx.watch(),{history_portions_version:2});
+ assert.equal(get('record-load').hidden,false);
+ assert.equal(get('record-retry').hidden,true);
+ assert.equal(get('record-reload').hidden,false);
+ assert.equal(run('frame.seq'),1);
+ assert.equal(document.activeElement,get('outside'));
+ const beforeReload=calls;
+ get('record-reload').listeners.click();
+ assert.equal(reloads,1);
+ assert.equal(calls,beforeReload);
+ await answer(ctx.refresh(),snapshot);
+ assert.equal(get('record-load').hidden,true);
+ assert.equal(get('record-retry').hidden,false);
+ assert.equal(get('record-reload').hidden,true);
+ // A cold visit with an obsolete reader offers the action that can recover it.
+ run('data=null;frame=null;');
+ await answer(ctx.refresh(),{...snapshot,version:2});
+ assert.equal(get('record-load').hidden,false);
+ assert.equal(get('record-retry').hidden,true);
+ assert.equal(get('record-reload').hidden,false);
+ assert.match(get('error').textContent,/Reload this page/);
+ assert.equal(get('event-label').textContent,get('error').textContent);
+ assert.equal(document.activeElement,get('outside'));
+ get('record-reload').listeners.click();
+ assert.equal(reloads,2);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 '''
         result = subprocess.run(

@@ -7471,13 +7471,21 @@ function showRecordReload() {
   recordNeedsReload=true;
   $("record-load").hidden=false;
   const reload=$("record-reload");
-  if(reload)reload.hidden=false;
+  const retry=$("record-retry");
+  if(reload) {
+    const retryHadFocus=retry&&document.activeElement===retry;
+    reload.hidden=false;
+    if(retry)retry.hidden=true;
+    if(retryHadFocus)reload.focus({preventScroll:true});
+  }
   if($("error").textContent!==HISTORY_RELOAD)$("error").textContent=HISTORY_RELOAD;
 }
 function clearRecordReload() {
   recordNeedsReload=false;
   const reload=$("record-reload");
   if(reload)reload.hidden=true;
+  const retry=$("record-retry");
+  if(retry)retry.hidden=false;
 }
 async function readBoundedCurrentSnapshot(response,retryMissing=true,prior=0) {
   const decode=raw=>JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));
@@ -7653,7 +7661,7 @@ async function loadRecord(useHistory) {
       $("presence-line").textContent="The record is unavailable; no activity is invented.";
       $("view-context").textContent="The house record has not loaded.";
       if($("moment-label"))$("moment-label").textContent="History unavailable";
-      if($("event-label"))$("event-label").textContent="Try again to open the record.";
+      if($("event-label"))$("event-label").textContent=recordNeedsReload?HISTORY_RELOAD:"Try again to open the record.";
       if($("resident-pulse"))$("resident-pulse").textContent="Recorded presence is unavailable until the house record loads.";
       for(const id of ["present","previous","next"])if($(id))$(id).disabled=true;
     }
