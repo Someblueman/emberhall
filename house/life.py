@@ -16,6 +16,45 @@ KINDS = {"codex", "opencode", "muse", "agy"}
 ROOMS = {"door": "The Door", "hearth": "The Hearth", "workshop": "The Workshop",
          "archive": "The Archive", "council": "The Council", "bedroom": "The Beds"}
 
+# The reviewed draft selects one renderer in home.py. The artifact is evidence,
+# and never supplies executable code or runtime prompt text.
+SLIM_DOOR_PATCH = "evidence/native-residents/slim-door-candidate.patch"
+SLIM_DOOR_SHA256 = "555bb60708c2692853b17fec420e987c9d86b5a695a91910bb911dfac158dc15"
+SLIM_DOOR_WITNESS = "slim-door-independent-candidate-witness"
+
+
+def validate_candidate_wake(state: dict, request: dict, at: float) -> None:
+    candidate = request["candidate_wake"]
+    require(isinstance(candidate, dict), "invalid candidate wake")
+    fields(candidate, {"sha256", "generation", "policy_revision"})
+    require(candidate["sha256"] == SLIM_DOOR_SHA256, "unknown candidate wake")
+    original = state["tasks"].get("slim-door-measure-and-trial", {})
+    review = state["tasks"].get("slim-door-bind-protected-envelope", {})
+    for filing in (original, review):
+        require(filing.get("status") == "done" and
+                filing.get("artifacts", {}).get(SLIM_DOOR_PATCH, {}).get("sha256") == SLIM_DOOR_SHA256,
+                "candidate wake lacks a matching immutable filing")
+    require(original["owner"] != review["owner"] and original["finished_at"] < review["finished_at"],
+            "candidate wake lacks independent review")
+    require(not any("candidate_wake" in run for run in state["life"]["runs"].values()),
+            "candidate wake already consumed")
+    candidate_wake_policy(state, request, at)
+
+
+def candidate_wake_policy(state: dict, request: dict, at: float) -> dict:
+    from .project_work import available
+    from .wake_policy import active_policy
+
+    candidate = request["candidate_wake"]
+    task = state["tasks"].get(SLIM_DOOR_WITNESS, {})
+    require(request.get("task") == SLIM_DOOR_WITNESS and
+            type(candidate["generation"]) is int and candidate["generation"] == task.get("generation") and
+            available(state, SLIM_DOOR_WITNESS, at, help_id=request["request"]),
+            "candidate wake task changed")
+    policy = active_policy(state)
+    require(candidate["policy_revision"] == policy["revision"], "candidate wake policy changed")
+    return policy
+
 
 def number(value, name, minimum=0):
     require(type(value) in (int, float) and math.isfinite(value) and value >= minimum,
@@ -384,10 +423,16 @@ def apply(state, event):
         life["ambitions"][key] = {**data, "generation": data["expect"] + 1,
                                   "resident": actor, "sequence": seq, "at": at}
     elif kind == "help":
-        fields(data, {"kind", "request", "reason"}, {"task", "agent", "model", "review_run", "target_resident"})
+        fields(data, {"kind", "request", "reason"},
+               {"task", "agent", "model", "review_run", "target_resident", "candidate_wake"})
         key = identifier(data, "request")
         require(key not in life["requests"], "help request exists")
         string(data, "reason")
+        if "candidate_wake" in data:
+            fields(data, {"kind", "request", "reason", "task", "candidate_wake"})
+            validate_candidate_wake(state, data, at)
+            require(not any(item.get("status") == "pending" and "candidate_wake" in item
+                            for item in life["requests"].values()), "candidate wake already pending")
         if "review_run" in data:
             from .source_delivery import enabled
             require(enabled(state), "source delivery is not enabled")
@@ -434,7 +479,8 @@ def apply(state, event):
             require(not paused(state, at), "owner paused admissions")
             from .providers import review_loop_changed, validate_model
             review_loop = review_loop_changed(state)
-            optional = {"help_request", "backlog", "explore_generation", "task", "task_generation", "ballot_open"}
+            optional = {"help_request", "backlog", "explore_generation", "task", "task_generation", "ballot_open",
+                        "candidate_wake"}
             if review_loop:
                 optional.add("planning_project")
             fields(data, {"kind", "run", "resident", "agent", "model", "source_head",
@@ -465,6 +511,18 @@ def apply(state, event):
                         "Explorer demand changed")
             from . import ballot_work, project_work
             request = life["requests"].get(data.get("help_request"), {})
+            require(data.get("candidate_wake") == request.get("candidate_wake") and
+                    ("candidate_wake" not in data or "candidate_wake" in request),
+                    "candidate wake admission mismatch")
+            if "candidate_wake" in request:
+                validate_candidate_wake(state, request, at)
+                require(data["mode"] == "work" and not staffing.helper(data)
+                        and data["policy_revision"] == request["candidate_wake"]["policy_revision"]
+                        and not {"task", "task_generation", "backlog", "explore_generation",
+                                 "planning_project", "ballot_open"} & data.keys(),
+                        "invalid candidate wake admission")
+                require(resident != state["tasks"]["slim-door-measure-and-trial"]["owner"],
+                        "candidate wake witness must be independent")
             request_task = request.get("task")
             task_id = data.get("task", request_task)
             task = state["tasks"].get(task_id, {})
@@ -545,10 +603,27 @@ def apply(state, event):
                     project = project or task.get("project")
                 if project is not None:
                     life["runs"][run]["building_project"] = project
+        elif kind == "candidate-wake-prompt":
+            fields(data, {"kind", "run", "prompt_sha256", "prompt_bytes", "envelope_sha256"})
+            run = life["runs"][identifier(data, "run")]
+            require("candidate_wake" in run and run["status"] == "active"
+                    and not {"pgid", "candidate_prompt"} & run.keys(), "candidate wake cannot record a prompt")
+            policy = candidate_wake_policy(state, life["requests"][run["help_request"]], at)
+            require(data["envelope_sha256"] == policy["envelope_sha256"], "candidate wake policy changed")
+            require(re.fullmatch("[0-9a-f]{64}", string(data, "prompt_sha256", 64)) is not None,
+                    "invalid candidate wake prompt digest")
+            require(type(data["prompt_bytes"]) is int and data["prompt_bytes"] > 0,
+                    "invalid candidate wake prompt size")
+            run["candidate_prompt"] = {"prompt_sha256": data["prompt_sha256"],
+                                       "prompt_bytes": data["prompt_bytes"],
+                                       "envelope_sha256": data["envelope_sha256"], "sequence": seq}
         elif kind == "run-launched":
             fields(data, {"kind", "run", "pgid"})
             run = life["runs"][data["run"]]
             require(run["status"] == "active" and "pgid" not in run, "run already launched/ended")
+            if "candidate_wake" in run:
+                require("candidate_prompt" in run, "candidate wake prompt missing")
+                candidate_wake_policy(state, life["requests"][run["help_request"]], at)
             require(type(data["pgid"]) is int and data["pgid"] > 1, "invalid process group")
             run.update(pgid=data["pgid"], launched_sequence=seq)
         elif kind == "run-finish":
@@ -566,6 +641,15 @@ def apply(state, event):
             run.update(outcome=data["outcome"], exit_code=data["exit_code"], usage=dict(data["usage"]),
                        elapsed_seconds=data["elapsed_seconds"], status="completed", ended_at=at,
                        ended_sequence=seq)
+            if "candidate_wake" in run:
+                task = state["tasks"][SLIM_DOOR_WITNESS]
+                run["candidate_assignment"] = {"task": SLIM_DOOR_WITNESS,
+                                               "generation": run["candidate_wake"]["generation"]}
+                if ("pgid" in run and task.get("status") == "done"
+                        and task.get("owner") == run["resident"]
+                        and task["generation"] == run["candidate_wake"]["generation"] + 1
+                        and run["launched_sequence"] < task["finished_at"] < seq):
+                    run["candidate_assignment"]["finished_at"] = task["finished_at"]
             if run["resident"] in state["residents"]:
                 state["residents"][run["resident"]]["awake"] = False
             # The supervisor has confirmed the entire process group stopped.
