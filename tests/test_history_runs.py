@@ -305,11 +305,22 @@ vm.runInContext(source.slice(0,source.lastIndexOf(startup)),ctx);
   await assert.rejects(readBoundedCurrentSnapshot(new Response(JSON.stringify({
     ...JSON.parse(manifest),payload_version:3}))),/Reload this page/);
   const status=node();
-  globalThis.document={getElementById:()=>status};
+  const recovery={hidden:true};
+  const retry={hidden:false};
+  const reload={hidden:true,focus(){document.activeElement=this;}};
+  const recoveryNodes={"record-load":recovery,"record-reload":reload,"record-retry":retry,error:status};
+  globalThis.document={activeElement:retry,getElementById:id=>recoveryNodes[id]??null};
   data={journal_head:"old"};
   await watch();await watch();
   assert.match(status.textContent,/Reload this page/);
+  assert.equal(recovery.hidden,false);
+  assert.equal(reload.hidden,false);
+  assert.equal(retry.hidden,true);
+  assert.equal(document.activeElement,reload);
   assert.equal(downloads,0);
+  clearRecordReload();
+  assert.equal(reload.hidden,true);
+  assert.equal(retry.hidden,false);
   data={house_id:"h",journal_head:sample.journal_head,source_head:sample.source_head,currentTransferBytes:5700000,
         history:{total_frames:64,last_sequence:64,run_generation:"stamp"}};
   frame={seq:64,runs:[{resident:"other"}],run_totals:{runs:64,residents:{bryn:[20,10]}}};
