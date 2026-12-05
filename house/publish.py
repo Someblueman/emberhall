@@ -54,6 +54,10 @@ CURRENT_RETAINED_COUNT = 32
 CURRENT_RETAINED_BYTES = 32 * 1024 * 1024
 CURRENT_RETENTION_INDEX = "current-retained.json"
 CURRENT_COMPANION = re.compile(r"current/[0-9a-f]{16}\.json\.gz\Z")
+CRAFT_REPORT_MAX_BYTES = 2_000_000
+CRAFT_REPORT_RETAINED_COUNT = 8
+CRAFT_REPORT_INDEX = "craft-retained.json"
+CRAFT_REPORT_PATH = r"craft/([0-9a-f]{64})\.json"
 HISTORY_COMPANION_RETAINED_BYTES = 8_000_000
 HISTORY_COMPANION_MANIFEST = "history-companions-retained.json"
 ARCHIVE_RETAINED_INDEX = "history-archive-retained.json"
@@ -719,6 +723,8 @@ def _current_projection(snapshot: dict, *, bounded_runs=False, history_contract=
 def current_snapshot_files(snapshot: dict, *, bounded_runs=False, history_contract=True) -> dict[str, bytes]:
     """Build the present view by resolving only nodes reachable from the latest frame."""
     projection = _current_projection(snapshot, bounded_runs=bounded_runs, history_contract=history_contract)
+    if "craft_sha256" in snapshot:
+        projection["craft_sha256"] = snapshot["craft_sha256"]
     body = json.dumps(projection, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8", "backslashreplace")
     if len(body) <= min(CURRENT_SNAPSHOT_TARGET_BYTES, CURRENT_SNAPSHOT_MAX_BYTES):
         return {"current.json": body}
@@ -795,6 +801,33 @@ def retain_current_snapshots(record: Record, previous: str | None, contents: dic
         size += len(body)
     if retained:
         contents[CURRENT_RETENTION_INDEX] = json.dumps(retained, separators=(",", ":")).encode()
+
+
+def retain_craft_reports(record, previous, contents, current_path):
+    """Keep at most eight reports and 16 MB, including the current report."""
+    retained = [current_path]
+    if previous:
+        index = previous_blobs(record, previous, {CRAFT_REPORT_INDEX: 4096},
+                               re.escape(CRAFT_REPORT_INDEX), 4096, 4096)
+        try:
+            candidates = json.loads(index[CRAFT_REPORT_INDEX] or b"[]")
+        except (ValueError, UnicodeError):
+            candidates = []
+        if isinstance(candidates, list):
+            requests = {}
+            for path in candidates[:CRAFT_REPORT_RETAINED_COUNT]:
+                if isinstance(path, str) and path != current_path and re.fullmatch(CRAFT_REPORT_PATH, path):
+                    requests[path] = CRAFT_REPORT_MAX_BYTES
+            reports = previous_blobs(record, previous, requests, CRAFT_REPORT_PATH,
+                                     CRAFT_REPORT_MAX_BYTES,
+                                     CRAFT_REPORT_RETAINED_COUNT * CRAFT_REPORT_MAX_BYTES)
+            for path, body in reports.items():
+                if len(retained) == CRAFT_REPORT_RETAINED_COUNT:
+                    break
+                if body is not None and hashlib.sha256(body).hexdigest() == re.fullmatch(CRAFT_REPORT_PATH, path)[1]:
+                    contents[path] = body
+                    retained.append(path)
+    contents[CRAFT_REPORT_INDEX] = json.dumps(retained, separators=(",", ":")).encode()
 
 
 def chronicle_body(record: Record, contents: dict[str, bytes], snapshot=None) -> bytes:
@@ -1433,12 +1466,19 @@ def _publish_locked(record, private, stage, *, push, notes, reset_writer=False, 
         if missing_page is not None:
             contents["404.html"] = missing_page
         contents.update(project_contents(record, head))
+        craft_path = None
         if b"craft.json" in contents["house.js"]:
             from .craft_outcomes import PUBLIC_WINDOW, PUBLIC_WINDOW_BYTES, public_window
 
             contents["craft.json"] = json.dumps(public_window(
                 journal.recent(PUBLIC_WINDOW, PUBLIC_WINDOW_BYTES), summary["seq"], summary["journal_head"], head,
             ), separators=(",", ":")).encode()
+            if b"craft_sha256" in contents["house.js"] and len(contents["craft.json"]) <= CRAFT_REPORT_MAX_BYTES:
+                digest = hashlib.sha256(contents["craft.json"]).hexdigest()
+                craft_path = f"craft/{digest}.json"
+                contents[craft_path] = contents["craft.json"]
+                snapshot["craft_sha256"] = digest
+                summary["craft_sha256"] = digest
         # Only the Chronicle page is public, never its journal input. It is
         # rebuilt from the journal on every publication so it cannot go stale;
         # the committed page is the fallback (and decides whether the room exists).
@@ -1520,6 +1560,8 @@ def _publish_locked(record, private, stage, *, push, notes, reset_writer=False, 
         ref = "refs/heads/" + BRANCH
         previous = record.ref(ref)
         retain_current_snapshots(record, previous, contents)
+        if craft_path:
+            retain_craft_reports(record, previous, contents, craft_path)
         if any(len(body) > MAX_PUBLIC_BLOB for body in contents.values()):
             raise ValueError("Public snapshot exceeds the publication size budget")
         parent = previous
@@ -1550,6 +1592,8 @@ def _publish_locked(record, private, stage, *, push, notes, reset_writer=False, 
             if (isinstance(old, dict) and old.get("history_version") == 4
                     and (old.get("journal_head"), old.get("source_head")) == (summary["journal_head"], summary["source_head"])
                     and record.git("ls-tree", previous, "--", "current.json")
+                    and old.get("craft_sha256") == summary.get("craft_sha256")
+                    and (not craft_path or record.git("ls-tree", previous, "--", craft_path))
                     and (not portion_requested or (old.get("history_portions_version") == summary["history_portions_version"]
                          and old.get("history_companions_version") == companion_version
                          and all(record.git("ls-tree", previous, "--", path) for path in
