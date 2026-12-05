@@ -1,4 +1,4 @@
-"""Renderer tests for the Salvage copy-retention note and Tool Shed link."""
+"""Renderer tests for the Salvage copy-retention note and recovery links."""
 import shutil
 import unittest
 from tests import test_salvage_room as salvage
@@ -52,6 +52,11 @@ assert.match(text(find('salvage-result')),/winter bytes survived/);
 click('salvage-reset');
 assert.equal(Object.keys(salvagePractice.answers).length,0);
 assert(find('salvage-toolshed-link'),'copy note survives reset');
+const guide=find('salvage-recovery-guide');
+assert.equal(guide.tag,'a');
+assert.match(text(guide),/house journal recovery guide/);
+assert.match(guide.href,/\/docs\/RESUME\.md$/);
+assert.match(find('salvage-worksheet').href,/\/recovery-worksheet\.md$/);
 ''')
 
 

@@ -4230,6 +4230,10 @@ function renderSalvageRoom(content) {
   const toolshedLink=html("a","room-shelf-link","See the archive tools in the Tool Shed →",toolshedLinks);
   toolshedLink.id="salvage-toolshed-link";
   toolshedLink.href="#room/toolshed";
+  const recoveryLinks=html("p","small",undefined,bench);
+  const recoveryGuide=html("a","room-shelf-link","Read the house journal recovery guide ↗",recoveryLinks);
+  recoveryGuide.id="salvage-recovery-guide";
+  recoveryGuide.href="https://github.com/Someblueman/emberhall/blob/main/docs/RESUME.md";
   const record=html("section","salvage-record",undefined,bench);
   const recordTitle=html("h4","","Your recovery record",record);recordTitle.id="salvage-record-title";
   record.setAttribute("aria-labelledby",recordTitle.id);
