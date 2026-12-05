@@ -2759,7 +2759,8 @@ class Coordinator:
                 write_private(self.private / "source-review-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
         self.service_mailboxes()
-        if start and not self.stopping and self.disk_low():
+        low_disk = (self.publish or (start and not self.stopping)) and self.disk_low()
+        if low_disk:
             start = False    # residents already working carry on; none start until space returns
         with service_trace.phase(self, "admission"):
             if start and not self.stopping:
@@ -2934,7 +2935,7 @@ class Coordinator:
         if self.publish:
             from . import publication_worker
             try:
-                options = {"launch_new": False} if self.live_install_due() else {}
+                options = {"launch_new": False} if low_disk or self.live_install_due() else {}
                 service_trace.call(self, "publication", publication_worker.tick, self.record, wanted=publication_target,
                                    retry_seconds=self.poll_seconds, **options)
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
