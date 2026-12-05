@@ -385,7 +385,7 @@ class RetainedReadTests(MailboxCase):
             held.pop()()
             self.assertTrue(self.collect_job(job, foreign)["ok"])
         self.assertEqual(mailbox_jobs.worker_work(self.record, job)["pid"],
-                         self.record._mailbox_reader.process.pid)
+                         self.record._mailbox_readers["reader.lock"].process.pid)
 
     def test_worker_death_runtime_replacement_and_shutdown(self):
         job = self.enqueue("killed")
@@ -393,13 +393,13 @@ class RetainedReadTests(MailboxCase):
         _, hold = self.hold_dispatch()
         with hold:
             mailbox_jobs.tick(self.record)
-        dead = self.record._mailbox_reader.process
+        dead = self.record._mailbox_readers["reader.lock"].process
         dead.kill()
         dead.wait(timeout=5)
         self.assertIn("interrupted", self.collect_job(job)["error"])
         recovered = self.enqueue("after-death")
         self.assertTrue(self.collect_job(recovered)["ok"])
-        old = self.record._mailbox_reader.process
+        old = self.record._mailbox_readers["reader.lock"].process
         self.assertIsNot(dead, old)
 
         replacement = self.private / "replacement.pyz"
@@ -409,7 +409,7 @@ class RetainedReadTests(MailboxCase):
         self.record._mailbox_runtime = replacement
         switched = self.enqueue("after-runtime-change")
         self.assertTrue(self.collect_job(switched)["ok"])
-        new = self.record._mailbox_reader.process
+        new = self.record._mailbox_readers["reader.lock"].process
         self.assertEqual(old.returncode, 0)
         self.assertIsNot(old, new)
         work = mailbox_jobs.worker_work(self.record, switched)
@@ -422,18 +422,18 @@ class RetainedReadTests(MailboxCase):
         updated = self.enqueue("after-bytes-change")
         self.assertTrue(self.collect_job(updated)["ok"])
         self.assertEqual(new.returncode, 0)
-        updated_reader = self.record._mailbox_reader.process
+        updated_reader = self.record._mailbox_readers["reader.lock"].process
         self.assertIsNot(updated_reader, new)
         mailbox_jobs.recover(self.record)
         self.assertEqual(updated_reader.returncode, 0)
-        self.assertIsNone(self.record._mailbox_reader)
+        self.assertFalse(self.record._mailbox_readers)
         self.assertFalse(mailbox_jobs.lock_held(self.private / "jobs" / "reader.lock"))
 
         active = self.enqueue("shutdown-while-running")
         _, hold = self.hold_dispatch()
         with hold:
             mailbox_jobs.tick(self.record)
-        closing = self.record._mailbox_reader.process
+        closing = self.record._mailbox_readers["reader.lock"].process
         mailbox_jobs.recover(self.record)
         self.assertIsNotNone(closing.returncode)
         self.assertIn("interrupted", mailbox_jobs.result(self.record, active)["error"])
