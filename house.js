@@ -5004,10 +5004,11 @@ function roomPanelRecord(content,room,focusedHearthVisit=null,retainedShed=null)
   if(openRoom?.id==="hearth") renderHearth(content,focusedHearthVisit);
   if(openRoom?.id==="council") renderCouncilRoom(content);
   if(room?.id==="chronicle"&&room.status==="open") {
-    renderChronicleRoom(content);
     const link=html("a","room-shelf-link","Read the Chronicle →",content);
+    link.id="chronicle-read-publication";
     link.href="chronicle/index.html";
     if(!current)html("p","small","Opens the latest published Chronicle, not a reconstruction of this earlier page.",content);
+    renderChronicleRoom(content);
   }
   if(openRoom?.id==="parlor") renderCatchupPanel(content);
   if(openRoom?.id==="counting") renderCountingRoom(content);
