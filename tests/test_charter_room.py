@@ -79,8 +79,11 @@ assert.equal(all(root).filter(n=>n.tag==='h4'&&n.textContent==='').length,0);
 run(`
 const root=new Element('div');
 frame={seq:12,voting:{proposals:[
-  {id:'active rule',title:'A rule in force',mode:'rule',status:'enacted',rule_status:'active'},
+  {id:'active rule',title:'A rule in force',mode:'rule',status:'enacted',rule_status:'active',
+    text:'First provision.\\nSecond provision.'},
   {id:'old',title:'Early enacted rule',status:'enacted'},
+  {id:'floor',title:'A new floor',mode:'floor',status:'enacted',rule_status:'active',
+    text:JSON.stringify({level:1,name:'Upper landing',purpose:'A place to read.'})},
   {id:'pending',title:'Waiting for endorsement',mode:'rule',status:'pending'},
   {id:'repealed',title:'A repealed rule',mode:'rule',status:'enacted',rule_status:'repealed'},
   {id:'renovation',title:'Installed code',mode:'renovation',status:'enacted',rule_status:'installed'}
@@ -88,9 +91,12 @@ frame={seq:12,voting:{proposals:[
 renderCharterRoom(root);
 const ruleLinks=()=>[...all(root)].filter(node=>node.id.startsWith('council-proposal-'));
 assert.deepEqual(ruleLinks().map(node=>node.href),[
-  '#council-view/proposal/active%20rule','#council-view/proposal/old'
+  '#council-view/proposal/active%20rule','#council-view/proposal/old','#council-view/proposal/floor'
 ]);
 assert.match(text(root),/A rule in force/);
+assert(all(root).some(node=>node.textContent==='First provision.\\nSecond provision.'));
+assert.match(text(root),/Floor 1 · Upper landing/);
+assert.match(text(root),/This snapshot does not include the rule wording/);
 assert.doesNotMatch(text(root),/Waiting for endorsement|A repealed rule|Installed code/);
 
 current=false;
