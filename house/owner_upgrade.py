@@ -332,7 +332,15 @@ def install_requested(record: Record, private: Path) -> dict:
                 "); review it and request the install again")
         live_install = install_after_review(record.read()[0])
         if live_install:
-            require_clean_main(record, base)
+            # A live install skips the suite, so it installs exactly the requested runtime.
+            # Residents often land site or docs work while it waits for running jobs; that is
+            # included, but any runtime change after the request needs a new request.
+            from .renovation import packaged_path
+            later = record.git("diff", "--name-only", base, head).decode().split()
+            runtime_changed = sorted(name for name in later if packaged_path(name))
+            require(not runtime_changed, "runtime code changed after the request (" +
+                    ", ".join(runtime_changed[:5]) + "); request the install again")
+            require_clean_main(record, head)
         plan = prepare(record, request["actor"], request["scope"], Path(request["note"]), head)
         result = apply(record, plan, coordinator=True)
     except BlockingIOError:
