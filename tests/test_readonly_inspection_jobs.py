@@ -1,11 +1,13 @@
 """Real bounded inspection workers alongside the serialized action worker."""
 import fcntl
+import shutil
 import time
 import zipfile
 from unittest.mock import patch
 
 from house import mailbox_jobs, providers
 from house.home_work import contribution, room
+from house.integrate import inspect_contribution, workspace_path
 from house.record import Record
 from tests.support import SOURCE
 from tests.test_mailbox import MailboxCase
@@ -320,3 +322,32 @@ def execute(record, workspace, resident, run, argv, requestid):
                     mailbox_jobs.tick(self.record)
                 start.assert_not_called()
                 interrupt.assert_not_called()
+
+    def test_decided_inspection_shows_outcome_without_source_bytes(self):
+        # December 3 contract: a decided contribution returns its outcome even
+        # when the source room is gone; no bytes are read back.
+        writer = self.enqueue("deciding-writer", "--reject", "Fixture rejection")
+        self.assertEqual(self.wait_result(writer)["result"]["status"], "rejected")
+        state, _, _ = self.record.read()
+        author_room = workspace_path(self.record, self.author, state)
+        self.assertTrue(author_room.exists())
+        shutil.rmtree(author_room)
+        # With the retained bundle gone too, no readable source remains.
+        for retained in (self.private / self.author).glob("source-*.git"):
+            shutil.rmtree(retained)
+        decided = inspect_contribution(self.record, self.author, self.resident)
+        self.assertEqual(decided["status"], "decided")
+        self.assertEqual(decided["outcome"]["status"], "rejected")
+        self.assertNotIn("content", decided)
+        self.assertNotIn("paths", decided)
+
+    def test_undecided_inspection_for_stopped_requester_is_denied(self):
+        # A stopped requester gets no inspection of a contribution that has not
+        # been decided, and no receipt is created by the denial.
+        self.record.append("life", "watch-keeper", {"kind": "run-finish", "run": self.run,
+            "outcome": "success", "exit_code": 0, "usage": {}, "elapsed_seconds": 1})
+        job = self.enqueue("stopped-inspection", "--inspect", "--path", "note.md")
+        denied = self.wait_result(job)
+        self.assertFalse(denied["ok"], denied)
+        self.assertIn("stopped", denied["error"])
+        self.assertFalse((self.private / self.author / "integration.json").exists())
