@@ -12,6 +12,10 @@ import time
 PAGE_BYTES = 3 * 1024 * 1024
 
 
+def snapshot_cursor(head, observed_at, offset=0):
+    return f"{head}:{observed_at}:{offset}"
+
+
 def snapshot_page(head, continuation, briefing):
     if continuation:
         try:
@@ -19,21 +23,24 @@ def snapshot_page(head, continuation, briefing):
             at, offset = float(encoded_at), int(encoded_offset)
         except ValueError as error:
             raise ValueError("invalid status snapshot continuation") from error
-        if not math.isfinite(at) or at < 0 or offset <= 0 or offset % PAGE_BYTES:
+        if not math.isfinite(at) or at < 0 or offset < 0 or offset % PAGE_BYTES:
             raise ValueError("invalid status snapshot continuation")
         if expected_head != head:
             raise ValueError("status snapshot head changed; restart with status --snapshot")
     else:
         at, offset = time.time(), 0
-    full = (json.dumps(briefing(at), indent=2, sort_keys=True) + "\n").encode("utf-8")
+    status = briefing(at)
+    full = (json.dumps(status, indent=2, sort_keys=True) + "\n").encode("utf-8")
     if offset >= len(full):
         raise ValueError("status snapshot continuation is beyond the full reply")
     end = min(offset + PAGE_BYTES, len(full))
     return {
         "head": head,
+        "sequence": status["sequence"],
+        "observed_at": at,
         "offset": offset,
         "total_bytes": len(full),
         "sha256": hashlib.sha256(full).hexdigest(),
         "data_base64": base64.b64encode(full[offset:end]).decode("ascii"),
-        "continuation": f"{head}:{at}:{end}" if end < len(full) else None,
+        "continuation": snapshot_cursor(head, at, end) if end < len(full) else None,
     }
