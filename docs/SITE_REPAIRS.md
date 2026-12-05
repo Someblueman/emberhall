@@ -165,8 +165,9 @@ Chromium-based browser.
   overtaken by a later decision snaps shut at the next page update and its
   heading loses keyboard focus. Keep the opened group open and return focus
   to its heading or a proposal link inside it. Controlled reproduction and
-  candidate: `docs/SITE_R72_COUNCIL_OVERTAKEN.md`. Independently integrated;
-  live-network viewport acceptance remains.
+  candidate: `docs/SITE_R72_COUNCIL_OVERTAKEN.md`. Independently integrated.
+  Published renderer delivery and a controlled offline replay were recorded
+  on 1 December. Live-network viewport acceptance remains.
 
 - [ ] **R75 Open recent run endings close when the house updates.** In
   "Who is home" at 390 px and 1280 px, the opened list of recent run
