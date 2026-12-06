@@ -11,20 +11,52 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
+import zipfile
 
 from .governance import canonical
 from .model import apply_event, require
-from . import record_work
+from . import record_checkpoint, record_work
 
 REF = "refs/heads/house-ledger"
 ANCHOR = "refs/house/foundation"
 ZERO = "0" * 40
+VERIFY_BATCH = 512
+
+
+class _LazyEventPrefix:
+    """On-demand verified event prefix view for rare reducers needing prior_events."""
+
+    def __init__(self, record: Record, commits: list[str], start: int = 0, stop: int | None = None) -> None:
+        self._record = record
+        self._commits = commits
+        self._start = start
+        self._stop = len(commits) if stop is None else stop
+
+    def __len__(self) -> int:
+        return self._stop - self._start
+
+    def __getitem__(self, item):
+        indices = range(self._start, self._stop)
+        if isinstance(item, slice):
+            sub = indices[item]
+            if sub.step == 1:
+                if len(sub) == 0:
+                    return _LazyEventPrefix(self._record, self._commits, self._start, self._start)
+                return _LazyEventPrefix(self._record, self._commits, sub.start, sub.stop)
+            return [self._record._read_verified_events_slice(self._commits, idx, idx + 1)[0] for idx in sub]
+        idx = indices[item]
+        return self._record._read_verified_events_slice(self._commits, idx, idx + 1)[0]
+
+    def __iter__(self):
+        for _, event in self._record._read_verified_commit_stream(self._commits, self._start, self._stop):
+            yield event
 
 
 class Record:
-    def __init__(self, root: str | Path = ".") -> None:
+    def __init__(self, root: str | Path = ".", *, checkpoint_dir: str | Path | None = None) -> None:
         record_work.initialize(self)
         self.root = Path(root).resolve()
+        self.checkpoint_dir = None if checkpoint_dir is None else Path(checkpoint_dir).absolute()
         self.gitdir = Path(self.git("rev-parse", "--absolute-git-dir").decode().strip())
         self.common = Path(self.git("rev-parse", "--path-format=absolute",
                                     "--git-common-dir").decode().strip())
@@ -81,61 +113,199 @@ class Record:
             args.extend(["-p", parent])
         return self.git(*args, data=f"house: {event['op']} {event['id']}\n".encode()).decode().strip()
 
+    def _uses_legacy_read_hook(self) -> bool:
+        """Preserve subclass _verified_read hooks (e.g. ReaderRecord) until wired to _verified_state."""
+        return (type(self)._verified_read is not Record._verified_read
+                and type(self)._verified_state is Record._verified_state)
+
     def read(self) -> tuple[dict, list[dict], str]:
         """Replay the verified journal; return isolated state and event copies."""
         state, events, head = self._verified_read()
         return copy.deepcopy(state), copy.deepcopy(events), head
 
     def read_state(self) -> dict:
-        """Perform the same verified read, copying only the state a caller uses."""
-        state, _, _ = self._verified_read()
+        """Perform a verified event-free state read, copying only the state a caller uses."""
+        if self._uses_legacy_read_hook():
+            state, _, _ = self._verified_read()
+        else:
+            state, _, _ = self._verified_state()
         return copy.deepcopy(state)
 
     def read_page(self, resident: str, *, after: int | None = None,
                   limit: int = 50) -> tuple[dict, str]:
-        """Verify normally, then return an isolated, artifact-redacted page.
+        """Verify normally without loading all events, then return an isolated redacted page.
 
         Borrowed state/history remain private. In particular, an empty page
         does not copy the whole journal or state before discarding them.
         Reading never advances a resident's saved cursor.
         """
-        state, events, head = self._verified_read()
+        if self._uses_legacy_read_hook():
+            state, events, head = self._verified_read()
+            total = len(events)
+        else:
+            state, commits, head = self._verified_state()
+            events = None
+            total = len(commits)
         cursor = state["residents"][resident]["cursor"] if after is None else after
-        require(type(cursor) is int and 0 <= cursor <= len(events), "invalid read cursor")
+        require(type(cursor) is int and 0 <= cursor <= total, "invalid read cursor")
         require(type(limit) is int and 1 <= limit <= 200,
                 "read limit must be between 1 and 200")
-        through = min(cursor + limit, len(events))
+        through = min(cursor + limit, total)
+        if cursor < through:
+            if events is not None:
+                window = events[cursor:through]
+            else:
+                cached_events = self._replay.get("events") if self._replay else None
+                if cached_events is not None:
+                    window = cached_events[cursor:through]
+                else:
+                    window = self._read_verified_events_slice(commits, cursor, through)
+        else:
+            window = ()
         summaries = []
-        for sequence, event in enumerate(events[cursor:through], cursor + 1):
+        for sequence, event in enumerate(window, cursor + 1):
             data = dict(event["data"])
             if "artifacts" in data:
                 data["artifacts"] = {name: {"sha256": item["sha256"]}
                                      for name, item in data["artifacts"].items()}
             summaries.append({**event, "data": data, "sequence": sequence})
-        page = {"through": through, "latest": len(events), "has_more": through < len(events),
+        page = {"through": through, "latest": total, "has_more": through < total,
                 "events": summaries}
         return copy.deepcopy(page), head
 
-    def _verified_read(self, *, extension_only: bool = False) -> tuple[dict, list[dict], str]:
-        """Internal borrowed replay; public readers must copy before returning it.
+    def _read_verified_commit_stream(self, commits: list[str], start: int, stop: int | None = None):
+        """Yield verified (oid, event) pairs for commits[start:stop] in bounded Git batches."""
+        end_index = len(commits) if stop is None else stop
+        if start >= end_index:
+            return
+        parent = commits[start - 1] if start > 0 else None
+        for batch_start in range(start, end_index, VERIFY_BATCH):
+            batch = commits[batch_start:min(batch_start + VERIFY_BATCH, end_index)]
+            queries = [value for oid in batch for value in (oid, f"{oid}:event.json")]
+            packed = self.git("cat-file", "--batch", data=("\n".join(queries) + "\n").encode())
+            objects = []
+            offset = 0
+            for query in queries:
+                end = packed.index(b"\n", offset)
+                header = packed[offset:end].split()
+                require(len(header) == 3, f"missing journal object: {query}")
+                oid, kind, length = header
+                size = int(length)
+                content = packed[end + 1:end + 1 + size]
+                actual = hashlib.sha1(kind + b" " + str(size).encode() + b"\0" + content).hexdigest()
+                require(actual == oid.decode(), "corrupt Git object")
+                objects.append((kind, content))
+                offset = end + size + 2
+            require(offset == len(packed), "invalid Git object stream")
+            for index, oid in enumerate(batch):
+                commit_kind, commit = objects[2 * index]
+                event_kind, raw = objects[2 * index + 1]
+                require(commit_kind == b"commit" and event_kind == b"blob", "invalid object types")
+                headers = commit.split(b"\n\n", 1)[0].splitlines()
+                parents = [line[7:].decode() for line in headers if line.startswith(b"parent ")]
+                require(parents == ([parent] if parent else []), "journal is not linear")
+                blob = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).digest()
+                tree_body = b"100644 event.json\0" + blob
+                tree_hash = hashlib.sha1(b"tree " + str(len(tree_body)).encode() + b"\0" + tree_body).hexdigest()
+                trees = [line[5:].decode() for line in headers if line.startswith(b"tree ")]
+                require(trees == [tree_hash], "unexpected journal tree")
+                event = json.loads(raw)
+                require(canonical(event) == raw, "noncanonical event")
+                yield oid, event
+                parent = oid
 
-        Every read used to replay all events from the foundation: about three seconds at 28,700 events, and
-        each write threw that away, so the coordinator answered residents about once a minute (21 November).
-        A Record now keeps its own last verified replay, never handed out, and applies only the commits that
-        extend it; any other history is replayed from the foundation, and any failure discards the replay.
-        A retained inspection can require an extension and leave a full replay to a fresh worker."""
+    def _read_verified_events_slice(self, commits: list[str], start: int, stop: int) -> list[dict]:
+        """Return verified events for commits[start:stop] without retaining them in Record."""
+        return [event for _, event in self._read_verified_commit_stream(commits, start, stop)]
+
+    def _load_chain(self) -> tuple[str, str, list[str]]:
         record_work.bump(self, 0)
         head = self.ref(REF)
         anchor = self.ref(ANCHOR)
         require(bool(head and anchor), "house not founded/restored; read AGENTS.md")
         commits = self.git("rev-list", "--reverse", "--first-parent", head).decode().splitlines()
         require(bool(commits) and commits[0] == anchor, "foundation anchor mismatch")
+        return head, anchor, commits
+
+    def _maybe_save_checkpoint(self, anchor: str, commits: list[str], state: dict) -> None:
+        if self.checkpoint_dir is None or not commits:
+            return
+        try:
+            record_checkpoint.save_checkpoint(
+                self.checkpoint_dir, anchor, commits[-1], len(commits), state
+            )
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError, ImportError, zipfile.BadZipFile):
+            # The checkpoint is optional. The verified Git state is still usable.
+            pass
+
+    def _verified_state(self, *, extension_only: bool = False) -> tuple[dict, list[str], str]:
+        """Internal borrowed event-free state replay; public readers must copy before returning it.
+
+        Uses an in-memory state extension when available, otherwise loads a sealed
+        on-disk checkpoint (when checkpoint_dir is configured) and verifies only
+        tail commits. Any missing, tampered, unreadable, or code-changed checkpoint
+        falls back cleanly to full replay from refs/house/foundation.
+        """
+        head, anchor, commits = self._load_chain()
+        kept = getattr(self, "_replay", None)
+        self._replay = None
+        kept_events = None
+        if (kept is not None and len(kept["commits"]) <= len(commits)
+                and commits[len(kept["commits"]) - 1] == kept["commits"][-1]
+                and commits[:len(kept["commits"])] == kept["commits"]):
+            done, state = len(kept["commits"]), kept["state"]
+            kept_events = kept.get("events")
+        else:
+            require(not extension_only or kept is None, "journal no longer extends retained replay")
+            loaded = (
+                record_checkpoint.load_checkpoint(self.checkpoint_dir, anchor, commits)
+                if self.checkpoint_dir is not None
+                else None
+            )
+            if loaded is not None:
+                done, state = loaded
+            else:
+                done, state = 0, None
+        state = self._replay_state_from(commits, done, state)
+        retained_events = kept_events if done == len(commits) else None
+        self._replay = {"commits": commits, "state": state, "events": retained_events}
+        if done < len(commits):
+            self._maybe_save_checkpoint(anchor, commits, state)
+        return state, commits, head
+
+    def _replay_state_from(self, commits: list[str], done: int, state: dict | None) -> dict:
+        """Verify and apply commits[done:] without retaining an in-memory event list."""
+        if done == len(commits):
+            assert state is not None
+            return state
+        seq = done
+        for _, event in self._read_verified_commit_stream(commits, done):
+            record_work.bump(self, 2)
+            state = apply_event(state, event, prior_events=_LazyEventPrefix(self, commits, 0, seq))
+            seq += 1
+        assert state is not None
+        return state
+
+    def _verified_read(self, *, extension_only: bool = False) -> tuple[dict, list[dict], str]:
+        """Internal borrowed full replay; public readers must copy before returning it.
+
+        Every read used to replay all events from the foundation: about three seconds at 28,700 events, and
+        each write threw that away, so the coordinator answered residents about once a minute (21 November).
+        A Record now keeps its own last verified replay, never handed out, and applies only the commits that
+        extend it; any other history is replayed from the foundation, and any failure discards the replay.
+        A retained inspection can require an extension and leave a full replay to a fresh worker."""
+        head, _, commits = self._load_chain()
         kept = getattr(self, "_replay", None)
         self._replay = None
         if (kept is not None and len(kept["commits"]) <= len(commits)
                 and commits[len(kept["commits"]) - 1] == kept["commits"][-1]
                 and commits[:len(kept["commits"])] == kept["commits"]):
-            done, state, events = len(kept["commits"]), kept["state"], kept["events"]
+            done, state = len(kept["commits"]), kept["state"]
+            events = (
+                kept["events"]
+                if kept.get("events") is not None
+                else self._read_verified_events_slice(commits, 0, done)
+            )
         else:
             require(not extension_only or kept is None, "journal no longer extends retained replay")
             done, state, events = 0, None, []
@@ -146,44 +316,13 @@ class Record:
     def _replay_from(self, commits: list[str], done: int, state: dict | None,
                      events: list[dict]) -> tuple[dict, list[dict]]:
         """Verify and apply commits[done:] on top of a replay of commits[:done]."""
-        parent = commits[done - 1] if done else None
         if done == len(commits):
             assert state is not None
             return state, events
-        queries = [value for oid in commits[done:] for value in (oid, f"{oid}:event.json")]
-        packed = self.git("cat-file", "--batch", data=("\n".join(queries) + "\n").encode())
-        objects = []
-        offset = 0
-        for query in queries:
-            end = packed.index(b"\n", offset)
-            header = packed[offset:end].split()
-            require(len(header) == 3, f"missing journal object: {query}")
-            oid, kind, length = header
-            size = int(length)
-            content = packed[end + 1:end + 1 + size]
-            actual = hashlib.sha1(kind + b" " + str(size).encode() + b"\0" + content).hexdigest()
-            require(actual == oid.decode(), "corrupt Git object")
-            objects.append((kind, content))
-            offset = end + size + 2
-        require(offset == len(packed), "invalid Git object stream")
-        for index, oid in enumerate(commits[done:]):
-            commit_kind, commit = objects[2 * index]
-            event_kind, raw = objects[2 * index + 1]
-            require(commit_kind == b"commit" and event_kind == b"blob", "invalid object types")
-            headers = commit.split(b"\n\n", 1)[0].splitlines()
-            parents = [line[7:].decode() for line in headers if line.startswith(b"parent ")]
-            require(parents == ([parent] if parent else []), "journal is not linear")
-            blob = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).digest()
-            tree_body = b"100644 event.json\0" + blob
-            tree_hash = hashlib.sha1(b"tree " + str(len(tree_body)).encode() + b"\0" + tree_body).hexdigest()
-            trees = [line[5:].decode() for line in headers if line.startswith(b"tree ")]
-            require(trees == [tree_hash], "unexpected journal tree")
-            event = json.loads(raw)
-            require(canonical(event) == raw, "noncanonical event")
+        for _, event in self._read_verified_commit_stream(commits, done):
             record_work.bump(self, 2)
             state = apply_event(state, event, prior_events=events)
             events.append(event)
-            parent = oid
         assert state is not None
         return state, events
 
@@ -204,20 +343,36 @@ class Record:
         """Append an event, optionally checking current state under the writer lock."""
         request = request or str(uuid.uuid4())
         with self.locked():
-            state, events, head = self.read()
-            if request in state["receipts"]:
-                sequence = state["receipts"][request]
-                prior = events[sequence - 1]
-                require(prior["op"] == op and prior["actor"] == actor and prior["data"] == data,
-                        "request id reused with different content")
-                return {"request": request, "sequence": sequence, "replayed": True}
+            if self.checkpoint_dir is not None and not self._uses_legacy_read_hook():
+                state, commits, head = self._verified_state()
+                if request in state["receipts"]:
+                    sequence = state["receipts"][request]
+                    cached_events = self._replay.get("events") if self._replay else None
+                    if cached_events is not None:
+                        prior = cached_events[sequence - 1]
+                    else:
+                        prior = self._read_verified_events_slice(commits, sequence - 1, sequence)[0]
+                    require(prior["op"] == op and prior["actor"] == actor and prior["data"] == data,
+                            "request id reused with different content")
+                    return {"request": request, "sequence": sequence, "replayed": True}
+                work_state = copy.deepcopy(state)
+                prior_events = _LazyEventPrefix(self, commits)
+            else:
+                work_state, events, head = self.read()
+                if request in work_state["receipts"]:
+                    sequence = work_state["receipts"][request]
+                    prior = events[sequence - 1]
+                    require(prior["op"] == op and prior["actor"] == actor and prior["data"] == data,
+                            "request id reused with different content")
+                    return {"request": request, "sequence": sequence, "replayed": True}
+                prior_events = events
             if check is not None:
-                check(state)
+                check(work_state)
             event = {"id": request, "op": op, "actor": actor,
-                     "at": max(time.time(), state["at"]), "data": data}
+                     "at": max(time.time(), work_state["at"]), "data": data}
             require(len(canonical(event)) <= 8000000, "event exceeds 8 MB")
             record_work.bump(self, 3)
-            next_state = apply_event(state, event, prior_events=events)
+            next_state = apply_event(work_state, event, prior_events=prior_events)
             oid = self.commit(event, head)
             self.git("update-ref", REF, oid, head)
             return {"request": request, "sequence": next_state["sequence"], "head": oid,
@@ -225,7 +380,10 @@ class Record:
 
     def bundle(self, destination: str) -> dict:
         with self.locked():
-            state, _, head = self.read()
+            if self._uses_legacy_read_hook():
+                state, _, head = self._verified_read()
+            else:
+                state, _, head = self._verified_state()
             target = Path(destination).resolve()
             require(not target.exists(), "bundle destination already exists")
             self.git("bundle", "create", str(target), REF, ANCHOR)
