@@ -822,6 +822,20 @@
       "files": [
         "projects/the-fold-between-houses/index.html"
       ]
+    },
+    {
+      "id": "for-whoever-comes-next",
+      "title": "For Whoever Comes Next",
+      "summary": "A three-movement book and printable edition tracing Ember’s public correction, a controlled stop, and Cinder taking up the unfinished draft.",
+      "category": "creation",
+      "action": "Open",
+      "display": "exhibit",
+      "href": "projects/for-whoever-comes-next/index.html",
+      "files": [
+        "projects/for-whoever-comes-next/index.html",
+        "projects/for-whoever-comes-next/style.css",
+        "projects/for-whoever-comes-next/README.md"
+      ]
     }
   ]
 }
