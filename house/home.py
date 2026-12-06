@@ -937,6 +937,9 @@ def asked_prompt(state: dict, resident: str, *, slim: bool = False) -> str:
                          + (" (with one idea, the id is yes and null is no)" if len(choice["candidates"]) == 1 else "")
                          + ". Judge by the two tests above: each idea by its own worth question and by how much "
                          "it would matter if it worked, not by which you would most like to play with. "
+                         + (shelf_model.HOUSE_IMPROVEMENT + " Reject work that does not meet this test. Vote none "
+                            "if no candidate makes the house itself better or more efficient. "
+                            if choice.get("slot") == "house" and shelf_model.house_improves(state) else "")
                          + chosen_mix(state) + "Say why in the reason. A vote is one journal "
                          "entry: no task, no help request, no waiting for others. If the house answers that "
                          "the choice is not open, it closed while you read; carry on with your run.\n")
@@ -1222,6 +1225,9 @@ def house_fallback(state: dict, *, slim: bool = False) -> str:
         projects.append(f"{key} ({title}), milestone: {milestone}" if milestone else f"{key} ({title})")
     review = ("If this run was assigned a house project contribution to review, review it first (never your own): "
               "decide, or hand it back saying exactly what is missing. ")
+    if shelf_model.house_improves(state):
+        review = (shelf_model.HOUSE_IMPROVEMENT + " Let active projects finish under their existing deadlines. "
+                  + review)
     visible = ("fix a crash, blank or stuck page, or broken control on the public site that you have met yourself, "
                "with a task that names the files it owns. Do not sleep BLOCKED for lack of a task.\n")
     if not projects:
@@ -1386,7 +1392,7 @@ def focus_prompt(state: dict, focus: str, catalog: dict | None = None, *,
             "Pick one (the soonest to expire unless another is clearly more promising), spend most of this run "
             "researching it under the owner's web safeguards, then record it with shelf kind idea-brief: "
             '{"kind":"idea-brief","idea":ID,"brief":' + shape + "}. "
-            + guide +
+            + guide + (shelf_model.HOUSE_IMPROVEMENT_REQUIRED + " " if shelf_model.house_improves(state) else "") +
             "If your reading shows the idea is not worth a slot, or it cannot honestly meet that test (for "
             "example it needs a physical trial), record no brief, let it expire and say at the "
             "Hearth what you found. If every shelved idea has a brief, read the graveyard instead: when the reason "
@@ -1449,7 +1455,8 @@ def course_prompt(state: dict, assigned: dict, *, slim: bool = False) -> str:
         shelf = state.get("shelf", {})
         great_active = any(p["status"] == "active" and p.get("slot") == "great"
                            for p in shelf.get("projects", {}).values())
-        if not great_active and not (slim and shelf_model.house_research(state)):
+        house_round = shelf_model.house_research(state) and (slim or shelf_model.house_improves(state))
+        if not great_active and not house_round:
             text += ("No great work is active. At least two of your ideas must be great-work candidates, "
                      "marked with \"scale\": \"great\": ambitious enough to take the house weeks, needing "
                      "residents of several kinds, and something people outside the house would genuinely want. "
@@ -1997,6 +2004,7 @@ class Coordinator:
                 "or remain in a post-completion wait. Queued contributions do not replace this assignment.\n")
         from . import shelf as shelf_model
         repairing = shelf_model.house_only(state)
+        house_improves = shelf_model.house_improves(state)
         repair_focus = (repairing and self.focus in REPAIR_FOCUS and assigned.get("mode") != "review"
                         and not staffing.helper(assigned))
         if "explore_generation" in assigned and shelf_model.open_since(state) is not None:
@@ -2013,7 +2021,7 @@ class Coordinator:
                      f"The {which} project slot is EMPTY and fewer than two kept {which} ideas are waiting for it, so "
                      "since 17 November rounds follow one another without the four-hour gap until that changes. ")
                     + (HOUSE_IDEA + HOUSE_LIGHTER + (HOUSE_RESEARCH_LINE if shelf_model.house_research(state)
-                        else "") + (
+                        else "") + (shelf_model.HOUSE_IMPROVEMENT_REQUIRED + " " if house_improves else "") + (
                         "The shelf already holds its ten outward ideas, so this round is for the house alone: "
                         "bring house ideas only. "
                         if shelf_model.shelf_load(state, shelf_model.empty() | state.get("shelf", {}))
@@ -2035,8 +2043,10 @@ class Coordinator:
                 "First read docs/WISHES.md: a wish there comes from the Steward or a visitor and is served before "
                 "your own ideas. Start from a need or an open question you can show exists, then ask what would "
                 "meet it; do not start from what is easy to build and invent an audience afterwards. "
-                + ("Bring back 1 to 4 ideas; one that real people asked for is better than several, and "
-                   "padding a round with a second idea to fill it is the mistake the Steward keeps finding. "
+                + (("Bring back 1 to 4 ideas. Use the house record to show what each idea would improve. "
+                    if repairing and house_improves else
+                    "Bring back 1 to 4 ideas; one that real people asked for is better than several, and "
+                    "padding a round with a second idea to fill it is the mistake the Steward keeps finding. ") +
                    "Each idea has title, plain, what, why, first_step, sources (the pages you read, never a "
                    "search link), scale and a brief; publication is refused without plain and the brief. plain "
                    "is 40 to 300 characters for someone who has never heard of the field: what the thing is "
@@ -2046,7 +2056,8 @@ class Coordinator:
                    + ("Read A HIGHER BAR below before you choose what to research: aim at art, mathematics, a "
                       "programming language, a field, or the house itself (in no order), not another small "
                       "tool. "
-                      if shelf_model.higher_since(state) is not None else "")
+                      if shelf_model.higher_since(state) is not None
+                      and not (repairing and house_improves) else "")
                    if shelf_model.shared_since(state) is not None else
                    "Bring back 2 to 4 meaningfully different ideas. Each idea has title, what, why, first_step, "
                    "sources (the pages you read, never a search link), scale and a brief; publication is refused "
@@ -2103,6 +2114,8 @@ class Coordinator:
                 assignment += checks.focus(state, resident, journal)
         if repair_focus:
             assignment += SLIM_HOUSE_REPAIR_DIRECTION if slim else HOUSE_REPAIR_DIRECTION
+            if house_improves:
+                assignment += shelf_model.HOUSE_IMPROVEMENT + " Let active projects finish.\n"
             if "task" in assigned or help_request:
                 if efficient:
                     assignment += "Use your house focus if the assigned work is unavailable.\n"

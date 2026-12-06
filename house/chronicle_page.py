@@ -42,6 +42,18 @@ from pathlib import Path
 import re
 from typing import Any
 
+if __package__ == "house":
+    from .shelf import HOUSE_IMPROVES, house_eligible
+else:
+    # The standalone project can render an export without the house package.
+    HOUSE_IMPROVES = "upgrade-20261206-house-improves-house"
+
+    def house_eligible(state: dict, brief: dict | None) -> bool:
+        if HOUSE_IMPROVES not in state["maintenance"]["migrations"]:
+            return True
+        return (isinstance(brief, dict) and brief.get("for") == "house"
+                and brief.get("worth") in ("useful", "enabling") and brief.get("field") != "art")
+
 GITHUB_BASE = "https://github.com/Someblueman/emberhall/tree/main"
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 # Direct-owner enactments: house/maintenance.py enacts these exact rules on
@@ -207,7 +219,7 @@ def _derive_choices(
     leaves the choice open. The round closes atomically on the third counted
     weigh-in; the winner has the most counted votes with ties broken by shelved
     sequence then idea ID (the reducer's winner rule), and the shortlist is
-    rejected when no candidate reaches two of three counted votes. Repeats by
+    rejected when no eligible candidate reaches two of three counted votes. Repeats by
     an already-weighed resident are ignored, mirroring the reducer's
     one-weigh-in-per-resident rule. There is no choice-close event.
     """
@@ -217,16 +229,31 @@ def _derive_choices(
     )
     authors = _index_idea_authors(ordered)
     choices: dict[str, dict[str, Any]] = {}
+    briefs: dict[str, dict] = {}
+    migrations: dict[str, dict] = {}
+    eligibility = {"maintenance": {"migrations": migrations}}
     for ev in ordered:
+        data = _event_data(ev)
+        if ev["op"] == "owner-migrate" and data.get("scope") == HOUSE_IMPROVES:
+            migrations[HOUSE_IMPROVES] = data
         if ev["op"] != "shelf":
             continue
-        data = _event_data(ev)
         kind = data.get("kind")
         # Trial fixture rounds (work-selection-002 trial-choice-1) are isolated
         # demonstrations with a `trial` marker, not real shelf choices.
         if "trial" in data:
             continue
-        if kind == "choice-open":
+        if kind in ("explore-publish", "idea-brief"):
+            entries = data.get("ideas") if kind == "explore-publish" else [data]
+            if isinstance(entries, list):
+                for entry in entries:
+                    if not isinstance(entry, dict):
+                        continue
+                    idea_id = _safe_id(entry.get("idea"))
+                    brief = entry.get("brief")
+                    if idea_id is not None and isinstance(brief, dict):
+                        briefs[idea_id] = brief
+        elif kind == "choice-open":
             choice_id = _safe_id(data.get("choice"))
             milestones = data.get("milestones")
             if choice_id is None or not isinstance(milestones, dict):
@@ -284,15 +311,20 @@ def _derive_choices(
                     if vote["idea"] is not None:
                         counts[vote["idea"]] = counts.get(vote["idea"], 0) + 1
                 # Winner: most counted votes; ties by shelved sequence then ID.
+                candidates = choice["candidates"]
+                if choice["slot"] == "house":
+                    candidates = [candidate for candidate in candidates
+                                  if house_eligible(eligibility, briefs.get(candidate))]
                 winner = min(
-                    choice["candidates"],
+                    candidates,
                     key=lambda candidate: (
                         -counts.get(candidate, 0),
                         authors.get(candidate, ("", 0))[1],
                         candidate,
                     ),
+                    default=None,
                 )
-                if counts.get(winner, 0) < 2:
+                if winner is None or counts.get(winner, 0) < 2:
                     choice["winner"] = None
                     choice["status"] = "rejected"
                 else:

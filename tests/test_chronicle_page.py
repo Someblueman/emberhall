@@ -4,7 +4,7 @@ import re
 from types import SimpleNamespace
 import unittest
 
-from house import chronicle_page, publish
+from house import chronicle_page, publish, shelf
 
 
 class ChronicleHistoryTests(unittest.TestCase):
@@ -52,6 +52,27 @@ class ChronicleHistoryTests(unittest.TestCase):
         standalone = (self.room / "chronicle.py").read_text().split("from __future__ import annotations", 1)[1]
         publisher = Path(chronicle_page.__file__).read_text().split("from __future__ import annotations", 1)[1]
         self.assertEqual(standalone, publisher)
+
+    def test_house_vote_uses_the_rule_in_force_when_it_closes(self):
+        events = []
+
+        def record(op, actor, **data):
+            seq = len(events) + 1
+            events.append({"op": op, "id": f"event-{seq}", "sequence": seq, "actor": actor, "at": seq, "data": data})
+
+        record("shelf", "author", kind="explore-publish", ideas=[
+            {"idea": "portrait", "title": "The Portrait Hall", "brief": {"for": "house", "field": "art", "worth": "beautiful"}}])
+        record("shelf", "owner", kind="choice-open", choice="house-vote", slot="house",
+               milestones={"portrait": {"milestone": "A portrait"}})
+        for actor in ("a", "b"):
+            record("shelf", actor, kind="choice-vote", choice="house-vote", idea="portrait")
+        record("owner-migrate", "steward", scope=shelf.HOUSE_IMPROVES)
+        record("shelf", "c", kind="choice-vote", choice="house-vote", idea=None)
+
+        before = chronicle_page.select_milestones(events[:4] + events[-1:])
+        self.assertEqual("house-vote — The Portrait Hall", before[0]["title"])
+        after = chronicle_page.select_milestones(events)
+        self.assertEqual("rejected", after[0]["category_key"])
 
 
 class ChronicleSpacingTests(unittest.TestCase):
