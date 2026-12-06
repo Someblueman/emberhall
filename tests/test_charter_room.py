@@ -103,7 +103,7 @@ for (const [render, room, linkId] of [
     def test_panel_lists_active_rules_from_the_viewed_moment(self):
         self.run_js(r'''
 run(`
-const root=new Element('div');
+const root=get('charter-rule-test-root');
 frame={seq:12,voting:{proposals:[
   {id:'active rule',title:'A rule in force',mode:'rule',status:'enacted',rule_status:'active',
     text:'First provision.\\nSecond provision.'},
@@ -117,6 +117,19 @@ frame={seq:12,voting:{proposals:[
 renderCharterRoom(root);
 assert.match(all(root).find(node=>node.id==='charter-rules-jump').textContent,/3 active Council rules$/);
 const ruleLinks=()=>[...all(root)].filter(node=>node.id.startsWith('council-proposal-'));
+const permalink=get('charter-link-rule/active%20rule');
+assert.equal(permalink.href,'#room/charter/rule/active%20rule');
+assert.match(permalink.attrs['aria-label'],/A rule in force/);
+window.location.hash=permalink.href;
+assert.equal(linkedRoom(),'charter');
+selected='charter';
+focusRoomLink(null,null,linkedCharterRule(permalink.href));
+const heading=get('charter-rule/active%20rule');
+assert.equal(document.activeElement,heading);
+assert.equal(heading.tabIndex,-1);
+preserveRefreshPosition(()=>{root.replaceChildren();renderCharterRoom(root);});
+assert.notEqual(document.activeElement,heading);
+assert.equal(document.activeElement,get('charter-rule/active%20rule'));
 assert.deepEqual(ruleLinks().map(node=>node.href),[
   '#council-view/proposal/active%20rule','#council-view/proposal/old','#council-view/proposal/floor'
 ]);
@@ -129,6 +142,7 @@ assert.doesNotMatch(text(root),/Waiting for endorsement|A repealed rule|Installe
 current=false;
 frame={seq:4,voting:{proposals:[frame.voting.proposals[1]]}};
 root.replaceChildren();renderCharterRoom(root);
+assert(!all(root).some(node=>node.id.startsWith('charter-link-rule/')));
 assert.match(all(root).find(node=>node.id==='charter-rules-jump').textContent,/1 active Council rule$/);
 assert.deepEqual(ruleLinks().map(node=>node.href),['#council-view']);
 let opened;

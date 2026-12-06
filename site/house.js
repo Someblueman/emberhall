@@ -2208,14 +2208,18 @@ let pendingRoomTarget=null;
 function linkedDoorWish(fragment) {
   return /^#room\/door\/(door-wish-[0-5])$/.exec(fragment||"")?.[1]||null;
 }
-function focusRoomLink(wish,repair) {
+function linkedCharterRule(fragment) {
+  return /^#room\/charter\/(rule\/.+)$/.exec(fragment||"")?.[1]||null;
+}
+function focusRoomLink(wish,repair,rule) {
   const summary=wish?$(wish):null;
   if(summary?.parentElement?.tagName==="DETAILS") {
     summary.parentElement.open=true;
     doorWishesOpen.add(wish);
   }
   const repairTitle=repair?$(`repair-title-${repair}`):null;
-  const target=summary||repairTitle||document.querySelector(".room-card");
+  const ruleHeading=rule&&selected==="charter"?$(`charter-${rule}`):null;
+  const target=summary||repairTitle||ruleHeading||document.querySelector(".room-card");
   target?.focus?.({preventScroll:true});
   target?.scrollIntoView?.({block:repairTitle?"center":"start"});
 }
@@ -2223,6 +2227,7 @@ function linkedRoom() {
   const fragment=typeof window!=="undefined"?window.location?.hash:"";
   if(!fragment?.startsWith("#room/"))return null;
   if(linkedDoorWish(fragment))return "door";
+  if(linkedCharterRule(fragment))return "charter";
   if(linkedRepairArea(fragment)||linkedRepairEntry(fragment))return "bench";
   try{return decodeURIComponent(fragment.slice(6));}catch{return "";}
 }
@@ -2307,10 +2312,11 @@ function showViewForHash(hash, focusTarget=false) {
   const wish=linkedDoorWish(hash);
   const repairArea=linkedRepairArea(hash);
   const repairEntry=linkedRepairEntry(hash);
+  const rule=linkedCharterRule(hash);
   if(repairArea)Object.assign(repairBenchState,{query:"",room:repairArea,status:"open",linkScoped:true});
   if(repairEntry)Object.assign(repairBenchState,{query:repairEntry,room:"all",status:"all",linkScoped:true});
   if(targetId==="room/bench")clearRepairLinkScope();
-  pendingRoomTarget=focusTarget&&!frame&&roomRoute?{wish,repair:repairEntry}:null;
+  pendingRoomTarget=focusTarget&&!frame&&roomRoute?{wish,repair:repairEntry,rule}:null;
   const routes={"house-view":"house-view","hall-in-words":"house-view","projects-view":"projects-view","shelf-card":"projects-view",
     "gallery-view":"gallery-view","creations-card":"gallery-view","finished-card":"gallery-view",
     "council-view":"council-view","voting-card":"council-view","accounts-view":"accounts-view"};
@@ -2331,7 +2337,7 @@ function showViewForHash(hash, focusTarget=false) {
   if(focusTarget) {
     if(councilTarget&&(!frame||$(councilTarget)===document.activeElement))return;
     if(roomRoute) {
-      if(!pendingRoomTarget)focusRoomLink(wish,repairEntry);
+      if(!pendingRoomTarget)focusRoomLink(wish,repairEntry,rule);
       return;
     }
     const target=councilRoute?view:($(targetId)||view);
@@ -4415,13 +4421,31 @@ function renderCharterRoom(content) {
   const records=html("ul","charter-sections",undefined,panel);
   for(const rule of rules) {
     const item=html("li","charter-section",undefined,records);
-    html("h5","",titleFor(rule,"proposal"),item);
+    const title=titleFor(rule,"proposal");
+    const target=`rule/${encodeURIComponent(rule.id)}`;
+    const heading=html("h5","",title,item);
+    heading.id=`charter-${target}`;
+    heading.tabIndex=-1;
     if(typeof rule.text==="string"&&rule.text.trim()) {
       renderProposalWording(rule,item);
     } else {
       html("p","small","This snapshot does not include the rule wording.",item);
     }
-    councilRecordLink(html("div","",undefined,item),"proposal",rule);
+    const links=html("div","",undefined,item);
+    if(current) {
+      const link=html("a","room-shelf-link","Link to this rule",html("p","small",undefined,links));
+      link.id=`charter-link-${target}`;
+      link.href=`#room/charter/${target}`;
+      link.setAttribute("aria-label",`Link to this rule: ${title}`);
+      link.addEventListener("click",event=>{
+        if(event.defaultPrevented||event.button>0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+        if(window.location.hash===link.hash) {
+          event.preventDefault();
+          focusRoomLink(null,null,target);
+        }
+      });
+    }
+    councilRecordLink(links,"proposal",rule);
   }
 }
 let repairBenchState={query:"",room:"all",status:"all",doneOpen:false,linkScoped:false};
@@ -8109,9 +8133,9 @@ function refreshView(changed=false,liveRefresh=current) {
     }
   },focusedHearthVisit);
   if(pendingRoomTarget&&frame) {
-    const {wish,repair}=pendingRoomTarget;
+    const {wish,repair,rule}=pendingRoomTarget;
     pendingRoomTarget=null;
-    focusRoomLink(wish,repair);
+    focusRoomLink(wish,repair,rule);
   }
 }
 function refresh(useHistory=historyOpened) {
