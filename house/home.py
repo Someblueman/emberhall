@@ -33,6 +33,37 @@ KINDS = ("codex", "opencode", "muse", "agy")
 
 
 LOW_DISK_BYTES = 15 * 2**30    # Steward, 3 December: keep this much disk free
+HIGH_SWAP_BYTES = 8 * 2**30
+FSEVENTSD_NOTE_BYTES = 3 * 2**30
+
+
+def swap_used() -> int | None:
+    try:
+        result = subprocess.run(["sysctl", "-n", "vm.swapusage"], capture_output=True,
+                                text=True, check=True, timeout=5)
+        used = re.search(r"\bused\s*=\s*([0-9]+(?:\.[0-9]+)?|\.[0-9]+)"
+                         r"\s*([KMGTPE]?)(?:i?B)?(?=\s*(?:[a-z]+\s*=|\(|$))",
+                         result.stdout, re.IGNORECASE)
+        if used:
+            power = ("", "K", "M", "G", "T", "P", "E").index(used[2].upper())
+            return int(float(used[1]) * 1024**power)
+    except (OSError, ValueError, OverflowError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def fseventsd_rss() -> int | None:
+    try:
+        result = subprocess.run(["ps", "-axo", "rss=,comm="], capture_output=True,
+                                text=True, check=True, timeout=5)
+        rss = 0
+        for line in result.stdout.splitlines():
+            fields = line.split(None, 1)
+            if len(fields) == 2 and os.path.basename(fields[1].strip()) == "fseventsd":
+                rss = max(rss, int(fields[0]) * 1024)
+        return rss
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 
 def write_private(path: Path, value: dict) -> None:
@@ -2693,6 +2724,51 @@ class Coordinator:
                 marker.unlink(missing_ok=True)
         return low
 
+    def swap_high(self) -> bool:
+        if sys.platform != "darwin":
+            return False
+        try:
+            if not providers.housekeeping_changed(self.record.read_state()):
+                return False
+        except (OSError, ValueError):
+            return False
+
+        used = swap_used()
+        high = used is not None and used >= HIGH_SWAP_BYTES
+        marker = self.private / "high-swap.json"
+        try:
+            if high != marker.exists():
+                if high:
+                    text = (f"New residents are paused: {used / 2**30:.1f} GB of swap is used, at or above "
+                            f"the {HIGH_SWAP_BYTES // 2**30} GB limit. Residents already at work carry on.")
+                    self.record.append("say", CONTROLLER, {"text": text})
+                    write_private(marker, {"at": time.time(), "used_bytes": used})
+                else:
+                    if used is None:
+                        text = "New residents may start again: the swap check is unavailable."
+                    else:
+                        text = (f"New residents may start again: {used / 2**30:.1f} GB of swap is used, below "
+                                f"the {HIGH_SWAP_BYTES // 2**30} GB limit.")
+                    self.record.append("say", CONTROLLER, {"text": text})
+                    marker.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
+
+        rss = fseventsd_rss()
+        marker = self.private / "high-fseventsd.json"
+        try:
+            if rss is not None:
+                if rss < FSEVENTSD_NOTE_BYTES:
+                    marker.unlink(missing_ok=True)
+                elif not marker.exists():
+                    self.record.append("say", CONTROLLER, {"text":
+                        f"Steward, fseventsd holds {rss / 2**30:.1f} GB of RAM. Restarting it "
+                        "with sudo killall fseventsd or rebooting clears it."})
+                    write_private(marker, {"at": time.time(), "rss_bytes": rss})
+        except (OSError, ValueError):
+            pass
+        return high
+
     def observe_allowance(self) -> None:
         """Record Muse's own allowance report every providers.ALLOWANCE_SECONDS (Steward, 30 November).
 
@@ -2759,9 +2835,13 @@ class Coordinator:
                 write_private(self.private / "source-review-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
         self.service_mailboxes()
-        low_disk = (self.publish or (start and not self.stopping)) and self.disk_low()
-        if low_disk:
-            start = False    # residents already working carry on; none start until space returns
+        resources_low = False
+        if self.publish or (start and not self.stopping):
+            low_disk = self.disk_low()
+            high_swap = self.swap_high()
+            resources_low = low_disk or high_swap
+        if resources_low:
+            start = False    # residents already working carry on
         with service_trace.phase(self, "admission"):
             if start and not self.stopping:
                 for _ in range(staffing.capacity(self.record.read()[0])["total_limit"]):
@@ -2935,7 +3015,7 @@ class Coordinator:
         if self.publish:
             from . import publication_worker
             try:
-                options = {"launch_new": False} if low_disk or self.live_install_due() else {}
+                options = {"launch_new": False} if resources_low or self.live_install_due() else {}
                 service_trace.call(self, "publication", publication_worker.tick, self.record, wanted=publication_target,
                                    retry_seconds=self.poll_seconds, **options)
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
@@ -2947,14 +3027,7 @@ class Coordinator:
             self.next_housekeeping = now + HOUSEKEEPING_SECONDS
             from . import housekeeping
             try:
-                report = service_trace.call(self, "housekeeping", housekeeping.sweep, self.record, self.private, apply=True, limit=40)
-                records = report.get("records", {}).get("runs", 0)
-                checkpoints = report.get("checkpoints", {"jobs": 0, "bytes": 0})
-                if report["rooms"] or report["checkouts"] or records or checkpoints["jobs"]:
-                    write_private(self.private / "housekeeping.json", {"at": time.time(),
-                        "rooms": len(report["rooms"]), "checkouts": len(report["checkouts"]),
-                        "records": records, "checkpoints": checkpoints,
-                        "bytes": report["bytes"], "kept": report["kept"]})
+                service_trace.call(self, "housekeeping", housekeeping.sweep, self.record, self.private, apply=True, limit=40)
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 write_private(self.private / "housekeeping-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
