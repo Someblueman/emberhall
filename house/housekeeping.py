@@ -24,6 +24,7 @@ from contextlib import ExitStack
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -51,6 +52,8 @@ PACKED = ("mailbox", "logs", "stdout.jsonl", "stderr.log")
 BACKFILL_LIMIT = 4
 FINAL = {"integrated", "rejected", "conflict", "tests-failed"}
 CANDIDATE = re.compile(r"integration-[0-9a-f]{32}")
+JOB_ID = re.compile(r"[0-9a-f]{64}")
+RUNTIME_ARCHIVE = re.compile(r"runtime-[0-9a-f]{40}\.pyz")
 PENDING_REVIEW = "contribution still awaits a final review"
 UPKEEP_FILE = "housekeeping.json"
 LIGHT_UPKEEP_SECONDS = 24 * 3600
@@ -213,6 +216,25 @@ def candidates(private: Path) -> dict[str, str | None]:
             for path in private.iterdir() if path.is_dir() and CANDIDATE.fullmatch(path.name)}
 
 
+def pack_status(record: Record) -> dict:
+    """Read-only summary of shared repository packs, MIDX, and commit-graph."""
+    objects = record.common / "objects"
+    pack_dir = objects / "pack"
+    packs = [path for path in pack_dir.glob("*.pack") if path.is_file() and not path.is_symlink()] if pack_dir.is_dir() else []
+    pack_bytes = 0
+    for path in packs:
+        try:
+            pack_bytes += path.stat().st_size
+        except OSError:
+            pass
+    return {
+        "pack_count": len(packs),
+        "pack_bytes": pack_bytes,
+        "has_midx": (pack_dir / "multi-pack-index").is_file(),
+        "has_commit_graph": (objects / "info" / "commit-graph").is_file(),
+    }
+
+
 def _light_upkeep(record: Record, lock_fd: int, steps: list) -> None:
     _git(record.root, "maintenance", "run", "--task=loose-objects", pass_fds=(lock_fd,))
     steps.append("packed loose objects")
@@ -220,11 +242,32 @@ def _light_upkeep(record: Record, lock_fd: int, steps: list) -> None:
     if packs:
         protected = {max(packs, key=packs.__getitem__)}
         protected.update(name for name, size in packs.items() if size >= LARGE_PACK_BYTES)
-        # The geometric repack rolls up small packs, explicitly excluding large packs
-        # even when their object counts would put them in the roll-up.
-        _git(record.root, "repack", "-dl", "--geometric=2",
+        # Non-pruning geometric repack rolls up small packs, writes a multi-pack-index,
+        # and excludes large packs even when their object counts would put them in the roll-up.
+        _git(record.root, "repack", "-dl", "--geometric=2", "--write-midx",
              *("--keep-pack=" + name for name in sorted(protected)), pass_fds=(lock_fd,))
         steps.append("repacked small packs")
+        steps.append("wrote multi-pack-index")
+    _git(record.root, "commit-graph", "write", "--reachable", "--changed-paths", pass_fds=(lock_fd,))
+    steps.append("updated commit-graph")
+
+
+def incremental_pack_upkeep(record: Record, private: Path | None = None, *, apply: bool = False) -> dict:
+    """Lock-safe, non-pruning geometric pack, MIDX, and commit-graph maintenance."""
+    private = record.common / "house-home" if private is None else private
+    before = pack_status(record)
+    if not apply:
+        return {"applied": False, "before": before, "after": before, "steps": []}
+    private.mkdir(mode=0o700, exist_ok=True)
+    steps: list[str] = []
+    with (private / "integration.lock").open("a+b") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"applied": False, "skipped": "an integration is running",
+                    "before": before, "after": before, "steps": []}
+        _light_upkeep(record, lock.fileno(), steps)
+    return {"applied": True, "before": before, "after": pack_status(record), "steps": steps}
 
 
 def _check_borrowers(record: Record, private: Path, state: dict) -> None:
@@ -308,10 +351,13 @@ def _full_upkeep(record: Record, lock_fds: tuple[int, ...], steps: list) -> None
         steps.append("expired " + ref)
     # With the house writers fenced, discard unreachable objects in old packs
     # directly. Pack mtimes can be refreshed when Git reuses an existing object.
-    _git(record.root, "repack", "-adl", "--no-cruft", pass_fds=lock_fds, timeout=900)
+    _git(record.root, "repack", "-adl", "--no-cruft", "--write-midx", pass_fds=lock_fds, timeout=900)
     steps.append("repacked reachable objects")
+    steps.append("wrote multi-pack-index")
     _git(record.root, "prune", "--expire=now", pass_fds=lock_fds)
     steps.append("pruned unreachable loose objects")
+    _git(record.root, "commit-graph", "write", "--reachable", "--changed-paths", pass_fds=lock_fds)
+    steps.append("updated commit-graph")
 
 
 def _upkeep_error(error: Exception) -> str:
@@ -390,7 +436,10 @@ def _save_sweep_summary(private: Path, now: float, report: dict) -> None:
 
     records = report.get("records", {}).get("runs", 0)
     checkpoints = report["checkpoints"]
-    if not (report["rooms"] or report["checkouts"] or records or checkpoints["jobs"]):
+    jobs = report.get("jobs", {"jobs": 0, "bytes": 0})
+    runtimes = report.get("runtimes", {"archives": 0, "bytes": 0})
+    if not (report["rooms"] or report["checkouts"] or records or checkpoints["jobs"]
+            or jobs.get("jobs") or runtimes.get("archives")):
         return
     # Archive packing ran without the integration lock. Reacquire briefly so a
     # summary can never overwrite the upkeep timestamps from another sweep.
@@ -402,16 +451,18 @@ def _save_sweep_summary(private: Path, now: float, report: dict) -> None:
         path = private / UPKEEP_FILE
         summary = _json(path) or {}
         write_private(path, summary | {"at": now, "rooms": len(report["rooms"]), "checkouts": len(report["checkouts"]),
-                                      "records": records, "checkpoints": checkpoints, "bytes": report["bytes"],
-                                      "kept": report["kept"]})
+                                      "records": records, "checkpoints": checkpoints, "jobs": jobs,
+                                      "runtimes": runtimes, "bytes": report["bytes"], "kept": report["kept"]})
 
 
 def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
-          now: float | None = None, limit: int | None = None) -> dict:
+          now: float | None = None, limit: int | None = None,
+          active_runtime: Path | str | None = None) -> dict:
     private = record.common / "house-home" if private is None else private
     now = time.time() if now is None else now
     report = {"rooms": [], "checkouts": [], "checkpoints": {"jobs": 0, "bytes": 0},
-              "kept": {}, "bytes": 0, "applied": apply}
+              "jobs": {"jobs": 0, "bytes": 0}, "runtimes": {"archives": 0, "bytes": 0},
+              "packs": pack_status(record), "kept": {}, "bytes": 0, "applied": apply}
     with (private / "integration.lock").open("a+b") as lock:
         try:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -467,11 +518,14 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
             report["bytes"] += size
         # Read RESUME.md and prune while source integration is excluded.
         tidy_checkpoints(record, state, private, now, report, apply=apply, jobs=jobs)
+        tidy_jobs(state, private, now, report, apply=apply)
+        tidy_runtimes(record, state, private, now, report, apply=apply, active_runtime=active_runtime)
         if retained and apply:
             try:
                 report["git"] = _git_upkeep(record, private, state, now, lock.fileno())
             except OSError as error:
                 report["git"] = {"error": _upkeep_error(error)}
+            report["packs"] = pack_status(record)
     if retained:
         # Outside the integration lock: packing must never hold up a merge.
         with (private / "records.lock").open("a+b") as lock:
@@ -573,6 +627,261 @@ def tidy_checkpoints(record: Record, state: dict, private: Path, now: float, rep
             report["bytes"] += size
         finally:
             os.close(fd)
+
+
+def tidy_jobs(state: dict, private: Path, now: float, report: dict, *, apply: bool,
+              record_seconds: int = RECORD_SECONDS, held: set[str] | None = None) -> None:
+    """Remove terminal done action jobs older than record_seconds for finished unheld runs."""
+    root = private / "jobs"
+    if root.is_symlink() or not root.is_dir():
+        return
+    held = _failed_hold() if held is None else set(held)
+    runs = (state.get("life", {}) or {}).get("runs", {}) if isinstance(state, dict) else {}
+    report.setdefault("jobs", {"jobs": 0, "bytes": 0})
+    for path in sorted(root.iterdir(), key=lambda entry: entry.name):
+        if path.is_symlink() or not path.is_dir() or not JOB_ID.fullmatch(path.name):
+            continue
+        metadata = path / "job.json"
+        result_file = path / "result.json"
+        if metadata.is_symlink() or not metadata.is_file():
+            continue
+        if result_file.is_symlink() or not result_file.is_file():
+            continue
+        item = _json(metadata)
+        if item is None or item.get("status") != "done":
+            continue
+        run = item.get("run")
+        if (not isinstance(run, str) or not run or run in held
+                or runs.get(run, {}).get("status") != "completed"):
+            continue
+        finished = item.get("finished_at")
+        if isinstance(finished, (int, float)) and not isinstance(finished, bool) and math.isfinite(finished):
+            age_ts = float(finished)
+        else:
+            try:
+                age_ts = metadata.stat().st_mtime
+            except OSError:
+                continue
+        if now - age_ts <= record_seconds:
+            continue
+        lock_path = path / "job.lock"
+        lock_fd = None
+        if lock_path.exists() or lock_path.is_symlink():
+            try:
+                lock_fd = os.open(lock_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                if not stat.S_ISREG(os.fstat(lock_fd).st_mode):
+                    continue
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                continue
+            finally:
+                if lock_fd is not None and not apply:
+                    os.close(lock_fd)
+                    lock_fd = None
+        try:
+            size = _size(path)
+            if apply:
+                try:
+                    _remove(path)
+                except OSError:
+                    reason = "job could not be removed"
+                    report["kept"][reason] = report["kept"].get(reason, 0) + 1
+                    continue
+            report["jobs"]["jobs"] += 1
+            report["jobs"]["bytes"] += size
+            report["bytes"] += size
+        finally:
+            if lock_fd is not None:
+                os.close(lock_fd)
+
+
+def _runtime_name(value: object) -> str | None:
+    if not isinstance(value, (str, Path)) or not str(value):
+        return None
+    name = Path(value).name
+    return name if RUNTIME_ARCHIVE.fullmatch(name) else None
+
+
+def _head_runtime_name(value: object) -> str | None:
+    if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value):
+        return f"runtime-{value}.pyz"
+    return None
+
+
+def _referenced_runtimes(record: Record, state: dict, private: Path,
+                         active_runtime: Path | str | None) -> set[str] | None:
+    """Every runtime-*.pyz filename still referenced anywhere, or None on unreadable authority."""
+    protected: set[str] = set()
+
+    def add_name(value: object) -> None:
+        name = _runtime_name(value)
+        if name:
+            protected.add(name)
+
+    def add_head(value: object) -> None:
+        name = _head_runtime_name(value)
+        if name:
+            protected.add(name)
+
+    # 1. Active pinned runtime receipt (fail closed if present and unreadable).
+    active_file = private / "active-runtime.json"
+    if active_file.exists() or active_file.is_symlink():
+        if active_file.is_symlink() or not active_file.is_file():
+            return None
+        receipt = _json(active_file)
+        if receipt is None or not _runtime_name(receipt.get("entry")):
+            return None
+        add_name(receipt.get("entry"))
+        add_head(receipt.get("source_head"))
+
+    # 2. Live coordinator runtime (passed explicitly or attached to record).
+    add_name(active_runtime)
+    add_name(getattr(record, "_mailbox_runtime", None))
+
+    # 3. Pending owner upgrade request (fail closed if present and unreadable).
+    upgrade_file = private / "owner-install.json"
+    if upgrade_file.exists() or upgrade_file.is_symlink():
+        if upgrade_file.is_symlink() or not upgrade_file.is_file():
+            return None
+        upgrade = _json(upgrade_file)
+        if upgrade is None:
+            return None
+        add_head(upgrade.get("source_commit"))
+        add_head(upgrade.get("source_head"))
+        add_name(upgrade.get("entry"))
+        try:
+            add_head(_git(record.root, "rev-parse", "--verify", "HEAD").stdout.decode().strip())
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    # 4. Latest journaled install (matches runtime.recover_install), review_install, wake_policy,
+    #    and approved pending council renovations.
+    maintenance = state.get("maintenance", {}) if isinstance(state, dict) else {}
+    if isinstance(maintenance, dict):
+        installs = [
+            entry for entry in (maintenance.get("migrations") or {}).values()
+            if isinstance(entry, dict) and isinstance(entry.get("sequence"), int)
+        ]
+        installs.extend(
+            entry for entry in (maintenance.get("renovations") or {}).values()
+            if isinstance(entry, dict) and "owner_migration" not in entry
+            and isinstance(entry.get("sequence"), int)
+        )
+        if installs:
+            latest = max(installs, key=lambda entry: entry["sequence"])
+            add_head(latest.get("source_head"))
+        review_install = maintenance.get("review_install")
+        if isinstance(review_install, dict):
+            add_head(review_install.get("commit"))
+            add_head(review_install.get("source_head"))
+
+    wake_policy = state.get("wake_policy", {}) if isinstance(state, dict) else {}
+    if isinstance(wake_policy, dict):
+        add_head(wake_policy.get("source_head"))
+
+    rules = (state.get("council", {}) or {}).get("rules", {}) if isinstance(state, dict) else {}
+    if isinstance(rules, dict):
+        for rule in rules.values():
+            if isinstance(rule, dict) and rule.get("mode") == "renovation" and rule.get("status") == "approved":
+                renovation = rule.get("renovation")
+                if isinstance(renovation, dict):
+                    add_head(renovation.get("source_commit"))
+
+    # 5. Active resident runs (source_head, launch.json, and workspace .house-client).
+    runs = (state.get("life", {}) or {}).get("runs", {}) if isinstance(state, dict) else {}
+    if isinstance(runs, dict):
+        for run, item in runs.items():
+            if not isinstance(item, dict) or item.get("status") != "active":
+                continue
+            add_head(item.get("source_head"))
+            launch = private / run / "launch.json"
+            if launch.exists() or launch.is_symlink():
+                if launch.is_symlink() or not launch.is_file():
+                    return None
+                try:
+                    protected.update(RUNTIME_ARCHIVE.findall(launch.read_text(errors="replace")))
+                except OSError:
+                    return None
+            try:
+                room = workspace_path(record, run, state)
+            except (OSError, ValueError):
+                room = None
+            if room is not None:
+                client = room / ".house-client"
+                if client.exists() or client.is_symlink():
+                    if client.is_symlink() or not client.is_file():
+                        return None
+                    try:
+                        protected.update(RUNTIME_ARCHIVE.findall(client.read_text(errors="replace")))
+                    except OSError:
+                        return None
+
+    # 6. Open (non-done) action jobs (fail closed if any job.json is unreadable).
+    jobs_root = private / "jobs"
+    if jobs_root.is_dir() and not jobs_root.is_symlink():
+        for entry in jobs_root.iterdir():
+            if entry.is_symlink() or not entry.is_dir() or not JOB_ID.fullmatch(entry.name):
+                continue
+            meta = entry / "job.json"
+            if not meta.exists() and not meta.is_symlink():
+                continue
+            if meta.is_symlink() or not meta.is_file():
+                return None
+            job = _json(meta)
+            if job is None:
+                return None
+            if job.get("status") != "done":
+                add_name(job.get("runtime"))
+
+    # 7. Live retained mailbox read/inspection workers on this Record.
+    readers = getattr(record, "_mailbox_readers", None)
+    if isinstance(readers, dict):
+        for worker in readers.values():
+            add_name(getattr(worker, "runtime", None))
+
+    return protected
+
+
+def tidy_runtimes(record: Record, state: dict, private: Path, now: float, report: dict, *, apply: bool,
+                  active_runtime: Path | str | None = None, grace_seconds: int = GRACE_SECONDS) -> None:
+    """Remove retired runtime-*.pyz archives not referenced by active state, runs, jobs, or upgrades."""
+    if private.is_symlink() or not private.is_dir():
+        return
+    report.setdefault("runtimes", {"archives": 0, "bytes": 0})
+    with (private / "runtime.lock").open("a+b") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            reason = "runtime activation lock is held"
+            report["kept"][reason] = report["kept"].get(reason, 0) + 1
+            return
+        protected = _referenced_runtimes(record, state, private, active_runtime)
+        if protected is None:
+            reason = "runtime references unreadable"
+            report["kept"][reason] = report["kept"].get(reason, 0) + 1
+            return
+        for path in sorted(private.iterdir(), key=lambda entry: entry.name):
+            if path.is_symlink() or not path.is_file() or not RUNTIME_ARCHIVE.fullmatch(path.name):
+                continue
+            if path.name in protected:
+                continue
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            if now - info.st_mtime <= grace_seconds:
+                continue
+            size = info.st_size
+            if apply:
+                try:
+                    path.unlink()
+                except OSError:
+                    reason = "runtime archive could not be removed"
+                    report["kept"][reason] = report["kept"].get(reason, 0) + 1
+                    continue
+            report["runtimes"]["archives"] += 1
+            report["runtimes"]["bytes"] += size
+            report["bytes"] += size
 
 
 def _archive_covers(folder: Path, archive: Path) -> bool:
@@ -894,6 +1203,8 @@ def main() -> int:
     parser.add_argument("--apply", action="store_true", help="remove what the report lists")
     parser.add_argument("--budget", action="store_true",
                         help="dry-run retention byte budget; never writes")
+    parser.add_argument("--pack", action="store_true",
+                        help="non-pruning geometric pack, MIDX, and commit-graph upkeep (dry-run without --apply)")
     args = parser.parse_args()
     if args.budget:
         try:
@@ -908,6 +1219,14 @@ def main() -> int:
                           "reclaimable_bytes": budget["reclaimable_bytes"],
                           "held_runs": budget["held_runs"]}, indent=2))
         return 0
+    if args.pack:
+        try:
+            report = incremental_pack_upkeep(Record(args.repo), apply=args.apply)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"housekeeping: {error}", file=sys.stderr)
+            return 2
+        print(json.dumps(report, indent=2))
+        return 0
     try:
         report = sweep(Record(args.repo), apply=args.apply)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -916,6 +1235,9 @@ def main() -> int:
     print(json.dumps({"applied": report["applied"], "rooms": len(report["rooms"]),
                       "integration_checkouts": len(report["checkouts"]),
                       "checkpoints": report["checkpoints"],
+                      "jobs": report["jobs"],
+                      "runtimes": report["runtimes"],
+                      "packs": report["packs"],
                       "gigabytes": round(report["bytes"] / 1e9, 2), "kept": report["kept"],
                       **({"skipped": report["skipped"]} if "skipped" in report else {})}, indent=2))
     return 0

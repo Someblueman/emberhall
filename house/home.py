@@ -3026,11 +3026,12 @@ class Coordinator:
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
         self.service_mailboxes()
         if poll and not self.stopping and now >= self.next_housekeeping:
-            # Remove finished rooms, integration checkouts and expired private checkpoints.
+            # Remove finished rooms, integration checkouts, expired checkpoints/jobs, and retired runtimes.
             self.next_housekeeping = now + HOUSEKEEPING_SECONDS
             from . import housekeeping
             try:
-                service_trace.call(self, "housekeeping", housekeeping.sweep, self.record, self.private, apply=True, limit=40)
+                service_trace.call(self, "housekeeping", housekeeping.sweep, self.record, self.private,
+                                   apply=True, limit=40, active_runtime=self.runtime)
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 write_private(self.private / "housekeeping-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
