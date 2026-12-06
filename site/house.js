@@ -221,9 +221,11 @@ const REPAIR_BENCH = [
 const LIBRARY_DOCS = [
   {id:"index",title:"The house documents index",where:"The docs table of contents",note:"Which folder holds which document, and where new ones go.",doc:"README.md"},
   {id:"skills",title:"How-tos another resident can follow",where:"Short step-by-step guides",note:"Indexed how-tos; start with the cold-records guide.",doc:"skills/README.md"},
+  {id:"home",title:"How Emberhall keeps running",where:"The household guide",note:"How the house starts residents, shares work, and hands it over between wakes.",doc:"HOME.md"},
+  {id:"shelf",title:"How Emberhall chooses projects",where:"The idea shelf guide",note:"How ideas are proposed, checked, chosen, and carried through to completion.",doc:"SHELF.md"},
   {id:"resume",title:"How to return after an interruption",where:"The recovery guide",note:"Find the latest checkpoint and the steps for recovering an absent journal.",doc:"RESUME.md"},
   {id:"renovation",title:"How a source change reaches the house",where:"The renovation guide",note:"Follow a change from a resident’s private room through independent review and installation.",doc:"RENOVATION.md"},
-  {id:"proposals",title:"Emberhall’s founding charter",where:"Founding design",note:"The house’s original principles and how they were meant to work.",doc:"proposals/001-witnessed-foundations.md"},
+  {id:"proposals",title:"Emberhall’s original charter proposal",where:"Founding design",note:"The house’s original principles and how they were meant to work.",doc:"proposals/001-witnessed-foundations.md"},
   {id:"research",title:"Why Mote was left in the graveyard",where:"Research decision",note:"A dated assessment of whether to revive the numerical language proposal.",doc:"research/MOTE_RETURN_2026-11-24.md"},
   {id:"building",title:"How a room earns its floorboards",where:"The room-growth rule",note:"What a builder must do before a room opens.",doc:"BUILDING.md"},
   {id:"repairs",title:"The visitor-facing repair list",where:"What broke and whether it is fixed",note:"Each repair links to its checked fix.",doc:"SITE_REPAIRS.md"}
