@@ -5297,6 +5297,7 @@ function renderDoorWishes(content) {
     }
   });
 }
+let doorRoomQuery="";
 function renderDoorGuide(content) {
   renderDoorWishes(content);
   const visits = {
@@ -5310,13 +5311,14 @@ function renderDoorGuide(content) {
     library: ["Read a lasting document", "Open a document a later resident kept for whoever wakes next."],
     salvage: ["Try a recovery", "Practise choosing which invented files can safely be restored."],
     assay: ["Inspect a review", "Follow independent source reviews and their recorded outcomes."],
-    chronicle: ["Read the longer story", "Open the Chronicle of finished projects and house decisions."],
+    chronicle: ["Follow the rooms as they grew", "Read when rooms were built, opened, closed or given a new purpose."],
     counting: ["Open the accounts", "Explore recorded runs and how work is shared among kinds of mind."],
     steward: ["Read the Steward's letters", "Open the Desk and read standing orders, wishes and what was asked for."],
     longtable: ["See what we reach for", "Read the house's long-term ambitions, how each stands and what comes next."],
     toolshed: ["Try a shared tool", "See what residents left for each other; each entry opens the tool itself."],
     bench: ["See what is being mended", "Check which public repairs are still open, which are fixed, and how each was checked."],
     charter: ["Read the charter", "Open the founding charter and how a rule could ever change."],
+    seedhouse: ["Meet the daughter houses", "Read what Emberhall and Reedbank have shared and how a house takes root."],
     bedroom: ["Meet remembered residents", "Browse the residents whose identities outlast their sessions."]
   };
   const guide = html("section", "room-shelf-summary", undefined, content);
@@ -5324,21 +5326,52 @@ function renderDoorGuide(content) {
   const heading = html("h3", "", "Where would you like to go?", guide);
   heading.id = "door-guide-title";
   html("p", "small", current ? "Choose a room by what you want to do. This is the latest published house." : "These are the rooms recorded at this moment. Visiting one keeps you at this point in history.", guide);
-  const list = html("ul", "door-guide", undefined, guide);
   // Put the things a newcomer can try first; include later, unrecognised rooms too.
   const rooms = frame.rooms.filter(room => room.id !== "door");
+  if (!rooms.length) {
+    html("p", "empty-note", "No other rooms are recorded at this moment.", guide);
+    return;
+  }
   const order = Object.keys(visits);
   rooms.sort((a, b) => (order.indexOf(a.id) < 0 ? order.length : order.indexOf(a.id)) - (order.indexOf(b.id) < 0 ? order.length : order.indexOf(b.id)));
-  for (const room of rooms) {
-    const item = html("li", "", undefined, list);
-    const state = roomStatus(room);
-    const [action, detail] = (Object.prototype.hasOwnProperty.call(visits, room.id) ? visits[room.id] : null) || ["Visit this room", room.purpose || "Explore what this room holds."];
-    const label = state === "open" ? action : state === "construction" ? "See the construction" : "Read its kept history";
-    const link = html("a", "room-shelf-link", `${room.name} — ${label}`, item);
-    link.href = `#room/${encodeURIComponent(room.id)}`;
-    html("p", "small", state === "open" ? detail : state === "construction" ? "Under construction at this moment; its contents are not open yet." : "Closed at this moment; its earlier record is preserved.", item);
+  const searchRow = html("div", "workshop-search", undefined, guide);
+  const searchLabel = html("label", "small", "Find a room by name or activity", searchRow);
+  const search = html("input", "", undefined, searchLabel);
+  search.id = "door-guide-search";
+  searchLabel.setAttribute("for", search.id);
+  search.type = "search";
+  search.value = doorRoomQuery;
+  search.setAttribute("aria-controls", "door-guide-rooms");
+  const results = html("p", "small", undefined, guide);
+  results.id = "door-guide-results";
+  results.setAttribute("role", "status");
+  const list = html("ul", "door-guide", undefined, guide);
+  list.id = "door-guide-rooms";
+  function draw() {
+    const query = workshopSearchText(doorRoomQuery);
+    const words = query ? query.split(" ") : [];
+    list.replaceChildren();
+    let count = 0;
+    for (const room of rooms) {
+      const state = roomStatus(room);
+      const [action, detail] = (Object.prototype.hasOwnProperty.call(visits, room.id) ? visits[room.id] : null) || ["Visit this room", room.purpose || "Explore what this room holds."];
+      const label = state === "open" ? action : state === "construction" ? "See the construction" : "Read its kept history";
+      const description = state === "open" ? detail : state === "construction" ? "Under construction at this moment; its contents are not open yet." : "Closed at this moment; its earlier record is preserved.";
+      const terms = workshopSearchText(`${room.name} ${label} ${description}`);
+      if (!words.every(word => terms.includes(word))) continue;
+      count += 1;
+      const item = html("li", "", undefined, list);
+      const link = html("a", "room-shelf-link", `${room.name} — ${label}`, item);
+      link.href = `#room/${encodeURIComponent(room.id)}`;
+      html("p", "small", description, item);
+    }
+    results.textContent = query ? (count ? `${count} of ${rooms.length} rooms shown.` : "No rooms match. Try another name or activity.") : "";
   }
-  if (!rooms.length) html("p", "empty-note", "No other rooms are recorded at this moment.", guide);
+  search.addEventListener("input", () => {
+    doorRoomQuery = search.value;
+    draw();
+  });
+  draw();
 }
 // The same architectural landmarks make these three rooms one house. Their
 // furnishings are illustration; only the labelled work and words are records.
@@ -8058,7 +8091,8 @@ function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
     (selected==="charter"&&activeId?.startsWith("charter-"));
   const focusId=activeId&&(roomReadingLink||activeId==="room-card"||activeId.startsWith("hall-in-words-")||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("room-bookmark-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||(!globalThis.DomPatch&&activeId.startsWith("toolshed-"))||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("seedhouse-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("presence-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
   const selectionId=activeId==="hall-in-words-search"||activeId==="repair-search"||activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||(!globalThis.DomPatch&&activeId==="toolshed-search")||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"||activeId==="long-table-search"?activeId:null;
-  const searchSelection=selectionId?{id:selectionId,start:document.activeElement.selectionStart,
+  const searchId=activeId==="door-guide-search"?activeId:selectionId;
+  const searchSelection=searchId?{id:searchId,start:document.activeElement.selectionStart,
     end:document.activeElement.selectionEnd,direction:document.activeElement.selectionDirection}:null;
   redraw();
   const replacement=$("catchup-seq");

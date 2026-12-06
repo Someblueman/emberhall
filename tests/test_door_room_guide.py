@@ -15,6 +15,7 @@ class Element {
  appendChild(n){this.children.push(n);return n;} replaceChildren(){this.children=[];}
  setAttribute(k,v){this.attrs[k]=String(v);} removeAttribute(k){delete this.attrs[k];}
  addEventListener(k,fn){this.listeners[k]=fn;}
+ setSelectionRange(start,end,direction){this.selectionStart=start;this.selectionEnd=end;this.selectionDirection=direction;}
  focus(){document.activeElement=this;} scrollIntoView(){}
 }
 const all=n=>[n,...n.children.flatMap(all)],text=n=>[n.textContent,...n.children.map(text)].join(' '),nodes={};
@@ -42,7 +43,7 @@ data={timezone:'UTC',observed_at:1000,journal_head:'head',commits:[],frames:[
  {id:'assay',name:'The Assay Room',status:'construction'},
  {id:'salvage',name:'The Salvage Room',status:'closed'},
  {id:'__proto__',name:'<script>untrusted</script>',status:'open',purpose:'<img src=x>'}]}]};
-index=1;current=true;bindControls();render();
+index=1;current=true;bindControls();refreshView(true);
 `);
 assert.match(text(get('room-content')),/Where would you like to go/);
 assert.match(text(get('room-content')),/latest published/);
@@ -54,6 +55,26 @@ assert.match(text(get('room-content')),/<script>untrusted<\/script>/);
 assert(!all(get('room-content')).some(n=>['script','img'].includes(n.tag)));
 assert(links().some(n=>n.href==='#room/sun%20room'));
 const before=run('JSON.stringify(frame)');run('roomPanel()');assert.equal(run('JSON.stringify(frame)'),before);
+const filter=value=>{const search=get('door-guide-search');search.value=value;search.listeners.input();return search;};
+const shownRooms=()=>all(get('door-guide-rooms')).filter(n=>n.tag==='a').map(n=>n.href);
+assert.equal(get('door-guide-search').attrs['aria-controls'],'door-guide-rooms');
+assert.equal(get('door-guide-results').attrs.role,'status');
+let search=filter('  PLAY  creation ');
+assert.deepEqual(shownRooms(),['#room/gallery']);
+assert.match(get('door-guide-results').textContent,/1 of 6 rooms shown/);
+search.focus();search.setSelectionRange(2,6,'backward');
+run('refreshView(true)');
+assert.notEqual(get('door-guide-search'),search);
+search=get('door-guide-search');
+assert.equal(document.activeElement,search);
+assert.equal(search.value,'  PLAY  creation ');
+assert.deepEqual([search.selectionStart,search.selectionEnd,search.selectionDirection],[2,6,'backward']);
+assert.deepEqual(shownRooms(),['#room/gallery']);
+filter('assay construction');assert.deepEqual(shownRooms(),['#room/assay']);
+filter('sky');assert.deepEqual(shownRooms(),['#room/sun%20room']);
+filter('unmatched');assert.deepEqual(shownRooms(),[]);
+assert.match(get('door-guide-results').textContent,/No rooms match/);
+filter('');assert.equal(shownRooms().length,6);
 // Follow the actual room address through the shipped hash handler, then browser Back.
 const target=links().find(n=>n.href==='#room/sun%20room').href;
 window.history.pushState(null,'',target);listeners.hashchange();
@@ -61,10 +82,13 @@ assert.equal(run('selected'),'sun room');assert.equal(run('selectedFloor'),1);
 assert.equal(document.activeElement,card);
 window.location.hash=addresses[--cursor];listeners.hashchange();
 assert.equal(run('selected'),'door');assert.equal(run('selectedFloor'),0);
+filter('gallery');
 run("$('previous').listeners.click()");
 assert.equal(run('current'),false);assert.equal(run('frame.seq'),1);
 assert.match(text(get('room-content')),/Visiting one keeps you at this point in history/);
 assert(!links().some(n=>n.href==='#room/gallery'));
+assert.deepEqual(shownRooms(),[]);assert.match(get('door-guide-results').textContent,/No rooms match/);
+filter('');assert.deepEqual(shownRooms(),['#room/hearth']);
 window.location.hash='#room/hearth';listeners.hashchange();
 assert.equal(run('frame.seq'),1);assert.equal(run('current'),false);
 // A closed Door does not offer an open directory, and an empty one explains the absence.
