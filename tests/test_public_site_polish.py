@@ -152,14 +152,16 @@ frame = {
       { id: "h1", title: "Lantern Wall", status: "shelved", scale: "small", losses: 0, author: "r1", sources: [],
         brief: { field: "art", for: "house", worth: "beautiful", benefit: "B", interest: "I", exists: "E", first_version: "F", check: "C", author: "r1" } },
       { id: "h2", title: "Quiet Ledger", status: "shelved", scale: "house", losses: 0, author: "r1", sources: [],
-        brief: { field: "software", for: "house", worth: "useful", benefit: "B", interest: "I", exists: "E", first_version: "F", check: "C", author: "r1" } }
+        brief: { field: "software", for: "house", worth: "useful", benefit: "B", interest: "I", exists: "E", first_version: "F", check: "C", author: "r1" } },
+      { id: "h3", title: "Ember Ask", status: "shelved", scale: "house", losses: 0, author: "r1", sources: [], brief_due: 1200000,
+        brief: { field: "design", for: "house", worth: "beautiful", benefit: "B", interest: "I", exists: "E", first_version: "F", check: "C", author: "r1" } }
     ]
   }
 };
 shelf();
 `, ctx);
 const summaries = all(root).filter(n => n.tag === "summary" && all(n).some(c => c.className === "shelf-idea-tags"));
-assert.equal(summaries.length, 5, "Every shelved idea summary must include .shelf-idea-tags");
+assert.equal(summaries.length, 6, "Every shelved idea summary must include .shelf-idea-tags");
 assert.equal(summaries.flatMap(all).filter(n => n.tag === "a").length, 0);
 const summaryOf = title => summaries.find(n => text(n).startsWith(title));
 assert.match(text(summaryOf("Chorus")), /Chorus.*Great work.*Software.*Enabling.*Researched/);
@@ -167,8 +169,10 @@ assert.match(text(summaryOf("Fieldbook")), /Fieldbook.*Small project.*Renew brie
 assert.match(text(summaryOf("Interval Ear")), /Interval Ear.*Small project.*Needs brief/);
 // House work is labelled as house work, never by the field its brief names.
 const tagsOf = title => all(summaryOf(title)).filter(n => n.className === "shelf-tag").map(text);
-assert.deepEqual(tagsOf("Lantern Wall"), ["Small project", "House work", "Beautiful", "Researched"]);
-assert.deepEqual(tagsOf("Quiet Ledger"), ["House work", "Useful", "Researched"]);
+assert.deepEqual(tagsOf("Lantern Wall"), ["Small project", "House work"]);
+assert.deepEqual(tagsOf("Quiet Ledger"), ["House work"]);
+// Warnings that ask for action still show on house work.
+assert(all(summaryOf("Ember Ask")).some(n => n.className === "shelf-tag shelf-tag-warn" && text(n) === "Renew brief"));
 const shelfText = text(root);
 assert.match(shelfText, /3d left/);
 assert.match(shelfText, /past deadline/);
