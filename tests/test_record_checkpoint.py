@@ -20,16 +20,14 @@ from tests.support import HouseCase
 from tests.test_lesson_artifacts import envelope
 
 
-def _build_house_pyz(target: Path, house_dir: Path, *, extra_comment: dict[str, bytes] | None = None) -> Path:
-    """Pack house/*.py into a .pyz archive using the same ZipInfo layout as watch_recovery."""
-    overrides = extra_comment or {}
+def _build_house_pyz(target: Path, house_dir: Path) -> Path:
+    """Pack Python modules using the same ZipInfo layout as watch_recovery."""
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(house_dir.rglob("*.py")):
             if "__pycache__" in path.parts:
                 continue
             rel = path.relative_to(house_dir).as_posix()
-            body = path.read_bytes() + overrides.get(rel, b"")
-            archive.writestr(zipfile.ZipInfo(f"house/{rel}"), body)
+            archive.writestr(zipfile.ZipInfo(f"house/{rel}"), path.read_bytes())
     return target
 
 
@@ -324,17 +322,21 @@ print(json.dumps({
         self.assertEqual(fs_state, expected_state_tail)
 
     def test_zip_runtime_modified_source_invalidates_checkpoint_and_falls_back(self):
-        Record(self.repo, checkpoint_dir=self.ckpt_dir).read_state()
         expected_state, expected_events, _ = self.fresh_full()
 
-        house_dir = Path(record_checkpoint.__file__).resolve().parent
         pyz_dir = Path(tempfile.mkdtemp(prefix="emberhall-pyz-mod-"))
         self.addCleanup(shutil.rmtree, pyz_dir, ignore_errors=True)
-        pyz_path = _build_house_pyz(
-            pyz_dir / "runtime-mod.pyz",
-            house_dir,
-            extra_comment={"model.py": b"\n# reducer revision change\n"},
+        source_dir = Path(record_checkpoint.__file__).resolve().parent
+        house_dir = shutil.copytree(
+            source_dir, pyz_dir / "house", ignore=shutil.ignore_patterns("__pycache__"),
         )
+        nested_package = house_dir / "reducer_fixture"
+        nested_package.mkdir()
+        (nested_package / "__init__.py").touch()
+        nested_source = nested_package / "revision.py"
+        nested_source.write_text("REVISION = 1\n", encoding="utf-8")
+        original_digest = record_checkpoint.reducer_source_sha256(house_dir)
+        original_archive = _build_house_pyz(pyz_dir / "runtime-original.pyz", house_dir)
 
         script = """
 import json, sys
@@ -343,23 +345,38 @@ sys.path.insert(0, sys.argv[1])
 from house import record as record_module
 from house import record_checkpoint
 from house.record import Record
+from house.reducer_fixture.revision import REVISION
 rec = Record(sys.argv[2], checkpoint_dir=sys.argv[3])
 with patch("house.record.apply_event", wraps=record_module.apply_event) as apply_mock:
     state = rec.read_state()
 print(json.dumps({
     "digest": record_checkpoint.reducer_source_sha256(),
+    "revision": REVISION,
     "apply_count": apply_mock.call_count,
     "state": state,
 }))
 """
-        proc = subprocess.run(
-            [sys.executable, "-I", "-c", script, str(pyz_path), str(self.repo), str(self.ckpt_dir)],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        res = json.loads(proc.stdout)
-        self.assertNotEqual(res["digest"], record_checkpoint.reducer_source_sha256())
+        def run_archive(archive):
+            proc = subprocess.run(
+                [sys.executable, "-I", "-c", script, str(archive), str(self.repo), str(self.ckpt_dir)],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return json.loads(proc.stdout)
+
+        original = run_archive(original_archive)
+        self.assertEqual(original["revision"], 1)
+        self.assertEqual(original["digest"], original_digest)
+        self.assertEqual(run_archive(original_archive)["apply_count"], 0)
+
+        nested_source.write_text("REVISION = 2\n", encoding="utf-8")
+        edited_digest = record_checkpoint.reducer_source_sha256(house_dir)
+        self.assertNotEqual(edited_digest, original_digest)
+        edited_archive = _build_house_pyz(pyz_dir / "runtime-edited.pyz", house_dir)
+        res = run_archive(edited_archive)
+        self.assertEqual(res["revision"], 2)
+        self.assertEqual(res["digest"], edited_digest)
         self.assertEqual(res["apply_count"], len(expected_events))
         self.assertEqual(res["state"], expected_state)
 
