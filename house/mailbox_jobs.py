@@ -30,9 +30,9 @@ RETAINED_READS = {"status", "wake-prompt"}
 RETAINED_MARKER = "--retained-read-worker"
 RETAIN_READS_ENV = "EMBERHALL_RETAIN_MAILBOX_READS"
 READER_SLOTS = ("reader.lock", "reader-1.lock")
-# Keep one retained inspection worker. Explicit full reads can still hold the
-# whole journal; overflow uses the lane's ordinary cold slots.
-INSPECTION_READERS = READER_SLOTS[:1]
+# Keep two event-free retained inspection workers. Overflow still uses the
+# lane's ordinary cold slots.
+INSPECTION_READERS = READER_SLOTS
 BOOT = "import sys;sys.path.insert(0,sys.argv[1]);from house.mailbox_jobs import main;raise SystemExit(main(sys.argv[2:]))"
 
 
@@ -552,8 +552,8 @@ def _tick(record: Record, root: Path, *, launch_new: bool) -> None:
                 active = selected(record)
             item.update(runtime=active["entry"], runtime_sha256=active["runtime_sha256"])
         launched = False
-        # One replay stays resident. Overflow still gets the rest of the
-        # inspection lane's existing capacity through the usual cold slots.
+        # Up to two event-free replays stay resident. Overflow still gets the
+        # rest of the inspection lane's existing capacity through cold slots.
         if inspection and not item.get("retained_fallback") and Path(item["runtime"]) == Path(current):
             for slot in INSPECTION_READERS:
                 if slot not in busy_readers and start_reader(record, root, item, slot, inspection=True):

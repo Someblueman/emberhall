@@ -81,8 +81,10 @@ def parse(argv: list[str], resident: str):
 def known_result(record: Record, resident: str, run: str, argv: list[str], requestid: str):
     """Recognize accepted effects after a lost worker reply; never execute here."""
     args = parse(argv, resident)
-    if args.command in {"view", "read-site", "reedbank"}:
-        return None     # nothing of Emberhall's to recognize; an interrupted Reedbank request is asked again
+    if (args.command in {"view", "read-site", "reedbank"}
+            or (args.command == "integrate" and (args.inspect or args.export_patch))
+            or (args.command == "council" and args.action in {"status", "wake-prompt"})):
+        return None     # read-only actions write no journal receipt to replay
     if args.command == "checkpoint":
         from .checkpoint import known_result as checkpoint_result
         return checkpoint_result(record, resident, run, args.task, args.token, requestid)
@@ -90,7 +92,12 @@ def known_result(record: Record, resident: str, run: str, argv: list[str], reque
         from .review_completion import known_result as review_result
 
         return review_result(record, args.task, resident, args.token, requestid)
-    state, events, _ = record.read()
+    key = requestid
+    if args.command == "council" and args.action in {"notice", "enact"}:
+        key = "council-" + args.action + "-" + args.proposal
+    if args.command == "runtime-test":
+        key = "runtime-tested-" + args.task
+    state, sequence, event = record.read_receipt(key)
     if (args.command == "integrate" and args.publish and install_after_review(state)
             and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", args.target)
             and not (args.bundle or args.preview or args.file_contents)
@@ -101,15 +108,8 @@ def known_result(record: Record, resident: str, run: str, argv: list[str], reque
         if (receipt and receipt["status"] == "integrated" and receipt.get("actor") == resident
                 and "review_install" in receipt):
             return receipt
-    key = requestid
-    if args.command == "council" and args.action in {"notice", "enact"}:
-        key = "council-" + args.action + "-" + args.proposal
-    if args.command == "runtime-test":
-        key = "runtime-tested-" + args.task
-    if key in state["receipts"]:
-        sequence = state["receipts"][key]
-        if events[sequence - 1]["actor"] == resident:
-            return {"request": key, "sequence": sequence, "replayed": True}
+    if sequence is not None and event is not None and event["actor"] == resident:
+        return {"request": key, "sequence": sequence, "replayed": True}
     if args.command == "runtime-refresh":
         from .runtime import selected
         try:
