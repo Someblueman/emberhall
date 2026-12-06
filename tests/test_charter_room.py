@@ -115,6 +115,7 @@ frame={seq:12,voting:{proposals:[
   {id:'renovation',title:'Installed code',mode:'renovation',status:'enacted',rule_status:'installed'}
 ]}};
 renderCharterRoom(root);
+assert.match(all(root).find(node=>node.id==='charter-rules-jump').textContent,/3 active Council rules$/);
 const ruleLinks=()=>[...all(root)].filter(node=>node.id.startsWith('council-proposal-'));
 assert.deepEqual(ruleLinks().map(node=>node.href),[
   '#council-view/proposal/active%20rule','#council-view/proposal/old','#council-view/proposal/floor'
@@ -128,6 +129,7 @@ assert.doesNotMatch(text(root),/Waiting for endorsement|A repealed rule|Installe
 current=false;
 frame={seq:4,voting:{proposals:[frame.voting.proposals[1]]}};
 root.replaceChildren();renderCharterRoom(root);
+assert.match(all(root).find(node=>node.id==='charter-rules-jump').textContent,/1 active Council rule$/);
 assert.deepEqual(ruleLinks().map(node=>node.href),['#council-view']);
 let opened;
 openCouncilRecord=(kind,id)=>{opened=[kind,id,frame.seq];};
@@ -145,6 +147,7 @@ renderCharterRoom(root);
 assert.match(text(root),/snapshot does not include the Council's rule records/);
 const jump=get('charter-rules-jump');
 assert.equal(jump.type,'button');
+assert.match(jump.textContent,/Council rule records unavailable$/);
 assert.match(get('charter-rules-heading').textContent,/latest published record/);
 selected='charter';
 jump.focus();
@@ -168,6 +171,7 @@ preserveRefreshPosition(rebuild);
 assert.equal(document.activeElement,get('charter-rules-heading'));
 assert.match(document.activeElement.textContent,/at event 5/);
 assert.match(text(root),/snapshot lists no active Council rules/);
+assert.match(get('charter-rules-jump').textContent,/0 active Council rules$/);
 const councilLink=get('charter-council-link');
 assert.equal(councilLink.href,'#room/council');
 councilLink.focus();

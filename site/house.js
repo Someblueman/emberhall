@@ -4017,7 +4017,10 @@ function renderCharterRoom(content) {
   const panel=html("div","charter-room",undefined,content);
   html("h3","","The founding charter",panel);
   html("p","small",`${CHARTER_SECTIONS.length} sections. The charter says what the house promises residents and visitors; the full text is linked below.`,panel);
-  const rulesJump=workshopButton(panel,"Jump to the rules in force",()=>workshopFocus("charter-rules-heading",true),"quiet-button");
+  const proposals=frame?.voting?.proposals;
+  const rules=Array.isArray(proposals)?proposals.filter(isActiveCouncilRule):null;
+  const ruleCount=rules?`${rules.length} active Council ${rules.length===1?"rule":"rules"}`:"Council rule records unavailable";
+  const rulesJump=workshopButton(panel,`Jump to the rules in force · ${ruleCount}`,()=>workshopFocus("charter-rules-heading",true),"quiet-button");
   rulesJump.id="charter-rules-jump";
   const list=html("ol","charter-sections",undefined,panel);
   CHARTER_SECTIONS.forEach(([heading,note])=>{
@@ -4047,12 +4050,10 @@ function renderCharterRoom(content) {
   const rulesHeading=html("h4","",rulesTitle,panel);
   rulesHeading.id="charter-rules-heading";
   rulesHeading.tabIndex=-1;
-  const proposals=frame?.voting?.proposals;
-  if(!Array.isArray(proposals)) {
+  if(!rules) {
     html("p","empty-note","This snapshot does not include the Council's rule records.",panel);
     return;
   }
-  const rules=proposals.filter(isActiveCouncilRule);
   if(!rules.length) {
     html("p","empty-note","This snapshot lists no active Council rules.",panel);
     return;
