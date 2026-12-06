@@ -3973,6 +3973,15 @@ function renderLibraryRoom(content) {
     link.id=`library-doc-${doc.id}`;
     link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${doc.doc}`;
   }
+  for(const [roomId,label] of [
+    ["charter","Read the charter and rules in force"],
+    ["steward","Read the Steward’s standing orders and wishes"],
+  ]) {
+    if(!frame.rooms?.some(room=>room.id===roomId&&roomStatus(room)==="open"))continue;
+    const link=html("a","room-shelf-link",label,html("p","small",undefined,panel));
+    link.id=`library-room-${roomId}`;
+    link.href=`#room/${roomId}`;
+  }
 }
 function renderRepairBench(content) {
   const panel=html("div","repair-bench",undefined,content);
@@ -7383,7 +7392,8 @@ function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
   const councilPager=current&&selected==="council"&&(activeId==="council-previous"||activeId==="council-next");
   const galleryPager=selected==="gallery"&&(activeId==="gallery-room-previous"||activeId==="gallery-room-next");
   if(councilProposal)councilRoomState.anchor=activeId.slice("council-proposal-".length);
-  const roomReadingLink=(selected==="library"&&activeId?.startsWith("library-doc-"))||
+  const roomReadingLink=(selected==="library"&&(activeId?.startsWith("library-doc-")||
+    activeId?.startsWith("library-room-")))||
     (selected==="charter"&&activeId?.startsWith("charter-"));
   const focusId=activeId&&(roomReadingLink||activeId==="room-card"||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("room-bookmark-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||(!globalThis.DomPatch&&activeId.startsWith("toolshed-"))||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("presence-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
   const selectionId=activeId==="repair-search"||activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||(!globalThis.DomPatch&&activeId==="toolshed-search")||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"||activeId==="long-table-search"?activeId:null;

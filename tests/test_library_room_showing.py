@@ -51,6 +51,15 @@ assert.match(links.find(n=>n.id==='library-doc-building').href,/docs\/BUILDING\.
 assert.match(links.find(n=>n.id==='library-doc-repairs').href,/docs\/SITE_REPAIRS\.md$/);
 assert.match(links.find(n=>n.id==='library-doc-skills').href,/docs\/skills\/README\.md$/);
 assert(!all(panel).some(n=>n.tag==='script'));
+const governanceLinks=()=>run(`(()=>{
+  const root=new Element('div');
+  renderLibraryRoom(root);
+  return all(root).filter(node=>node.id?.startsWith('library-room-')).map(node=>node.href).join(',');
+})()`);
+run(`frame.rooms=[{id:'charter',status:'open'},{id:'steward',status:'closed'}]`);
+assert.equal(governanceLinks(),'#room/charter');
+run(`frame.rooms[1].status='open'`);
+assert.equal(governanceLinks(),'#room/charter,#room/steward');
 '''
         result = subprocess.run(
             ["node", "-e", script, str(Path(__file__).parents[1] / "site/house.js")],
