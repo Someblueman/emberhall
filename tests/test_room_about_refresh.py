@@ -1,10 +1,9 @@
 """Room disclosures and reading links survive browser refresh boundaries."""
 from pathlib import Path
-import shutil
-import subprocess
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
+from tests.house_page_stage import node_available, run_stage
+
 
 def write_about_fixture(destination, renderer_source, changed=True):
     """Freeze a labelled native-reader trial with one scheduled real refresh."""
@@ -36,24 +35,8 @@ window.addEventListener('load',()=>{
 
 
 SCRIPT = r'''
-const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const all=n=>[n,...n.children.flatMap(all)];
-class Element {
- constructor(tag,id=''){this.tagName=tag;this.id=id;this.children=[];this.dataset={};this.attrs={};this.listeners={};this.open=false;this.textContent='';this.classList={toggle(){}};}
- appendChild(n){this.children.push(n);return n;}
- replaceChildren(){if(all(this).includes(document.activeElement))document.activeElement=body;this.children=[];}
- setAttribute(k,v){this.attrs[k]=v;} addEventListener(k,fn){this.listeners[k]=fn;}
- querySelector(s){return all(this).find(n=>n.className===s.slice(1))||null;}
- focus(options){document.activeElement=this;this.focusOptions=options;}
-}
-const body=new Element('body'),nodes={};
-for(const id of ['room-content','room-kicker','room-title','room-description','room-context'])nodes[id]=body.appendChild(new Element('div',id));
-const document={activeElement:body,createElement:t=>new Element(t),getElementById:id=>all(body).find(n=>n.id===id)||null};
-const ctx=vm.createContext({document,assert,Date});
-const source=fs.readFileSync(process.argv[1],'utf8'),tail='refresh();\nsetInterval(watch,10000);\n';
-assert(source.endsWith(tail));vm.runInContext(source.slice(0,-tail.length),ctx);
-const run=s=>vm.runInContext(s,ctx);
-run(`
+const {body} = document;
+redraw(`
 // Isolate the room panel from unrelated drawing and auxiliary views. The panel,
 // its record/disclosure builders and both refresh branches run unchanged.
 reconcileRoomCreation=()=>{};lighting=()=>{};drawHouse=()=>{};renderViewContext=()=>{};
@@ -63,51 +46,53 @@ const history=[{kind:'opened',at:900,actor:'guest',sequence:1,generation:0}];
 frame={seq:1,at:1000,rooms:[{id:'quiet room',name:'Quiet room',history},{id:'second',name:'Second room',history}],residents:[],tasks:[],scars:[],runs:[]};
 data={timezone:'UTC',observed_at:1000,frames:[frame],scars:{}};index=0;current=false;selected='quiet room';roomPanel();
 `);
-const about=()=>nodes['room-content'].querySelector('.room-about');
+const about=()=>document.getElementById('room-content').querySelector('.room-about');
 const history=()=>about().querySelector('.room-history');
 const summary=()=>history().children[0];
 assert.equal(about().open,false);assert.equal(history().open,false);
 // No toggle events: native open state must be captured even before events run.
 about().open=true;history().open=true;summary().focus();
-const old=summary();run('refreshView();');
+const old=summary();redraw('refreshView();');
 assert(about().open&&history().open);assert.notEqual(summary(),old);
 assert.equal(document.activeElement,summary());assert.equal(summary().focusOptions.preventScroll,true);
 // New snapshot contents are rebuilt rather than retaining stale descriptions.
-run("data.frames=[{...frame,seq:2,rooms:frame.rooms.map(r=>({...r,purpose:'A newer description'}))}];refreshView(true);");
+redraw("data.frames=[{...frame,seq:2,rooms:frame.rooms.map(r=>({...r,purpose:'A newer description'}))}];refreshView(true);");
 assert(about().open&&history().open);assert.equal(document.activeElement,summary());
-assert.equal(nodes['room-description'].textContent,'A newer description');
+assert.equal(document.getElementById('room-description').textContent,'A newer description');
 // Switching rooms starts independently, then returning restores both levels.
-run("selected='second';roomPanel();");assert(!about().open&&!history().open);
-run("selected='quiet room';roomPanel();");assert(about().open&&history().open);
+redraw("selected='second';roomPanel();");assert(!about().open&&!history().open);
+redraw("selected='quiet room';roomPanel();");assert(about().open&&history().open);
 // A reader's close wins, including a closed parent with its history still open.
-about().open=false;run('refreshView();');assert(!about().open&&history().open);
-about().open=true;history().open=false;run('refreshView();');assert(about().open&&!history().open);
-const outside=body.appendChild(new Element('input','outside'));outside.focus();
-run('refreshView(true);');assert.equal(document.activeElement,outside);
+about().open=false;redraw('refreshView();');assert(!about().open&&history().open);
+about().open=true;history().open=false;redraw('refreshView();');assert(about().open&&!history().open);
+const outside = mount('outside', 'input');
+outside.focus();
+redraw('refreshView(true);');assert.equal(document.activeElement,outside);
 // History may disappear in an earlier record; never focus an unrelated element.
 history().open=true;summary().focus();
-run("data.frames=[{...frame,rooms:frame.rooms.map(r=>({...r,history:[]}))}];refreshView(true);");
+redraw("data.frames=[{...frame,rooms:frame.rooms.map(r=>({...r,history:[]}))}];refreshView(true);");
 assert.equal(history(),null);assert(about().open);assert.equal(document.activeElement,body);
 // About summary itself also has a stable room-scoped refresh address.
-about().children[0].focus();run('refreshView();');assert.equal(document.activeElement,about().children[0]);
-run(`frame.rooms.push({id:'library',name:'The Library'},{id:'charter',name:'The Charter Room'});
+about().children[0].focus();redraw('refreshView();');assert.equal(document.activeElement,about().children[0]);
+redraw(`frame.rooms.push({id:'library',name:'The Library'},{id:'charter',name:'The Charter Room'});
 selected='library';roomPanel();`);
 const libraryLink=all(body).find(n=>n.id.startsWith('library-doc-'));
-libraryLink.focus();run('refreshView(true);');
+libraryLink.focus();redraw('refreshView(true);');
 const rebuiltLink=document.getElementById(libraryLink.id);
 assert.notEqual(rebuiltLink,libraryLink);assert.equal(rebuiltLink.href,libraryLink.href);
 assert.equal(document.activeElement,rebuiltLink);
-run("selected='charter';roomPanel();");
-document.getElementById('charter-source-text').focus();run('refreshView();');
+redraw("selected='charter';roomPanel();");
+document.getElementById('charter-source-text').focus();redraw('refreshView();');
 assert.equal(document.activeElement,document.getElementById('charter-source-text'));
-outside.focus();run('refreshView(true);');assert.equal(document.activeElement,outside);
+outside.focus();redraw('refreshView(true);');assert.equal(document.activeElement,outside);
 console.log('Both refresh paths preserve room reading state and focus.');
 '''
 
 
-@unittest.skipUnless(shutil.which('node'), 'Node executes actual renderer')
+@unittest.skipUnless(node_available(), 'Node executes actual renderer')
 class RoomAboutRefreshTests(unittest.TestCase):
     def test_open_room_descriptions_survive_updates(self):
-        result = subprocess.run(['node', '-e', SCRIPT, str(ROOT/'site/house.js')],
-                                capture_output=True, text=True, timeout=20)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        run_stage(
+            SCRIPT,
+            mount=('room-content', 'room-kicker', 'room-title', 'room-description', 'room-context'),
+        )
