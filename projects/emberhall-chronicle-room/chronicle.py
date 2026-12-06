@@ -31,7 +31,7 @@ passes are milestones, and only the final pass completes the project.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import html
 import json
 from pathlib import Path
@@ -371,6 +371,7 @@ def select_milestones(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         selected.append({
             "category": category,
             "category_key": category_key,
+            "project_id": choice_id if category_key == "choice" else None,
             "sequence": choice["closed_sequence"],
             "at": choice["closed_at"],
             "timestamp": _format_timestamp(choice["closed_at"]),
@@ -392,6 +393,7 @@ def select_milestones(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         selected.append({
             "category": "Completed Project" if finished else "Passed Stage",
             "category_key": "project" if finished else "stage",
+            "project_id": choice_id,
             "sequence": ev["sequence"],
             "at": ev.get("at"),
             "timestamp": _format_timestamp(ev.get("at")),
@@ -409,6 +411,7 @@ def select_milestones(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         selected.append({
             "category": "Stopped Project",
             "category_key": "dropped",
+            "project_id": choice_id,
             "sequence": ev["sequence"],
             "at": ev.get("at"),
             "timestamp": _format_timestamp(ev.get("at")),
@@ -493,6 +496,110 @@ def select_milestones(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return selected
 
 
+def _history_day(item: dict[str, Any]) -> date | None:
+    at = item.get("at")
+    if type(at) not in (int, float):
+        return None
+    try:
+        return datetime.fromtimestamp(at, tz=timezone.utc).date()
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _history_rows(milestones: list[dict[str, Any]]) -> list[tuple[dict[str, Any], ...]]:
+    """Pair dated endpoints only when the recorded project ID identifies one span."""
+    kinds = {"room", "rule", "choice", "project", "dropped"}
+    events = [item for item in milestones if item["category_key"] in kinds]
+    days = {item["sequence"]: _history_day(item) for item in events}
+    starts: dict[str, list[dict[str, Any]]] = {}
+    ends: dict[str, list[dict[str, Any]]] = {}
+    for item in events:
+        project_id = _safe_id(item.get("project_id"))
+        if project_id and item["category_key"] in {"choice", "project", "dropped"}:
+            groups = starts if item["category_key"] == "choice" else ends
+            groups.setdefault(project_id, []).append(item)
+
+    spans: dict[int, tuple[dict[str, Any], ...]] = {}
+    used_starts: set[int] = set()
+    for project_id, opening in starts.items():
+        closing = ends.get(project_id, [])
+        if len(opening) == len(closing) == 1:
+            start, end = opening[0], closing[0]
+            if (days[start["sequence"]] is not None and days[end["sequence"]] is not None
+                    and start["at"] <= end["at"] and start["sequence"] < end["sequence"]):
+                spans[end["sequence"]] = (start, end)
+                used_starts.add(start["sequence"])
+    return [spans.get(item["sequence"], (item,)) for item in events
+            if days[item["sequence"]] is not None and item["sequence"] not in used_starts]
+
+
+def _render_history(milestones: list[dict[str, Any]]) -> str:
+    rows = _history_rows(milestones)
+    if not rows:
+        return ""
+
+    labels = {"choice": "Chosen", "project": "Finished", "dropped": "Stopped",
+              "room": "Room opened", "rule": "Rule enacted"}
+    times = [item["at"] for row in rows for item in row]
+    first_at, last_at = min(times), max(times)
+    first = datetime.fromtimestamp(first_at, tz=timezone.utc).date()
+    last = datetime.fromtimestamp(last_at, tz=timezone.utc).date()
+    duration = last_at - first_at
+
+    def position(item: dict[str, Any]) -> float:
+        return 10 + 280 * (item["at"] - first_at) / duration if duration else 150
+
+    def link(item: dict[str, Any], title: str) -> str:
+        day = _history_day(item)
+        label = labels[item["category_key"]]
+        name = html.escape(f"{label} {day} · {title}", quote=True)
+        return (f'<a href="#milestone-{item["sequence"]}" aria-label="{name}">{label} '
+                f'<time datetime="{day}">{day}</time></a>')
+
+    rendered = []
+    for row in sorted(rows, key=lambda row: (row[-1]["at"], row[-1]["sequence"]), reverse=True):
+        item = row[-1]
+        kind = item["category_key"]
+        title = item["title"]
+        if kind == "choice":
+            title = title.partition(" — ")[2] or title
+        x = position(item)
+        if len(row) == 2:
+            start = position(row[0])
+            mark = (f'<path class="history-arc" d="M {start:.2f} 14 '
+                    f'C {start:.2f} 1 {x:.2f} 1 {x:.2f} 25"/>'
+                    f'<circle class="history-start" cx="{start:.2f}" cy="14" r="4"/>'
+                    f'<circle cx="{x:.2f}" cy="25" r="4"/>')
+        elif kind == "room":
+            mark = f'<path d="M {x - 5:.2f} 17 l 5 -5 5 5 v 6 h -10 Z"/>'
+        elif kind == "rule":
+            mark = f'<path d="M {x:.2f} 12 l 5 6 -5 6 -5 -6 Z"/>'
+        else:
+            mark = f'<circle cx="{x:.2f}" cy="18" r="5"/>'
+        links = " ".join(link(endpoint, title) for endpoint in row)
+        rendered.append(
+            f'<li class="history-row history-{kind}"><div class="history-caption">'
+            f'<strong>{html.escape(title)}</strong><div class="history-links">{links}</div></div>'
+            f'<svg aria-hidden="true" viewBox="0 0 300 36" preserveAspectRatio="none">'
+            f'<path class="history-track" d="M 10 18 H 290"/>{mark}</svg></li>'
+        )
+
+    latest = "".join(rendered[:8])
+    earlier = ""
+    if len(rendered) > 8:
+        earlier = (f'<details><summary>Earlier illustrated milestones ({len(rendered) - 8})</summary>'
+                   f'<ul class="history-rows">{"".join(rendered[8:])}</ul></details>')
+    scale = f'<time datetime="{first}">{first}</time>'
+    if last != first:
+        scale += f'<time datetime="{last}">{last}</time>'
+    return (f'<section class="history" aria-labelledby="chronicle-history">'
+            f'<h2 id="chronicle-history">History at a glance</h2>'
+            f'<p>Read time from left to right. An arc joins a project’s choice to its recorded finish or stop. '
+            f'Each dated link opens its entry.</p>'
+            f'<div class="history-scale"><div class="history-axis">{scale}</div></div>'
+            f'<ul class="history-rows">{latest}</ul>{earlier}</section>')
+
+
 def _browser_actions(catalog: dict[str, Any] | None) -> dict[str, tuple[str, str]]:
     """Use only catalogue routes whose entry page is in the public file list."""
     if not isinstance(catalog, dict) or type(catalog.get("version")) is not int or catalog["version"] != 1:
@@ -557,7 +664,7 @@ def render_html(
             links_html = (f'<a class="launch" href="{html.escape(href)}">'
                           f'{action} {html.escape(title)} →</a> ' + links_html)
         rows_html.append(
-            f'<article id="milestone-{item["sequence"]}" class="entry entry-{html.escape(item["category_key"])}{" earlier-entry" if position >= 8 else ""}">\n'
+            f'<article id="milestone-{item["sequence"]}" tabindex="-1" class="entry entry-{html.escape(item["category_key"])}{" earlier-entry" if position >= 8 else ""}">\n'
             f'  <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>\n'
             f'  <div class="meta"><span class="badge">{html.escape(item["category"])}</span> '
             f'<span class="time">{html.escape(item["timestamp"])}</span></div>\n'
@@ -760,6 +867,57 @@ def render_html(
       overflow-wrap: anywhere;
     }}
     .links .launch {{ font-weight: bold; }}
+    .history {{
+      margin-bottom: 1.5rem;
+      padding: clamp(0.8rem, 3vw, 1.5rem);
+      border: 1px solid var(--border);
+      border-top: 4px solid var(--accent);
+      background: var(--card);
+    }}
+    .history h2 {{ margin: 0; }}
+    .history p {{ color: var(--muted); margin: 0.35rem 0 1rem; }}
+    .history-axis {{
+      display: flex;
+      justify-content: space-between;
+      color: var(--muted);
+      font: 0.8rem system-ui, sans-serif;
+      margin: 0 3.3% 0.35rem;
+    }}
+    .history-rows {{ list-style: none; padding: 0; margin: 0; }}
+    .history-row, .history-scale {{
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      align-items: center;
+      gap: 0.75rem;
+    }}
+    .history-row {{
+      border-top: 1px solid var(--border);
+      padding: 0.55rem 0;
+    }}
+    .history-caption {{ overflow-wrap: anywhere; }}
+    .history-axis {{ grid-column: 2; }}
+    .history-links {{ display: flex; flex-wrap: wrap; column-gap: 1rem; }}
+    .history-links a {{
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      align-content: center;
+      column-gap: 0.35em;
+      min-height: 44px;
+      color: var(--accent);
+      font: 0.85rem system-ui, sans-serif;
+      text-underline-offset: 0.2em;
+    }}
+    .history-row svg {{ display: block; width: 100%; height: 36px; color: var(--accent); fill: currentColor; }}
+    .history-room svg, .history-rule svg {{ color: var(--ink); }}
+    .history-track {{ fill: none; stroke: var(--border); }}
+    .history-arc {{ fill: none; stroke: currentColor; stroke-width: 2.5; }}
+    .history-dropped .history-arc {{ stroke-dasharray: 4 3; }}
+    .history-start {{ fill: var(--card); stroke: currentColor; stroke-width: 2; }}
+    @media (max-width: 40rem) {{
+      .history-row, .history-scale {{ grid-template-columns: minmax(0, 1fr); gap: 0; }}
+      .history-axis {{ grid-column: 1; }}
+    }}
     .site-footer {{
       border-top: 1px solid var(--border);
       margin-top: 2rem;
@@ -793,6 +951,7 @@ def render_html(
         the source record. Only public milestone fields are shown.</p>
       </details>
     </header>
+    {_render_history(milestones)}
     <fieldset id="chronicle-browse" class="browse-controls" tabindex="-1">
       <legend>Browse milestones</legend>
       <div class="browse-options">{controls}</div>

@@ -1,10 +1,57 @@
-"""Publishing must retain the reviewed standalone Chronicle spacing repair."""
+"""Chronicle publication, layout and illustrated record navigation."""
 from pathlib import Path
 import re
 from types import SimpleNamespace
 import unittest
 
 from house import chronicle_page, publish
+
+
+class ChronicleHistoryTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(__file__).resolve().parents[1]
+        self.room = root / "projects/emberhall-chronicle-room"
+        events, _, _ = chronicle_page.load_export(self.room / "fixtures/synthetic_journal.json")
+        self.milestones = chronicle_page.select_milestones(events)
+        self.choice, self.finish = self.milestones[:2]
+
+    def test_recorded_choice_and_finish_share_a_span_and_link_to_entries(self):
+        self.assertEqual(chronicle_page._history_rows(self.milestones)[0],
+                         (self.choice, self.finish))
+        page = chronicle_page.render_html(self.milestones)
+        overview = page.split('aria-labelledby="chronicle-history"', 1)[1].split("</section>", 1)[0]
+        self.assertEqual(overview.count('class="history-arc"'), 1)
+        links = set(re.findall(r'href="#(milestone-\d+)"', overview))
+        self.assertEqual(links, {f"milestone-{seq}" for seq in (15, 16, 34, 39, 55)})
+        for target in links:
+            self.assertIn(f'<article id="{target}" tabindex="-1"', page)
+        self.assertNotIn("<script", page)
+
+    def test_drop_is_a_terminal_endpoint(self):
+        drop = dict(self.finish, category_key="dropped")
+        self.assertEqual(chronicle_page._history_rows([self.choice, drop]), [(self.choice, drop)])
+
+    def test_incomplete_and_ambiguous_records_show_points(self):
+        cases = (
+            [self.choice],
+            [self.finish],
+            [self.choice, dict(self.finish, project_id=None)],
+            [self.choice, dict(self.finish, project_id="different-project")],
+            [self.choice, self.finish, dict(self.finish, sequence=17, category_key="dropped")],
+            [dict(self.choice, sequence=14), self.choice, self.finish],
+            [self.choice, dict(self.finish, at=None, timestamp="unknown-time")],
+            [self.choice, dict(self.finish, at=self.choice["at"] - 1)],
+        )
+        for milestones in cases:
+            with self.subTest(milestones=[m["sequence"] for m in milestones]):
+                self.assertEqual(chronicle_page._history_rows(milestones),
+                                 [(m,) for m in milestones if m["timestamp"] != "unknown-time"])
+                self.assertNotIn("ongoing", chronicle_page._render_history(milestones))
+
+    def test_standalone_and_publisher_implementations_match(self):
+        standalone = (self.room / "chronicle.py").read_text().split("from __future__ import annotations", 1)[1]
+        publisher = Path(chronicle_page.__file__).read_text().split("from __future__ import annotations", 1)[1]
+        self.assertEqual(standalone, publisher)
 
 
 class ChronicleSpacingTests(unittest.TestCase):

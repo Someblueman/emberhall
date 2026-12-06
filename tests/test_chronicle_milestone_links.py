@@ -15,23 +15,32 @@ class MilestoneLinksTests(unittest.TestCase):
         class Links(HTMLParser):
             def __init__(self, page):
                 super().__init__()
-                self.ids, self.links = [], []
+                self.ids = []
+                self.permalinks = []
+                self.overview_links = []
                 self.feed(page)
             def handle_starttag(self, tag, attrs):
                 attrs = dict(attrs)
                 if 'id' in attrs:
                     self.ids.append(attrs['id'])
                 if tag == 'a' and attrs.get('href', '').startswith('#milestone-'):
-                    self.links.append(attrs['href'][1:])
+                    target = attrs['href'][1:]
+                    if attrs.get('aria-label', '').startswith('Link to this milestone: '):
+                        self.permalinks.append(target)
+                    else:
+                        self.overview_links.append(target)
         before = Links(render_html(self.items))
         newer = self.items[-1] | {'sequence': 9999}
         after = Links(render_html(self.items + [newer]))
-        for item in self.items:
-            target = f'milestone-{item["sequence"]}'
-            self.assertEqual(before.ids.count(target), 1)
-            self.assertEqual(before.links.count(target), 1)
-            self.assertEqual(after.ids.count(target), 1)
-            self.assertEqual(after.links.count(target), 1)
+        for snapshot, items in ((before, self.items), (after, [*self.items, newer])):
+            targets = [f'milestone-{item["sequence"]}' for item in items]
+            self.assertCountEqual(snapshot.permalinks, targets)
+            for target in targets:
+                self.assertEqual(snapshot.ids.count(target), 1, target)
+            self.assertTrue(snapshot.overview_links)
+            for target in snapshot.overview_links:
+                self.assertIn(target, targets)
+                self.assertEqual(snapshot.ids.count(target), 1, target)
 
     def test_title_cannot_escape_link_accessible_name(self):
         title = 'A "quoted" decision <img src=x onerror=bad> & company'
