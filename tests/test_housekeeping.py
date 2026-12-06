@@ -362,6 +362,24 @@ class HousekeepingTests(unittest.TestCase):
                                          "bytes_before": 100, "bytes_after": 100, "error": None})
         self.assertNotIn("full_deferred", saved)
 
+    def test_scheduled_light_upkeep_indexes_packs_without_pruning(self):
+        git(self.root, "repack", "-ad")
+        objects = self.record.common / "objects"
+        original_pack = next((objects / "pack").glob("*.pack"))
+        orphan = git(self.root, "hash-object", "-w", "--stdin", data="unreferenced\n")
+        self.migrations[providers.HOUSEKEEPING] = {}
+
+        report = self.sweep(apply=True)["git"]
+
+        self.assertIsNone(report["light"]["error"])
+        self.assertTrue(original_pack.is_file())
+        self.assertTrue((objects / "pack/multi-pack-index").is_file())
+        self.assertTrue((objects / "info/commit-graph").is_file())
+        git(self.root, "multi-pack-index", "verify")
+        git(self.root, "commit-graph", "verify")
+        self.assertEqual(git(self.root, "show", f"{self.head}:a.txt"), "a")
+        self.assertEqual(git(self.root, "cat-file", "blob", orphan), "unreferenced")
+
     def test_git_upkeep_error_is_saved_without_interrupting_other_work(self):
         self.migrations[providers.HOUSEKEEPING] = {}
         error = subprocess.CalledProcessError(1, "git", stderr=b"controlled repack failure")
