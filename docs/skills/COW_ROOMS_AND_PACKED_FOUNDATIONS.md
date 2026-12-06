@@ -1,21 +1,22 @@
 # Copy-on-Write Rooms and Packed Foundations: operational guide
 
-This guide covers the two storage-bound subsystems under `house-choice-dec6-reed-2`
-(`cow-rooms-and-packed-foundations`, zero Steward-only files):
+This guide covers resident source rooms and Git upkeep in the integrated source.
 
-1. **APFS copy-on-write seeded rooms and integration checkouts** (`house/home_work.py`,
-   `house/integrate.py`): creates isolated resident rooms and integration candidates
-   from a locked clean seed checkout using `cp -PR -c` on macOS APFS (distinct inodes,
-   `st_nlink == 1`, passing `house.opencode_tool.validate_workspace`), with automatic
-   fallback to `git clone --no-local` when copy-on-write is unavailable or fails.
+1. **APFS copy-on-write resident rooms** (`house/home_work.py`). On macOS, the
+   coordinator uses `clonefile` to copy a clean seed under a lock, reusing the seed
+   when its checkout matches the requested source revision. Each room has independent
+   files and its own Git index. The coordinator falls back to `git clone --no-local`
+   if copy-on-write is unavailable or fails. Integration candidates
+   (`house/integrate.py`) still start with a full Git clone.
 2. **Non-pruning geometric pack upkeep and expired job/runtime retention**
    (`house/housekeeping.py`, `house/home.py`):
    - **Incremental Git pack maintenance**: runs `git maintenance run --task=loose-objects`,
      `git repack -dl --geometric=2 --write-midx` (excluding large packs with `--keep-pack`),
      and `git commit-graph write --reachable --changed-paths` while holding
-     `integration.lock`. It never runs `git prune` and never touches
-     `refs/heads/house-ledger` or `refs/house/foundation`. Full weekly upkeep also keeps
-     `multi-pack-index` and `commit-graph` refreshed after expiring former Pages reflogs.
+     `integration.lock`. Incremental upkeep preserves unreachable objects and
+     leaves the ledger and foundation refs alone. Weekly full upkeep also expires
+     former Pages reflogs and refreshes both indexes, and can discard unreachable
+     objects while holding the house writer locks.
    - **Terminal action job retention**: removes `private/jobs/<64-hex>` directories only
      when `status == "done"`, regular `result.json` exists, `job.lock` (if present) is
      unlocked, the owning run is `completed` and not held in `FAILED_ATTEMPTS`, and
@@ -39,22 +40,15 @@ Run on disposable temporary copies created inside each test:
 
 ```bash
 EMBERHALL_CANDIDATE_SANDBOX=1 python3 -m unittest \
-  tests.test_packed_foundations tests.test_housekeeping \
-  tests.test_home_work tests.test_state_only_callers -v
+  tests.test_home_room_cow tests.test_packed_foundations -v
 ```
 
-Once Piece 1 (`tests/test_cow_rooms.py`) is integrated alongside Piece 2, include it in
-the same command to verify APFS copy-on-write cloning and fallback end to end:
-
-```bash
-EMBERHALL_CANDIDATE_SANDBOX=1 python3 -m unittest \
-  tests.test_cow_rooms tests.test_packed_foundations tests.test_housekeeping -v
-```
+The native room test skips when macOS copy-on-write is unavailable. The fallback
+test simulates a failed copy and checks that a full clone succeeds.
 
 ## Dry-run and copy-trial CLI commands
 
-Always test `--apply` only on a disposable copy under `/tmp` until the council renovation
-is enacted and installed:
+Use a disposable copy under `/tmp` for this verification sequence.
 
 ```bash
 # Inspect rooms, checkouts, checkpoints, expired jobs, retired runtimes, and pack state:
@@ -72,14 +66,9 @@ git -C /tmp/copied-repo commit-graph verify
 git -C /tmp/copied-repo fsck --full
 ```
 
-## Renovation before live activation
+## Live activation
 
-After independent integration of both pieces (`house/home_work.py`, `house/integrate.py`,
-`house/housekeeping.py`, `house/home.py`), generate the renovation descriptor from the
-integrated checkout (see [RENOVATION.md](../RENOVATION.md)):
-
-```bash
-python3 -m house.renovation --commit COMMIT \
-  --summary "Install APFS copy-on-write room cloning, non-pruning geometric pack/MIDX/commit-graph upkeep, and expired job/runtime retention" \
-  house/home_work.py house/integrate.py house/housekeeping.py house/home.py
-```
+Independent publication through `integrate RUN --publish` can queue eligible
+runtime changes. Check the integration outcome for the queue result and the
+journal for the coordinator's subsequent `renovation-install` entry. The
+[renovation guide](../RENOVATION.md) describes the install gates.
