@@ -40,6 +40,8 @@ CACHE_FORMAT = 2  # 2: long lists are stored as chunks (wire version 4)
 REBUILD_BUDGET_SECONDS = 360
 
 BRANCH = "codex/house-pages"
+# A fetch can move origin's tracking ref without verifying a publication.
+VERIFIED_REMOTE_REF = "refs/house-publication/verified-remote"
 # Fail locally before GitHub's 100 MiB limit. On 17 November (evening) the history passed 64 MiB and
 # the page stood still for forty minutes; it is now published in sealed parts, so nothing nears this.
 MAX_PUBLIC_BLOB = 64 * 1024 * 1024
@@ -74,6 +76,7 @@ PARTS_DIR = "history-parts"
 
 
 def oversized_unpublished(record: Record, previous: str, remote: str | None) -> bool:
+    # A rejected legacy tip may still have oversized blobs in its ancestors.
     args = ["rev-list", "--objects", "--no-object-names", previous]
     if remote:
         args.append("^" + remote)
@@ -81,6 +84,22 @@ def oversized_unpublished(record: Record, previous: str, remote: str | None) -> 
     sizes = record.git("cat-file", "--batch-check=%(objecttype) %(objectsize)", data=objects)
     return any(kind == b"blob" and int(size) > MAX_PUBLIC_BLOB
                for kind, size in (line.split() for line in sizes.splitlines()))
+
+
+def remote_pages_head(record: Record, ref: str) -> str | None:
+    for line in record.git("ls-remote", "--refs", "origin", ref).decode().splitlines():
+        oid, name = line.split()
+        if name == ref:
+            return oid
+    return None
+
+
+def push_pages(record, git, ref, commit, remote_head):
+    git("push", "--force-with-lease=" + ref + ":" + (remote_head or ""), "origin", commit + ":" + ref)
+    if remote_pages_head(record, ref) != commit:
+        raise ValueError("remote Pages commit not verified")
+    if commit != remote_head:
+        git("update-ref", VERIFIED_REMOTE_REF, commit)
 
 
 def committed_blob(record: Record, head: str, path: str, *, optional=False) -> bytes | None:
@@ -1564,27 +1583,37 @@ def _publish_locked(record, private, stage, *, push, notes, reset_writer=False, 
             retain_craft_reports(record, previous, contents, craft_path)
         if any(len(body) > MAX_PUBLIC_BLOB for body in contents.values()):
             raise ValueError("Public snapshot exceeds the publication size budget")
-        parent = previous
+        temp, stage_lock = stage
+        env = dict(os.environ, GIT_INDEX_FILE=str(Path(temp) / "index"),
+                   GIT_AUTHOR_NAME="Emberhall", GIT_AUTHOR_EMAIL="house@local",
+                   GIT_COMMITTER_NAME="Emberhall", GIT_COMMITTER_EMAIL="house@local")
+        def git(*args, data=None):
+            return subprocess.run(["git", "-C", str(record.root), *args], env=env,
+                                  input=data, capture_output=True, check=True, pass_fds=(stage_lock,)).stdout.decode().strip()
+        previous_root = previous is not None and len(git("rev-list", "--parents", "-n", "1", previous).split()) == 1
+        remote_head = None
         recovering = False
         if push:
-            remote = record.git("ls-remote", "origin", ref).decode().split()
-            if remote and (not previous or remote[0] != previous):
-                if not previous or record.git("merge-base", previous, remote[0]).decode().strip() != remote[0]:
+            remote_head = remote_pages_head(record, ref)
+            verified_remote = record.ref(VERIFIED_REMOTE_REF)
+            if remote_head and remote_head != verified_remote:
+                if remote_head != previous:
                     raise ValueError("Pages branch diverged remotely; reconcile before publication")
-            remote_head = remote[0] if remote else None
+                # Record a matching deployment before the local ref can move. This
+                # covers legacy installs and interrupted post-push verification.
+                git("update-ref", VERIFIED_REMOTE_REF, remote_head)
             if previous and previous != remote_head and oversized_unpublished(record, previous, remote_head):
-                # Keep rejected local commits, but do not resend their oversized blobs.
+                # Preserve the rejected local tip before replacing it with a clean root.
                 recovery = "refs/house-publication-recovery/" + previous
                 saved = record.ref(recovery)
                 if saved not in (None, previous):
                     raise ValueError("Publication recovery ref conflicts")
                 if saved is None:
                     record.git("update-ref", recovery, previous, "0" * 40)
-                parent = remote_head
                 recovering = True
         proof_path = private / VERIFIED_TREE
         proof = read_private_state(proof_path, 256, key=writer.key)
-        if previous and not recovering and proof == previous.encode():
+        if previous_root and not recovering and proof == previous.encode():
             try:
                 old = json.loads(previous_blob(record, previous, "head.json") or b"{}")
             except ValueError:
@@ -1605,9 +1634,7 @@ def _publish_locked(record, private, stage, *, push, notes, reset_writer=False, 
                          and record.git("ls-tree", previous, "--", run_directory)))
                     and publication_blobs_present(record, previous)):
                 if push:
-                    record.git("push", "origin", ref + ":" + ref)
-                    if record.git("ls-remote", "origin", ref).decode().split()[0] != previous:
-                        raise ValueError("remote Pages commit not verified")
+                    push_pages(record, git, ref, previous, remote_head)
                 return {"changed": False, "commit": previous, "pushed": push}
         try:
             if portion_requested:
@@ -1659,13 +1686,6 @@ def _publish_locked(record, private, stage, *, push, notes, reset_writer=False, 
             if reset_derivatives or isinstance(error, InvalidWriterCache):
                 raise
             raise RetryHistoryCache(str(error)) from error
-        temp, stage_lock = stage
-        env = dict(os.environ, GIT_INDEX_FILE=str(Path(temp) / "index"),
-                   GIT_AUTHOR_NAME="Emberhall", GIT_AUTHOR_EMAIL="house@local",
-                   GIT_COMMITTER_NAME="Emberhall", GIT_COMMITTER_EMAIL="house@local")
-        def git(*args, data=None):
-            return subprocess.run(["git", "-C", str(record.root), *args], env=env,
-                                  input=data, capture_output=True, check=True, pass_fds=(stage_lock,)).stdout.decode().strip()
         reused = verified_previous_blobs(record, previous, contents)
         try:
             try:
@@ -1680,22 +1700,19 @@ def _publish_locked(record, private, stage, *, push, notes, reset_writer=False, 
             if reset_derivatives:
                 raise
             raise RetryHistoryCache(str(error)) from error
-        if not recovering and previous and git("rev-parse", previous + "^{tree}") == tree:
+        if previous_root and not recovering and git("rev-parse", previous + "^{tree}") == tree:
             save_companion_checkpoint(private, next_companion_checkpoint)
             save_private_state(proof_path, previous.encode(), key=writer.key)
+            if push:
+                push_pages(record, git, ref, previous, remote_head)
+                return {"changed": False, "commit": previous, "pushed": True}
             return {"changed": False, "commit": previous}
-        args = ["commit-tree", tree]
-        if parent:
-            args.extend(["-p", parent])
-        commit = git(*args, data=f"Emberhall journal view through {summary['seq']}\n".encode())
+        commit = git("commit-tree", tree, data=f"Emberhall journal view through {summary['seq']}\n".encode())
         git("update-ref", ref, commit, previous or "0" * 40)
         save_private_state(proof_path, commit.encode(), key=writer.key)
         save_companion_checkpoint(private, next_companion_checkpoint)
         if push:
-            git("push", "origin", ref + ":" + ref)
-            remote = git("ls-remote", "origin", ref).split()
-            if not remote or remote[0] != commit:
-                raise ValueError("remote Pages commit not verified")
+            push_pages(record, git, ref, commit, remote_head)
     return {"changed": True, "commit": commit, "pushed": push,
             "url": "https://someblueman.github.io/emberhall/"}
 

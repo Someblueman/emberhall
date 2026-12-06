@@ -1,10 +1,12 @@
 """Public snapshots use an independent index and preserve the source checkout."""
 import hashlib
 import json
+import subprocess
+import time
 from unittest.mock import patch
 
 from house import publish as publisher
-from house.body import export
+from house.body import export, export_inputs
 from house.home_work import git
 from house.publish import BRANCH, publish
 from house.public_history import decode, encode
@@ -12,6 +14,28 @@ from tests.support import HouseCase
 
 
 class PublishTests(HouseCase):
+    def pages_remote(self):
+        remote = self.root / "pages.git"
+        subprocess.run(["git", "init", "--bare", str(remote)], capture_output=True, check=True)
+        git(self.repo, "remote", "add", "origin", str(remote))
+        return remote, "refs/heads/" + BRANCH
+
+    def commit_public_fixture(self):
+        (self.repo / "site").mkdir()
+        for name in ("index.html", "house.js", "house.css"):
+            (self.repo / "site" / name).write_text("public " + name)
+        git(self.repo, "add", ".")
+        git(self.repo, "-c", "commit.gpgsign=false", "-c", "user.name=Test",
+            "-c", "user.email=test@local", "commit", "-m", "Fixture")
+
+    def fixed_observation(self):
+        observed_at = time.time()
+
+        def inputs(record, _=None, **kwargs):
+            return export_inputs(record, observed_at, **kwargs)
+
+        return patch.object(publisher, "export_inputs", side_effect=inputs)
+
     def test_publication_preserves_dirty_source_and_does_not_repeat_unchanged_views(self):
         (self.repo / "site").mkdir()
         for name in ("index.html", "house.js", "house.css"):
@@ -33,22 +57,10 @@ class PublishTests(HouseCase):
         public = decode(json.loads(git(self.repo, "show", BRANCH + ":history.json")))
         self.assertEqual(public["journal_head"], self.record.read()[2])
 
-    def test_rejected_local_chain_is_preserved_and_remote_history_fast_forwards(self):
-        from unittest.mock import patch
-        import subprocess
-        from house.public_history import decode
-
-        (self.repo / 'site').mkdir()
-        for name in ('index.html', 'house.js', 'house.css'):
-            (self.repo / 'site' / name).write_text('public ' + name)
-        git(self.repo, 'add', '.')
-        git(self.repo, '-c', 'commit.gpgsign=false', '-c', 'user.name=Test',
-            '-c', 'user.email=test@local', 'commit', '-m', 'Fixture')
-        remote = self.repo.parent / (self.repo.name + '-pages-remote')
-        subprocess.run(['git', 'init', '--bare', str(remote)], capture_output=True, check=True)
-        git(self.repo, 'remote', 'add', 'origin', str(remote))
+    def test_rejected_legacy_chain_is_preserved_and_replaced_by_a_clean_root(self):
+        self.commit_public_fixture()
+        remote, ref = self.pages_remote()
         first = publish(self.record, push=True)['commit']
-        ref = 'refs/heads/' + BRANCH
         # Existing v1 snapshot and oversized ancestor, followed by a small tip.
         # Recovery must inspect all unpublished blobs, not only the latest tree.
         projection = decode(json.loads(git(self.repo, 'show', ref + ':history.json')))
@@ -64,9 +76,11 @@ class PublishTests(HouseCase):
         before_ledger = self.record.read()[2]
         with patch('house.publish.MAX_PUBLIC_BLOB', 100000):
             fixed = publish(self.record, push=True)
-        self.assertEqual(git(self.repo, 'rev-parse', fixed['commit'] + '^'), first)
+        self.assertEqual(git(remote, 'rev-list', '--parents', ref), fixed['commit'])
         self.assertEqual(git(self.repo, 'rev-parse', 'refs/house-publication-recovery/' + tip), tip)
         self.assertEqual(git(remote, 'rev-parse', ref), fixed['commit'])
+        with self.assertRaises(subprocess.CalledProcessError):
+            git(remote, 'cat-file', '-e', huge)
         self.assertEqual(decode(json.loads(git(self.repo, 'show', ref + ':history.json')))['frames'], projection['frames'])
         self.assertEqual(before_index, (self.record.gitdir / 'index').read_bytes())
         self.assertEqual(before_source, git(self.repo, 'rev-parse', 'HEAD'))
@@ -91,12 +105,82 @@ class PublishTests(HouseCase):
         with patch('house.publish.MAX_PUBLIC_BLOB', 1), self.assertRaises(ValueError):
             publish(self.record, push=True)
         self.assertEqual(git(self.repo, 'rev-parse', ref), fixed['commit'])
-        # Divergence is refused; no remote overwrite or automatic reconciliation.
-        other = self.record.git('commit-tree', small_tree, data=b'unrelated').decode().strip()
-        self.record.git('update-ref', ref, other, fixed['commit'])
-        with self.assertRaises(ValueError):
-            publish(self.record, push=True)
-        self.assertEqual(git(remote, 'rev-parse', ref), fixed['commit'])
+
+    def test_unexpected_remote_tip_is_refused_by_both_push_paths(self):
+        self.commit_public_fixture()
+        remote, ref = self.pages_remote()
+        first = publish(self.record, push=True)["commit"]
+        tree = git(remote, "rev-parse", ref + "^{tree}")
+        other = git(remote, "-c", "user.name=Test", "-c", "user.email=test@local",
+                    "commit-tree", tree, "-m", "Unexpected remote tip")
+
+        def move_after_read(record, name):
+            self.assertEqual(name, ref)
+            head = read_remote(record, name)
+            self.assertEqual(head, first)
+            git(remote, "update-ref", ref, other, first)
+            return head
+
+        read_remote = publisher.remote_pages_head
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                if changed:
+                    self.record.append("say", "alice", {"text": "New public content"})
+                with patch.object(publisher, "remote_pages_head", side_effect=move_after_read):
+                    with self.assertRaises(subprocess.CalledProcessError) as rejected:
+                        publish(self.record, push=True)
+                self.assertIn("--force-with-lease=" + ref + ":" + first, rejected.exception.cmd)
+                self.assertIn(b"stale info", rejected.exception.stderr)
+                self.assertEqual(git(remote, "rev-parse", ref), other)
+                self.assertEqual(self.record.ref(publisher.VERIFIED_REMOTE_REF), first)
+                with self.assertRaisesRegex(ValueError, "Pages branch diverged remotely"):
+                    publish(self.record, push=True)
+                self.assertEqual(git(remote, "rev-parse", ref), other)
+                git(remote, "update-ref", ref, first, other)
+
+    def test_matching_legacy_deployment_is_migrated_on_an_unchanged_view(self):
+        self.commit_public_fixture()
+        remote, ref = self.pages_remote()
+        with self.fixed_observation():
+            first = publish(self.record)["commit"]
+            tree = git(self.repo, "rev-parse", first + "^{tree}")
+            legacy = self.record.git("commit-tree", tree, "-p", first, data=b"Legacy deployment").decode().strip()
+            self.record.git("update-ref", ref, legacy, first)
+            git(self.repo, "push", "origin", ref)
+            result = publish(self.record, push=True)
+        self.assertTrue(result["changed"])
+        self.assertEqual(git(remote, "rev-list", "--parents", ref), result["commit"])
+        self.assertEqual(git(remote, "rev-parse", ref + "^{tree}"), tree)
+
+    def test_push_without_post_push_confirmation_can_be_verified_on_retry(self):
+        self.commit_public_fixture()
+        remote, ref = self.pages_remote()
+        first = publish(self.record, push=True)["commit"]
+        self.record.append("say", "alice", {"text": "Upload before verification was interrupted"})
+
+        with patch.object(publisher, "remote_pages_head", side_effect=[first, None]):
+            with self.assertRaisesRegex(ValueError, "remote Pages commit not verified"):
+                publish(self.record, push=True)
+        local = self.record.ref(ref)
+        self.assertNotEqual(local, first)
+        self.assertEqual(git(remote, "rev-parse", ref), local)
+        self.assertEqual(self.record.ref(publisher.VERIFIED_REMOTE_REF), first)
+
+        self.assertEqual(publish(self.record, push=True),
+                         {"changed": False, "commit": local, "pushed": True})
+        self.assertEqual(self.record.ref(publisher.VERIFIED_REMOTE_REF), local)
+
+    def test_unchanged_tree_uploads_a_local_candidate_without_cached_proof(self):
+        self.commit_public_fixture()
+        remote, ref = self.pages_remote()
+        publish(self.record, push=True)
+        self.record.append("say", "alice", {"text": "Built locally before upload"})
+        with self.fixed_observation():
+            local = publish(self.record)["commit"]
+            (self.record.common / "house-home" / publisher.VERIFIED_TREE).unlink()
+            result = publish(self.record, push=True)
+        self.assertEqual(result, {"changed": False, "commit": local, "pushed": True})
+        self.assertEqual(git(remote, "rev-list", "--parents", ref), local)
 
 
 class PublishInPartsTests(HouseCase):
