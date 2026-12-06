@@ -57,6 +57,23 @@ LIGHT_UPKEEP_SECONDS = 24 * 3600
 FULL_UPKEEP_SECONDS = 7 * LIGHT_UPKEEP_SECONDS
 LARGE_PACK_BYTES = 256 * 2**20
 PAGES_REFS = ("refs/heads/codex/house-pages", "refs/remotes/origin/codex/house-pages")
+# The publisher runs almost without pause, so a full upkeep that gave up whenever it found a
+# publication running never ran. It waits this long for the running one to finish instead;
+# housekeeping runs inside the coordinator's pass, so no new publication starts meanwhile.
+UPKEEP_LOCK_WAIT_SECONDS = 300
+UPKEEP_LOCK_POLL_SECONDS = 1.0
+
+
+def _wait_flock(fd: int, deadline: float) -> None:
+    """Take an exclusive lock, waiting until deadline (monotonic); BlockingIOError if still held."""
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                raise
+        time.sleep(UPKEEP_LOCK_POLL_SECONDS)
 
 
 def _git(root: Path, *args: str, check: bool = True, timeout: int = 120,
@@ -258,10 +275,11 @@ def _prune_locks(record: Record, private: Path, locks: ExitStack) -> tuple[int, 
     worker = private / "publication"
     worker.mkdir(mode=0o700, exist_ok=True)
     paths = [worker / "worker.lock", private / "publisher.lock", record.common / "house-writer.lock"]
+    deadline = time.monotonic() + UPKEEP_LOCK_WAIT_SECONDS
     descriptors = []
     for path in paths:
         lock = locks.enter_context(path.open("a+b"))
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _wait_flock(lock.fileno(), deadline)
         descriptors.append(lock.fileno())
     # A direct publisher's Git child can outlive its parent and still hold
     # the staging lock while it commits or updates the Pages ref.
@@ -275,7 +293,7 @@ def _prune_locks(record: Record, private: Path, locks: ExitStack) -> tuple[int, 
                 lock = locks.enter_context((stage / "lock").open("rb"))
             except FileNotFoundError:
                 continue
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _wait_flock(lock.fileno(), deadline)
             descriptors.append(lock.fileno())
     return tuple(descriptors)
 
