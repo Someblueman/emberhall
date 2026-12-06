@@ -1,12 +1,41 @@
 """Real mailbox reads in controlled coordinator phases, not live latency claims."""
 import json
+import subprocess
 import time
 from types import SimpleNamespace
+import unittest
 from unittest.mock import Mock, patch
 
 from house import home, mailbox_jobs
 from house.record import REF
 from tests import test_mailbox as fixtures
+
+
+class SwapProbeTests(unittest.TestCase):
+    def test_swap_units_and_malformed_output(self):
+        for output, expected in (
+            ('total = 30720.00M  used = 29310.62M  free = 1409.38M  (encrypted)', int(29310.62 * 2**20)),
+            (' total=16GiB\n used = 8.25 GiB\n free=7.75GiB', 33 * 2**28),
+            ('total = 32.00M  unused = 8.00M', None),
+            ('used = 29500.10 MB/s', None),
+            ('used = unknown', None),
+        ):
+            with self.subTest(output=output), patch.object(home.subprocess, 'run',
+                    return_value=SimpleNamespace(stdout=output)) as run:
+                self.assertEqual(home.swap_used(), expected)
+                self.assertEqual(run.call_args.args[0], ['sysctl', '-n', 'vm.swapusage'])
+
+    def test_unavailable_sysctl(self):
+        for error in (FileNotFoundError(), subprocess.CalledProcessError(1, 'sysctl'),
+                      subprocess.TimeoutExpired('sysctl', 5)):
+            with patch.object(home.subprocess, 'run', side_effect=error):
+                self.assertIsNone(home.swap_used())
+
+    def test_daemon_rss_matches_only_the_basename(self):
+        processes = ' 9999999 unrelated-fseventsd\n 3145728 /usr/libexec/fseventsd\n 123 fseventsd\n'
+        with patch.object(home.subprocess, 'run', return_value=SimpleNamespace(stdout=processes)) as run:
+            self.assertEqual(home.fseventsd_rss(), home.FSEVENTSD_NOTE_BYTES)
+            self.assertEqual(run.call_args.args[0], ['ps', '-axo', 'rss=,comm='])
 
 
 class MailboxFairnessTests(fixtures.MailboxCase):
@@ -101,6 +130,8 @@ class MailboxFairnessTests(fixtures.MailboxCase):
              patch.object(self.coordinator, 'live_install_due', return_value=False), \
              patch('house.providers.housekeeping_changed', return_value=True), \
              patch('house.home.shutil.disk_usage') as disk_usage, \
+             patch('house.home.swap_used', return_value=None), \
+             patch('house.home.fseventsd_rss', return_value=0), \
              patch('house.publication_worker.tick') as publish:
             for free in (home.LOW_DISK_BYTES - 1, home.LOW_DISK_BYTES):
                 self.coordinator.next_publish_check = 0
@@ -111,6 +142,65 @@ class MailboxFairnessTests(fixtures.MailboxCase):
                 options = publish.call_args.kwargs
                 self.assertEqual(options['wanted'][0], self.record.ref(REF))
                 self.assertEqual(options.get('launch_new', True), free == home.LOW_DISK_BYTES)
+
+    def test_swap_pauses_start_and_publication_once_per_crossing(self):
+        self.coordinator.next_poll = self.coordinator.next_housekeeping = float('inf')
+        demand = {'wanted_starts': 1, 'pending_help': []}
+        limit = home.HIGH_SWAP_BYTES
+        with patch.object(self.coordinator, 'reap', return_value=[]), \
+             patch.object(self.coordinator, 'resolve_completed_help'), \
+             patch.object(self.coordinator, 'renovate', return_value=False), \
+             patch.object(self.coordinator, 'live_install_due', return_value=False), \
+             patch.object(self.coordinator, 'start', return_value=None) as start, \
+             patch('house.source_delivery.queue_review'), \
+             patch('house.home.workload', return_value=demand), \
+             patch('house.home.review_demand', return_value=demand), \
+             patch('house.staffing.select', return_value={'helper_model': 'gpt-6.1-sol'}), \
+             patch('house.providers.housekeeping_changed', return_value=True), \
+             patch('house.home.sys.platform', 'darwin'), \
+             patch('house.home.shutil.disk_usage', return_value=SimpleNamespace(free=home.LOW_DISK_BYTES)), \
+             patch('house.home.swap_used', side_effect=[limit, limit, limit - 2**30, 0]), \
+             patch('house.home.fseventsd_rss', return_value=0), \
+             patch('house.publication_worker.tick') as publish:
+            for high in (True, True, False, False):
+                start.reset_mock()
+                self.coordinator.next_publish_check = 0
+                self.coordinator.tick()
+                self.assertEqual(start.called, not high)
+                self.assertEqual(publish.call_args.kwargs.get('launch_new', True), not high)
+                self.assertIn(self.run, self.coordinator.running)
+                self.assertEqual((self.coordinator.private / 'high-swap.json').exists(), high)
+        notes = [event['data']['text'] for event in self.record.read()[1]
+                 if event['op'] == 'say' and 'swap' in event['data']['text']]
+        self.assertEqual(len(notes), 2)
+        self.assertIn('8.0 GB of swap is used', notes[0])
+        self.assertIn('8 GB limit', notes[0])
+        self.assertIn('Residents already at work carry on', notes[0])
+        self.assertIn('New residents may start again', notes[1])
+
+    def test_fseventsd_only_notifies_on_crossing(self):
+        limit = home.FSEVENTSD_NOTE_BYTES
+        with patch('house.home.sys.platform', 'darwin'), \
+             patch('house.providers.housekeeping_changed', return_value=True), \
+             patch('house.home.swap_used', return_value=0), \
+             patch('house.home.fseventsd_rss', side_effect=[0, limit, limit, None, limit, limit - 1, limit]):
+            for _ in range(7):
+                self.assertFalse(self.coordinator.swap_high())
+        notes = [event['data']['text'] for event in self.record.read()[1]
+                 if event['op'] == 'say' and 'fseventsd' in event['data']['text']]
+        self.assertEqual(len(notes), 2)
+        for note in notes:
+            self.assertIn('fseventsd holds 3.0 GB of RAM', note)
+            self.assertIn('sudo killall fseventsd or rebooting', note)
+
+    def test_swap_check_requires_migration_and_macos(self):
+        with patch('house.home.swap_used') as used, patch('house.home.fseventsd_rss') as rss:
+            for platform, migrated in (('darwin', False), ('linux', True)):
+                with patch('house.home.sys.platform', platform), \
+                     patch('house.providers.housekeeping_changed', return_value=migrated):
+                    self.assertFalse(self.coordinator.swap_high())
+            used.assert_not_called()
+            rss.assert_not_called()
 
     def test_one_pass_does_not_drain_an_unbounded_request_queue(self):
         keys = [self.pending_read() for _ in range(40)]

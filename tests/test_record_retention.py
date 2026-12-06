@@ -150,7 +150,8 @@ class RecordRetentionTests(unittest.TestCase):
 
             def read(self):
                 return test.state, [], "h"
-        with patch.object(housekeeping, "candidates", return_value={}):
+        with patch.object(housekeeping, "candidates", return_value={}), \
+             patch.object(housekeeping, "_git_upkeep", return_value={}):
             self.state["maintenance"]["migrations"] = {}
             report = housekeeping.sweep(FakeRecord(), self.private, apply=True, now=NOW)
             self.assertNotIn("records", report)

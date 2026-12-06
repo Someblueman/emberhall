@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -15,9 +16,9 @@ from house.life import CONTROLLER
 NOW = 1_000_000.0
 
 
-def git(root, *args):
+def git(root, *args, data=None):
     return subprocess.run(["git", "-C", str(root), "-c", "user.name=T", "-c", "user.email=t@local",
-                           "-c", "commit.gpgsign=false", *args], capture_output=True, check=True,
+                           "-c", "commit.gpgsign=false", *args], input=data, capture_output=True, check=True,
                           text=True).stdout.strip()
 
 
@@ -62,6 +63,8 @@ class HousekeepingTests(unittest.TestCase):
         patcher = patch.object(housekeeping, "workspace_path",
                                side_effect=lambda record, run, state: self.root / ".house-residents" / run)
         patcher.start(); self.addCleanup(patcher.stop)
+        disk = patch.object(housekeeping.shutil, "disk_usage", return_value=SimpleNamespace(free=0))
+        disk.start(); self.addCleanup(disk.stop)
 
     def room(self, run, *, ended=NOW - 7200, preserved=True, contribution=None, receipt=None, commit=False):
         path = self.root / ".house-residents" / run
@@ -81,8 +84,8 @@ class HousekeepingTests(unittest.TestCase):
         self.runs[run] = {"status": "completed", "ended_at": ended, "source_head": self.head}
         return path
 
-    def sweep(self, **kwargs):
-        return housekeeping.sweep(self.record, self.private, now=NOW, **kwargs)
+    def sweep(self, *, now=NOW, **kwargs):
+        return housekeeping.sweep(self.record, self.private, now=now, **kwargs)
 
     def pending(self, run, *, retained):
         room = self.room(run, commit=True)
@@ -306,12 +309,156 @@ class HousekeepingTests(unittest.TestCase):
         self.assertTrue((self.private / ("integration-" + "c" * 32)).exists())
 
     def test_never_runs_during_an_integration(self):
+        self.migrations[providers.HOUSEKEEPING] = {}
         room = self.room("done")
-        with (self.private / "integration.lock").open("a+b") as lock:
+        with (self.private / "integration.lock").open("a+b") as lock, patch.object(housekeeping, "_git_upkeep") as upkeep:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             report = self.sweep(apply=True)
+        upkeep.assert_not_called()
         self.assertIn("skipped", report)
         self.assertTrue(room.exists())
+
+    def test_git_upkeep_migration_schedule_and_free_space_gate(self):
+        def action(record, locks, steps):
+            steps.append("worked")
+
+        with patch.object(housekeeping, "_light_upkeep", side_effect=action) as light, \
+             patch.object(housekeeping, "_full_upkeep", side_effect=action) as full, \
+             patch.object(housekeeping, "_size", return_value=100), \
+             patch.object(housekeeping.shutil, "disk_usage", return_value=SimpleNamespace(free=149)) as disk:
+            self.assertNotIn("git", self.sweep(apply=True))
+            self.migrations[providers.HOUSEKEEPING] = {}
+            self.assertNotIn("git", self.sweep())
+            disk.assert_not_called()
+
+            first = self.sweep(apply=True)["git"]
+            self.assertIn("1.5", first["full_deferred"])
+            self.assertNotIn("full", first)
+            light.assert_called_once()
+            full.assert_not_called()
+
+            disk.return_value = SimpleNamespace(free=150)
+            full_at = NOW + 1
+            self.sweep(apply=True, now=full_at)
+            full.assert_called_once()
+            light.assert_called_once()
+            daily = housekeeping.LIGHT_UPKEEP_SECONDS
+            weekly = housekeeping.FULL_UPKEEP_SECONDS
+            self.sweep(apply=True, now=NOW + daily - 1)
+            light.assert_called_once()
+            self.sweep(apply=True, now=NOW + daily)
+            self.assertEqual(light.call_count, 2)
+            self.sweep(apply=True, now=full_at + weekly - 1)
+            full.assert_called_once()
+            self.sweep(apply=True, now=full_at + weekly)
+            self.assertEqual(full.call_count, 2)
+
+        saved = json.loads((self.private / housekeeping.UPKEEP_FILE).read_text())["git"]
+        self.assertEqual(saved["full"], {"at": full_at + weekly, "steps": ["worked"],
+                                         "bytes_before": 100, "bytes_after": 100, "error": None})
+        self.assertNotIn("full_deferred", saved)
+
+    def test_git_upkeep_error_is_saved_without_interrupting_other_work(self):
+        self.migrations[providers.HOUSEKEEPING] = {}
+        error = subprocess.CalledProcessError(1, "git", stderr=b"controlled repack failure")
+        with patch.object(housekeeping, "_light_upkeep", side_effect=error) as light, \
+             patch.object(housekeeping, "_full_upkeep") as full, \
+             patch.object(housekeeping.shutil, "disk_usage", return_value=SimpleNamespace(free=2**30)):
+            report = self.sweep(apply=True)
+            self.sweep(apply=True, now=NOW + 1)
+        light.assert_called_once()
+        full.assert_called_once()
+        saved = json.loads((self.private / housekeeping.UPKEEP_FILE).read_text())["git"]
+        self.assertEqual(report["git"], saved)
+        self.assertEqual(saved["light"]["at"], NOW)
+        self.assertIn("controlled repack failure", saved["light"]["error"])
+        self.assertIsInstance(saved["light"]["bytes_after"], int)
+
+    def test_full_git_upkeep_waits_for_house_writers(self):
+        self.migrations[providers.HOUSEKEEPING] = {}
+        worker = self.private / "publication"
+        worker.mkdir()
+        stage = self.private / "house-public-index-abcd1234"
+        stage.mkdir()
+        paths = (self.private / "publisher.lock", worker / "worker.lock", stage / "lock",
+                 self.record.common / "house-writer.lock")
+        with patch.object(housekeeping, "_light_upkeep"), patch.object(housekeeping, "_full_upkeep") as full, \
+             patch.object(housekeeping.shutil, "disk_usage", return_value=SimpleNamespace(free=2**30)):
+            for path in paths:
+                with self.subTest(lock=path), path.open("a+b") as lock:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+                    self.assertIn("active", self.sweep(apply=True)["git"]["full_deferred"])
+                    full.assert_not_called()
+            self.sweep(apply=True, now=NOW + 1)
+            full.assert_called_once()
+
+    def test_full_git_upkeep_defers_if_a_room_borrows_outside_main(self):
+        self.migrations[providers.HOUSEKEEPING] = {}
+        room = self.root / ".house-residents" / "borrower"
+        room.parent.mkdir()
+        git(self.root, "clone", "-q", "--shared", "--single-branch", str(self.root), str(room))
+        self.runs["borrower"] = {"status": "completed", "source_head": self.head}
+        other = git(self.root, "commit-tree", self.head + "^{tree}", "-m", "standalone")
+        git(room, "checkout", "--quiet", "--detach", other)
+        with patch.object(housekeeping, "_full_upkeep") as full, \
+             patch.object(housekeeping.shutil, "disk_usage", return_value=SimpleNamespace(free=2**30)):
+            result = self.sweep(apply=True)["git"]
+        full.assert_not_called()
+        self.assertIn("borrows objects outside main history", result["error"])
+        self.assertEqual(git(room, "cat-file", "-t", other), "commit")
+
+    def test_full_git_upkeep_drops_packed_former_pages_and_preserves_borrowers(self):
+        self.migrations[providers.HOUSEKEEPING] = {}
+        room = self.root / ".house-residents" / "borrower"
+        room.parent.mkdir()
+        git(self.root, "clone", "-q", "--shared", "--single-branch", str(self.root), str(room))
+        self.runs["borrower"] = {"status": "completed", "source_head": self.head}
+        alternate = room / ".git/objects/info/alternates"
+        self.assertEqual(Path(alternate.read_text().strip()).resolve(), (self.record.common / "objects").resolve())
+        (self.root / "a.txt").write_text("shared source continued\n")
+        git(self.root, "commit", "-qam", "main advanced")
+        reachable = git(self.root, "rev-parse", "HEAD:a.txt")
+
+        def snapshot(content):
+            path = self.base / "page"
+            path.write_text(content)
+            blob = git(self.root, "hash-object", "-w", str(path))
+            tree = git(self.root, "mktree", data=f"100644 blob {blob}\tpage\n")
+            return git(self.root, "commit-tree", tree, "-m", content), blob
+
+        former, former_blob = snapshot("former Pages root")
+        live, live_blob = snapshot("latest Pages root")
+        other, other_blob = snapshot("preserved through another reflog")
+        unrelated = "refs/heads/unrelated"
+        for ref in housekeeping.PAGES_REFS:
+            git(self.root, "update-ref", "--create-reflog", ref, former)
+            git(self.root, "update-ref", ref, live)
+        git(self.root, "update-ref", "--create-reflog", unrelated, other)
+        git(self.root, "update-ref", unrelated, self.head)
+        before = git(self.root, "reflog", "show", "--format=%H", unrelated)
+        self.assertIn(other, before.splitlines())
+        git(self.root, "repack", "-ad")
+        pack = next((self.record.common / "objects/pack").glob("*.pack"))
+        # A freshly touched pack still contains the old snapshot.
+        os.utime(pack, None)
+        self.assertFalse((self.record.common / "objects" / former_blob[:2] / former_blob[2:]).exists())
+        self.assertEqual(git(self.root, "cat-file", "-t", former_blob), "blob")
+        with patch.object(housekeeping.shutil, "disk_usage", return_value=SimpleNamespace(free=2**30)):
+            result = self.sweep(apply=True)["git"]
+        self.assertIsNone(result["light"]["error"], result)
+        self.assertIsNone(result["full"]["error"], result)
+        self.assertEqual(git(self.root, "config", "--local", "--get", "gc.auto"), "0")
+        for ref in housekeeping.PAGES_REFS:
+            self.assertEqual(git(self.root, "reflog", "show", "--format=%H", ref), "")
+            self.assertEqual(git(self.root, "rev-parse", ref), live)
+        self.assertEqual(git(self.root, "reflog", "show", "--format=%H", unrelated), before)
+        for oid in (former, former_blob):
+            with self.assertRaises(subprocess.CalledProcessError):
+                git(self.root, "cat-file", "-t", oid)
+        for oid in (reachable, live_blob, other_blob):
+            self.assertEqual(git(self.root, "cat-file", "-t", oid), "blob")
+        self.assertEqual(git(room, "cat-file", "-t", self.head), "commit")
+        self.assertEqual(git(room, "show", self.head + ":a.txt"), "a")
 
     def test_checkpoint_pruning_keeps_open_jobs_named_and_newest_and_survives_errors(self):
         checkpoints = self.private / "checkpoints"

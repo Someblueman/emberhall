@@ -20,6 +20,7 @@ or the shared recovery instructions name them.
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 import fcntl
 import hashlib
 import json
@@ -30,6 +31,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 from . import home_work, providers
@@ -50,10 +52,17 @@ BACKFILL_LIMIT = 4
 FINAL = {"integrated", "rejected", "conflict", "tests-failed"}
 CANDIDATE = re.compile(r"integration-[0-9a-f]{32}")
 PENDING_REVIEW = "contribution still awaits a final review"
+UPKEEP_FILE = "housekeeping.json"
+LIGHT_UPKEEP_SECONDS = 24 * 3600
+FULL_UPKEEP_SECONDS = 7 * LIGHT_UPKEEP_SECONDS
+LARGE_PACK_BYTES = 256 * 2**20
+PAGES_REFS = ("refs/heads/codex/house-pages", "refs/remotes/origin/codex/house-pages")
 
 
-def _git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=check, timeout=120)
+def _git(root: Path, *args: str, check: bool = True, timeout: int = 120,
+         pass_fds: tuple[int, ...] = ()) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=check,
+                          timeout=timeout, pass_fds=pass_fds)
 
 
 def _json(path: Path) -> dict | None:
@@ -187,6 +196,198 @@ def candidates(private: Path) -> dict[str, str | None]:
             for path in private.iterdir() if path.is_dir() and CANDIDATE.fullmatch(path.name)}
 
 
+def _light_upkeep(record: Record, lock_fd: int, steps: list) -> None:
+    _git(record.root, "maintenance", "run", "--task=loose-objects", pass_fds=(lock_fd,))
+    steps.append("packed loose objects")
+    packs = {path.name: path.stat().st_size for path in (record.common / "objects/pack").glob("*.pack")}
+    if packs:
+        protected = {max(packs, key=packs.__getitem__)}
+        protected.update(name for name, size in packs.items() if size >= LARGE_PACK_BYTES)
+        # The geometric repack rolls up small packs, explicitly excluding large packs
+        # even when their object counts would put them in the roll-up.
+        _git(record.root, "repack", "-dl", "--geometric=2",
+             *("--keep-pack=" + name for name in sorted(protected)), pass_fds=(lock_fd,))
+        steps.append("repacked small packs")
+
+
+def _check_borrowers(record: Record, private: Path, state: dict) -> None:
+    borrowers = {}
+    runs = state.get("life", {}).get("runs", {})
+    for alternate in private.glob("*/source-*.git/objects/info/alternates"):
+        source = alternate.parents[2]
+        report = _json(source.parent / "contribution.json") or {}
+        borrowers[source] = runs.get(source.parent.name, {}).get("source_head", report.get("base"))
+    for parent in (private / "residents", record.root / ".house-residents"):
+        for alternate in parent.glob("*/.git/objects/info/alternates"):
+            room = alternate.parents[3]
+            run = runs.get(room.name, {})
+            if run.get("status") == "active":
+                raise ValueError(f"resident room {room.name} can still change its borrowed objects")
+            borrowers[room / ".git"] = run.get("source_head")
+    if not borrowers:
+        return
+
+    main = set(_git(record.root, "--no-replace-objects", "rev-list", "--objects", "--no-object-names",
+                    "refs/heads/main").stdout.decode().splitlines())
+    for source, base in borrowers.items():
+        if not isinstance(base, str) or base not in main:
+            raise ValueError(f"could not verify the main-history base for {source.name}")
+        # Every object needed outside main history must be local to the
+        # borrower. Include detached HEAD, reflogs and the working index.
+        needed = set(_git(source, "--no-replace-objects", "-c", "core.fsmonitor=false",
+                          "rev-list", "--objects", "--no-object-names", "--all",
+                          "--reflog", "--indexed-objects", "HEAD", "^" + base).stdout.decode().splitlines())
+        objects = source / "objects"
+        needed.difference_update(main)
+        needed = {oid for oid in needed if not (objects / oid[:2] / oid[2:]).is_file()}
+        for index in (objects / "pack").glob("*.idx"):
+            if not needed:
+                break
+            if not index.with_suffix(".pack").is_file():
+                continue
+            with index.open("rb") as data:
+                entries = subprocess.run(["git", "show-index"], stdin=data, capture_output=True,
+                                         check=True, timeout=120).stdout.splitlines()
+            needed.difference_update(entry.split()[1].decode() for entry in entries)
+        if needed:
+            raise ValueError(f"{source.name} borrows objects outside main history")
+
+
+def _prune_locks(record: Record, private: Path, locks: ExitStack) -> tuple[int, ...]:
+    from .publish import INDEX_STAGE
+    worker = private / "publication"
+    worker.mkdir(mode=0o700, exist_ok=True)
+    paths = [worker / "worker.lock", private / "publisher.lock", record.common / "house-writer.lock"]
+    descriptors = []
+    for path in paths:
+        lock = locks.enter_context(path.open("a+b"))
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        descriptors.append(lock.fileno())
+    # A direct publisher's Git child can outlive its parent and still hold
+    # the staging lock while it commits or updates the Pages ref.
+    staging_id = hashlib.sha256(os.fsencode(private.resolve())).hexdigest()
+    fallback = Path(tempfile.gettempdir()) / ("house-public-staging-" + staging_id)
+    for directory in (private, fallback):
+        for stage in directory.glob("house-public-index-*"):
+            if not INDEX_STAGE.fullmatch(stage.name):
+                continue
+            try:
+                lock = locks.enter_context((stage / "lock").open("rb"))
+            except FileNotFoundError:
+                continue
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            descriptors.append(lock.fileno())
+    return tuple(descriptors)
+
+
+def _full_upkeep(record: Record, lock_fds: tuple[int, ...], steps: list) -> None:
+    for ref in PAGES_REFS:
+        exists = _git(record.root, "reflog", "exists", ref, check=False)
+        if exists.returncode == 1:
+            continue
+        exists.check_returncode()
+        _git(record.root, "reflog", "expire", "--expire=now", ref, pass_fds=lock_fds)
+        steps.append("expired " + ref)
+    # With the house writers fenced, discard unreachable objects in old packs
+    # directly. Pack mtimes can be refreshed when Git reuses an existing object.
+    _git(record.root, "repack", "-adl", "--no-cruft", pass_fds=lock_fds, timeout=900)
+    steps.append("repacked reachable objects")
+    _git(record.root, "prune", "--expire=now", pass_fds=lock_fds)
+    steps.append("pruned unreachable loose objects")
+
+
+def _upkeep_error(error: Exception) -> str:
+    stderr = getattr(error, "stderr", None)
+    if stderr:
+        return (f"{type(error).__name__}: " + stderr.decode(errors="replace").strip())[:500]
+    return f"{type(error).__name__}: {error}"[:500]
+
+
+def _git_upkeep(record: Record, private: Path, state: dict, now: float, lock_fd: int) -> dict:
+    from .home import write_private
+
+    path = private / UPKEEP_FILE
+    summary = _json(path) or {}
+    previous = summary.get("git")
+    upkeep = dict(previous) if isinstance(previous, dict) else {}
+    objects = record.common / "objects"
+
+    def save() -> None:
+        if upkeep != previous:
+            write_private(path, summary | {"git": upkeep})
+
+    def due(task: str, interval: int) -> bool:
+        last = upkeep.get(task)
+        if isinstance(last, dict) and isinstance(last.get("at"), (int, float)):
+            return now - last["at"] >= interval
+        return True
+
+    def run(task: str, action, *args) -> None:
+        steps = []
+        attempt = upkeep[task] = {"at": now, "steps": steps, "bytes_before": _size(objects),
+                                 "bytes_after": None, "error": "upkeep interrupted"}
+        save()
+        try:
+            action(record, *args, steps)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            attempt["error"] = _upkeep_error(error)
+        else:
+            attempt["error"] = None
+        finally:
+            attempt["bytes_after"] = _size(objects)
+            save()
+
+    try:
+        if not upkeep.get("auto_gc_disabled"):
+            _git(record.root, "config", "--local", "gc.auto", "0", pass_fds=(lock_fd,))
+            upkeep["auto_gc_disabled"] = True
+            save()
+        if due("light", LIGHT_UPKEEP_SECONDS):
+            run("light", _light_upkeep, lock_fd)
+        if due("full", FULL_UPKEEP_SECONDS):
+            if 2 * shutil.disk_usage(objects).free < 3 * _size(objects):
+                upkeep["full_deferred"] = "free disk below 1.5 times the object store size"
+            else:
+                _check_borrowers(record, private, state)
+                with ExitStack() as locks:
+                    try:
+                        descriptors = _prune_locks(record, private, locks)
+                    except BlockingIOError:
+                        upkeep["full_deferred"] = "a publication or journal writer is active"
+                    else:
+                        if 2 * shutil.disk_usage(objects).free < 3 * _size(objects):
+                            upkeep["full_deferred"] = "free disk below 1.5 times the object store size"
+                        else:
+                            upkeep.pop("full_deferred", None)
+                            run("full", _full_upkeep, (lock_fd, *descriptors))
+        upkeep.pop("error", None)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        upkeep["error"] = _upkeep_error(error)
+    save()
+    return upkeep
+
+
+def _save_sweep_summary(private: Path, now: float, report: dict) -> None:
+    from .home import write_private
+
+    records = report.get("records", {}).get("runs", 0)
+    checkpoints = report["checkpoints"]
+    if not (report["rooms"] or report["checkouts"] or records or checkpoints["jobs"]):
+        return
+    # Archive packing ran without the integration lock. Reacquire briefly so a
+    # summary can never overwrite the upkeep timestamps from another sweep.
+    with (private / "integration.lock").open("a+b") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        path = private / UPKEEP_FILE
+        summary = _json(path) or {}
+        write_private(path, summary | {"at": now, "rooms": len(report["rooms"]), "checkouts": len(report["checkouts"]),
+                                      "records": records, "checkpoints": checkpoints, "bytes": report["bytes"],
+                                      "kept": report["kept"]})
+
+
 def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
           now: float | None = None, limit: int | None = None) -> dict:
     private = record.common / "house-home" if private is None else private
@@ -248,14 +449,22 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
             report["bytes"] += size
         # Read RESUME.md and prune while source integration is excluded.
         tidy_checkpoints(record, state, private, now, report, apply=apply, jobs=jobs)
+        if retained and apply:
+            try:
+                report["git"] = _git_upkeep(record, private, state, now, lock.fileno())
+            except OSError as error:
+                report["git"] = {"error": _upkeep_error(error)}
     if retained:
         # Outside the integration lock: packing must never hold up a merge.
         with (private / "records.lock").open("a+b") as lock:
             try:
                 fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                return report
-            tidy_records(state, private, now, report, apply=apply)
+                pass
+            else:
+                tidy_records(state, private, now, report, apply=apply)
+    if apply:
+        _save_sweep_summary(private, now, report)
     return report
 
 
