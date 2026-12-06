@@ -123,6 +123,7 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(body.count('class="courtyard-garden"'), 1)
         self.assertEqual(body.count('class="courtyard-lantern"'), 1)
         self.assertIn('.recorded-map{overflow-x:auto;overscroll-behavior-x:contain;', body)
+        self.assertIn('.recorded-map:focus-visible{outline:', body)
         self.assertIn('@media(max-width:600px){.recorded-map svg{width:960px;max-width:none}}', body)
 
         single_wing = copy.deepcopy(retained)
@@ -133,6 +134,12 @@ class SceneTests(unittest.TestCase):
         ]
         single_wing['frames'][-1]['residents'] = []
         single_body = scene.render(single_wing, {'projects': []})
+        for floor in (0, 1):
+            self.assertIn(
+                f'<h2 id="floor-{floor}-drawing">Floor {floor}</h2>'
+                f'<div class="recorded-map" role="region" aria-labelledby="floor-{floor}-drawing" tabindex="0">',
+                single_body,
+            )
         for cls in ('courtyard-plaza', 'courtyard-walkway', 'courtyard-garden', 'courtyard-lantern'):
             self.assertNotIn(cls, single_body)
 

@@ -229,7 +229,9 @@ def _svg(scene, sequence, floor):
         klass = f' class="{cls}"' if cls else ''
         return f'<polygon{klass} points="{" ".join(xy(*p) for p in vertices)}" fill="{color}" stroke="{stroke}"/>'
 
-    out = [f'<h2>Floor {floor}</h2><div class="recorded-map"><svg viewBox="{" ".join(str(n) for n in scene["bounds"])}" role="img" aria-labelledby="map-{floor}">',
+    out = [f'<h2 id="floor-{floor}-drawing">Floor {floor}</h2>'
+           f'<div class="recorded-map" role="region" aria-labelledby="floor-{floor}-drawing" tabindex="0">'
+           f'<svg viewBox="{" ".join(str(n) for n in scene["bounds"])}" role="img" aria-labelledby="map-{floor}">',
            f'<title id="map-{floor}">Emberhall at event {sequence}, floor {floor}</title>']
     courtyard = scene.get('courtyard')
     if courtyard and courtyard.get('zones'):
@@ -323,6 +325,7 @@ def render(projection, catalog):
     model, scenes = select_scenes(projection, catalog)
     body = reading_layer(projection, catalog)
     style = ('.recorded-map{overflow-x:auto;overscroll-behavior-x:contain;border:1px solid #758a75;border-radius:12px;background:#17352a}'
+             '.recorded-map:focus-visible{outline:3px solid #f3e8cf;outline-offset:2px}'
              '.recorded-map svg{display:block;width:100%;height:auto}'
              '.recorded-map text{font:14px Georgia,serif;paint-order:stroke;stroke:#233e31;stroke-width:4px;stroke-linejoin:round}'
              '@media(max-width:600px){.recorded-map svg{width:960px;max-width:none}}')
