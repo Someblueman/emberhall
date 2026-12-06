@@ -9,13 +9,16 @@ presence panel was missed. Found by auditing every details creation in
 the renderer after R72, as Tansyfern's disclosure-audit lesson advises.
 """
 from pathlib import Path
-import shutil
 import unittest
 
-from tests import test_council_room_and_filters as council
+from tests.house_page_stage import DEFAULT_HOUSE_JS, node_available, run_stage
 
 
 SETUP = r"""
+const pulse = () => document.getElementById('resident-pulse');
+const folded = () => pulse().querySelector('details');
+const summaryOf = details => details.querySelector('summary');
+run(`
 data={timezone:'Europe/London',observed_at:4000,frames:[{seq:1,at:1000}]};current=true;
 frame={seq:30,at:4000,rooms:[],scars:[],residents:[
  {id:'r2',name:'Oriel',agent:'opencode',room:'hearth',pose:'standing'}],
@@ -24,66 +27,90 @@ frame={seq:30,at:4000,rooms:[],scars:[],residents:[
    status:'ended',end:3800,outcome:'success',last_sequence:4},
   {id:'run-end-2',resident:'r2',agent:'opencode',start:3850,sequence:3,
    status:'ended',end:3950,outcome:'success',last_sequence:6}]};
-const pulse=()=>nodes['resident-pulse'];
-const folded=()=>all(pulse()).find(n=>n.tag==='details');
-const summaryOf=d=>d.children.find(n=>n.tag==='summary');
 render=()=>renderResidentPulse();
 lighting=drawHouse=roomPanel=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
+`);
+const refresh = changed => {
+  const previous = folded();
+  redraw(`frame={...frame,seq:frame.seq+1};refreshView(${changed});`,
+         {label:`presence endings refresh (changed=${changed})`});
+  if (changed && previous) {
+    assert.equal(previous.isConnected, false, 'changed refresh detaches the old disclosure');
+  }
+  if (folded()) {
+    assert.equal(folded().isConnected, true, 'current disclosure is attached');
+  }
+};
 """
 
 
-@unittest.skipUnless(shutil.which('node'), 'Node executes the actual renderer')
+@unittest.skipUnless(node_available(), 'Node executes the actual renderer')
 class PresenceEndingsRefreshTests(unittest.TestCase):
-    run_renderer = council.CouncilRoomAndFiltersTests.run_renderer
+    def run_renderer(self, checks, *, source=DEFAULT_HOUSE_JS):
+        run_stage(
+            SETUP + checks,
+            source=source,
+            mount=['resident-pulse'],
+        )
 
     def test_open_endings_and_summary_focus_survive_refresh(self):
-        self.run_renderer(SETUP + r"""
-renderResidentPulse();
+        self.run_renderer(r"""
+redraw('renderResidentPulse()', {label:'initial presence render'});
 assert(folded(),'recent run endings disclosure renders');
+assert.equal(folded().isConnected,true,'initial disclosure is attached');
 assert.equal(folded().open,false,'endings start closed');
 assert(summaryOf(folded()).id?.startsWith('presence-'),'summary carries a presence- id for focus restore');
-folded().open=true;folded().dispatch('toggle');
-summaryOf(folded()).focus();
-frame={...frame,seq:31};refreshView(true);
+assert.equal(document.getElementById('presence-endings-toggle'),summaryOf(folded()),'getElementById resolves the attached summary');
+toggle(folded(), true);
+focus(summaryOf(folded()));
+refresh(true);
 assert.equal(folded().open,true,'opened endings stay open after a new record');
 assert.equal(document.activeElement,summaryOf(folded()),'summary keeps focus after a new record');
+assert.equal(document.getElementById('presence-endings-toggle'),summaryOf(folded()),'getElementById resolves the rebuilt summary');
 const before=folded();
-frame={...frame,seq:32};refreshView(false);
+refresh(false);
 assert.equal(folded(),before,'unchanged check does not rebuild the presence panel');
+assert.equal(before.isConnected,true,'unchanged check keeps the existing disclosure attached');
 assert.equal(folded().open,true,'opened endings stay open after an unchanged check');
-folded().open=false;folded().dispatch('toggle');
-frame={...frame,seq:33};refreshView(true);
+toggle(folded(), false);
+refresh(true);
 assert.equal(folded().open,false,'closed endings stay closed');
 // A toggle queued from a detached disclosure must not rewrite the memory.
-const stale=folded();stale.isConnected=false;
-stale.open=true;stale.dispatch('toggle');
-frame={...frame,seq:34};refreshView(true);
+const stale=folded();
+stale.remove();
+assert.equal(stale.isConnected,false,'removed disclosure is detached from the document');
+assert.equal(document.getElementById('presence-endings-toggle'),null,'detached summary is not returned by getElementById');
+toggle(stale, true);
+refresh(true);
 assert.equal(folded().open,false,'detached toggle does not reopen the endings');
 """)
 
     def test_refresh_reads_native_state_before_toggle_event(self):
-        self.run_renderer(SETUP + r"""
-renderResidentPulse();
+        self.run_renderer(r"""
+redraw('renderResidentPulse()', {label:'initial presence render'});
 const first=folded();
-first.open=true;
-summaryOf(first).focus();
-frame={...frame,seq:31};refreshView(true);
+toggle(first, true, {deliver:false});
+focus(summaryOf(first));
+refresh(true);
+assert.equal(first.isConnected,false,'first disclosure detached by refresh');
 assert.equal(folded().open,true,'pending open survives redraw');
 assert.equal(document.activeElement,summaryOf(folded()),'summary keeps focus');
 const second=folded();
-second.open=false;
-frame={...frame,seq:32};refreshView(true);
+toggle(second, false, {deliver:false});
+refresh(true);
+assert.equal(second.isConnected,false,'second disclosure detached by refresh');
 assert.equal(folded().open,false,'pending close survives redraw');
-first.dispatch('toggle');
-frame={...frame,seq:33};refreshView(true);
+deliverToggle(first);
+refresh(true);
 assert.equal(folded().open,false,'late toggle cannot overwrite the current choice');
 """)
 
     def test_no_endings_no_disclosure(self):
-        self.run_renderer(SETUP + r"""
-frame={...frame,runs:[{id:'run-open',resident:'r2',agent:'opencode',start:3900,sequence:3,status:'launched'}]};
-renderResidentPulse();
+        self.run_renderer(r"""
+run(`frame={...frame,runs:[{id:'run-open',resident:'r2',agent:'opencode',start:3900,sequence:3,status:'launched'}]};`);
+redraw('renderResidentPulse()', {label:'presence render without endings'});
 assert(!folded(),'no endings disclosure when nothing has ended recently');
+assert.equal(document.getElementById('presence-endings-toggle'),null,'absent summary returns null from getElementById');
 """)
 
 
