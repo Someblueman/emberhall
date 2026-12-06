@@ -2,10 +2,9 @@
 import json
 from pathlib import Path
 import shutil
-import subprocess
 import unittest
 
-from tests.test_gallery_room import HARNESS
+from tests.house_page_stage import DEFAULT_HOUSE_JS, node_available, run_stage
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,36 +33,44 @@ for(const [id,changed] of [['trial-refresh',false],['trial-changed',true]])docum
     (base / 'steps.json').write_text(json.dumps(steps))
 
 
-@unittest.skipUnless(shutil.which('node'), 'Node executes the actual renderer')
+@unittest.skipUnless(node_available(), 'Node executes the actual renderer')
 class RepairBenchRefreshTests(unittest.TestCase):
-    def run_renderer(self, checks):
-        setup = r'''
-frame={seq:100,at:1000,residents:[],rooms:[],tasks:[],scars:[]};
-data={timezone:'UTC',frames:[frame]};selected='bench';current=true;
-roomPanel=()=>{root.replaceChildren();renderRepairBench(root);};render=roomPanel;
-lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
+    def run_renderer(self, checks, *, source=DEFAULT_HOUSE_JS):
+        scenario = f'''
+const root = mount('repair-bench-root');
+ctx.root = root;
+ctx.all = all;
+ctx.get = id => document.getElementById(id);
+ctx.assertUniqueIds = assertUniqueIds;
+run(`
+frame={{seq:100,at:1000,residents:[],rooms:[],tasks:[],scars:[]}};
+data={{timezone:'UTC',frames:[frame]}};selected='bench';current=true;
+roomPanel=()=>{{root.replaceChildren();renderRepairBench(root);}};render=roomPanel;
+lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{{}};
+const rawRefreshView=refreshView;
+refreshView=(...args)=>{{const out=rawRefreshView(...args);assertUniqueIds(document.body,'repair bench refresh');return out;}};
 const finished=()=>all(root).find(n=>n.className==='repair-done');
 const summary=()=>finished().children.find(n=>n.tag==='summary');
 const linkFor=id=>all(root).find(n=>n.className==='repair-item'&&n.children[0].textContent.startsWith(id+' ')).children.find(n=>n.tag==='a');
-roomPanel();
+`);
+redraw('roomPanel()', {{ label: 'initial repair bench render' }});
+run({json.dumps(checks)});
 '''
-        result = subprocess.run(
-            ['node', '-e', HARNESS + '\nvm.runInContext(' + repr(setup + checks) + ',ctx);',
-             str(ROOT / 'site/house.js'), str(ROOT / 'site/projects.json')],
-            capture_output=True, text=True, timeout=15)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        run_stage(scenario, source=source)
 
     def test_finished_heading_keeps_focus_and_closed_state_on_both_updates(self):
         self.run_renderer(r'''
 for(const changed of [false,true]){
  finished().open=true;
- const old=summary();old.focus();refreshView(changed);
- assert.notEqual(summary(),old);
- assert.equal(document.activeElement,summary(),'finished-repair heading retains keyboard focus');
+ const old=summary();const oldDetails=finished();old.focus();refreshView(changed);
+ assert(summary()!==old,'summary is replaced on refresh');
+ assert.equal(old.isConnected,false,'replaced summary is detached');
+ assert.equal(oldDetails.isConnected,false,'replaced finished list is detached');
+ assert(document.activeElement===summary(),'finished-repair heading retains keyboard focus');
  assert.equal(finished().open,true,'finished list remains open');
  finished().open=false;summary().focus();refreshView(changed);
  assert.equal(finished().open,false,'closing remains deliberate');
- assert.equal(document.activeElement,summary());
+ assert(document.activeElement===summary(),'closed finished-repair heading retains keyboard focus');
 }
 ''')
 
@@ -72,17 +79,18 @@ for(const changed of [false,true]){
 finished().open=true;finished().listeners.toggle();
 for(const changed of [false,true]){
  const old=linkFor('R2');old.focus();REPAIR_BENCH.reverse();refreshView(changed);
- assert.notEqual(linkFor('R2'),old);
- assert.equal(document.activeElement,linkFor('R2'),'same document retains keyboard focus after reordering');
+ assert(linkFor('R2')!==old,'document link is replaced on refresh');
+ assert.equal(old.isConnected,false,'replaced document link is detached');
+ assert(document.activeElement===linkFor('R2'),'same document retains keyboard focus after reordering');
  assert.equal(finished().open,true);
  assert.match(linkFor('R2').href,/SITE_REPAIRS.md$/);
 }
 get('repair-status').value='done';get('repair-status').listeners.change();
 assert.equal(finished(),undefined,'filtered results are expanded rows');
 const filtered=linkFor('R2');filtered.focus();refreshView(true);
-assert.equal(document.activeElement,linkFor('R2'),'same link retains focus in filtered results');
+assert(document.activeElement===linkFor('R2'),'same link retains focus in filtered results');
 assert.equal(get('repair-status').value,'done');
-assert.equal(new Set(all(root).filter(n=>n.id).map(n=>n.id)).size,all(root).filter(n=>n.id).length,'IDs remain unique');
+assertUniqueIds(root,'repair bench filtered ids');
 ''')
 
     def test_filter_and_clear_remember_the_live_finished_list_state(self):

@@ -2,10 +2,9 @@
 import json
 from pathlib import Path
 import shutil
-import subprocess
 import unittest
 
-from tests.test_gallery_room import HARNESS
+from tests.house_page_stage import DEFAULT_HOUSE_JS, node_available, run_stage
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -40,22 +39,29 @@ document.getElementById('trial-result').textContent+=' | After '+(changed?'recor
     (base / 'steps.json').write_text(json.dumps(steps))
 
 
-@unittest.skipUnless(shutil.which('node'), 'Node executes the room renderer')
+@unittest.skipUnless(node_available(), 'Node executes the room renderer')
 class LongTableRefreshTests(unittest.TestCase):
-    def run_renderer(self, checks):
-        setup = r'''
-frame={seq:100,residents:[],ambitions:[{id:'river',title:'Blue river',status:'growing',sequence:40},
- {id:'quiet',title:'Quiet instruments',status:'resting',sequence:50}]};data={timezone:'UTC',frames:[{seq:40}]};
-roomPanel=()=>{root.replaceChildren();renderLongTableRoom(root);};render=()=>roomPanel();
-lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{};
-Element.prototype.setSelectionRange=function(start,end,direction){this.selectionStart=start;this.selectionEnd=end;this.selectionDirection=direction;};
-roomPanel();
+    def run_renderer(self, checks, *, source=DEFAULT_HOUSE_JS):
+        scenario = f'''
+const root = mount('long-table-root');
+ctx.root = root;
+ctx.all = all;
+ctx.get = id => document.getElementById(id);
+ctx.text = node => all(node).map(n => n.textContent).join(' ');
+ctx.mount = mount;
+ctx.assertUniqueIds = assertUniqueIds;
+run(`
+frame={{seq:100,residents:[],ambitions:[{{id:'river',title:'Blue river',status:'growing',sequence:40}},
+ {{id:'quiet',title:'Quiet instruments',status:'resting',sequence:50}}]}};data={{timezone:'UTC',frames:[{{seq:40}}]}};
+roomPanel=()=>{{root.replaceChildren();renderLongTableRoom(root);}};render=()=>roomPanel();
+lighting=drawHouse=renderViewContext=renderAuxiliaryViews=renderRecentGrowth=renderLately=()=>{{}};
+const rawRefreshView=refreshView;
+refreshView=(...args)=>{{const out=rawRefreshView(...args);assertUniqueIds(document.body,'long table refresh');return out;}};
+`);
+redraw('roomPanel()', {{ label: 'initial long table render' }});
+run({json.dumps(checks)});
 '''
-        result = subprocess.run(
-            ['node', '-e', HARNESS + '\nvm.runInContext(' + repr(setup + checks) + ',ctx);',
-             str(ROOT / 'site/house.js'), str(ROOT / 'site/projects.json')],
-            capture_output=True, text=True, timeout=15)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        run_stage(scenario, source=source)
 
     def test_search_keeps_focus_selection_and_filters_on_both_refresh_paths(self):
         self.run_renderer(r'''
@@ -64,7 +70,8 @@ for(const changed of [false,true]){
  const select=get('long-table-standing');select.value='growing';select.listeners.change();
  input.focus();input.setSelectionRange(2,7,'backward');refreshView(changed);
  const replacement=get('long-table-search');
- assert.notEqual(replacement,input);assert.equal(document.activeElement,replacement);
+ assert(replacement!==input,'search input is replaced on refresh');assert.equal(input.isConnected,false);
+ assert(document.activeElement===replacement,'search input retains focus across refresh');
  assert.equal(replacement.value,'blue river');assert.equal(get('long-table-standing').value,'growing');
  assert.equal(replacement.selectionStart,2);assert.equal(replacement.selectionEnd,7);assert.equal(replacement.selectionDirection,'backward');
  assert.match(text(get('long-table-match-count')),/Showing 1 of 2/);
@@ -75,7 +82,8 @@ for(const changed of [false,true]){
         self.run_renderer(r'''
 for(const changed of [false,true])for(const id of ['long-table-standing','long-table-clear','long-table-visit-river-40']){
  const control=get(id);control.focus();refreshView(changed);
- assert.notEqual(get(id),control);assert.equal(document.activeElement,get(id),id);
+ assert(get(id)!==control,id+' is replaced');assert.equal(control.isConnected,false,id);
+ assert(document.activeElement===get(id),id+' retains focus across refresh');
 }
 ''')
 
@@ -87,16 +95,17 @@ roomPanel=()=>{root.replaceChildren();renderLongTableHistoryReturn(root);renderL
 roomPanel();
 for(const changed of [false,true]){
  const back=get('long-table-history-return');back.focus();refreshView(changed);
- assert.notEqual(get(back.id),back);assert.equal(document.activeElement,get(back.id));
+ assert(get(back.id)!==back,'history return control is replaced');assert.equal(back.isConnected,false);
+ assert(document.activeElement===get(back.id),'history return control retains focus');
  assert.equal(longTableHistoryTrail.sequence,100);
 }
 ''')
 
     def test_refresh_does_not_steal_outside_focus_or_focus_removed_control(self):
         self.run_renderer(r'''
-const outside=new Element('button');outside.id='outside';nodes.outside=outside;
-for(const changed of [false,true]){outside.focus();refreshView(changed);assert.equal(document.activeElement,outside);}
+const outside=mount('outside','button');
+for(const changed of [false,true]){outside.focus();refreshView(changed);assert(document.activeElement===outside,'outside focus is preserved');}
 const gone=get('long-table-search');gone.focus();frame.ambitions=[];
-refreshView();assert.equal(get('long-table-search'),null);
-assert.notEqual(document.activeElement,root);assert.match(text(root),/No ambition has been recorded/);
+refreshView();assert.equal(get('long-table-search'),null);assert.equal(gone.isConnected,false);
+assert(document.activeElement!==root,'removed control does not focus room root');assert.match(text(root),/No ambition has been recorded/);
 ''')
