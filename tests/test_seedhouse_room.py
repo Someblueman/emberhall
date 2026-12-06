@@ -33,6 +33,22 @@ def _bundle_heads(rel_path: str) -> dict[str, str]:
 
 @unittest.skipUnless(node_available(), "Node executes the shipped renderer")
 class SeedhouseRoomTests(unittest.TestCase):
+    def test_checkpoint_links_open_the_recorded_bundles(self):
+        scenario = r"""
+const root = document.createElement('div');
+ctx.root = root;
+run('frame = {rooms: []}; renderSeedhouseRoom(root)');
+const links = all(root).filter(node => node.tag === 'a');
+const repo = 'https://github.com/Someblueman/emberhall/blob/main/';
+for (const watch of run('SEEDHOUSE_WATCHES')) {
+  const link = links.find(node => node.textContent === 'Open bundle for ' + watch.title);
+  assert.equal(link?.href, repo + watch.bundle, watch.title);
+}
+const latest = links.find(node => node.textContent === 'Open the latest Reedbank bundle');
+assert.equal(latest?.href, repo + run('SEEDHOUSE_DAUGHTERS[0].latestBundle'));
+"""
+        run_stage(scenario)
+
     def test_seedhouse_catalogue_matches_committed_repository_records(self):
         script = r"""
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');

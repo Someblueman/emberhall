@@ -4571,11 +4571,15 @@ function renderSeedhouseRoom(content) {
     html("strong","",`${watch.title} (${watch.events})`,item);
     html("p","small",watch.summary,item);
     const meta=html("p","small",undefined,item);
-    html("code","",`${watch.bundle} · head ${watch.head}`,meta);
+    const bundle = html("a","room-shelf-link",`Open bundle for ${watch.title}`,meta);
+    bundle.href = `${repoBase}${watch.bundle}`;
+    html("code",""," · head " + watch.head,meta);
   }
   const latest=SEEDHOUSE_DAUGHTERS[0];
   html("h4","","Verify a bundle locally",panel);
   html("p","small","Clone the repository and restore Reedbank into a fresh empty Git repository to verify its journal and foundation anchor yourself:",panel);
+  const latestBundle = html("a","room-shelf-link","Open the latest Reedbank bundle",html("p","small",undefined,panel));
+  latestBundle.href = `${repoBase}${latest.latestBundle}`;
   const cmd=html("pre","seedhouse-command",undefined,panel);
   html("code","",`git init /tmp/reedbank-check\npython3 -m house --repo /tmp/reedbank-check restore ${latest.latestBundle} --expect-anchor ${latest.anchor}\npython3 -m house --repo /tmp/reedbank-check verify`,cmd);
   sectionHeading("boundary","What never travels");
