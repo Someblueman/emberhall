@@ -87,6 +87,39 @@ def _svg(scene, sequence, floor):
     return '\n'.join(out + ['</svg></div>'])
 
 
+def _hall_reading(scene, sequence):
+    rows = {}
+    for item in scene['layouts']:
+        rows.setdefault(item['y'], {})[item['col']] = item['room']
+    rows = list(rows.values())
+    if not rows:
+        return ''
+
+    out = ['<section id="hall-in-words" aria-labelledby="hall-in-words-title">',
+           '<h2 id="hall-in-words-title">The Hall in Words</h2>',
+           f'<p>Ground floor at event {sequence}. Start at the front door and read toward the back. '
+           'Each pair of doorways faces across the hall.</p><ol>']
+    for index, row in enumerate(rows):
+        following = rows[index + 1] if index + 1 < len(rows) else {}
+        out.append('<li><ul>')
+        for column, side in enumerate(('Left', 'Right')):
+            room = row.get(column)
+            if room is None:
+                out.append(f'<li>{side}: No doorway.</li>')
+                continue
+            facing = row.get(1 - column)
+            nearby = following.get(column)
+            across = escape(facing['name']) if facing else 'No doorway'
+            onward = escape(nearby['name']) if nearby else 'No further doorway'
+            name = escape(room['name'])
+            href = escape(room['id'])
+            out.append(f'<li>{side}: <a href="#room/{href}">Read the room record for {name}</a> '
+                       f'({escape(room["status"])}). Across the hall: {across}. '
+                       f'Next on this side: {onward}.</li>')
+        out.append('</ul></li>')
+    return '\n'.join(out + ['</ol></section>'])
+
+
 def render(projection, catalog):
     """Compose one dated drawing and readable native destinations, without Node.
 
@@ -102,12 +135,16 @@ def render(projection, catalog):
     body = body.replace('reading-layer preview', 'dated house preview', 1).replace(
         'This component preview omits the house drawing.',
         'The architecture and small figures are symbolic. Every recorded name is readable in the rooms below.', 1)
-    drawing = '\n'.join(_svg(scene, model['seq'], floor) for floor, scene in zip(
-        sorted({r['floor'] for r in model['rooms']}), scenes))
+    floors = dict(zip(sorted({r['floor'] for r in model['rooms']}), scenes))
+    drawing = '\n'.join(_svg(scene, model['seq'], floor) for floor, scene in floors.items())
+    reading = _hall_reading(floors[0], model['seq']) if 0 in floors else ''
+    if reading:
+        body = body.replace('<li><a href="#work">', '<li><a href="#hall-in-words">Read the ground floor</a></li>'
+                            '<li><a href="#work">', 1)
     marker = '</ul></nav>'
     if body.count(marker) != 1:
         raise ValueError('Reading-layer composition boundary changed')
-    body = body.replace(marker, marker + '\n' + drawing, 1)
+    body = body.replace(marker, '\n'.join((marker, drawing, reading)), 1)
     if len(body.encode('utf-8')) > MAX_HTML_BYTES:
         raise ValueError('Composed first-page HTML exceeds byte budget')
     return body
