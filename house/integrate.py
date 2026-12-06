@@ -20,7 +20,10 @@ import sys
 import tempfile
 import uuid
 
-from .home_work import RETAINED_SOURCE, git, validate_contribution_identity, verify_retained_source
+from .home_work import (
+    RETAINED_SOURCE, _clone_room, _copy_room, git, validate_contribution_identity,
+    verify_retained_source,
+)
 from .record import Record
 from . import test_sandbox
 from .files import workspace_path
@@ -746,6 +749,13 @@ def _validate_prose_commit(candidate: Path, base: str, head: str, paths: list[st
                 raise ValueError("prose acceptance rejects binary Markdown")
 
 
+def _candidate_checkout(source: Path, private: Path, base: str) -> Path:
+    candidate = private / ("integration-" + uuid.uuid4().hex)
+    if not _copy_room(source, private, candidate, base):
+        _clone_room(source, candidate, base)
+    return candidate
+
+
 def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
               reject: str | None = None) -> dict:
     if reject is not None and (publish or not reject.strip() or len(reject) > 4000):
@@ -826,10 +836,7 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
             return receipt
         if git(record.root, "status", "--porcelain", "--untracked-files=all"):
             raise ValueError("shared source has uncommitted work; preserve it")
-        candidate = private / ("integration-" + uuid.uuid4().hex)
-        subprocess.run(["git", "clone", "--quiet", "--no-local", "--single-branch", "--no-tags",
-                        str(record.root), str(candidate)], check=True, capture_output=True)
-        git(candidate, "remote", "remove", "origin")
+        candidate = _candidate_checkout(record.root, private, head)
         git(candidate, "fetch", "--quiet", str(workspace), report["commit"])
         receipt = {"run": run, "actor": actor, "base": head, "contribution": report["commit"],
                    "candidate": candidate.name, "status": "conflict"}
