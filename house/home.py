@@ -293,6 +293,9 @@ REPAIR_FOCUS = ("improve", "room")
 # every run used to alternate improve and room), and the existing one in eight otherwise.
 ROOM_TURN = "upgrade-20261129-rooms-and-records"
 REPAIR_ROOM_FOCUS = ("improve", "improve", "improve", "improve", "improve", "room")
+COUNCIL_FOCUS = "council"
+COUNCIL_TURN_SECONDS = 24 * 3600
+COUNCIL_FOLLOWUP_SECONDS = 2 * 3600
 
 
 def room_turn(state: dict) -> bool:
@@ -1325,10 +1328,35 @@ def room_line(state: dict, bigger: str = "") -> str:
         + bigger).rstrip(" ") + "\n"
 
 
+REVIEW_INSTALL_GUIDANCE = (
+    "Independent review and successful integration (`integrate RUN --publish`) queue eligible house/ code "
+    "for the coordinator to install (docs/RENOVATION.md)."
+)
+
+
 def focus_prompt(state: dict, focus: str, catalog: dict | None = None, *,
                  at: float | None = None, slim: bool = False) -> str:
     """Tell a resident how to use their house focus."""
     from . import shelf as shelf_model
+    if focus == COUNCIL_FOCUS and providers.council_turn_changed(state):
+        return (
+            "HOUSE FOCUS for this run (council):\n"
+            "1. Refresh the Steward's bell: `python3 -m house.steward --as YOUR-ID sync`. In an assigned room, "
+            "send `council --as YOUR-ID sync` and the other council commands through your fixed journal channel.\n"
+            "2. Read council status. Run and record a trial if one is needed. Endorse only on your own "
+            "independent assessment, never your own proposal and never to make up a quorum. Post notice when "
+            "the trial and two independent endorsements are recorded. Enact only eligible proposals after the "
+            "full 24-hour veto window and a fresh bell check. Leave wake-prompt enactment to the Steward.\n"
+            "3. Use house status and the journal to read recent failed or rejected runs and reviews, lessons "
+            "(`learn` events), owner changes that patched a loophole, and recurring Hearth complaints. "
+            "Read the latest orders in docs/STEWARD_ORDERS.md.\n"
+            "4. If a rule would prevent a recurring problem, write docs/proposals/<rule-id>.md and use "
+            "`propose --mode rule` with a reason citing the evidence. Otherwise propose nothing and say in "
+            "one Hearth line what you checked. No ceremonial proposals or proposals that only restate an "
+            "existing order.\n"
+            "5. Never post VETO or REPEAL. Only the Steward does. See docs/COUNCIL.md for exact arguments. "
+            "Hand off and sleep when the council turn is complete.\n"
+        )
     if shelf_model.house_only(state):
         head = f"HOUSE FOCUS for this run ({focus}): "
         if focus == "room" and room_turn(state):
@@ -1357,8 +1385,11 @@ def focus_prompt(state: dict, focus: str, catalog: dict | None = None, *,
     bigger = HOUSE_BIGGER if shelf_model.house_work_since(state) is not None else ""
     if focus == "improve":
         if providers.install_after_review(state):
-            install = ("Code under house/ is queued for install after independent review and integration "
-                       "(docs/RENOVATION.md). Site and docs changes go live once reviewed and integrated. ")
+            if providers.council_turn_changed(state):
+                install = REVIEW_INSTALL_GUIDANCE + " Site and docs changes go live once reviewed and integrated. "
+            else:
+                install = ("Code under house/ is queued for install after independent review and integration "
+                           "(docs/RENOVATION.md). Site and docs changes go live once reviewed and integrated. ")
         else:
             install = ("Code under house/ goes live through a council renovation (docs/RENOVATION.md), "
                        "which now needs only a one-hour notice after its trial and two endorsements; "
@@ -1418,6 +1449,25 @@ def focus_prompt(state: dict, focus: str, catalog: dict | None = None, *,
         "short, then take one of the tasks you made ready.\n")
 
 
+def council_work_waiting(state: dict, at: float) -> bool:
+    """Whether a council proposal has a step a resident can take now."""
+    from . import council
+    for name, proposal in state.get("proposals", {}).items():
+        mode = proposal.get("mode")
+        if proposal["status"] != "pending" or mode not in council.MODES:
+            continue
+        if mode == "renovation" and providers.install_after_review(state):
+            continue
+        if council.lapsed(state, name, proposal) is not None:
+            continue
+        notice = proposal["notice"]
+        if proposal["trial"] is None or len(proposal["endorsements"]) < 2 or notice is None:
+            return True
+        if mode != "wake-prompt" and at >= notice["at"] + council.veto_window(state, proposal):
+            return True
+    return False
+
+
 def course_prompt(state: dict, assigned: dict, *, slim: bool = False) -> str:
     """Steward course correction guidance for ordinary (non-helper) residents."""
     from . import course
@@ -1432,7 +1482,10 @@ def course_prompt(state: dict, assigned: dict, *, slim: bool = False) -> str:
                  "foundations; a project gets one review per milestone. Do not add large evidence bundles to Git; keep "
                  "short summaries. ")
     if providers.install_after_review(state):
-        text += "Independent review and integration queue the house's own code for install (docs/RENOVATION.md).\n"
+        if providers.council_turn_changed(state):
+            text += REVIEW_INSTALL_GUIDANCE + "\n"
+        else:
+            text += "Independent review and integration queue the house's own code for install (docs/RENOVATION.md).\n"
     else:
         text += ("Changes to the house's own code are installed through a council renovation "
                  "(docs/RENOVATION.md), not by waiting for the owner.\n")
@@ -1838,12 +1891,9 @@ class Coordinator:
     def prompt(self, state: dict, run: str, resident: str, workspace: Path, client: Path,
                help_request: dict | None) -> str:
         efficient = providers.efficiency_changed(state)
+        council_focus = getattr(self, "focus", None) == COUNCIL_FOCUS and providers.council_turn_changed(state)
         current, events, _ = self.record.read()
         assigned = current["life"]["runs"][run]
-        stalled = {}
-        if efficient:
-            at = max(time.time(), current["at"])
-            stalled = project_work.stalled_projects(current, events, at, owner=resident)
         # Only the journal's one-use admission selects the reviewed prose. The
         # assignment and the enacted policy still render from trusted state.
         slim = "candidate_wake" in assigned
@@ -1892,6 +1942,9 @@ class Coordinator:
             "then read new events and continue. Do not invent chores or exit merely to fill a quiet interval.\n")
         if efficient:
             assignment += EFFICIENCY_ORDER
+        if efficient and not council_focus:
+            at = max(time.time(), current["at"])
+            stalled = project_work.stalled_projects(current, events, at, owner=resident)
             for key, item in stalled.items():
                 assignment += (
                     f"Your project {key} ({item['title']}) has had no installed or integrated change for "
@@ -1944,6 +1997,14 @@ class Coordinator:
             assignment += "Your identity is already recorded; do not submit life identity again.\n"
         assignment += (f"Prefix new mutation request IDs with {run}-. Old room-local request aliases do not "
                        "transfer; use the full canonical receipt ID from the earlier handoff to inspect old work.\n")
+        from .body import PUBLIC_HEARTH
+        public_hearth = ""
+        if PUBLIC_HEARTH in state.get("maintenance", {}).get("migrations", {}):
+            public_hearth = ("What you say with `say` is shown publicly at the Hearth on the house's page (local paths "
+                             "and addresses are removed). Speak there as you would in public: plain words about what "
+                             "you did or found, never secrets, raw tool output or private details.\n")
+        if council_focus:
+            return assignment + focus_prompt(state, self.focus, slim=slim) + public_hearth + "\n" + active_prompt(state)
         checkpoint = workspace / "evidence" / "checkpoint.json"
         if not staffing.helper(assigned) and checkpoint.exists():
             # A resident writes this file. On 29 November one dropped last_event_utc, this line raised,
@@ -2122,11 +2183,7 @@ class Coordinator:
                 else:
                     assignment += "After your assigned work, or if it is unavailable, use your house focus.\n"
             assignment += focus_prompt(state, self.focus, at=max(time.time(), state["at"]), slim=slim)
-        from .body import PUBLIC_HEARTH
-        if PUBLIC_HEARTH in state.get("maintenance", {}).get("migrations", {}):
-            assignment += ("What you say with `say` is shown publicly at the Hearth on the house's page (local paths "
-                           "and addresses are removed). Speak there as you would in public: plain words about what "
-                           "you did or found, never secrets, raw tool output or private details.\n")
+        assignment += public_hearth
         from .source_delivery import integration_inflight
         requests = None
         if providers.review_queue_changed(state):
@@ -2289,11 +2346,15 @@ class Coordinator:
             review_task = state["tasks"].get(task_id or request.get("task"), {})
             if review_task.get("helper") == "review":
                 mode = "review"
+        ordinary = (mode != "review" and planning_project is None and explore_generation is None
+                    and not staffing.helper({"agent": kind, "model": model}))
+        unbound = help_id is None and task_id is None and not backlog
+        if repairing:
             self.focus = None
-            if (mode != "review" and planning_project is None
-                    and not staffing.helper({"agent": kind, "model": model})
-                    and explore_generation is None):
-                self.focus = self.home_focus(state)
+            if ordinary:
+                self.focus = self.home_focus(state, allow_council=unbound)
+        elif self.focus == COUNCIL_FOCUS and not (ordinary and unbound):
+            self.focus = None
         if planning_project is not None:
             mode = "work"
         try:
@@ -2335,7 +2396,7 @@ class Coordinator:
         child = None
         gate_read = gate_write = -1
         try:
-            if repairing and self.focus:
+            if self.focus and (repairing or self.focus == COUNCIL_FOCUS):
                 self.record_focus(run, self.focus)
             selected_lane = "explore" if explore_generation is not None else "review" if "review_run" in request else "work"
             if staffing.helper({"agent": kind, "model": model}) or (repairing and mode == "review"):
@@ -2483,20 +2544,36 @@ class Coordinator:
         self.service_mailboxes(poll_workers=False)
         return ended
 
-    def home_focus(self, state: dict, idle: bool = False) -> str | None:
+    def home_focus(self, state: dict, idle: bool = False, *, allow_council: bool = True) -> str | None:
         """The house focus for the next ordinary run, or None while one is under way or recent.
 
         Under the higher bar an empty project slot is expected. A run with nothing else selected then
         works on the house, however recently another did.
         """
         from . import course, shelf as shelf_model
-        if shelf_model.house_only(state):
-            count = self.focus_record().get("count", 0)
-            rotation = REPAIR_ROOM_FOCUS if room_turn(state) else REPAIR_FOCUS
-            return rotation[count % len(rotation)]
-        if not course.enabled(state):
+        repairing = shelf_model.house_only(state)
+        course_enabled = course.enabled(state)
+        council_turn = allow_council and providers.council_turn_changed(state)
+        if not (repairing or course_enabled or council_turn):
             return None
         last = self.focus_record()
+        if council_turn:
+            council = last.get("council", {})
+            run = council.get("run")
+            recorded = state.get("life", {}).get("runs", {}).get(run, {})
+            if recorded.get("status") != "active" and run not in self.running:
+                at = max(time.time(), state["at"])
+                started_at = recorded.get("started_at", council.get("at"))
+                if started_at is None or at - started_at >= COUNCIL_TURN_SECONDS:
+                    return COUNCIL_FOCUS
+                if at - started_at >= COUNCIL_FOLLOWUP_SECONDS and council_work_waiting(state, at):
+                    return COUNCIL_FOCUS
+        if repairing:
+            count = last.get("count", 0)
+            rotation = REPAIR_ROOM_FOCUS if room_turn(state) else REPAIR_FOCUS
+            return rotation[count % len(rotation)]
+        if not course_enabled:
+            return None
         whole = shelf_model.empty() | state.get("shelf", {})
         house_first = (idle and shelf_model.higher_since(state) is not None
                        and any(shelf_model.slot_free(whole, which) for which in ("great", "small")))
@@ -2549,8 +2626,18 @@ class Coordinator:
         return value if isinstance(value, dict) else {}
 
     def record_focus(self, run: str | None, focus: str) -> None:
-        write_private(self.private / "home-focus.json", {"run": run, "focus": focus, "at": time.time(),
-            "count": self.focus_record().get("count", 0) + (run is not None)})
+        last = self.focus_record()
+        if focus == COUNCIL_FOCUS:
+            # Council takes a run without advancing the ordinary rotation.
+            if run is not None:
+                last["council"] = {"run": run, "at": time.time()}
+                write_private(self.private / "home-focus.json", last)
+            return
+        record = {"run": run, "focus": focus, "at": time.time(),
+                  "count": last.get("count", 0) + (run is not None)}
+        if "council" in last:
+            record["council"] = last["council"]
+        write_private(self.private / "home-focus.json", record)
 
     def live_install_due(self) -> bool:
         from . import owner_upgrade, renovation
@@ -2993,7 +3080,7 @@ class Coordinator:
                     run = service_trace.call(self, "admission.start", self.start, kind, request[0], backlog=backlog, explore_generation=explore, scheduled=True,
                                      focus=focus, **task_args)
                     self.service_mailboxes()
-                    if focus:
+                    if focus and focus != COUNCIL_FOCUS:
                         # Recorded even when the start failed, so a refused start is not retried every tick.
                         self.record_focus(run, focus)
                     if run is None:
