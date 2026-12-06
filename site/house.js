@@ -4761,6 +4761,15 @@ function renderChronicleRoom(content) {
     const option=html("option","",title,order);option.value=value;
   }
   order.value=chronicleState.order;
+  const reset=workshopButton(controls,"Clear search and filters",()=>{
+    Object.assign(chronicleState,{query:"",room:"all",kind:"all",page:0});
+    search.value="";
+    filter.value="all";
+    kind.value="all";
+    draw();
+    search.focus({preventScroll:true});
+  });
+  reset.id="chronicle-reset-filters";
   const results=html("p","small",undefined,panel);results.id="chronicle-results";results.setAttribute("role","status");
   const list=html("div","chronicle-entries",undefined,panel);list.id="chronicle-entries";list.tabIndex=-1;
   list.setAttribute("role","region");list.setAttribute("aria-label","Recorded room changes");
@@ -4780,6 +4789,7 @@ function renderChronicleRoom(content) {
     const reference=/^(?:event )?([0-9]+)$/.exec(query);
     const queryWords=query.split(/\s+/).filter(Boolean);
     clear.disabled=!chronicleState.query;
+    reset.disabled=!chronicleState.query&&chronicleState.room==="all"&&chronicleState.kind==="all";
     const matches=entries.filter(event=>{
       if(chronicleState.room!=="all"&&event.roomId!==chronicleState.room)return false;
       if(chronicleState.kind!=="all"&&event.kind!==chronicleState.kind)return false;

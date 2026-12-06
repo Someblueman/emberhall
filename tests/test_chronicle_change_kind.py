@@ -27,6 +27,19 @@ for(const kind of ['room-plan','room-close','room-repurpose']){
 change('chronicle-room','archive');assert.match(text(root),/0 of 7 recorded changes/);
 assert.match(text(root),/choose All changes/);
 change('chronicle-kind','all');assert.match(text(root),/1 of 7 recorded changes/);
+change('chronicle-kind','room-open');
+get('chronicle-search').value='missing';get('chronicle-search').listeners.input();
+const reset=get('chronicle-reset-filters');
+assert.equal(reset.disabled,false);
+reset.listeners.click();
+assert.equal(reset.disabled,true);
+assert.equal(get('chronicle-search').value,'');
+assert.equal(get('chronicle-room').value,'all');
+assert.equal(get('chronicle-kind').value,'all');
+assert.equal(get('chronicle-order').value,'oldest');
+assert.equal(chronicleState.page,0);
+assert.equal(document.activeElement,get('chronicle-search'));
+assert.match(text(root),/7 of 7 recorded changes/);
 assert.equal(JSON.stringify(frame),before);
 ''')
 
