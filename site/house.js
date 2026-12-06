@@ -1177,6 +1177,27 @@ function decor(g,room,x,y,depth,lit,front) {
       box(libraryDecor,x+142,y+60,14,12,16,WOOD);
       plant(libraryDecor,x+14,far-20);
     }
+  } else if(room==="toolshed") {
+    const shedDecor=el("g",{"data-decor":"toolshed"},g);
+    if(!front) {
+      rug(shedDecor,x+88,y+86,48,"#4b5949","#c9b98c");
+      sideArt(shedDecor,x,y+26,y+56,24,52,"#6b5a45","#d0b984");
+      sceneryLines(shedDecor,[[[x+.9,y+32,30],[x+.9,y+32,46]],[[x+.9,y+42,32],[x+.9,y+42,46]],[[x+.9,y+50,30],[x+.9,y+50,44]]],"#d5c49a",2);
+    } else {
+      box(shedDecor,x+144,y+58,16,14,14,DARK);
+      box(shedDecor,x+14,far-24,14,14,12,WOOD);
+    }
+  } else if(room==="bench") {
+    const benchDecor=el("g",{"data-decor":"bench"},g);
+    if(!front) {
+      rug(benchDecor,x+90,y+84,52,"#4a5954","#c9b98c");
+      sideArt(benchDecor,x,y+24,y+54,24,52,"#dce4ce","#536f67");
+      sceneryLines(benchDecor,[[[x+.9,y+29,44],[x+.9,y+48,44]],[[x+.9,y+29,37],[x+.9,y+44,37]],[[x+.9,y+29,30],[x+.9,y+49,30]]],"#536f67",1.5);
+    } else {
+      chair(benchDecor,x+78,y+118,DARK);
+      box(benchDecor,x+144,far-28,16,14,14,WOOD);
+      floorLamp(benchDecor,x+158,y+34,lit);
+    }
   } else if(!front) {
     // Rooms the residents add later, and the salvage room: crates, a barrel and a coil of rope.
     crate(g,x+16,y+12,18);crate(g,x+36,y+12,16);crate(g,x+24,y+14,14,14);
@@ -1382,7 +1403,7 @@ function drawingTextWidths(map,specifications) {
   const probes=unique.map(({text,className})=>
     el("text",{class:className,visibility:"hidden","aria-hidden":"true"},map,text));
   try {
-    const widths=probes.map(probe=>probe.getComputedTextLength());
+    const widths=probes.map(probe=>typeof probe.getComputedTextLength==="function"?probe.getComputedTextLength():0);
     return specifications.map(({text,fallback},i)=>{
       const width=widths[indices[i]];
       return Number.isFinite(width)&&width>0?width:text.length*fallback;
