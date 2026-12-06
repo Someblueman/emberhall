@@ -124,7 +124,7 @@ def known_result(record: Record, resident: str, run: str, argv: list[str], reque
 
 def execute(record: Record, workspace: Path, resident: str, run: str, argv: list[str], requestid: str):
     args = parse(argv, resident)
-    state = record.read()[0]
+    state = record.read_state()
     item = state.get("life", {}).get("runs", {}).get(run, {})
     expected = workspace_path(record, run, state)
     if (item.get("status") != "active" or item.get("resident") != resident or

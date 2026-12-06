@@ -122,7 +122,7 @@ def load(fd: int, expected: dict) -> dict:
 
 
 def guard(record: Record, expected: dict, generation: int | None = None) -> int:
-    state = record.read()[0]
+    state = record.read_state()
     run = state.get("life", {}).get("runs", {}).get(expected["run"], {})
     resident = expected["resident"]
     require(run.get("status") == "active" and run.get("resident") == resident and
@@ -222,7 +222,7 @@ def prepare(record: Record, fd: int, job: Path, metadata: dict) -> None:
     stem = "house-checkpoint-" + str(len(events)) + "-" + job.name
     from .course import enabled as course_enabled
     # Course correction: the verified bundle stays in the private store; Git keeps the summary.
-    keep_private = course_enabled(record.read()[0])
+    keep_private = course_enabled(record.read_state())
     bundle_path = (".git/house-home/" + job.relative_to(record.common / "house-home").as_posix()
                    + "/checkpoint.bundle") if keep_private else "evidence/" + stem + ".bundle"
     document = {"house_id": state["house_id"], "name": state["name"], "head": head,

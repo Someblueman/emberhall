@@ -397,6 +397,9 @@ class OwnerInstallTests(unittest.TestCase):
 
             def read(self):
                 return {"maintenance": {}, "council": {"rules": {}}}, [], "h"
+
+            def read_state(self):
+                return self.read()[0]
         self.record = FakeRecord()
 
     def git(self, *args):

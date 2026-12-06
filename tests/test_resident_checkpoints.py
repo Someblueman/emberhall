@@ -103,7 +103,7 @@ class ResidentCheckpointTests(HouseCase):
         # Replay-derived run data is the liveness boundary; test a missing launch receipt.
         state, events, head = self.record.read()
         unlaunched = copy.deepcopy(state); del unlaunched["life"]["runs"][self.run]["launched_sequence"]
-        with patch.object(self.record, "read", return_value=(unlaunched, events, head)):
+        with patch.object(self.record, "read_state", return_value=unlaunched):
             with self.assertRaisesRegex(ValueError, "launched"):
                 self.create()
         self.record.append("life", "watch-keeper", {"kind": "run-finish", "run": self.run,

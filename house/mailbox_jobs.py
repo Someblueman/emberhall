@@ -215,7 +215,7 @@ def enqueue(record: Record, run: str, argv: list[str], requestid: str) -> str:
         runtime = Path(getattr(record, "_mailbox_runtime", ""))
         if not runtime.is_file() or runtime.is_symlink():
             raise ValueError("coordinator has no trusted pinned job runtime")
-        resident_state = record.read()[0]["life"]["runs"][run]
+        resident_state = record.read_state()["life"]["runs"][run]
         item = {"id": job, "run": run, "resident": resident_state["resident"], "argv": argv,
                 "requestid": requestid, "runtime": str(runtime),
                 "runtime_sha256": hashlib.sha256(runtime.read_bytes()).hexdigest(),
