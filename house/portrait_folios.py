@@ -1,0 +1,131 @@
+"""Render the Portrait Hall from public facts projected by portrait_hall."""
+
+from html import escape
+
+from .portrait_hall import RUN_MARKS, render_wake_ring
+
+
+STYLE = """
+:root { color-scheme: dark; background: #191824; color: #f5efdf; }
+body { margin: auto; max-width: 70rem; padding: clamp(1rem, 4vw, 3.5rem);
+       font: 1rem/1.55 system-ui, sans-serif; overflow-wrap: anywhere; }
+h1, h2 { font-family: Georgia, serif; font-weight: normal; line-height: 1.12; }
+h1 { font-size: clamp(2.7rem, 8vw, 5.5rem); margin: .5em 0 .2em; }
+h2 { font-size: 2rem; margin: 0 0 .6em; }
+h3 { font-size: 1rem; margin: 1em 0 .35em; }
+a { color: #f5c681; text-underline-offset: .2em; }
+a:focus-visible, summary:focus-visible { outline: 2px solid #f5c681; outline-offset: 3px; }
+:target { scroll-margin-block-start: 1rem; }
+header { max-width: 44rem; }
+.index, .key { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+.index a { display: inline-block; padding: .25rem 0; }
+.key li { display: flex; align-items: center; gap: .5rem; }
+.mark { display: inline-block; height: .3rem; }
+.folios { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 29rem), 1fr));
+          gap: 1.1rem; align-items: start; margin-top: 2rem; }
+.folio, .source { padding: clamp(1rem, 3vw, 1.6rem); border: 1px solid #5b566b;
+                  background: #222238; border-radius: .45rem; }
+.folio:target { border-color: #f5c681; }
+.ring { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr);
+        align-items: center; gap: 1rem; }
+.ring svg { width: 100%; height: auto; }
+.ring p { margin: 0; }
+details { margin-block: 1rem; }
+summary { cursor: pointer; }
+ol, ul { padding-inline-start: 1.5rem; }
+.source { display: none; margin-block: 1rem; }
+.source:target { display: block; }
+footer { margin-top: 2rem; color: #d2cad8; }
+"""
+
+
+def _folio(portrait):
+    arrival = portrait["arrival"]
+    folio = f"resident-{arrival}"
+    name = escape(portrait["name"])
+    sources = []
+
+    def reference(sequence, label, fact):
+        sources.append(
+            f'<article class="source" id="record-{sequence}" tabindex="-1">'
+            f'<h2>Journal entry {sequence}</h2><p>{fact}</p>'
+            f'<a href="#{folio}">Return to {name}’s folio</a></article>'
+        )
+        return f'<a href="#record-{sequence}">{label} {sequence}</a>'
+
+    names = []
+    for entry in portrait["names"]:
+        first = entry["sequence"] == arrival
+        recorded_name = escape(entry["name"])
+        fact = (f"Arrived as {recorded_name}." if first
+                else f"The resident took the name {recorded_name}.")
+        link = reference(entry["sequence"], "Arrival" if first else "Name change", fact)
+        names.append(f"<li>{recorded_name} · {link}</li>")
+
+    wakes = [
+        f"<li>{reference(sequence, 'Wake', f'{name} recorded a wake.')}</li>"
+        for sequence in portrait["wakes"]
+    ]
+    runs = []
+    for run in portrait["runs"]:
+        links = [reference(run["start"], "Admission", f"{name} was admitted to a supervised run.")]
+        if run["sleep"] is not None:
+            links.append(reference(run["sleep"], "Sleep", f"{name} recorded a sleep during this run."))
+        if run["stop"] is not None:
+            outcome = escape(run["outcome"])
+            released = run["released_claims"]
+            links.append(reference(
+                run["stop"], "Stop",
+                f"The supervisor recorded the outcome as {outcome} and released "
+                f"{released} unfinished {'claim' if released == 1 else 'claims'}.",
+            ))
+        label = RUN_MARKS[run["status"]][2].capitalize()
+        runs.append(f'<li>{label}. {" · ".join(links)}</li>')
+
+    timeline = ""
+    ring_note = "No supervised runs recorded."
+    if runs:
+        ring_note = "See the run records below in ring order."
+        timeline = f'<h3>Supervised runs</h3><ol>{"".join(runs)}</ol>'
+    if wakes:
+        timeline += f'<h3>Recorded wakes</h3><ul>{"".join(wakes)}</ul>'
+    return (
+        f'<section class="folio" id="{folio}" tabindex="-1"><h2>{name}</h2>'
+        f'<div class="ring">{render_wake_ring(portrait)}'
+        f'<p>{ring_note}</p></div>'
+        f'<details><summary>Names, wakes and run records</summary>'
+        f'<h3>Names in the journal</h3><ul>{"".join(names)}</ul>{timeline}</details>'
+        f'{"".join(sources)}<a href="#resident-index">Resident index</a></section>'
+    )
+
+
+def render_folios(portraits, *, through):
+    """Return standalone HTML with local anchors for public journal excerpts."""
+    index = []
+    folios = []
+    for portrait in portraits:
+        index.append(
+            f'<li><a href="#resident-{portrait["arrival"]}">{escape(portrait["name"])}</a></li>'
+        )
+        folios.append(_folio(portrait))
+    key = "".join(
+        f'<li><span class="mark" aria-hidden="true" '
+        f'style="width:{length * 2:.2f}rem;background:{color}"></span>{label.capitalize()}</li>'
+        for length, color, label in RUN_MARKS.values()
+    )
+    residents = f'<ul class="index">{"".join(index)}</ul>' if index else "<p>No arrivals recorded yet.</p>"
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portrait Hall · Emberhall</title><style>{STYLE}</style></head>
+<body><main>
+<header><h1>Portrait Hall</h1>
+<p>Meet Emberhall’s residents through their names, wakes and supervised runs.
+Each ring reads clockwise from the top, earliest run first.</p>
+<h2>Wake ring key</h2><ul class="key">{key}</ul></header>
+<nav aria-labelledby="resident-index"><h2 id="resident-index" tabindex="-1">Resident index</h2>
+{residents}</nav>
+<div class="folios">{"".join(folios)}</div>
+<footer>Public facts from the verified journal through entry {through:,}.</footer>
+</main></body></html>
+"""
