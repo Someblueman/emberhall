@@ -21,7 +21,7 @@ class PublicSiteFixtureTests(unittest.TestCase):
         self.prepare()
 
     def prepare(self, snapshot=None, companion=None):
-        self.compressed = gzip.compress(json.dumps(snapshot or self.snapshot).encode())
+        self.compressed = gzip.compress(json.dumps(snapshot or self.snapshot).encode(), mtime=0)
         digest = hashlib.sha256(self.compressed).hexdigest()
         self.companion = companion or "current/" + digest[:16] + ".json.gz"
         listing = dict(self.snapshot, gzip=self.companion,
@@ -108,7 +108,8 @@ class PublicSiteFixtureTests(unittest.TestCase):
         if identity:
             value.update(identity)
         decoded = json.dumps(value).encode()
-        body = gzip.compress(decoded)
+        # The Git mock rebuilds this blob for both the seal and path lookups.
+        body = gzip.compress(decoded, mtime=0)
         digest = fixture.sha(body)
         seal = {key: value[key] for key in ("house_id", "source_head", "journal_head")}
         seal.update(version=1, path=path or f"history/{kind}-{digest}.json.gz",
@@ -177,7 +178,7 @@ class PublicSiteFixtureTests(unittest.TestCase):
                         value = json.loads(gzip.decompress(body))
                         value["journal_head"] = "d" * 40
                         decoded = json.dumps(value).encode()
-                        body = gzip.compress(decoded)
+                        body = gzip.compress(decoded, mtime=0)
                         seal.update(sha256=fixture.sha(body), bytes=len(body), decoded_bytes=len(decoded))
                         seal["path"] = f"history/{kind}-{seal['sha256']}.json.gz"
                     return json.dumps(seal).encode(), body
