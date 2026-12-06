@@ -140,7 +140,13 @@ assert.doesNotMatch(text(panel()),/PRIVATE-RESULT|a.txt|Immutable fixture/);
                     capture_output=True,
                 )
                 self.assertEqual(published.returncode, 0, published.stderr.decode())
-                self.assertEqual(published.stdout, (source / path).read_bytes())
+                expected = (source / path).read_bytes()
+                if path == "index.html":
+                    marker = b"<!-- portrait-hall-link -->"
+                    self.assertEqual(expected.count(marker), 1)
+                    expected = expected.replace(
+                        marker, b'<a href="portraits/index.html">Portrait Hall</a>', 1)
+                self.assertEqual(published.stdout, expected)
         self.assertNotIn("renderWorkshopExplorer", (source / "house.js").read_text())
         self.assertNotIn("workshop.js", page)
 
