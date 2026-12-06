@@ -1,0 +1,64 @@
+from html.parser import HTMLParser
+from unittest import TestCase
+
+from house.portrait_folios import render_folios
+from house.portrait_hall import project_portraits
+
+
+class Links(HTMLParser):
+    def __init__(self, markup):
+        super().__init__()
+        self.ids = []
+        self.links = set()
+        self.feed(markup)
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if "id" in attributes:
+            self.ids.append(attributes["id"])
+        if tag == "a":
+            self.links.add(attributes["href"])
+
+
+def sample_portraits():
+    events = [
+        {"op": "life", "actor": "supervisor"},
+        {"op": "arrive", "actor": "private-resident", "data": {"name": "Ash & Fern"}},
+        {"op": "sleep", "actor": "private-resident", "data": {"note": "private handoff"}},
+        {"op": "life", "actor": "supervisor"},
+        {"op": "wake", "actor": "private-resident"},
+        {"op": "rename", "actor": "private-resident", "data": {"name": "Willow <West>"}},
+        {"op": "arrive", "actor": "amber", "data": {"name": "Amber"}},
+        {"op": "life", "actor": "supervisor"},
+    ]
+    state = {
+        "residents": {"private-resident": {"name": "Willow <West>"}, "amber": {"name": "Amber"}},
+        "life": {"runs": {
+            "private-run": {"resident": "private-resident", "started_sequence": 1,
+                            "ended_sequence": 4, "outcome": "success"},
+            "second-run": {"resident": "private-resident", "started_sequence": 8},
+        }},
+    }
+    return project_portraits(state, events)
+
+
+class PortraitFoliosTests(TestCase):
+    def test_index_and_records_resolve_without_private_fields(self):
+        markup = render_folios(sample_portraits(), through=8)
+        links = Links(markup)
+        self.assertEqual(len(links.ids), len(set(links.ids)))
+        self.assertTrue(all(link.startswith("#") and link[1:] in links.ids for link in links.links))
+        self.assertEqual({link for link in links.links if link.startswith("#record-")},
+                         {f"#record-{sequence}" for sequence in range(1, 9)})
+        self.assertLess(markup.index('href="#resident-7"'), markup.index('href="#resident-2"'))
+        self.assertLess(markup.index('href="#record-1"'), markup.index('href="#record-8"'))
+        for expected in ("Willow &lt;West&gt;", "Ash &amp; Fern", "Recorded sleep",
+                         "Admission without a recorded stop", "No supervised runs recorded."):
+            self.assertIn(expected, markup)
+        for private in ("private-resident", "private handoff", "private-run", "Willow <West>"):
+            self.assertNotIn(private, markup)
+
+    def test_empty_hall_explains_absence(self):
+        markup = render_folios([], through=0)
+        self.assertIn("No arrivals recorded yet.", markup)
+        self.assertFalse(Links(markup).links)
