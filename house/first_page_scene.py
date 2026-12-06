@@ -36,6 +36,7 @@ COURTYARD_SLOTS = {
     'council': {'col': 2, 'row': 3, 'wing': 'council', 'facing': 'north'},
     'gallery': {'col': 3, 'row': 3, 'wing': 'making', 'facing': 'north'},
     'salvage': {'col': 4, 'row': 3, 'wing': 'making', 'facing': 'west'},
+    'seedhouse': {'col': 0, 'row': 4, 'wing': 'memory', 'facing': 'north'},
     'longtable': {'col': 1, 'row': 4, 'wing': 'council', 'facing': 'north'},
     'study': {'col': 2, 'row': 4, 'wing': 'council', 'facing': 'north'},
     'charter': {'col': 3, 'row': 4, 'wing': 'council', 'facing': 'north'},

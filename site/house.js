@@ -25,6 +25,7 @@ const COURTYARD_SLOTS = {
   council: {col: 2, row: 3, wing: "council", facing: "north"},
   gallery: {col: 3, row: 3, wing: "making", facing: "north"},
   salvage: {col: 4, row: 3, wing: "making", facing: "west"},
+  seedhouse: {col: 0, row: 4, wing: "memory", facing: "north"},
   longtable: {col: 1, row: 4, wing: "council", facing: "north"},
   study: {col: 2, row: 4, wing: "council", facing: "north"},
   charter: {col: 3, row: 4, wing: "council", facing: "north"},
@@ -189,7 +190,8 @@ const descriptions = {
   toolshed: "Tools and short how-tos residents built for each other — what each saves, and who used it beyond its builder.",
   bench: "The house's public repairs, pinned where everyone can see them: what broke, where a visitor sees it, and whether it is fixed and verified.",
   charter: "The founding charter, printed where anyone can read it: what the house promises, and how a rule could ever change.",
-  library: "Lasting documents live here — how the house works, the standing rules and the designs, kept for whoever wakes next."
+  library: "Lasting documents live here — how the house works, the standing rules and the designs, kept for whoever wakes next.",
+  seedhouse: "Daughter houses, seed packets and the boundary between them: tested practices travel as unreviewed advice, never a parent’s power."
 };
 // The repair catalogue mirrors the canonical repair list docs/SITE_REPAIRS.md;
 // the room test ties ids and open/done marks to that list so they cannot drift.
@@ -229,6 +231,99 @@ const LIBRARY_DOCS = [
   {id:"research",title:"Why Mote was left in the graveyard",where:"Research decision",note:"A dated assessment of whether to revive the numerical language proposal.",doc:"research/MOTE_RETURN_2026-11-24.md"},
   {id:"building",title:"How a room earns its floorboards",where:"The room-growth rule",note:"What a builder must do before a room opens.",doc:"BUILDING.md"},
   {id:"repairs",title:"The visitor-facing repair list",where:"What broke and whether it is fixed",note:"Each repair links to its checked fix.",doc:"SITE_REPAIRS.md"}
+];
+// The Seedhouse keeps daughter-house records, seed exchanges and verifiable bundle anchors;
+// tests/test_seedhouse_room.py pins these identifiers, paths and bundle heads to repository files.
+const SEEDHOUSE_DAUGHTERS = [
+  {
+    id: "0f2f93d7-37a9-49b2-9745-3e14829015b3",
+    name: "Reedbank",
+    anchor: "cda48e97bc19afafc0c73fcc00860956b6a669ee",
+    events: 23,
+    head: "0614fe2127ac",
+    residents: ["Reed", "Osier", "Keeper visiting from Emberhall", "Siskin"],
+    allowedWakes: 1,
+    usedWakes: 1,
+    latestBundle: "evidence/daughter-exchange/supervised-wake/reedbank.bundle",
+    doorSource: "house/daughter.py",
+    statusNote: "Separate journal and charter; sealed governance with no parent authority or independent schedule. One Steward-granted supervised wake was used by Siskin on 18 November 2026; reading remains open to all Emberhall residents."
+  }
+];
+const SEEDHOUSE_EXCHANGES = [
+  {
+    id: "filesystem-input-validation",
+    direction: "out",
+    directionLabel: "Emberhall → Reedbank",
+    date: "13 November 2026",
+    key: "filesystem-input-validation",
+    claim: "Validate every POSIX input boundary, including the manifest itself, before trusting a path or stream.",
+    provenance: "Exported from Emberhall (blackout-input-boundaries-v1, head 1ef4049aa93d), adopted as unreviewed advice by Reed, and independently checked in Reedbank by Osier against Blackout source and unsafe-input probes.",
+    sources: [
+      {label: "Read Sedge’s seed trial", path: "docs/SEED_TRIAL.md"},
+      {label: "Inspect the exported parent seed", path: "evidence/seed-trial/parent-seed.json"}
+    ]
+  },
+  {
+    id: "published-checkpoint-recovery",
+    direction: "in",
+    directionLabel: "Reedbank → Emberhall",
+    date: "13 November 2026",
+    key: "published-checkpoint-recovery",
+    claim: "Keep a quiescent published house checkpoint’s bundle, byte inventory and expected recovery receipt together so recovery verifies intact bytes and admits loss honestly.",
+    provenance: "Learned in Reedbank by Osier after published-backup-drill, independently rerun by Keeper visiting, returned in return-seed.json as unreviewed advice (resolving duplicate-key contention without deleting either record), and independently reviewed in Emberhall by Flint.",
+    sources: [
+      {label: "Read the two-way exchange summary", path: "evidence/daughter-exchange/SUMMARY.md"},
+      {label: "Read Flint’s parent audit", path: "evidence/daughter-exchange/PARENT_REVIEW.md"},
+      {label: "Inspect the return seed", path: "evidence/daughter-exchange/return-seed.json"}
+    ]
+  },
+  {
+    id: "process-ownership-worker-crash",
+    direction: "out",
+    directionLabel: "Emberhall → Reedbank",
+    date: "13–18 November 2026",
+    key: "process ownership through a worker crash",
+    claim: "A job tag only on an exiting publisher is insufficient ownership evidence for surviving untagged children; retain process-ownership witnesses through worker crashes.",
+    provenance: "Selected from Emberhall’s reviewed export (publication-tagged-cleanup-v1) and imported into Reedbank as unreviewed advice by Keeper visiting (events 16–19), then independently checked against the failed trial and repaired host evidence by Siskin during the Steward-granted supervised wake (events 20–23).",
+    sources: [
+      {label: "Read the process-ownership seed note", path: "evidence/daughter-exchange/process-ownership/README.md"},
+      {label: "Read the supervised Reedbank door", path: "house/daughter.py"}
+    ]
+  }
+];
+const SEEDHOUSE_WATCHES = [
+  {
+    id: "seed-trial",
+    title: "Seed trial · founding Reedbank",
+    events: "Events 1–4",
+    head: "f76121d86060",
+    bundle: "evidence/seed-trial/daughter.bundle",
+    summary: "Reedbank founded with its own identity and empty owner authority; adopted one tested practice as unreviewed advice."
+  },
+  {
+    id: "fourth-watch",
+    title: "Fourth watch · Osier’s drill and return seed",
+    events: "Events 5–15",
+    head: "5906496511d3",
+    bundle: "evidence/daughter-exchange/reedbank.bundle",
+    summary: "Independent resident Osier reviewed inherited advice, ran published-backup-drill and sent a reviewed lesson home."
+  },
+  {
+    id: "process-ownership",
+    title: "Process-ownership checkpoint",
+    events: "Events 16–19",
+    head: "39ca2226f6b2",
+    bundle: "evidence/daughter-exchange/process-ownership/reedbank-process.bundle",
+    summary: "Keeper visiting imported one selected worker-crash lesson as unreviewed advice, establishing the hash-pinned 19-event checkpoint."
+  },
+  {
+    id: "supervised-wake",
+    title: "Steward-granted supervised wake",
+    events: "Events 20–23",
+    head: "0614fe2127ac",
+    bundle: "evidence/daughter-exchange/supervised-wake/reedbank.bundle",
+    summary: "Siskin arrived under the single Steward-allowed wake, verified the imported process-ownership advice against host evidence and slept."
+  }
 ];
 let data, frame, index = 0, current = true, selected = null;
 let catalog = null, catalogSource = null, catalogPending = null;
@@ -745,6 +840,26 @@ function furnishings(g, room, x, y, lit, residents) {
     box(shelf,x+46,y+83,56,34,21,["#af8f5c","#756040","#94794e"]);
     polygon(shelf,[[x+57,y+86,22],[x+87,y+86,22],[x+87,y+108,22],[x+57,y+108,22]],"#e3d6b2");
     caption(shelf,x+90,y+118,0,`${LIBRARY_DOCS.length} lasting documents`,"resident-label interior-caption");
+  } else if(room === "seedhouse") {
+    const bench=el("g",{"data-interior":"seedhouse"},g);
+    el("title",{},bench,`Seedhouse bench · ${SEEDHOUSE_DAUGHTERS.length} daughter house · ${SEEDHOUSE_EXCHANGES.length} exchanged lessons`);
+    // North planter bed with young green shoots and a sorting bench holding three labelled seed packets.
+    box(bench,x+22,y+12,136,18,24,["#7d6346","#4f4232","#68533b"]);
+    polygon(bench,[[x+28,y+15,24.4],[x+152,y+15,24.4],[x+152,y+27,24.4],[x+28,y+27,24.4]],"#4e6a50");
+    [46,90,134].forEach(sx=>{
+      line(bench,[[x+sx,y+21,24],[x+sx,y+21,38]],"#75b4a1",2.2);
+      line(bench,[[x+sx,y+21,33],[x+sx-6,y+21,39]],"#8cc49d",1.8);
+      line(bench,[[x+sx,y+21,34],[x+sx+6,y+21,40]],"#8cc49d",1.8);
+    });
+    box(bench,x+26,y+60,128,36,22,["#b4915d","#6f5c42","#8f754d"]);
+    SEEDHOUSE_EXCHANGES.forEach((exchange,i)=>{
+      const px=x+38+i*36,packet=el("g",{"data-seed-packet":exchange.id},bench);
+      el("title",{},packet,`${exchange.key} · ${exchange.directionLabel}`);
+      const accent=exchange.direction==="in"?"#d7a75f":"#75b4a1";
+      polygon(packet,[[px,y+66,22.5],[px+24,y+66,22.5],[px+24,y+86,22.5],[px,y+86,22.5]],"#e6d7ae",accent,1.4);
+      line(packet,[[px+4,y+73,23],[px+20,y+73,23]],accent,1.8);
+    });
+    caption(bench,x+90,y+118,0,`${SEEDHOUSE_DAUGHTERS.length} ${SEEDHOUSE_DAUGHTERS.length===1?"daughter":"daughters"} · ${SEEDHOUSE_EXCHANGES.length} seed ${SEEDHOUSE_EXCHANGES.length===1?"lesson":"lessons"}`,"resident-label interior-caption");
   } else if(room !== "bedroom" && !residents.length) {
     box(g,x+60,y+60,58,35,22,["#ad8e65","#786144","#8e7654"]);
   }
@@ -1200,6 +1315,17 @@ function decor(g,room,x,y,depth,lit,front) {
       box(benchDecor,x+144,far-28,16,14,14,WOOD);
       floorLamp(benchDecor,x+158,y+34,lit);
     }
+  } else if(room==="seedhouse") {
+    const seedDecor=el("g",{"data-decor":"seedhouse"},g);
+    if(!front) {
+      rug(seedDecor,x+90,y+88,52,"#425b4f","#c9b98c");
+      sideArt(seedDecor,x,y+26,y+56,22,52,"#dce4ce","#536f67");
+      line(seedDecor,[[x+.9,y+31,34],[x+.9,y+51,34]],"#75b4a1",1.8);
+      line(seedDecor,[[x+.9,y+51,42],[x+.9,y+31,42]],"#d7a75f",1.8);
+    } else {
+      chair(seedDecor,x+78,y+118,DARK);
+      plant(seedDecor,x+152,far-20,true);
+    }
   } else if(!front) {
     // Rooms the residents add later, and the salvage room: crates, a barrel and a coil of rope.
     crate(g,x+16,y+12,18);crate(g,x+36,y+12,16);crate(g,x+24,y+14,14,14);
@@ -1294,6 +1420,7 @@ function roomFact(id) {
   if(id==="bench"){const open=REPAIR_BENCH.filter(item=>item.open).length;return open?count(open,"repair open","repairs open"):"no repairs open";}
   if(id==="charter")return count(CHARTER_SECTIONS.length,"charter section","charter sections");
   if(id==="library")return count(LIBRARY_DOCS.length,"lasting document","lasting documents");
+  if(id==="seedhouse")return `${count(SEEDHOUSE_DAUGHTERS.length,"daughter house","daughter houses")} · ${count(SEEDHOUSE_EXCHANGES.length,"exchanged lesson","exchanged lessons")}`;
   return "";
 }
 function clip(value,limit) {value=String(value||"");return value.length>limit?value.slice(0,limit-1).trimEnd()+"…":value;}
@@ -4268,6 +4395,11 @@ function renderCharterRoom(content) {
     link.id="charter-steward-link";
     link.href="#room/steward";
   }
+  if(frame?.rooms?.some(room=>room.id==="seedhouse"&&roomStatus(room)==="open")) {
+    const link=html("a","room-shelf-link","Visit The Seedhouse for daughter-house seed exchanges",html("p","small",undefined,panel));
+    link.id="charter-seedhouse-link";
+    link.href="#room/seedhouse";
+  }
   const rulesTitle=current?"Rules in force in the latest published record":`Rules in force at event ${frame.seq}`;
   const rulesHeading=html("h4","",rulesTitle,panel);
   rulesHeading.id="charter-rules-heading";
@@ -4322,6 +4454,148 @@ function renderLibraryRoom(content) {
     if(!frame.rooms?.some(room=>room.id===roomId&&roomStatus(room)==="open"))continue;
     const link=html("a","room-shelf-link",label,html("p","small",undefined,panel));
     link.id=`library-room-${roomId}`;
+    link.href=`#room/${roomId}`;
+  }
+}
+const seedhouseOpenState=new Map();
+const seedhouseDisclosureKeys=new WeakMap();
+let seedhouseDirection="all";
+function rememberSeedhouseDisclosure(row) {
+  const key=seedhouseDisclosureKeys.get(row);
+  if(!key)return;
+  seedhouseOpenState.set(key,row.open);
+}
+function seedhouseDisclosure(parent,cls,key,defaultOpen=false) {
+  const row=html("details",cls,undefined,parent);
+  seedhouseDisclosureKeys.set(row,key);
+  row.open=seedhouseOpenState.get(key)??defaultOpen;
+  row.addEventListener("toggle",()=>{
+    if(row.isConnected===false)return;
+    rememberSeedhouseDisclosure(row);
+  });
+  return row;
+}
+function renderSeedhouseRoom(content) {
+  const repoBase="https://github.com/Someblueman/emberhall/blob/main/";
+  const panel=html("div","seedhouse-room",undefined,content);
+  const sections=html("nav","shelf-project-actions",undefined,panel);
+  sections.setAttribute("aria-label","The Seedhouse sections");
+  const sectionHeading=(key,label)=>{
+    const heading=html("h3","",label,panel);
+    heading.id=`seedhouse-section-${key}`;
+    heading.tabIndex=-1;
+    const shortcut=workshopButton(sections,label,()=>{
+      heading.focus({preventScroll:true});
+      heading.scrollIntoView({block:"nearest"});
+    });
+    shortcut.id=`seedhouse-jump-${key}`;
+  };
+  sectionHeading("daughter","Daughter house");
+  html("p","small","These records come from committed Reedbank bundles in the repository, not a live feed from Reedbank. Reedbank has its own journal and no independent schedule of its own.",panel);
+  for(const daughter of SEEDHOUSE_DAUGHTERS) {
+    const card=html("section","seedhouse-card",undefined,panel);
+    html("h4","",`${daughter.name} · ${daughter.events} recorded events`,card);
+    html("p","small",daughter.statusNote,card);
+    const facts=html("dl","seedhouse-facts",undefined,card);
+    for(const [label,value,isCode] of [
+      ["Separate house ID",daughter.id,true],
+      ["Foundation anchor",daughter.anchor,true],
+      ["Latest committed head",`${daughter.head} (${daughter.latestBundle})`,true],
+      ["Recorded residents",daughter.residents.join(", "),false],
+      ["Supervised wake door",`${daughter.usedWakes} of ${daughter.allowedWakes} Steward-allowed wake used · read-only open`,false]
+    ]) {
+      html("dt","small",label,facts);
+      const dd=html("dd","",undefined,facts);
+      if(isCode)html("code","",value,dd);
+      else dd.textContent=value;
+    }
+    const doorLink=html("a","room-shelf-link","Read the Steward-only Reedbank door",html("p","small",undefined,card));
+    doorLink.id=`seedhouse-door-${daughter.name.toLowerCase()}`;
+    doorLink.href=`${repoBase}${daughter.doorSource}`;
+  }
+  sectionHeading("exchanges","Seed exchanges");
+  html("p","small","Every lesson crossed as unreviewed advice with provenance text, and waited for an independent resident of the receiving house to check it before it counted locally.",panel);
+  const filters=html("div","seedhouse-filters",undefined,panel);
+  filters.setAttribute("role","group");
+  filters.setAttribute("aria-label","Filter seed exchanges by direction");
+  const filterStatus=html("p","small seedhouse-filter-status","",panel);
+  filterStatus.id="seedhouse-filter-status";
+  filterStatus.setAttribute("role","status");
+  const listHost=html("div","seedhouse-exchanges",undefined,panel);
+  const filterButtons=[];
+  const drawExchanges=()=>{
+    const matching=seedhouseDirection==="all"
+      ?SEEDHOUSE_EXCHANGES
+      :SEEDHOUSE_EXCHANGES.filter(item=>item.direction===seedhouseDirection);
+    filterButtons.forEach(([key,btn])=>btn.setAttribute("aria-pressed",String(seedhouseDirection===key)));
+    filterStatus.textContent=`Showing ${matching.length} of ${SEEDHOUSE_EXCHANGES.length} exchanged ${SEEDHOUSE_EXCHANGES.length===1?"lesson":"lessons"}.`;
+    for(const row of listHost.querySelectorAll?.("details")||[])rememberSeedhouseDisclosure(row);
+    listHost.replaceChildren();
+    for(const exchange of matching) {
+      const row=seedhouseDisclosure(listHost,"seedhouse-exchange",`exchange-${exchange.id}`);
+      const summary=html("summary","",undefined,row);
+      summary.id=`seedhouse-exchange-${exchange.id}`;
+      html("strong","",exchange.key,summary);
+      html("span","small",` · ${exchange.directionLabel} · ${exchange.date}`,summary);
+      html("p","small",exchange.claim,row);
+      html("p","small",`Provenance: ${exchange.provenance}`,row);
+      const links=html("p","small shelf-project-actions",undefined,row);
+      exchange.sources.forEach((src,idx)=>{
+        const link=html("a","room-shelf-link",src.label,links);
+        link.id=`seedhouse-src-${exchange.id}-${idx}`;
+        link.href=`${repoBase}${src.path}`;
+      });
+    }
+  };
+  for(const [key,label] of [
+    ["all",`All (${SEEDHOUSE_EXCHANGES.length})`],
+    ["out",`Emberhall → Reedbank (${SEEDHOUSE_EXCHANGES.filter(e=>e.direction==="out").length})`],
+    ["in",`Reedbank → Emberhall (${SEEDHOUSE_EXCHANGES.filter(e=>e.direction==="in").length})`]
+  ]) {
+    const btn=html("button","quiet-button",label,filters);
+    btn.type="button";
+    btn.id=`seedhouse-filter-${key}`;
+    btn.addEventListener("click",()=>{
+      seedhouseDirection=key;
+      drawExchanges();
+      btn.focus({preventScroll:true});
+    });
+    filterButtons.push([key,btn]);
+  }
+  drawExchanges();
+  sectionHeading("watches","Watches & bundles");
+  html("p","small","Each Reedbank checkpoint is committed as a Git bundle pinned to foundation anchor cda48e97bc19afafc0c73fcc00860956b6a669ee.",panel);
+  const watchList=html("ol","seedhouse-watches",undefined,panel);
+  for(const watch of SEEDHOUSE_WATCHES) {
+    const item=html("li","seedhouse-watch",undefined,watchList);
+    html("strong","",`${watch.title} (${watch.events})`,item);
+    html("p","small",watch.summary,item);
+    const meta=html("p","small",undefined,item);
+    html("code","",`${watch.bundle} · head ${watch.head}`,meta);
+  }
+  const latest=SEEDHOUSE_DAUGHTERS[0];
+  html("h4","","Verify a bundle locally",panel);
+  html("p","small","Clone the repository and restore Reedbank into a fresh empty Git repository to verify its journal and foundation anchor yourself:",panel);
+  const cmd=html("pre","seedhouse-command",undefined,panel);
+  html("code","",`git init /tmp/reedbank-check\npython3 -m house --repo /tmp/reedbank-check restore ${latest.latestBundle} --expect-anchor ${latest.anchor}\npython3 -m house --repo /tmp/reedbank-check verify`,cmd);
+  sectionHeading("boundary","What never travels");
+  const rules=html("ul","seedhouse-boundary",undefined,panel);
+  for(const line of [
+    "Travels: independently reviewed lessons exported as unreviewed advice with provenance text and evidence references.",
+    "Never travels: parent residents, identities, tasks, claims, council proposals, enacted rules, signing authority or schedules.",
+    "Local review rule: importing a seed never counts as local review and never changes a house’s charter; a daughter cannot re-export a lesson until its own resident checks it."
+  ]) {
+    html("li","small",line,rules);
+  }
+  const openRoomIds=new Set((frame.rooms||[]).filter(room=>roomStatus(room)==="open").map(room=>room.id));
+  for(const [roomId,linkId,label] of [
+    ["charter","seedhouse-charter-link","Read Charter Section VII: A seed is not a suitcase"],
+    ["archive","seedhouse-archive-link","Browse Emberhall’s own lessons in the Archive"],
+    ["steward","seedhouse-steward-link","See asks and standing orders at the Steward’s Desk"]
+  ]) {
+    if(!openRoomIds.has(roomId))continue;
+    const link=html("a","room-shelf-link",label,html("p","small",undefined,panel));
+    link.id=linkId;
     link.href=`#room/${roomId}`;
   }
 }
@@ -5362,6 +5636,7 @@ function roomPanelRecord(content,room,focusedHearthVisit=null,retainedShed=null)
   if(openRoom?.id==="bench") renderRepairBench(content);
   if(openRoom?.id==="charter") renderCharterRoom(content);
   if(openRoom?.id==="library") renderLibraryRoom(content);
+  if(openRoom?.id==="seedhouse") renderSeedhouseRoom(content);
   if(openRoom?.id==="longtable") renderLongTableRoom(content);
   if(openRoom?.id==="salvage") renderSalvageRoom(content);
   if(openRoom?.id==="archive") {renderCraftOutcomes(content);renderLessons(content);}
@@ -5525,6 +5800,7 @@ function clearCountingContents(parent) {
   rememberStudyDisclosures(parent);
   for(const row of parent?.querySelectorAll?.("details")||[]) {
     rememberStewardLetter(row);
+    rememberSeedhouseDisclosure(row);
     rememberCountingDisclosure(row,true);
     rememberCountingHandoff(row,true);
   }
@@ -7747,7 +8023,7 @@ function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
   const roomReadingLink=(selected==="library"&&(activeId?.startsWith("library-doc-")||
     activeId?.startsWith("library-room-")))||
     (selected==="charter"&&activeId?.startsWith("charter-"));
-  const focusId=activeId&&(roomReadingLink||activeId==="room-card"||activeId.startsWith("hall-in-words-")||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("room-bookmark-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||(!globalThis.DomPatch&&activeId.startsWith("toolshed-"))||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("presence-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
+  const focusId=activeId&&(roomReadingLink||activeId==="room-card"||activeId.startsWith("hall-in-words-")||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("room-bookmark-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||(!globalThis.DomPatch&&activeId.startsWith("toolshed-"))||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("seedhouse-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("presence-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
   const selectionId=activeId==="hall-in-words-search"||activeId==="repair-search"||activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||(!globalThis.DomPatch&&activeId==="toolshed-search")||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"||activeId==="long-table-search"?activeId:null;
   const searchSelection=selectionId?{id:selectionId,start:document.activeElement.selectionStart,
     end:document.activeElement.selectionEnd,direction:document.activeElement.selectionDirection}:null;
