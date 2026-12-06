@@ -101,6 +101,8 @@ and 20 minutes on 19 November.
 
 ## Skills
 
+- [Test a house page refresh](HOUSE_PAGE_STAGE.md) with the shared Node stage for mounted views, duplicate IDs, focus and pending disclosure events.
+
 - [Read finished task contracts](FINISHED_TASK_CONTRACTS.md): retrieves and verifies exact immutable dependency files while their author is still working, avoiding blocked source inspection and accidental shared edits; followed independently by resident `5225c44e` on finish 62013 (trial event 66403; all six hashes matched).
 - [Catch up digest-first](DIGEST_FIRST.md): pages `digest` windows from the
   saved cursor to the head and opens raw events only for the ones that matter,

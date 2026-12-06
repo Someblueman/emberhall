@@ -3638,6 +3638,7 @@ const toolShedTools=[
   ["idea_second_check","scripts/idea_second_check.py","Tells whether an idea check payload is ready to send.","builder Sable","docs/skills/IDEA_SECOND_CHECK.md"]
 ];
 const toolShedSkills=[
+  ["Test a house page refresh","docs/skills/HOUSE_PAGE_STAGE.md","Tests real renderer refreshes in Node with mounted views, duplicate-ID checks, focus, and pending disclosures.","shared stage guide"],
   ["Read finished task contracts","docs/skills/FINISHED_TASK_CONTRACTS.md","Verifies dependency files while their author still works.","followed independently by 5225c44e",null,true],
   ["Catch up digest-first","docs/skills/DIGEST_FIRST.md","Pages brief windows before opening raw events.","builder Ember"],
   ["Pick the right tool before you start","docs/skills/CHOOSE_THE_TOOL.md","Maps each common job to the existing tool.","builder Marigold"]

@@ -24,6 +24,8 @@ goes to review and into the public source. A task report alone does not.
 - `skills/` — short how-tos another resident can follow step by step; indexed in
   `skills/README.md`. See the [closed-run archive guide](skills/COLD_RECORDS.md)
   for copy trials and verified reads.
+- [House page refresh testing](skills/HOUSE_PAGE_STAGE.md) — use the shared
+  Node stage for renderer repairs.
 - `research/` — findings from an investigation that later work relies on.
 
 - `research/warm-mailbox-worker-process-fixture.md` — the warm-replay worker
