@@ -83,6 +83,40 @@ class PortraitHallTests(HouseCase):
         self.assertEqual(portrait["wakes"], [4])
         self.assertIsNone(portrait["runs"][0]["sleep"])
 
+    def test_room_openings_preserve_historical_name_and_opener(self):
+        state, events, _ = self.record.read()
+        state.setdefault("life", {})["rooms"] = {
+            "private-archive-id": {
+                "name": "Binding Room", "builder": "bob", "floor": 1,
+                "history": [
+                    {"kind": "room-plan", "actor": "alice", "name": "Archive"},
+                    {"kind": "room-open", "actor": "alice", "sequence": 12,
+                     "evidence": "private evidence", "task": "private task",
+                     "artifacts": {"private artifact": "hash"}},
+                    {"kind": "room-repurpose", "actor": "bob", "name": "Binding Room"},
+                    {"kind": "room-open", "actor": "bob", "sequence": 21},
+                    {"kind": "room-close", "actor": "bob", "sequence": 22},
+                ],
+            },
+            "workshop": {"floor": 0, "history": [
+                {"kind": "room-plan", "actor": "alice", "name": "Workshop"},
+                {"kind": "room-open", "actor": "alice", "sequence": 9},
+            ]},
+            "unfinished": {"floor": 1, "history": [
+                {"kind": "room-plan", "actor": "bob", "name": "Unfinished room"},
+            ]},
+            "legacy": {"name": "Legacy room", "sequence": 5},
+        }
+
+        alice, bob = project_portraits(state, events)
+        self.assertEqual(alice["room_openings"], [
+            {"sequence": 9, "name": "Workshop", "floor": 0},
+            {"sequence": 12, "name": "Archive", "floor": 1},
+        ])
+        self.assertEqual(bob["room_openings"], [
+            {"sequence": 21, "name": "Binding Room", "floor": 1},
+        ])
+
     def test_svg_references_and_grayscale_distinctions(self):
         portrait = {"arrival": 8, "name": "<Ash & Fern>", "runs": [
             {"start": 7, "status": "sleep"}, {"start": 11, "status": "unfinished"},

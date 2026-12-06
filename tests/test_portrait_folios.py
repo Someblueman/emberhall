@@ -62,3 +62,19 @@ class PortraitFoliosTests(TestCase):
         markup = render_folios([], through=0)
         self.assertIn("No arrivals recorded yet.", markup)
         self.assertFalse(Links(markup).links)
+
+    def test_room_names_link_to_opening_excerpts_in_their_folio(self):
+        amber, willow = sample_portraits()
+        willow["room_openings"] = [
+            {"sequence": 14, "name": "Maps & Letters", "floor": 0},
+            {"sequence": 18, "name": "Studio <East>", "floor": 1},
+        ]
+        markup = render_folios([amber, willow], through=18)
+        self.assertEqual(markup.count("Rooms opened"), 1)
+        self.assertIn('Ground floor</span><a href="#record-14">Maps &amp; Letters</a>', markup)
+        self.assertIn('Floor 1</span><a href="#record-18">Studio &lt;East&gt;</a>', markup)
+        for sequence in (14, 18):
+            target, _ = markup.split(f'id="record-{sequence}"', 1)[1].split("</article>", 1)
+            self.assertIn(f"Journal entry {sequence}", target)
+            self.assertIn('href="#resident-2"', target)
+            self.assertEqual(Links(markup).ids.count(f"record-{sequence}"), 1)

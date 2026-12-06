@@ -7,6 +7,21 @@ from html import escape
 from .body import spoken
 
 
+def _room_openings(state):
+    openings = defaultdict(list)
+    for room in state.get("life", {}).get("rooms", {}).values():
+        name = None
+        for entry in room.get("history", ()):
+            if entry["kind"] in {"room-plan", "room-repurpose"}:
+                name = spoken(entry["name"], 100)
+            elif entry["kind"] == "room-open" and name is not None:
+                # The building replay requires a preceding plan and records the actual opener.
+                openings[entry["actor"]].append({
+                    "sequence": entry["sequence"], "name": name, "floor": room["floor"],
+                })
+    return openings
+
+
 def project_portraits(state, events):
     """Accept final replay state and its complete, ordered raw event stream.
 
@@ -53,9 +68,11 @@ def project_portraits(state, events):
             "outcome": run.get("outcome"), "released_claims": released,
         })
 
+    openings = _room_openings(state)
     portraits = [
         {"arrival": arrivals[actor], "name": spoken(person["name"], 100),
-         "names": names[actor], "wakes": wakes[actor], "runs": runs[actor]}
+         "names": names[actor], "wakes": wakes[actor], "runs": runs[actor],
+         "room_openings": sorted(openings[actor], key=lambda room: room["sequence"])}
         for actor, person in state["residents"].items()
     ]
     return sorted(portraits, key=lambda portrait: (portrait["name"].casefold(), portrait["arrival"]))
