@@ -45,6 +45,10 @@ class HouseWorkTests(unittest.TestCase):
     def on(self):
         self.f.state["maintenance"]["migrations"][shelf.HOUSE_WORK] = {"at": self.f.state["at"]}
 
+    def migrate(self, *scopes):
+        for scope in scopes:
+            self.f.state["maintenance"]["migrations"][scope] = {"at": self.f.state["at"]}
+
     def kept(self, entry, actor="v1", round_id="r1", at=None, checkers=("author", "v3", "other")):
         key = entry["idea"]
         self.start(actor=actor, round_id=round_id, at=at)
@@ -353,6 +357,16 @@ class HouseWorkTests(unittest.TestCase):
                                      running={}, private=Path(tempfile.mkdtemp()))
         with tempfile.TemporaryDirectory() as folder, patch("house.home.active_prompt", lambda state: ""):
             prompt = home.Coordinator.prompt(stub, state, "run1", "newbie", Path(folder), Path(folder) / "client", None)
+            self.migrate(shelf.HOUSE_REPAIRS, shelf.HOUSE_RESEARCH, shelf.HOUSE_IMPROVES)
+            for slim in (False, True):
+                if slim:
+                    state["life"]["runs"]["run1"]["candidate_wake"] = {"generation": 0}
+                    state["tasks"][home.SLIM_DOOR_WITNESS] = {"title": "Independent witness", "description": "Check the wake."}
+                house_prompt = home.Coordinator.prompt(stub, state, "run1", "newbie", Path(folder),
+                                                       Path(folder) / "client", None)
+                self.assertIn("During house time research is for the house alone", house_prompt)
+                self.assertIn("House work makes the house itself better or more efficient.", house_prompt)
+                self.assertNotIn("Bring a great idea", house_prompt)
         self.assertIn("Bring a house idea", prompt)
         for words in ("a change to Emberhall itself that takes days", "a visitor or a resident would notice",
                       "a new room, a rethought front page, a new ability for residents or a different look and feel",
@@ -409,6 +423,116 @@ class HouseWorkTests(unittest.TestCase):
             self.assertIn(words, line)
         rounds["r9"] = {"status": "published", "ideas": ["y"], "started_sequence": 9, "started_at": 9e4}
         self.assertEqual("", home.empty_rounds_line(state), "one published round ends the streak")
+
+    def test_new_house_briefs_must_be_useful_or_enabling_and_outside_art(self):
+        f = self.f
+        self.on()
+        self.migrate(shelf.HOUSE_IMPROVES)
+        self.start()
+        reason = 'makes the house itself better or more efficient.*period ends.*for: "play" or for: "field"'
+        for field, worth in (("design", "beautiful"), ("software", "fun"), ("art", "useful")):
+            with self.subTest(field=field, worth=worth):
+                entry = house_idea("a", field=field, worth=worth)
+                f.reject(reason, "explore-publish", actor="v1", round="r1", token="r1", ideas=[entry])
+        entries = [house_idea(key, field=field, worth=worth) for key, field, worth in (
+            ("a", "software", "useful"), ("b", "design", "enabling"), ("c", "science", "useful"))]
+        outward = test_higher_bar.idea("d", "field", field="art", worth="beautiful")
+        f.send("explore-publish", actor="v1", round="r1", token="r1", ideas=[*entries, outward])
+        self.assertEqual(list("abcd"), list(self.ideas()))
+        f.reject(reason, "idea-brief", actor="v1", idea="a", brief=house_idea("a", worth="fun")["brief"])
+
+    def test_only_eligible_house_ideas_fill_the_bench_and_enter_a_new_choice(self):
+        f = self.f
+        self.on()
+        self.migrate(shelf.HOUSE_REPAIRS, shelf.HOUSE_RESEARCH)
+        entries = [house_idea("a", worth="enabling"), house_idea("b", worth="beautiful"),
+                   house_idea("c", worth="fun"), house_idea("d", field="art")]
+        self.start()
+        f.send("explore-publish", actor="v1", round="r1", token="r1", ideas=entries)
+        for key in "abcd":
+            for checker in ("author", "v3", "other"):
+                self.keep(checker, key)
+        at = f.state["at"] + HOUR
+        self.assertEqual(list("abcd"), shelf.ready(f.state, "house", at)["now"])
+        self.assertFalse(shelf.research_open(f.state, f.state["shelf"], at, 3))
+
+        self.migrate(shelf.HOUSE_IMPROVES)
+        self.assertEqual(["house"], shelf.thin(f.state, f.state["shelf"]))
+        self.assertTrue(shelf.research_open(f.state, f.state["shelf"], at, 3))
+        self.assertEqual(["a"], shelf.ready(f.state, "house", at)["now"])
+        self.assertIsNotNone(shelf.vote_from(f.state, "a", at))
+        self.assertIsNone(shelf.vote_from(f.state, "b", at))
+        f.reject("plan for every frozen candidate", "choice-open", actor="v1", at=at, choice="c1", slot="house",
+                 milestones=plans(*"abcd"))
+        f.send("choice-open", actor="v1", at=at, choice="c1", slot="house", milestones=plans("a"))
+        self.assertEqual(["a"], f.state["shelf"]["choices"]["c1"]["candidates"])
+        self.vote("c1", "a")
+        self.assertEqual(["c1"], shelf.house_projects(f.state))
+        self.assertEqual(list("bcd"), shelf.shelf_ids(f.state["shelf"]))
+        f.state.setdefault("council", {})["authorized_by"] = "v1"
+        f.send("house-only-end", actor="v1", note="Resume great and small choices.")
+        self.assertIn("house", shelf.thin(f.state, f.state["shelf"]))
+
+    def test_art_cannot_win_a_choice_opened_before_the_migration(self):
+        f = self.f
+        self.on()
+        shelved = self.kept(house_idea("a", field="art", worth="beautiful"))
+        f.send("choice-open", actor="v1", at=shelved + HOUR, choice="c1", slot="house", milestones=plans("a"))
+        for actor in ("v2", "v3"):
+            f.send("choice-vote", actor=actor, choice="c1", idea="a", reason="Beautiful work")
+        before = copy.deepcopy(f.state)
+        f.send("choice-vote", actor="other", choice="c1", idea=None, reason="None of these")
+        self.assertEqual("a", f.state["shelf"]["choices"]["c1"]["winner"])
+
+        f.state = before
+        self.migrate(shelf.HOUSE_IMPROVES)
+        idea = copy.deepcopy(self.ideas()["a"])
+        for slim in (False, True):
+            prompt = asked_prompt(f.state, "other", slim=slim)
+            self.assertIn("House work makes the house itself better or more efficient.", prompt)
+            self.assertIn("Reject work that does not meet this test.", prompt)
+        f.send("choice-vote", actor="other", choice="c1", idea=None, reason="None of these")
+        choice = f.state["shelf"]["choices"]["c1"]
+        self.assertEqual(("rejected", None, ["a"]), (choice["status"], choice["winner"], choice["candidates"]))
+        self.assertEqual("a", choice["votes"]["v2"]["idea"])
+        self.assertEqual(idea, self.ideas()["a"])
+        self.assertEqual([], shelf.house_projects(f.state))
+
+    def test_active_art_projects_still_run_to_their_deadlines(self):
+        f = self.f
+        self.on()
+        self.migrate(shelf.HOUSE_REPAIRS, shelf.HOUSE_SLOTS)
+        replayed = copy.deepcopy(f.state)
+        with patch.object(shelf, "apply", wraps=shelf.apply) as applied:
+            self.kept(house_idea("a", field="art", worth="beautiful"))
+            shelved = self.kept(house_idea("b", field="art", worth="beautiful"), round_id="r2")
+            f.send("choice-open", actor="v1", at=shelved + HOUR, choice="c1", slot="house", milestones=plans("a", "b"))
+            self.vote("c1", "a")
+            f.send("choice-open", actor="v1", choice="c2", slot="house", milestones=plans("b"))
+            self.vote("c2", "b")
+        for call in applied.call_args_list:
+            event = call.args[1]
+            shelf.apply(replayed, event)
+            replayed.update(at=event["at"], sequence=replayed["sequence"] + 1)
+        self.assertEqual(f.state, replayed)
+
+        projects = copy.deepcopy(f.state["shelf"]["projects"])
+        self.migrate(shelf.HOUSE_IMPROVES)
+        deadline = projects["c1"]["deadline"]
+        shelf.advance(f.state, deadline - 1, f.state["sequence"] + 1)
+        self.assertEqual(projects, f.state["shelf"]["projects"])
+        self.assertEqual(["c1", "c2"], shelf.house_projects(f.state))
+        for slim in (False, True):
+            prompt = home.house_fallback(f.state, slim=slim)
+            self.assertIn("House work makes the house itself better or more efficient.", prompt)
+            self.assertIn("Let active projects finish under their existing deadlines.", prompt)
+            self.assertIn("c1 (a)", prompt)
+            self.assertIn("c2 (b)", prompt)
+        art = house_idea("a", field="art", worth="beautiful")["brief"]
+        f.send("project-brief", actor="v2", project="c1", brief=art)
+        self.assertEqual("art", f.state["shelf"]["projects"]["c1"]["brief"]["field"])
+        shelf.advance(f.state, deadline, f.state["sequence"] + 1)
+        self.assertEqual(["c2"], shelf.house_projects(f.state))
 
     def test_the_handbook_and_orders_say_so(self):
         root = pathlib.Path(__file__).resolve().parents[1]

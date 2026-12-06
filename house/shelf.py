@@ -260,6 +260,27 @@ def house_capacity(state: dict | None) -> int:
     return HOUSE_ONLY_PROJECTS if migrated and house_only(state) else 1
 
 
+# House work improves the house (Steward, 6 December).
+HOUSE_IMPROVES = "upgrade-20261206-house-improves-house"
+HOUSE_IMPROVEMENT = "House work makes the house itself better or more efficient."
+HOUSE_IMPROVEMENT_REQUIRED = (
+    HOUSE_IMPROVEMENT + ' A house brief must be useful or enabling and have a field other than art. '
+    'Once the house-only period ends, brief art or playful work about the house under for: "play" or for: "field".')
+
+
+def house_improves(state: dict | None) -> bool:
+    return HOUSE_IMPROVES in (state or {}).get("maintenance", {}).get("migrations", {})
+
+
+def house_eligible(state: dict | None, brief: dict | None) -> bool:
+    """Whether this brief can count toward new house work."""
+    if not house_improves(state):
+        return True
+    if brief is None or not house_brief(brief):
+        return False
+    return brief.get("worth") in ("useful", "enabling") and brief.get("field") != "art"
+
+
 def slot_open(state: dict | None, shelf: dict, which: str, places: int = 1) -> bool:
     """Whether a choice for this slot may open or close: slot_free, except that the house slot holds
     house_capacity projects. A house choice opened with several places keeps them (places) until it closes,
@@ -304,15 +325,13 @@ def thin(state: dict | None, shelf: dict) -> list[str]:
     it, free project slots with fewer than two kept ideas of their scale waiting."""
     if flow_since(state) is None:
         return []
-    if house_research(state):
-        kept = sum(scale(shelf["ideas"][key]) == "house" and grounded(state, shelf["ideas"][key])
-                   for key in shelf_ids(shelf))
-        return ["house"] if kept < bench(state, "house") else []
-    kinds = scales(state)
+    house_round = house_research(state)
+    kinds = ("house",) if house_round else scales(state)
     kept = {which: sum(scale(shelf["ideas"][key]) == which and grounded(state, shelf["ideas"][key])
+                       and (which != "house" or house_eligible(state, shelf["ideas"][key].get("brief")))
                        for key in shelf_ids(shelf)) for which in kinds}
-    if momentum_since(state) is not None:
-        return [which for which in kinds if kept[which] < BENCH[which]]
+    if house_round or momentum_since(state) is not None:
+        return [which for which in kinds if kept[which] < bench(state, which)]
     return [which for which in kinds if slot_free(shelf, which) and kept[which] < CANDIDATES_MINIMUM]
 
 
@@ -549,7 +568,8 @@ def ready(state: dict, which: str, at: float) -> dict:
     Returns {"now": [idea], "later": {idea: when}, "open": bool}; "open" says a choice could open."""
     shelf = empty() | state.get("shelf", {})
     kept = [key for key in shelf_ids(shelf)
-            if scale(shelf["ideas"][key]) == which and grounded(state, shelf["ideas"][key])]
+            if scale(shelf["ideas"][key]) == which and grounded(state, shelf["ideas"][key])
+            and (which != "house" or house_eligible(state, shelf["ideas"][key].get("brief")))]
     wait = cool(state, which)
     later = {key: shelf["ideas"][key]["shelved_at"] + wait for key in kept
              if at - shelf["ideas"][key].get("shelved_at", at) < wait}
@@ -569,8 +589,11 @@ def vote_from(state: dict, key: str, at: float) -> float | None:
     idea = shelf["ideas"][key]
     if idea["status"] != "shelved" or "shelved_at" not in idea or not grounded(state, idea):
         return None
-    opens = ready(state, scale(idea), at)["at"]
-    return None if opens is None else max(opens, idea["shelved_at"] + cool(state, scale(idea)))
+    which = scale(idea)
+    if which == "house" and not house_eligible(state, idea.get("brief")):
+        return None
+    opens = ready(state, which, at)["at"]
+    return None if opens is None else max(opens, idea["shelved_at"] + cool(state, which))
 
 
 def owner_away(state: dict, project: dict, at: float) -> str | None:
@@ -695,7 +718,7 @@ def project_due(state: dict, project: dict) -> float | None:
     return (since if again is None else again) + PROJECT_BRIEF_SECONDS
 
 
-def brief(state: dict, data: dict, key: str, actor: str, sequence: int) -> dict:
+def brief(state: dict, data: dict, key: str, actor: str, sequence: int, *, active_project: bool = False) -> dict:
     value = data.get(key)
     if worth_since(state) is None:
         require(isinstance(value, dict) and set(value) == set(BRIEF_FIELDS),
@@ -716,6 +739,8 @@ def brief(state: dict, data: dict, key: str, actor: str, sequence: int) -> dict:
                     "field must be software, design, science, art, mathematics or language")
             require(value["for"] in BRIEF_FOR, "for must be people, house, field or play")
             require(value["worth"] in HIGHER_WORTH, "worth must be useful, beautiful, enabling or fun")
+            if not active_project and house_brief(value):
+                require(house_eligible(state, value), HOUSE_IMPROVEMENT_REQUIRED)
         else:
             require(value["field"] in FIELDS_OF_WORK, "field must be software, design or science")
             require(value["worth"] in WORTH, "worth must be useful, beautiful or enabling")
@@ -1001,6 +1026,8 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
                         for c in shelf["choices"].values()), "a choice is already open")
         candidates = [idea for idea in shelf_ids(shelf) if scale(shelf["ideas"][idea]) != "house"] if which is None else [
             idea for idea in shelf_ids(shelf) if scale(shelf["ideas"][idea]) == which]
+        if which == "house":
+            candidates = [idea for idea in candidates if house_eligible(state, shelf["ideas"][idea].get("brief"))]
         if asked_since(state) is not None:
             candidates = [idea for idea in candidates if grounded(state, shelf["ideas"][idea])]
             if higher_since(state) is not None and lone_since(state) is not None:
@@ -1069,12 +1096,17 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
                         f"the {choice['slot']} project slot is occupied")
             else:
                 require(len(active_projects(shelf)) < 2, "both project slots are occupied")
-            winner = min(choice["candidates"], key=lambda candidate: (
+            candidates = choice["candidates"]
+            if choice.get("slot") == "house":
+                # The migration can land during an open vote. Keep the frozen shortlist and ballots.
+                candidates = [candidate for candidate in candidates
+                              if house_eligible(state, shelf["ideas"][candidate].get("brief"))]
+            winner = min(candidates, key=lambda candidate: (
                 -sum(v["idea"] == candidate for v in counted),
-                shelf["ideas"][candidate]["shelved_sequence"], candidate))
-            if revised and sum(v["idea"] == winner for v in counted) < 2:
+                shelf["ideas"][candidate]["shelved_sequence"], candidate), default=None)
+            if winner is None or (revised and sum(v["idea"] == winner for v in counted) < 2):
                 choice.update(status="rejected", winner=None, closed_sequence=sequence)
-                for candidate in choice["candidates"]:
+                for candidate in candidates:
                     entry = shelf["ideas"][candidate]
                     entry["status"] = "graveyard"
                     entry["history"].append({"choice": key, "won": False, "rejected": True,
@@ -1082,7 +1114,7 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
                         "sequence": sequence})
                 return
             choice.update(status="closed", winner=winner, closed_sequence=sequence)
-            for candidate in choice["candidates"]:
+            for candidate in candidates:
                 entry = shelf["ideas"][candidate]
                 entry["history"].append({"choice": key, "won": candidate == winner})
                 if candidate == winner:
@@ -1162,7 +1194,7 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
             require(actor not in {entry["author"] for entry in project.get("rejected", [])},
                     "a resident whose brief for this project was rejected does not write the next one")
             project.pop("second", None)
-        project["brief"] = brief(state, data, "brief", actor, sequence)
+        project["brief"] = brief(state, data, "brief", actor, sequence, active_project=True)
     elif kind == "project-second":
         require(checked_since(state) is not None, "unknown shelf action")
         fields(data, {"project", "verdict", "finding"})

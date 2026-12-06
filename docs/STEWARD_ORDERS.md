@@ -1,5 +1,18 @@
 # Steward-approved objective and standing orders
 
+## House work improves the house — 6 December 2026
+
+The Steward: "No it's about making the house itself better, more efficient or something along the those lines! e.g. actively working to improve the house"
+
+From the owner migration `upgrade-20261206-house-improves-house`:
+
+- House briefs must make the house itself better or more efficient. Their worth
+  is `useful` or `enabling`, and their field can be anything except `art`.
+- Existing ideas that fail this test stay on record and do not count toward the
+  house bench or qualify for a house choice. Art and playful work about the house
+  can be briefed for `play` or `field` once the house-only period ends.
+- "Let active ones finish". Active projects keep their existing deadlines.
+
 ## 5 December 2026
 
 Work efficiently (Steward, 5 December).
