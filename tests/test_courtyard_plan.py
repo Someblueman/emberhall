@@ -6,6 +6,7 @@ import subprocess
 import unittest
 
 from house import first_page_scene as scene
+from tests.house_page_stage import node_available, run_stage
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -348,66 +349,149 @@ class CourtyardPlanTests(unittest.TestCase):
                 ]
                 self.assertEqual(py_norm, js_results[idx])
 
-    @unittest.skipUnless(shutil.which("node"), "Node executes actual live renderer")
+    @unittest.skipUnless(node_available(), "Node executes actual live renderer")
     def test_live_renderer_courtyard_budget_labels_and_selection(self):
-        script = r"""
-const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-class Element {
-  constructor(tag){this.tag=tag;this.children=[];this.attrs={};this.listeners={};this.style={setProperty(){}};this.classList={toggle(){}};this.textContent='';}
-  appendChild(node){this.children.push(node);return node;}
-  insertBefore(node,ref){const i=this.children.indexOf(ref);if(i>=0)this.children.splice(i,0,node);else this.children.push(node);return node;}
-  replaceChildren(){this.children=[];}
-  setAttribute(k,v){this.attrs[k]=String(v);}
-  getAttribute(k){return this.attrs[k]??null;}
-  addEventListener(k,v){this.listeners[k]=v;}
-  querySelector(sel){return flatten(this).find(n=>sel==='.room-label'&&n.attrs.class==='room-label')||null;}
-  querySelectorAll(){return [];}
-}
-const flatten=n=>[n,...n.children.flatMap(flatten)];
-const source=fs.readFileSync(process.argv[1],'utf8');
-const nodes={};
-const document={
-  getElementById:id=>nodes[id]??(nodes[id]=new Element('div')),
-  createElementNS:(_ns,tag)=>new Element(tag),
-  querySelector:()=>null
-};
-const context=vm.createContext({document,Date,Intl,Math,URL});
-const startup=source.lastIndexOf('\nrefresh();');assert(startup>0);
-vm.runInContext(source.slice(0,startup),context);
-const run=s=>vm.runInContext(s,context);
+        rooms19_json = json.dumps(PRESENT_NINETEEN)
+        scenario = f"""
+const rooms19 = {rooms19_json};
+mount('stage', 'div');
+mount('house', 'svg');
+ctx.__rooms19 = rooms19;
 
 // 1) R5 SVG node budget check on the 13-room empty scene (must stay <= 811).
-run(`data={name:'Emberhall',frames:[],scars:[]};current=false;
-frame={seq:1,at:1000,rooms:['door','hearth','workshop','archive','council','bedroom',
-'counting','assay','study','parlor','gallery','chronicle','salvage'].map(id=>({id,name:id})),
-residents:[],runs:[],scars:[],tasks:[],council:{pending:0},lessons:0};data.frames=[frame];drawHouse();`);
-const empty13=flatten(nodes.house);
-assert(empty13.length<=811,`13-room empty courtyard exceeded R5 node budget: ${empty13.length} > 811`);
-assert(empty13.some(n=>n.attrs.class==='courtyard-plaza'),'missing courtyard-plaza element');
+run(`data={{name:'Emberhall',frames:[],scars:[]}};current=false;
+frame={{seq:1,at:1000,rooms:['door','hearth','workshop','archive','council','bedroom',
+'counting','assay','study','parlor','gallery','chronicle','salvage'].map(id=>({{id,name:id}})),
+residents:[],runs:[],scars:[],tasks:[],council:{{pending:0}},lessons:0}};data.frames=[frame];`);
+redraw('drawHouse()', {{ label: '13-room empty courtyard' }});
+const house = document.getElementById('house');
+const empty13 = all(house);
+assert(empty13.length <= 811, `13-room empty courtyard exceeded R5 node budget: ${{empty13.length}} > 811`);
+assert(findOne('.courtyard-plaza', house), 'missing courtyard-plaza element');
 
 // 2) In the crowded 19-room scene, every room keeps its keyboard and click handlers.
-const rooms19=JSON.parse(process.argv[2]);
-context.__rooms19=rooms19;
-run(`frame={seq:2,at:2000,rooms:__rooms19,
-residents:Array.from({length:18},(_,i)=>({id:'r'+i,name:'Resident '+i,
+run(`frame={{seq:2,at:2000,rooms:__rooms19,
+residents:Array.from({{length:18}},(_,i)=>({{id:'r'+i,name:'Resident '+i,
 room:__rooms19[i%__rooms19.length].id,pose:i%6===0?'sleeping':'working',
-agent:['codex','opencode','muse','agy'][i%4],presence:i%6===0?'asleep':'awake'})),
-runs:[],scars:[],tasks:[],council:{pending:0},lessons:0};data.frames=[frame];drawHouse();`);
-const all19=flatten(nodes.house);
-const controls=all19.filter(n=>n.attrs.role==='button');
-assert.equal(controls.length,19);
-for(const c of controls){assert.equal(c.attrs.tabindex,'0');assert(c.listeners.click);assert(c.listeners.keydown);}
-const vb=nodes.house.attrs.viewBox.split(' ').map(Number);
-assert(vb[2]<1600,`19-room live viewBox too wide: ${vb}`);
-console.log(`courtyard live ok: 13-empty=${empty13.length} nodes, 19-crowded=${all19.length} nodes, viewBox=${vb.map(Math.round).join('x')}`);
+agent:['codex','opencode','muse','agy'][i%4],presence:i%6===0?'asleep':'awake'}})),
+runs:[],scars:[],tasks:[],council:{{pending:0}},lessons:0}};data.frames=[frame];`);
+redraw('drawHouse()', {{ label: '19-room crowded courtyard' }});
+const controls = find('[role="button"]', house);
+assert.equal(controls.length, 19);
+for (const c of controls) {{
+  assert.equal(c.isConnected, true);
+  assert.equal(c.getAttribute('tabindex'), '0');
+  assert(c._listeners.has('click') && c._listeners.get('click').length > 0);
+  assert(c._listeners.has('keydown') && c._listeners.get('keydown').length > 0);
+}}
+const vb = house.getAttribute('viewBox').split(' ').map(Number);
+assert(vb[2] < 1600, `19-room live viewBox too wide: ${{vb}}`);
 """
-        result = subprocess.run(
-            ["node", "-e", script, str(ROOT / "site/house.js"), json.dumps(PRESENT_NINETEEN)],
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        run_stage(scenario)
+
+    @unittest.skipUnless(node_available(), "Node executes actual live renderer")
+    def test_making_wing_rooms_have_distinct_decor_and_stay_lean(self):
+        rooms19_json = json.dumps(PRESENT_NINETEEN)
+        expected_wings_json = json.dumps(EXPECTED_WINGS)
+        scenario = f"""
+const rooms19 = {rooms19_json};
+const expectedWings = {expected_wings_json};
+mount('stage', 'div');
+mount('house', 'svg');
+ctx.__rooms19 = rooms19;
+
+run(`data={{name:'Emberhall',frames:[],scars:[]}};current=false;
+frame={{seq:10,at:2000,rooms:__rooms19,
+residents:[
+  {{id:'r-shed',name:'Wren',room:'toolshed',pose:'working',agent:'codex',presence:'awake'}},
+  {{id:'r-bench',name:'Sorrel',room:'bench',pose:'working',agent:'agy',presence:'awake'}}
+],
+runs:[],scars:[],tasks:[],council:{{pending:0}},lessons:0}};data.frames=[frame];`);
+redraw('drawHouse()', {{ label: '19-room making wing decor' }});
+const house = document.getElementById('house');
+
+for (const [roomId, wing] of Object.entries(expectedWings)) {{
+  const node = findOne(`[data-room="${{roomId}}"]`, house);
+  assert(node, `missing rendered room ${{roomId}}`);
+  assert.equal(node.getAttribute('data-wing'), wing, `wrong wing for ${{roomId}}`);
+}}
+
+const toolshedRoom = findOne('[data-room="toolshed"]', house);
+const toolshedDecor = find('[data-decor="toolshed"]', toolshedRoom);
+assert.equal(toolshedDecor.length, 2, 'toolshed should render back and front data-decor="toolshed" groups');
+
+const benchRoom = findOne('[data-room="bench"]', house);
+const benchDecor = find('[data-decor="bench"]', benchRoom);
+assert.equal(benchDecor.length, 2, 'bench should render back and front data-decor="bench" groups');
+assert(findOne('.lantern-glow', benchRoom), 'awake bench should light its work lamp');
+
+const salvageRoom = findOne('[data-room="salvage"]', house);
+assert.equal(find('[data-decor]', salvageRoom).length, 0, 'salvage keeps generic crate/barrel/rope fallback');
+
+const countDecor = (roomId, lit) => {{
+  const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  ctx.__g = g;
+  run(`decor(__g, ${{JSON.stringify(roomId)}}, 0, 0, 160, ${{Boolean(lit)}}, false); decor(__g, ${{JSON.stringify(roomId)}}, 0, 0, 160, ${{Boolean(lit)}}, true);`);
+  return all(g).length - 1;
+}};
+const salvageNodes = countDecor('salvage', true);
+const shedNodes = countDecor('toolshed', true);
+const benchNodes = countDecor('bench', true);
+assert(shedNodes < salvageNodes, `toolshed decor (${{shedNodes}}) should stay leaner than salvage fallback (${{salvageNodes}})`);
+assert(benchNodes < salvageNodes, `bench decor (${{benchNodes}}) should stay leaner than salvage fallback (${{salvageNodes}})`);
+"""
+        run_stage(scenario)
+
+    @unittest.skipUnless(node_available(), "Node executes actual live renderer")
+    def test_courtyard_history_scrubbing_preserves_focus_and_unique_ids(self):
+        snapshots_json = json.dumps([
+            {"label": "5-room founding", "seq": 5, "rooms": FOUNDING_FIVE},
+            {"label": "15-room mid-growth", "seq": 15, "rooms": MID_GROWTH_FIFTEEN},
+            {"label": "19-room present", "seq": 19, "rooms": PRESENT_NINETEEN},
+            {"label": "return to 5-room founding", "seq": 20, "rooms": FOUNDING_FIVE},
+        ])
+        scenario = f"""
+const snapshots = {snapshots_json};
+mount('stage', 'div');
+mount('house', 'svg');
+ctx.__snapshots = snapshots;
+run(`data={{name:'Emberhall',frames:[],scars:[]}};current=false;`);
+
+let prevWorkshop = null;
+for (let i = 0; i < snapshots.length; i++) {{
+  run(`frame={{seq:__snapshots[${{i}}].seq,at:2000+${{i}}*60,rooms:__snapshots[${{i}}].rooms,
+  residents:[{{id:'w1',name:'Bramble',room:'workshop',pose:'working',agent:'agy',presence:'awake'}}],
+  runs:[],scars:[],tasks:[],council:{{pending:0}},lessons:0}};data.frames=[frame];`);
+  redraw('drawHouse()', {{ label: snapshots[i].label }});
+  const house = document.getElementById('house');
+  const controls = find('[role="button"]', house);
+  assert.equal(controls.length, snapshots[i].rooms.length, snapshots[i].label);
+  assert(findOne('.courtyard-plaza', house), `courtyard missing on ${{snapshots[i].label}}`);
+  assert(findOne('.courtyard-garden', house), `garden missing on ${{snapshots[i].label}}`);
+
+  const workshop = document.getElementById('room-map-workshop');
+  assert(workshop && workshop.isConnected, `workshop control connected on ${{snapshots[i].label}}`);
+  if (prevWorkshop) {{
+    assert.equal(prevWorkshop.isConnected, false, `previous workshop control detached on ${{snapshots[i].label}}`);
+    assert.notEqual(workshop, prevWorkshop, `workshop control replaced on ${{snapshots[i].label}}`);
+    assert.equal(document.activeElement, workshop, `keyboard focus preserved on ${{snapshots[i].label}}`);
+  }} else {{
+    focus(workshop);
+    assert.equal(document.activeElement, workshop);
+  }}
+  prevWorkshop = workshop;
+}}
+
+const house = document.getElementById('house');
+const wholeBox = house.getAttribute('viewBox');
+run(`selected='workshop'; selectDrawingRoom(false);`);
+const roomBox = house.getAttribute('viewBox');
+assert.notEqual(roomBox, wholeBox, 'selecting a room zooms viewBox onto that room');
+assert(document.getElementById('room-map-workshop').classList.contains('room-selected'));
+run(`selected=null; selectDrawingRoom(false);`);
+assert.equal(house.getAttribute('viewBox'), wholeBox, 'clearing selection restores full courtyard viewBox');
+"""
+        run_stage(scenario)
 
 
 if __name__ == "__main__":
