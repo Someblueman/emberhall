@@ -2153,6 +2153,10 @@ function renderBedsRuns(card,resident,summaryId) {
 }
 function renderBedsDirectory(content) {
   renderBedsHistoryReturn(content);
+  const reading=html("p","small",undefined,content);
+  const book=html("a","room-shelf-link","Read For Whoever Comes Next",reading);
+  book.id="beds-book-entrance";
+  book.href="projects/for-whoever-comes-next/index.html";
   const panel=html("section","beds-directory",undefined,content);
   const heading=html("h3","","Find a resident",panel);heading.id="beds-title";
   panel.setAttribute("aria-labelledby",heading.id);

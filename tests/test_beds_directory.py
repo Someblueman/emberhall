@@ -44,6 +44,26 @@ class BedsDirectoryTests(unittest.TestCase):
              str(ROOT / 'site/house.js')], capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_book_entrance_opens_the_published_edition_and_keeps_focus(self):
+        import json
+
+        catalog = json.loads((ROOT / 'site/projects.json').read_text())
+        edition = next(item for item in catalog['projects']
+                       if item['id'] == 'for-whoever-comes-next')
+        self.assertIn(edition['href'], edition['files'])
+        self.assertTrue((ROOT / edition['href']).is_file())
+        self.run_renderer(f'''
+selected='bedroom';show();
+const book=get('beds-book-entrance');
+assert.equal(book.tag,'a');
+assert.equal(book.textContent,'Read For Whoever Comes Next');
+assert.equal(book.href,{json.dumps(edition['href'])});
+book.focus();
+preserveRefreshPosition(show);
+assert.notEqual(get('beds-book-entrance'),book);
+assert.equal(document.activeElement,get('beds-book-entrance'));
+''')
+
     def test_search_alias_reset_paging_and_unchanged_bunks(self):
         self.run_renderer(r'''
 const before=JSON.stringify(frame),bunks=JSON.stringify(dormView(frame,1));show();
