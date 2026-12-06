@@ -240,6 +240,21 @@ def _svg(scene, sequence, floor):
                  (zx + zw + 6, zy + zh + 6, -2), (zx - 6, zy + zh + 6, -2)],
                 '#968665', '#6d634b', 'courtyard-plaza',
             ))
+        fore = next((z for z in courtyard['zones'] if z['kind'] == 'forecourt'), None)
+        plaza = next((z for z in courtyard['zones'] if z['kind'] == 'plaza'), None)
+        if fore and plaza and plaza['y'] > fore['y'] + fore['h']:
+            out.append(polygon(
+                [(fore['x'] + 24, fore['y'] + fore['h'] - 2, -2),
+                 (fore['x'] + fore['w'] - 24, fore['y'] + fore['h'] - 2, -2),
+                 (fore['x'] + fore['w'] - 24, plaza['y'] + 2, -2),
+                 (fore['x'] + 24, plaza['y'] + 2, -2)],
+                '#968665', '#6d634b', 'courtyard-walkway',
+            ))
+        cx, cy = point(courtyard['cx'], courtyard['cy'], 0)
+        out.append(f'<ellipse class="courtyard-garden" cx="{cx:.2f}" cy="{cy:.2f}" rx="34" ry="17" fill="#2c5741" stroke="#b8a47a" stroke-width="2"/>')
+        out.append(f'<ellipse cx="{cx:.2f}" cy="{cy:.2f}" rx="20" ry="10" fill="#8d7e60" stroke="#d0b984" stroke-width="1.2"/>')
+        out.append(f'<ellipse cx="{cx:.2f}" cy="{cy - 2:.2f}" rx="8" ry="4" fill="#5d4a3a" stroke="#c9a36b" stroke-width="1.2"/>')
+        out.append(f'<circle class="courtyard-lantern" cx="{cx:.2f}" cy="{cy - 5:.2f}" r="3.8" fill="#f4c777"/>')
     for item in scene['layouts']:
         room, members = item['room'], item['members']
         x, y, depth = item['x'], item['y'], item['depth']
@@ -307,9 +322,10 @@ def render(projection, catalog):
     """
     model, scenes = select_scenes(projection, catalog)
     body = reading_layer(projection, catalog)
-    style = ('.recorded-map{border:1px solid #758a75;border-radius:12px;background:#17352a}'
+    style = ('.recorded-map{overflow-x:auto;overscroll-behavior-x:contain;border:1px solid #758a75;border-radius:12px;background:#17352a}'
              '.recorded-map svg{display:block;width:100%;height:auto}'
-             '.recorded-map text{font:14px Georgia,serif;paint-order:stroke;stroke:#233e31;stroke-width:4px;stroke-linejoin:round}')
+             '.recorded-map text{font:14px Georgia,serif;paint-order:stroke;stroke:#233e31;stroke-width:4px;stroke-linejoin:round}'
+             '@media(max-width:600px){.recorded-map svg{width:960px;max-width:none}}')
     body = body.replace('</style>', style + '</style>', 1)
     body = body.replace('reading-layer preview', 'dated house preview', 1).replace(
         'This component preview omits the house drawing.',
