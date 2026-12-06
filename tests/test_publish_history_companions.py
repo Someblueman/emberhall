@@ -285,7 +285,7 @@ class CompanionPublicationTests(HouseCase):
             self.record.git('update-ref', ref, bad, first)
             with patch.object(publisher, 'MAX_PUBLIC_BLOB', 100000):
                 recovered = publisher.publish(self.record, push=True)['commit']
-            self.assertEqual(git(self.repo, 'rev-parse', recovered + '^'), first)
+            self.assertEqual(git(remote, 'rev-list', '--parents', ref), recovered)
             self.assertEqual(self.record.ref('refs/house-publication-recovery/' + bad), bad)
             self.verify_bundle(bundle)
             hook = remote / 'hooks/pre-receive'
