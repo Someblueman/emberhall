@@ -73,17 +73,17 @@ assert.equal(all.some(node => node.tag === "svg" || node.tag === "img"), false);
 assert.ok(all.some(node => node.tag === "p" &&
     node.textContent === "Ground floor · Event " + payload.moment.seq));
 const rooms = all.filter(node => node.tag === "h3");
-assert.equal(rooms[0].textContent, "Left · The Door");
-assert.equal(rooms[1].textContent, "Right · The Hearth");
-const table = all.find(node => node.tag === "div" &&
-    node.children[0].textContent === "Left · The Long Table");
-assert.deepEqual(table.children.filter(node => node.tag === "p" && node.textContent)
+assert.equal(rooms[0].textContent, "Threshold & Living · The Beds");
+assert.equal(rooms[1].textContent, "Threshold & Living · The Door");
+assert.equal(rooms[2].textContent, "Threshold & Living · The Hearth");
+const study = all.find(node => node.tag === "div" &&
+    node.children[0].textContent === "Council & Study · The Study");
+assert.deepEqual(study.children.filter(node => node.tag === "p" && node.textContent)
     .map(node => node.textContent), ["Recorded state: open.", ...payload.expected]);
-assert.ok(all.some(node => node.textContent === "Right · No room on this side."));
-const links = descendants(table).filter(node => node.tag === "a");
+const links = descendants(study).filter(node => node.tag === "a");
 assert.deepEqual(links.map(link => [link.textContent, link.attributes.href]), [
-  ["Enter The Long Table", "#visit/longtable"],
-  ["Read the room record for The Long Table", "#room/longtable"]
+  ["Enter The Study", "#visit/study"],
+  ["Read the room record for The Study", "#room/study"]
 ]);
 """
 
@@ -124,7 +124,7 @@ const reading = EmberhallHallInWords.render(root, {
   moment: payload.later,
   layouts,
   floorLabel: "Ground floor",
-  selectedRoomId: "longtable",
+  selectedRoomId: "toolshed",
   linkIdPrefix: "hall-in-words-",
   query: "tool shed",
   describeRoom(room) {
@@ -133,20 +133,19 @@ const reading = EmberhallHallInWords.render(root, {
 });
 const all = descendants(reading);
 assert.equal(reading.dataset.total, String(layouts.length));
-assert.equal(reading.dataset.matched, "3");
+assert.equal(reading.dataset.matched, "2");
 const headings = all.filter(n => n.tag === "h3").map(n => n.textContent);
 assert.deepEqual(headings, [
-  "Right · The Steward's Desk",
-  "Left · The Long Table",
-  "Right · The Tool Shed",
+  "Making & Exhibits · The Workshop",
+  "Making & Exhibits · The Tool Shed",
 ]);
-const table = all.find(n => n.tag === "div" && n.children[0]?.textContent === "Left · The Long Table");
-assert.equal(table.attributes["data-selected"], "true");
+const shed = all.find(n => n.tag === "div" && n.children[0]?.textContent === "Making & Exhibits · The Tool Shed");
+assert.equal(shed.attributes["data-selected"], "true");
 // Filtering must preserve real adjacency from the full layout.
-assert.ok(table.children.some(n => n.textContent === "Across the hall: The Tool Shed."));
-assert.ok(table.children.some(n => n.textContent === "Next on this side: The Repair Bench."));
-const enter = descendants(table).find(n => n.tag === "a");
-assert.equal(enter.attributes.id, "hall-in-words-enter-longtable");
+assert.ok(shed.children.some(n => n.textContent === "Across the passage: The Workshop."));
+assert.ok(shed.children.some(n => n.textContent === "Next in Making & Exhibits: The Repair Bench."));
+const enter = descendants(shed).find(n => n.tag === "a");
+assert.equal(enter.attributes.id, "hall-in-words-enter-toolshed");
 assert.equal(enter.attributes["aria-current"], "location");
 
 // Empty upper floor uses the supplied floor label honestly.
@@ -404,8 +403,8 @@ render();
 const hall = byId["hall-in-words"];
 const texts = () => all(hall).map(n => n.textContent).filter(Boolean);
 assert.ok(texts().includes("Ground floor · Event 94587"), "latest moment heading missing");
-assert.ok(texts().includes("Across the hall: The Tool Shed."), "later facing room missing");
-assert.ok(texts().includes("Next on this side: The Repair Bench."), "later next room missing");
+assert.ok(texts().includes("Opens onto: Central Hearth Courtyard."), "courtyard opening missing");
+assert.ok(texts().includes("Next in Council & Study: The Charter Room."), "later wing neighbor missing");
 
 // Clicking an entrance link opens the room directly and highlights it.
 const enterLongTable = document.getElementById("hall-in-words-enter-longtable");
@@ -425,12 +424,11 @@ search.focus();
 search.dispatch("input");
 const filteredHeadings = all(hall).filter(n => n.tag === "h3").map(n => n.textContent);
 assert.deepEqual(filteredHeadings, [
-  "Right · The Steward's Desk",
-  "Left · The Long Table",
-  "Right · The Tool Shed",
+  "Making & Exhibits · The Workshop",
+  "Making & Exhibits · The Tool Shed",
 ]);
 const status = document.getElementById("hall-in-words-status");
-assert.ok(status && status.textContent.includes("3 of"), `unexpected status: ${status?.textContent}`);
+assert.ok(status && status.textContent.includes("2 of"), `unexpected status: ${status?.textContent}`);
 
 // Live refresh preserves focus and cursor selection in the search input.
 run("preserveRefreshPosition(() => render(null, true));");
@@ -439,10 +437,10 @@ assert.equal(document.activeElement.selectionStart, 4);
 assert.equal(document.activeElement.selectionEnd, 9);
 
 // Live refresh also preserves focus on an entrance link.
-const linkBefore = document.getElementById("hall-in-words-enter-longtable");
+const linkBefore = document.getElementById("hall-in-words-enter-toolshed");
 linkBefore.focus();
 run("preserveRefreshPosition(() => render(null, true));");
-assert.equal(document.activeElement?.id, "hall-in-words-enter-longtable");
+assert.equal(document.activeElement?.id, "hall-in-words-enter-toolshed");
 
 // Clear filter button restores all doorways.
 const clearBtn = document.getElementById("hall-in-words-clear");
@@ -454,14 +452,24 @@ assert.ok(all(hall).filter(n => n.tag === "h3").length > 2);
 // Scrubbing back to event 67339 updates the floor plan words from the same layout.
 run("index = 0; current = false; selected = null; window.location.hash = ''; render();");
 assert.ok(texts().includes("Ground floor · Event 67339"));
-assert.ok(!texts().includes("Across the hall: The Tool Shed."));
-assert.ok(texts().includes("No room across the hall."));
-assert.ok(texts().includes("End of the hall on this side."));
+assert.ok(!texts().includes("Next in Council & Study: The Charter Room."));
+assert.ok(texts().includes("Next in Council & Study: The Steward's Desk."));
+assert.ok(texts().includes("End of this wing."));
 
 // Switching to Floor 1 updates the floor label honestly.
 run("index = 1; current = true; selectedFloor = 1; render();");
 assert.ok(texts().includes("Floor 1 · Upper Loft · Event 94587"));
-assert.ok(texts().includes("Left · The Upper Atelier"));
+assert.ok(texts().includes("Courtyard Annex · The Upper Atelier"));
+assert.ok(!texts().some(text => text.includes("Hearth Courtyard")));
+
+// A known room may stand alone before the rest of its courtyard is recorded.
+run(`
+selectedFloor = 0;
+frame = {...frame, rooms: frame.rooms.filter(room => room.id === "hearth")};
+drawHouse();
+`);
+assert.ok(texts().includes("Opens onto: Garden path."));
+assert.ok(!texts().some(text => text.includes("Hearth Courtyard")));
 
 // Graceful degradation when EmberhallHallInWords is absent.
 run("EmberhallHallInWords = undefined; selectedFloor = 0; drawHouse();");
@@ -490,8 +498,8 @@ class HallInWordsTests(unittest.TestCase):
         # Expectations come from the footprint positions in the dated
         # first-page drawings and the names in their room directories.
         for seq, moment, expected in (
-            (67339, early, ["No room across the hall.", "End of the hall on this side."]),
-            (94587, later, ["Across the hall: The Tool Shed.", "Next on this side: The Repair Bench."]),
+            (67339, early, ["Across the passage: The Council.", "Next in Council & Study: The Steward's Desk."]),
+            (94587, later, ["Across the passage: The Council.", "Next in Council & Study: The Charter Room."]),
         ):
             with self.subTest(event=seq):
                 self.assertEqual(moment["seq"], seq)

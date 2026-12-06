@@ -16,25 +16,29 @@ class FirstPagePreviewTests(unittest.TestCase):
         result = subprocess.run(['node', '-e', "const assert=require('node:assert/strict');const {render,scene,safeHref}=require('./scripts/first_page_preview');\n" + script], cwd=ROOT, capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_layout_matches_independent_original_layout_on_every_floor(self):
+    def test_courtyard_preview_keeps_floors_occupants_and_empty_views_separate(self):
         self.check(r'''
 for(const count of [0,1,6,7,20,80]) {
  const frame={rooms:[{id:'bedroom',name:'Rest'},{id:'workshop',name:'A very long workshop name indeed'},{id:'upper',name:'Upstairs',floor:1}],residents:Array.from({length:count},(_,i)=>({id:'r'+i,room:i%3?'workshop':'bedroom',pose:i%7?'working':'unconfirmed'}))};
  const before=JSON.stringify(frame);
- for(const level of [0,1,2]) {
-  const expected=[];let depth=0;const rooms=frame.rooms.filter(r=>(r.floor??0)===level);
-  for(let i=0;i<rooms.length;i+=2) {
-   const pair=rooms.slice(i,i+2).map(room=>{
-    const members=frame.residents.filter(r=>r.room===room.id&&r.pose!=='unconfirmed');
-    return {room,members,depth:room.id==='bedroom'?160:160+Math.max(0,Math.ceil(members.length/3)-2)*40};
-   });
-   pair.forEach((item,col)=>expected.push({...item,col,x:col*218,y:depth}));
-   depth+=Math.max(...pair.map(item=>item.depth))+10;
-  }
-  const actual=scene(frame,level);
-  assert.deepEqual(JSON.parse(JSON.stringify(actual.layouts)).map(({label,...rest})=>rest),expected);
-  assert.equal(actual.totalDepth,Math.max(170,depth));
+ const ground=scene(frame,0);
+ const [bedroom,workshop]=ground.layouts;
+ assert.deepEqual(ground.layouts.map(item=>[item.room.id,item.wing,item.facing]),[
+  ['bedroom','living','south'],['workshop','making','west']
+ ]);
+ for(const item of [bedroom,workshop]) {
+  assert.deepEqual(item.members,frame.residents.filter(r=>r.room===item.room.id&&r.pose!=='unconfirmed'));
  }
+ assert.equal(bedroom.depth,160);
+ assert.equal(workshop.depth,160+Math.max(0,Math.ceil(workshop.members.length/3)-2)*40);
+ assert(workshop.x>bedroom.x+180&&workshop.y>bedroom.y+bedroom.depth);
+ assert.equal(workshop.label,'A very long workshop …');
+ const upper=scene(frame,1);
+ assert.deepEqual(upper.layouts.map(item=>[item.room.id,item.wing,item.x,item.y]),[['upper','annex',0,0]]);
+ assert.equal(upper.courtyard,null);
+ const empty=scene(frame,2);
+ assert.equal(empty.layouts.length,0);
+ assert.equal(empty.courtyard,null);
  assert.equal(JSON.stringify(frame),before);
 }
 ''')

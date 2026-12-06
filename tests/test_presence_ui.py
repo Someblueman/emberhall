@@ -31,9 +31,10 @@ const ash={id:'ash',name:'Ash',room:'bedroom',pose:'sleeping',presence:'asleep',
 frame={seq:1,at:100,rooms:[{id:'door',name:'The Door'},{id:'bedroom',name:'Beds'}],
  residents:[fern,ash],runs:[],tasks:[],scars:[]};selected='door';
 data={name:'House',timezone:'Europe/London',frames:[frame]};current=false;
-const figures=()=>Array.from(all(nodes.house).filter(n=>n.attrs['data-resident']),n=>n.attrs['data-resident']);
+// Compare resident membership while still detecting duplicate figures.
+const figures=()=>Array.from(all(nodes.house).filter(n=>n.attrs['data-resident']),n=>n.attrs['data-resident']).sort();
 const door=()=>all(nodes.house).find(n=>n.attrs['data-room']==='door');
-drawHouse();roomPanel();assert.deepEqual(figures(),['fern','ash']);
+drawHouse();roomPanel();assert.deepEqual(figures(),['ash','fern']);
 assert.match(door().attrs['aria-label'],/1 residents/);
 assert.doesNotMatch(text(nodes['room-content']),/Remembered here/);
 const prior=JSON.stringify(frame);
@@ -65,7 +66,7 @@ history.open=false;history.listeners.toggle(); // Native disclosure can close ag
 const stopped=JSON.stringify(frame);
 // A wake restores the same resident, without deleting their past receipt/scar.
 fern.pose='standing';fern.presence='recorded awake';frame.seq=3;
-drawHouse();roomPanel();assert.deepEqual(figures(),['fern','ash']);
+drawHouse();roomPanel();assert.deepEqual(figures(),['ash','fern']);
 assert.match(text(nodes['room-content']),/Arrived · no later room activity recorded/);
 assert.doesNotMatch(text(nodes['room-content']),/Remembered here/);
 assert.match(text(door()),/1 historical mark/);
@@ -74,7 +75,7 @@ returnedMarks.open=true;returnedMarks.listeners.toggle();
 assert.match(text(returnedMarks),/Run interrupted/);assert.equal(frame.runs.length,1);
 // Scrubbing back restores exactly the earlier display state.
 frame=JSON.parse(stopped);drawHouse();roomPanel();assert.deepEqual(figures(),['ash']);
-frame=JSON.parse(prior);drawHouse();roomPanel();assert.deepEqual(figures(),['fern','ash']);
+frame=JSON.parse(prior);drawHouse();roomPanel();assert.deepEqual(figures(),['ash','fern']);
 assert.doesNotMatch(text(door()),/historical mark/);
 assert.doesNotMatch(text(nodes['room-content']),/Run interrupted/);
 // A stopped run at the beds is history, not a sleeping or standing bunk occupant.

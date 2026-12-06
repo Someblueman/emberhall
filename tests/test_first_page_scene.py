@@ -88,8 +88,10 @@ class SceneTests(unittest.TestCase):
         body = scene.render(projection, {'projects': []})
         reading = body.split('<section id="hall-in-words"', 1)[1].split('</section>', 1)[0]
         self.assertIn('Ground floor at event 67339', reading)
-        self.assertIn('Read the room record for The Long Table</a> (open). '
-                      'Across the hall: No doorway. Next on this side: No further doorway.', reading)
+        self.assertIn('Threshold &amp; Living: <a href="#room/hearth">Read the room record for The Hearth</a> (open). '
+                      'Opens onto: Central Hearth Courtyard. Next in Threshold &amp; Living: The Parlor.', reading)
+        self.assertIn('Council &amp; Study: <a href="#room/longtable">Read the room record for The Long Table</a> (open). '
+                      'Across the passage: The Counting Room. Next in Council &amp; Study: The Study.', reading)
         self.assertNotIn('<svg', reading)
         self.assertTrue(set(Links(reading).fragments) <= set(Links(body).ids))
         self.assertIn('href="#hall-in-words">Read the ground floor', body)
@@ -101,9 +103,17 @@ class SceneTests(unittest.TestCase):
         ])
         body = scene.render(projection, {'projects': []})
         reading = body.split('<section id="hall-in-words"', 1)[1].split('</section>', 1)[0]
-        self.assertIn('Across the hall: Tool Shed &amp; Store. Next on this side: Repair Bench.', reading)
-        self.assertIn('href="#room/tool:shed">Read the room record for Tool Shed &amp; Store</a> (closed)', reading)
+        self.assertIn('Making &amp; Exhibits: <a href="#room/bench">Read the room record for Repair Bench</a> (open). '
+                      'Opens onto: Central Hearth Courtyard. Next in Making &amp; Exhibits: The Gallery.', reading)
+        self.assertIn('Courtyard Annex: <a href="#room/tool:shed">Read the room record for Tool Shed &amp; Store</a> (closed). '
+                      'Across the passage: The Long Table. End of this wing.', reading)
         self.assertTrue(set(Links(reading).fragments) <= set(Links(body).ids))
+
+        frame['rooms'] = [room for room in frame['rooms'] if room['id'] == 'hearth']
+        body = scene.render(projection, {'projects': []})
+        reading = body.split('<section id="hall-in-words"', 1)[1].split('</section>', 1)[0]
+        self.assertIn('Opens onto: Garden path.', reading)
+        self.assertNotIn('Hearth Courtyard', reading)
 
     def test_composed_size_budget_includes_drawing(self):
         from unittest.mock import patch

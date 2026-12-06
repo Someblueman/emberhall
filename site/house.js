@@ -2,29 +2,164 @@
 "use strict";
 // BEGIN SHARED HOUSE SCENE
 // Pure publication-time model. The preview evaluates only this marked block.
+const COURTYARD_WINGS = {
+  living: "Threshold & Living",
+  memory: "Memory & Assay",
+  making: "Making & Exhibits",
+  council: "Council & Study",
+  annex: "Courtyard Annex"
+};
+const COURTYARD_SLOTS = {
+  bedroom: {col: 0, row: 0, wing: "living", facing: "south"},
+  door: {col: 1, row: 0, wing: "living", facing: "south"},
+  hearth: {col: 2, row: 0, wing: "living", facing: "south"},
+  parlor: {col: 3, row: 0, wing: "living", facing: "south"},
+  library: {col: 0, row: 1, wing: "memory", facing: "east"},
+  archive: {col: 1, row: 1, wing: "memory", facing: "east"},
+  workshop: {col: 3, row: 1, wing: "making", facing: "west"},
+  toolshed: {col: 4, row: 1, wing: "making", facing: "west"},
+  chronicle: {col: 0, row: 2, wing: "memory", facing: "east"},
+  bench: {col: 4, row: 2, wing: "making", facing: "west"},
+  assay: {col: 0, row: 3, wing: "memory", facing: "east"},
+  counting: {col: 1, row: 3, wing: "memory", facing: "north"},
+  council: {col: 2, row: 3, wing: "council", facing: "north"},
+  gallery: {col: 3, row: 3, wing: "making", facing: "north"},
+  salvage: {col: 4, row: 3, wing: "making", facing: "west"},
+  longtable: {col: 1, row: 4, wing: "council", facing: "north"},
+  study: {col: 2, row: 4, wing: "council", facing: "north"},
+  charter: {col: 3, row: 4, wing: "council", facing: "north"},
+  steward: {col: 4, row: 4, wing: "council", facing: "north"}
+};
 function roomOccupants(moment, room) {
   return moment.residents.filter(r=>r.room===room&&r.pose!=="unconfirmed");
 }
 function roomDepth(room,count) {return room.id==="bedroom"?160:160+Math.max(0,Math.ceil(count/3)-2)*40;}
-function houseScene(moment, level=0, occupants=roomOccupants) {
-  const hall=38, width=180;
-  const rooms=moment.rooms.filter(room=>(room.floor??0)===level);
-  const layouts=[]; let totalDepth=0;
-  for(let i=0;i<rooms.length;i+=2) {
-    const pair=rooms.slice(i,i+2).map(room=>{
-      const members=occupants(moment,room.id);
-      const depth=roomDepth(room,members.length);
-      return {room,members,depth,label:room.name.length>22?room.name.slice(0,21)+"…":room.name};
-    });
-    pair.forEach((item,col)=>layouts.push({...item,col,x:col*(width+hall),y:totalDepth}));
-    totalDepth+=Math.max(...pair.map(item=>item.depth))+10;
-  }
-  totalDepth=Math.max(170,totalDepth);
-  const left=Math.min(0,470-(totalDepth+130)*.86-12);
-  return {rooms,layouts,totalDepth,span:360+hall,
-    bounds:[left,8,952-left,Math.max(520,(totalDepth+hall+490)*.43+150)]};
-}
 function housePoint(x,y,z=0) {return [470+(x-y)*.86,140+(x+y)*.43-z];}
+function houseScene(moment, level=0, occupants=roomOccupants) {
+  const width=180;
+  const rooms=moment.rooms.filter(room=>(room.floor??0)===level);
+  if(!rooms.length) {
+    return {rooms,layouts:[],totalDepth:170,span:398,courtyard:null,bounds:[0,8,952,520]};
+  }
+  const hasKnown=rooms.some(room=>Object.prototype.hasOwnProperty.call(COURTYARD_SLOTS,room.id));
+  const taken=new Set();
+  let annexIdx=0;
+  const placed=rooms.map(room=>{
+    const members=occupants(moment,room.id);
+    const depth=roomDepth(room,members.length);
+    const label=room.name.length>22?room.name.slice(0,21)+"…":room.name;
+    const known=Object.prototype.hasOwnProperty.call(COURTYARD_SLOTS,room.id)?COURTYARD_SLOTS[room.id]:null;
+    let slot;
+    if(known&&!taken.has(`${known.col},${known.row}`)) {
+      slot=known;
+    } else {
+      while(true) {
+        const col=hasKnown?1+(annexIdx%4):annexIdx%2;
+        const row=hasKnown?5+Math.floor(annexIdx/4):Math.floor(annexIdx/2);
+        annexIdx++;
+        if(!taken.has(`${col},${row}`)) {
+          slot={col,row,wing:"annex",facing:hasKnown?"north":(col===1?"west":"east")};
+          break;
+        }
+      }
+    }
+    taken.add(`${slot.col},${slot.row}`);
+    return {room,members,depth,label,col:slot.col,row:slot.row,wing:slot.wing,
+      wingName:COURTYARD_WINGS[slot.wing],facing:slot.facing};
+  });
+  const usedCols=[...new Set(placed.map(i=>i.col))].sort((a,b)=>a-b);
+  const usedRows=[...new Set(placed.map(i=>i.row))].sort((a,b)=>a-b);
+  const colX={};
+  let cx=0;
+  usedCols.forEach((c,idx)=>{
+    if(idx>0) {
+      const prev=usedCols[idx-1];
+      let gap=14;
+      if(c-prev>1) gap=width+28;
+      else if((prev===1&&c===2)||(prev===2&&c===3)) gap=28;
+      cx+=width+gap;
+    }
+    colX[c]=cx;
+  });
+  const rowDepth={};
+  placed.forEach(item=>{rowDepth[item.row]=Math.max(rowDepth[item.row]||0,item.depth);});
+  const rowY={};
+  let cy=0;
+  usedRows.forEach((r,idx)=>{
+    if(idx>0) {
+      const prev=usedRows[idx-1];
+      let gap=16;
+      if(prev<2&&r>2) gap=120;
+      else if(r-prev>1) gap=64;
+      else if(prev===0&&r===1) gap=28;
+      else if(prev===3&&r===4) gap=20;
+      cy+=rowDepth[prev]+gap;
+    }
+    rowY[r]=cy;
+  });
+  const layouts=placed
+    .map(item=>({...item,x:colX[item.col],y:rowY[item.row]}))
+    .sort((a,b)=>a.row-b.row||a.col-b.col);
+  const wings=new Set(layouts.map(i=>i.wing));
+  let courtyard=null;
+  if(hasKnown&&wings.size>=2) {
+    const zones=[];
+    if(Object.prototype.hasOwnProperty.call(colX,2)&&Object.prototype.hasOwnProperty.call(rowY,1)&&!taken.has("2,1")) {
+      zones.push({kind:"forecourt",x:colX[2],y:rowY[1],w:width,h:rowDepth[1]});
+    }
+    if(Object.prototype.hasOwnProperty.call(rowY,2)) {
+      const free=[1,2,3].filter(c=>Object.prototype.hasOwnProperty.call(colX,c)&&!taken.has(`${c},2`));
+      if(free.length) {
+        const x0=colX[free[0]],x1=colX[free[free.length-1]]+width;
+        zones.push({kind:"plaza",x:x0,y:rowY[2],w:x1-x0,h:rowDepth[2]});
+      }
+    } else {
+      const before=usedRows.filter(r=>r<2),after=usedRows.filter(r=>r>2);
+      if(before.length&&after.length) {
+        const rb=before[before.length-1],ra=after[0];
+        const y0=rowY[rb]+rowDepth[rb]+10,y1=rowY[ra]-10;
+        const x0=Object.prototype.hasOwnProperty.call(colX,1)?colX[1]:colX[usedCols[0]];
+        const x1=(Object.prototype.hasOwnProperty.call(colX,3)?colX[3]:colX[usedCols[usedCols.length-1]])+width;
+        if(y1>y0&&x1>x0) zones.push({kind:"plaza",x:x0,y:y0,w:x1-x0,h:y1-y0});
+      }
+    }
+    if(zones.length) {
+      const main=zones.find(z=>z.kind==="plaza")||zones[0];
+      courtyard={zones,cx:main.x+main.w/2,cy:main.y+main.h*.34};
+    }
+  }
+  for(const layout of layouts) {
+    const {col,row,facing,x,y,depth}=layout;
+    const targetCol=col+(facing==="east"?1:facing==="west"?-1:0);
+    const targetRow=row+(facing==="south"?1:facing==="north"?-1:0);
+    const forecourt=targetCol===2&&targetRow===1;
+    const plaza=targetRow===2&&targetCol>=1&&targetCol<=3;
+    const doorX=x+width/2,doorY=y+depth/2;
+    layout.opensToCourtyard=Boolean((forecourt||plaza)&&courtyard?.zones.some(zone=>{
+      if(zone.kind!==(forecourt?"forecourt":"plaza"))return false;
+      return facing==="east"||facing==="west"
+        ? zone.y<=doorY&&doorY<=zone.y+zone.h
+        : zone.x<=doorX&&doorX<=zone.x+zone.w;
+    }));
+  }
+  const span=Math.max(...layouts.map(i=>i.x+width));
+  const totalDepth=Math.max(170,Math.max(...layouts.map(i=>i.y+i.depth)));
+  let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+  const include=(px,py,pz)=>{
+    const [sx,sy]=housePoint(px,py,pz);
+    if(sx<minX)minX=sx;if(sx>maxX)maxX=sx;
+    if(sy<minY)minY=sy;if(sy>maxY)maxY=sy;
+  };
+  layouts.forEach(({room,x,y,depth})=>{
+    include(x,y,62);include(x+width,y,62);include(x,y+depth,62);
+    include(x+width,y,0);include(x,y+depth,0);include(x+width,y+depth,0);
+    if(room.id==="door") include(x+78,y-74,0);
+    if(room.id==="hearth") include(x+67,y-17,118);
+  });
+  const left=minX-66,top=Math.min(8,minY-48);
+  const bw=Math.max(520,maxX+66-left),bh=Math.max(420,maxY+72-top);
+  return {rooms,layouts,totalDepth,span,courtyard,bounds:[left,top,bw,bh]};
+}
 // END SHARED HOUSE SCENE
 const SVG = "http://www.w3.org/2000/svg";
 const $ = id => document.getElementById(id);
@@ -782,20 +917,46 @@ function shrub(g,x,y,flower) {
   [[-6,-5,8,"#2c5a42"],[5,-6,9,"#346a4b"],[0,-11,8,"#2f6046"]].forEach(([dx,dy,r,fill])=>el("circle",{cx:cx+dx,cy:cy+dy,r,fill},g));
   if(flower)[[-5,-9],[4,-12],[7,-5]].forEach(([dx,dy])=>el("circle",{cx:cx+dx,cy:cy+dy,r:1.8,fill:flower},g));
 }
-function grounds(g,span,depth,layouts) {
-  // Footing and the hall floor that joins the wings.
-  box(g,-9,-9,span+18,depth+8,11,["#8d8a72","#4f5a4d","#69705c"],-11);
-  polygon(g,[[180,0],[180+HALL,0],[180+HALL,depth-10],[180,depth-10]],"#a38b62","#8a7650",1);
-  const hallBoards=[];
-  for(let n=1;n<(depth-10)/16;n++) hallBoards.push([[180,n*16],[180+HALL,n*16]]);
-  sceneryLines(g,hallBoards,"#8a7650",1);
-  polygon(g,[[188,14],[172+HALL,14],[172+HALL,depth-24],[188,depth-24]],"#8c4f43","#c9a36b",1.5);
-  polygon(g,[[193,20],[167+HALL,20],[167+HALL,depth-30],[193,depth-30]],"none","#c9a36b",.8);
+const WING_TRIMS={
+  living:["#d8ba78","#b99a62"],
+  making:["#c99768","#a87c52"],
+  council:["#b7be86","#959d6c"],
+  memory:["#c8c0a2","#a59d82"],
+  annex:["#d0b984","#b29e72"]
+};
+function grounds(g,span,depth,layouts,courtyard) {
+  // Architectural courtyard terrace, garden passages, threshold path and hearth chimney.
+  if(courtyard&&courtyard.zones.length) {
+    const pavers=[];
+    courtyard.zones.forEach(zone=>{
+      polygon(g,[[zone.x-6,zone.y-6,-2],[zone.x+zone.w+6,zone.y-6,-2],[zone.x+zone.w+6,zone.y+zone.h+6,-2],[zone.x-6,zone.y+zone.h+6,-2]],"#968665","#6d634b",1).setAttribute("class","courtyard-plaza");
+      for(let gx=zone.x+28;gx<zone.x+zone.w;gx+=36) pavers.push([[gx,zone.y-4,-1.5],[gx,zone.y+zone.h+4,-1.5]]);
+      for(let gy=zone.y+28;gy<zone.y+zone.h;gy+=36) pavers.push([[zone.x-4,gy,-1.5],[zone.x+zone.w+4,gy,-1.5]]);
+    });
+    const fore=courtyard.zones.find(z=>z.kind==="forecourt");
+    const plaza=courtyard.zones.find(z=>z.kind==="plaza");
+    if(fore&&plaza&&plaza.y>fore.y+fore.h) {
+      polygon(g,[[fore.x+24,fore.y+fore.h-2,-2],[fore.x+fore.w-24,fore.y+fore.h-2,-2],[fore.x+fore.w-24,plaza.y+2,-2],[fore.x+24,plaza.y+2,-2]],"#968665","#6d634b",1);
+    }
+    sceneryLines(g,pavers,"#796d53",1);
+    const [cx,cy]=p(courtyard.cx,courtyard.cy,0);
+    el("ellipse",{cx,cy,rx:34,ry:17,fill:"#2c5741",stroke:"#b8a47a","stroke-width":2,class:"courtyard-garden"},g);
+    el("ellipse",{cx,cy,rx:20,ry:10,fill:"#8d7e60",stroke:"#d0b984","stroke-width":1.2},g);
+    el("circle",{cx,cy:cy-4,r:11,fill:"#f5c873",opacity:.16,class:"lantern-glow"},g);
+    el("ellipse",{cx,cy:cy-2,rx:8,ry:4,fill:"#5d4a3a",stroke:"#c9a36b","stroke-width":1.2},g);
+    el("circle",{cx,cy:cy-5,r:3.8,fill:"#f4c777",class:"flame-lit"},g);
+  } else if(layouts.length>1) {
+    box(g,-9,-9,span+18,depth+18,11,["#8d8a72","#4f5a4d","#69705c"],-11);
+  }
   // The front path runs from the garden gate to the door.
   const door=layouts.find(item=>item.room.id==="door")||layouts[0];
-  const px=door.x+78;
-  polygon(g,[[px-9,-74],[px+9,-74],[px+9,-9],[px-9,-9]],"#6f6a57","#4e5547",1).setAttribute("class","path");
-  for(let n=0;n<4;n++) polygon(g,[[px-6,-68+n*15],[px+6,-68+n*15],[px+6,-58+n*15],[px-6,-58+n*15]],"#a39c82","#5d6152",1);
+  const px=door.x+78,py=door.y;
+  polygon(g,[[px-9,py-74],[px+9,py-74],[px+9,py-6],[px-9,py-6]],"#6f6a57","#4e5547",1).setAttribute("class","path");
+  const steps=Array.from({length:4},(_,n)=>{
+    const y=py-68+n*15;
+    return "M"+points([[px-6,y],[px+6,y],[px+6,y+10],[px-6,y+10]])+"Z";
+  });
+  el("path",{d:steps.join(" "),fill:"#a39c82",stroke:"#5d6152","stroke-linejoin":"round"},g);
   // Chimney behind the hearth, with a thread of smoke.
   const hearth=layouts.find(item=>item.room.id==="hearth");
   if(hearth) {
@@ -804,16 +965,20 @@ function grounds(g,span,depth,layouts) {
     const [sx,sy]=p(hearth.x+67,hearth.y-9,112);
     [0,1,2].forEach(n=>el("circle",{cx:sx,cy:sy,r:5+n*1.5,fill:"#c9cdbd",opacity:0,class:"smoke",style:`animation-delay:${n*1.7}s`},g));
   }
-  tree(g,-45,-50,1.05);tree(g,span+40,-48,.9);
-  // A low fence and gate along the front of the garden.
+  const northRow=layouts.filter(item=>item.y===py);
+  const northMinX=Math.min(...northRow.map(i=>i.x));
+  const northMaxX=Math.max(...northRow.map(i=>i.x+180));
+  tree(g,northMinX-44,py-48,1.05);tree(g,northMaxX+38,py-46,.9);
+  // A low fence and gate along the front of the North threshold.
+  const fStart=northMinX-56,fEnd=northMaxX+56,fy=py-72;
   const fencePosts=[];
-  for(let x=-64;x<=span+64;x+=16) {
-    if(Math.abs(x-px)<12)continue;
-    fencePosts.push([[x,-72,0],[x,-72,12]]);
+  for(let x=fStart;x<=fEnd;x+=18) {
+    if(Math.abs(x-px)<13)continue;
+    fencePosts.push([[x,fy,0],[x,fy,12]]);
   }
   sceneryLines(g,fencePosts,"#b9a67c",2);
-  line(g,[[-64,-72,9],[px-12,-72,9]],"#b9a67c",1.5);line(g,[[px+12,-72,9],[span+64,-72,9]],"#b9a67c",1.5);
-  const [lx,ly]=p(px+16,-66,0);
+  line(g,[[fStart,fy,9],[px-13,fy,9]],"#b9a67c",1.5);line(g,[[px+13,fy,9],[fEnd,fy,9]],"#b9a67c",1.5);
+  const [lx,ly]=p(px+16,py-66,0);
   el("line",{x1:lx,y1:ly,x2:lx,y2:ly-30,stroke:"#3c4a44","stroke-width":2.5},g);
   el("circle",{cx:lx,cy:ly-33,r:9,fill:"#f5c873",opacity:.16,class:"lantern-glow"},g);
   el("rect",{x:lx-3.5,y:ly-38,width:7,height:9,rx:1.5,fill:"#f4c777",stroke:"#3c4a44","stroke-width":1.2},g);
@@ -1020,19 +1185,26 @@ function decor(g,room,x,y,depth,lit,front) {
     plant(g,x+10,far-22);
   }
 }
-// Each room opens onto the hall; the Door also opens onto the path.
+// Each room opens onto the courtyard or its wing passage; the Door also opens onto the path.
 function doorway(g,item,lit) {
   if(!item)return;
-  const {room,x,y,depth,col}=item,from=y+depth*.5-14,to=from+28;
-  if(col===1) {
+  const {room,x,y,depth,facing}=item,from=y+depth*.5-14,to=from+28;
+  const dir=facing||(item.col===1?"west":"east");
+  const mat=lit?"#d9b574":"#8c8463";
+  if(dir==="west") {
     polygon(g,[[x+.4,from,0],[x+.4,to,0],[x+.4,to,46],[x+.4,from,46]],"#263a35","#d0b984",2.5).setAttribute("class","doorway");
     polygon(g,[[x+.6,from+3,0],[x+.6,from+12,0],[x+.6,from+12,43],[x+.6,from+3,43]],"#8a6a48","#5d4a36",1);
-    polygon(g,[[x-9,from,.3],[x,from,.3],[x,to,.3],[x-9,to,.3]],lit?"#d9b574":"#8c8463");
+    polygon(g,[[x-9,from,.3],[x,from,.3],[x,to,.3],[x-9,to,.3]],mat);
+  } else if(dir==="north") {
+    polygon(g,[[x+58,y+.4,0],[x+86,y+.4,0],[x+86,y+.4,46],[x+58,y+.4,46]],"#263a35","#d0b984",2.5).setAttribute("class","doorway");
+    polygon(g,[[x+61,y+.6,0],[x+70,y+.6,0],[x+70,y+.6,43],[x+61,y+.6,43]],"#8a6a48","#5d4a36",1);
+    polygon(g,[[x+58,y-9,.3],[x+86,y-9,.3],[x+86,y,.3],[x+58,y,.3]],mat);
+  } else if(dir==="south") {
+    sceneryLines(g,[[[x+76,y+depth-1,0],[x+76,y+depth-1,44]],[[x+104,y+depth-1,0],[x+104,y+depth-1,44]],[[x+74,y+depth-1,45],[x+106,y+depth-1,45]]],"#d0b984",3.5);
+    polygon(g,[[x+76,y+depth,.3],[x+104,y+depth,.3],[x+104,y+depth+9,.3],[x+76,y+depth+9,.3]],mat);
   } else {
-    box(g,x+177,from-3,4,3,46,["#d0b984","#8d7a55","#b29e72"]);
-    box(g,x+177,to,4,3,46,["#d0b984","#8d7a55","#b29e72"]);
-    line(g,[[x+179,from-3,47],[x+179,to+3,47]],"#d0b984",4);
-    polygon(g,[[x+180,from,.3],[x+189,from,.3],[x+189,to,.3],[x+180,to,.3]],lit?"#d9b574":"#8c8463");
+    sceneryLines(g,[[[x+179,from-2,0],[x+179,from-2,44]],[[x+179,to+2,0],[x+179,to+2,44]],[[x+179,from-3,45],[x+179,to+3,45]]],"#d0b984",3.5);
+    polygon(g,[[x+180,from,.3],[x+189,from,.3],[x+189,to,.3],[x+180,to,.3]],mat);
   }
   if(room.id==="door") {
     polygon(g,[[x+62,y+.4,0],[x+94,y+.4,0],[x+94,y+.4,50],[x+62,y+.4,50]],"#7b5a3c","#d0b984",2.5).setAttribute("class","front-door");
@@ -1041,10 +1213,22 @@ function doorway(g,item,lit) {
   }
 }
 // Planting in front of everything else, so it reads as the near side of the garden.
-function garden(g,span,depth) {
-  shrub(g,-38,depth*.35,"#e9c46a");shrub(g,-40,depth*.75);
-  shrub(g,span+38,depth*.3);shrub(g,span+40,depth*.7,"#e58f8f");
-  tree(g,-42,depth+30,1.1);shrub(g,span*.5,depth+38,"#e9c46a");tree(g,span+36,depth+34,.95);
+function garden(g,span,depth,layouts=[]) {
+  const occupied=(gx,gy)=>layouts.some(i=>gx>=i.x-28&&gx<=i.x+208&&gy>=i.y-28&&gy<=i.y+i.depth+28);
+  const spots=[
+    [-38,depth*.35,"shrub","#e9c46a"],
+    [-40,depth*.75,"shrub",undefined],
+    [span+38,depth*.3,"shrub",undefined],
+    [span+40,depth*.7,"shrub","#e58f8f"],
+    [-42,depth+28,"tree",1.05],
+    [span*.5,depth+36,"shrub","#e9c46a"],
+    [span+34,depth+32,"tree",.95]
+  ];
+  spots.forEach(([gx,gy,kind,arg])=>{
+    if(occupied(gx,gy))return;
+    if(kind==="tree") tree(g,gx,gy,arg);
+    else shrub(g,gx,gy,arg);
+  });
 }
 // Threads someone holds or has queued as ready, against those left open with neither: old chores
 // nobody closed made "36 unfinished threads" read as a backlog. Null before threads recorded readiness.
@@ -1406,16 +1590,19 @@ function drawHouse(selectionOnly=false) {
   map.replaceChildren();
   el("title",{id:"map-title"},map,`${data.name} · floor ${selectedFloor} · event ${frame.seq}`);
   el("desc",{id:"map-desc"},map,`${frame.residents.length} remembered residents in ${frame.rooms.length} rooms. Touch or focus a room for its residents, work and scars. Lamps indicate recorded awake, not process liveness.`);
-  const {rooms,layouts,totalDepth,bounds}=houseScene(frame,selectedFloor,roomOccupants);
+  const {rooms,layouts,totalDepth,span,courtyard,bounds}=houseScene(frame,selectedFloor,roomOccupants);
   renderHallInWords(layouts);
   const dorm=dormView(frame,dormPage);dormPage=dorm.page;
   wholeBounds=bounds.join(" ");
   roomBounds={};
   const roomLabels = [], placed = [];
   const ground = el("g",{},map);
-  const span=360+HALL;
-  polygon(ground,[[-70,-75,-12],[span+70,-75,-12],[span+70,totalDepth+60,-12],[-70,totalDepth+60,-12]],"#17352a","#3f5f49",1).setAttribute("class","lawn");
-  if(rooms.length) grounds(ground,span,totalDepth,layouts);
+  const lawnSpan=rooms.length?span:360+HALL;
+  const lawnPoly=courtyard&&lawnSpan>600&&totalDepth>600
+    ?[[-64,-75,-12],[lawnSpan-140,-75,-12],[lawnSpan+58,125,-12],[lawnSpan+58,totalDepth+56,-12],[140,totalDepth+56,-12],[-64,totalDepth-140,-12]]
+    :[[-70,-75,-12],[lawnSpan+70,-75,-12],[lawnSpan+70,totalDepth+60,-12],[-70,totalDepth+60,-12]];
+  polygon(ground,lawnPoly,"#17352a","#3f5f49",1).setAttribute("class","lawn");
+  if(rooms.length) grounds(ground,span,totalDepth,layouts,courtyard);
   if(!rooms.length) {
     polygon(ground,[[12,12],[358,12],[358,145],[12,145]],"none","#c5ac79",2);
     caption(ground,185,80,0,selectedFloor===0?"No rooms recorded on this floor.":"A floor approved. Rooms still to come.","room-label");
@@ -1427,10 +1614,11 @@ function drawHouse(selectionOnly=false) {
     scarsByRoom.get(scar.room).push(scar);
   }
   // Architectural furnishing is symbolic. Room existence, light, figures and scars come from state.
-  layouts.forEach(({room,members,x,y,depth,label})=>{
+  layouts.forEach(item=>{
+    const {room,members,x,y,depth,label,wing}=item;
     const status=roomStatus(room);
     const awake=status!=="closed"&&members.some(r=>!["sleeping","unconfirmed"].includes(r.pose));
-    const g=el("g",{id:`room-map-${encodeURIComponent(room.id)}`,class:`room-hit room-${status}${selected===room.id?" room-selected":""}`,tabindex:0,role:"button","aria-label":`${room.name}, ${status}, ${members.length} residents`,"data-room":room.id},map);
+    const g=el("g",{id:`room-map-${encodeURIComponent(room.id)}`,class:`room-hit room-${status}${selected===room.id?" room-selected":""}`,tabindex:0,role:"button","aria-label":`${room.name}, ${status}, ${members.length} residents`,"data-room":room.id,"data-wing":wing||"annex"},map);
     g.addEventListener("click",()=>choose(room.id));
     g.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();choose(room.id);}});
     const colors=awake?["#bc9a65","#6c654e","#93815c"]:["#7d8068","#46564c","#61715e"];
@@ -1443,15 +1631,16 @@ function drawHouse(selectionOnly=false) {
     sceneryLines(g,floorBoards,awake?"#8f7c58":"#68765f",1);
     sceneryLines(g,floorJoints,"#7b785c",1);
     if(status!=="construction") {
+      const [trimTop,trimSide]=WING_TRIMS[wing]||WING_TRIMS.annex;
       polygon(g,[[x,y],[x+180,y],[x+180,y,62],[x,y,62]],awake?"#aab29a":"#657f70","#c2b998",1);
       polygon(g,[[x,y],[x,y+depth],[x,y+depth,62],[x,y,62]],awake?"#899e87":"#4a6c60","#a7ac8b",1);
-      line(g,[[x,y,64],[x+180,y,64]],"#d0b984",5);
-      line(g,[[x,y,64],[x,y+depth,64]],"#b29e72",5);
+      line(g,[[x,y,64],[x+180,y,64]],trimTop,5);
+      line(g,[[x,y,64],[x,y+depth,64]],trimSide,5);
       sceneryLines(g,[[[x+45,y,0],[x+45,y,61]],[[x+90,y,0],[x+90,y,61]],[[x+135,y,0],[x+135,y,61]]],"#677d65",3);
       polygon(g,[[x+113,y+.3,24],[x+151,y+.3,24],[x+151,y+.3,53],[x+113,y+.3,53]],awake?"#e4c47f":"#435c52","#596955",3);
       line(g,[[x+132,y,24],[x+132,y,53]],"#63755c",2);
       flame(g,x+15,y+5,42,awake);
-      doorway(g,layouts.find(item=>item.room===room),awake);
+      doorway(g,item,awake);
       decor(g,room.id,x,y,depth,awake,false);
       furnishings(g,room.id,x,y,awake,members);
       decor(g,room.id,x,y,depth,awake,true);
@@ -1480,7 +1669,7 @@ function drawHouse(selectionOnly=false) {
     const xs=corners.map(v=>v[0]),ys=corners.map(v=>v[1]);
     roomBounds[room.id]=`${Math.min(...xs)-25} ${Math.min(...ys)-15} ${Math.max(...xs)-Math.min(...xs)+50} ${Math.max(...ys)-Math.min(...ys)+40}`;
   });
-  if(rooms.length) garden(el("g",{"pointer-events":"none"},map),span,totalDepth);
+  if(rooms.length) garden(el("g",{"pointer-events":"none"},map),span,totalDepth,layouts);
   const labelWidths=drawingTextWidths(map,roomLabels.flatMap(r=>[
     {text:r.name,className:"room-label",fallback:21},
     {text:r.fact,className:"room-fact",fallback:13}]));
@@ -1489,7 +1678,16 @@ function drawHouse(selectionOnly=false) {
     r.width=Math.max(labelWidths[i*2],r.fact?labelWidths[i*2+1]:0);
   });
   roomLabels.forEach(r=>{if(r.fact)el("text",{x:r.x,y:r.y+17,class:"room-fact","text-anchor":"middle","pointer-events":"none"},map,r.fact);});
-  const tags=nameTags(map,placed,roomLabels);
+  // Interior lettering sits below the room captions but still needs to stay
+  // readable when an awake resident's tag extends into the neighboring room.
+  const interiorLabels=[];
+  for(const label of map.querySelectorAll?.(".resident-label")||[]) {
+    const bounds=label.getBBox?.();
+    if(bounds?.width>0)interiorLabels.push({
+      x:bounds.x+bounds.width/2,y:bounds.y+Math.min(20,bounds.height),width:bounds.width
+    });
+  }
+  const tags=nameTags(map,placed,[...roomLabels,...interiorLabels]);
   wholeBounds=includeTagBounds(wholeBounds,tags);
   // Keep the completed drawing's room bounds, including displaced name tags.
   // Selection changes only its crop; record/clock/dorm changes still redraw it.

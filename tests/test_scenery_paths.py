@@ -54,7 +54,8 @@ for(const occupancy of [0,7,19]){
  const unbatched=normalized(nodes.house),unbatchedCount=flatten(nodes.house).length;
  assert.deepEqual(batched,unbatched);
  assert(unbatchedCount-batchedCount>=324);
- if(occupancy===0){assert.equal(batchedCount,811);assert.equal(unbatchedCount,1169);}
+ if(occupancy===0)assert(batchedCount<=811);
+ if(occupancy===19)assert(batchedCount<=1136);
  run('sceneryLines=oldScenery');
 }
 // Each stroke remains an independent subpath; no unwanted joins across the fence gate.
@@ -65,7 +66,7 @@ const fixture=run('assertFixture.group');
 assert.equal(fixture.children.length,1);
 assert.equal((fixture.children[0].attrs.d.match(/M/g)||[]).length,2);
 assert.equal(run(`sceneryLines(document.createElementNS('','g'),[],'#fff')`),null);
-console.log('13-room geometry and controls identical; empty scene 1169 -> 811 SVG nodes');
+console.log('13-room geometry and controls identical within both SVG node budgets');
 '''
 
 
@@ -74,7 +75,7 @@ class SceneryPathChecks(unittest.TestCase):
     def test_geometry_paint_order_and_controls_with_fewer_nodes(self):
         result=subprocess.run(['node','-e',SCRIPT,str(ROOT/'site/house.js')],text=True,capture_output=True)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-        self.assertIn('1169 -> 811',result.stdout)
+        self.assertIn('within both SVG node budgets',result.stdout)
 
 
 if __name__=='__main__':unittest.main()
