@@ -33,6 +33,8 @@ KINDS = ("codex", "opencode", "muse", "agy")
 
 
 LOW_DISK_BYTES = 15 * 2**30    # Steward, 3 December: keep this much disk free
+# Steward, 6 December: high swap is reported, never a pause. Clearing it needs the Steward at the
+# Mac (restart fseventsd or reboot), so a pause would leave the house idle until they return.
 HIGH_SWAP_BYTES = 8 * 2**30
 FSEVENTSD_NOTE_BYTES = 3 * 2**30
 
@@ -2739,16 +2741,17 @@ class Coordinator:
         try:
             if high != marker.exists():
                 if high:
-                    text = (f"New residents are paused: {used / 2**30:.1f} GB of swap is used, at or above "
-                            f"the {HIGH_SWAP_BYTES // 2**30} GB limit. Residents already at work carry on.")
+                    text = (f"Steward, {used / 2**30:.1f} GB of swap is in use, at or above "
+                            f"{HIGH_SWAP_BYTES // 2**30} GB. Swap files take disk space; restarting fseventsd "
+                            "or a reboot usually clears it. Residents keep working.")
                     self.record.append("say", CONTROLLER, {"text": text})
                     write_private(marker, {"at": time.time(), "used_bytes": used})
                 else:
                     if used is None:
-                        text = "New residents may start again: the swap check is unavailable."
+                        text = "Swap use can no longer be read, so the high-swap note is withdrawn."
                     else:
-                        text = (f"New residents may start again: {used / 2**30:.1f} GB of swap is used, below "
-                                f"the {HIGH_SWAP_BYTES // 2**30} GB limit.")
+                        text = (f"Swap use is back to {used / 2**30:.1f} GB, below "
+                                f"{HIGH_SWAP_BYTES // 2**30} GB.")
                     self.record.append("say", CONTROLLER, {"text": text})
                     marker.unlink(missing_ok=True)
         except (OSError, ValueError):
@@ -2838,8 +2841,8 @@ class Coordinator:
         resources_low = False
         if self.publish or (start and not self.stopping):
             low_disk = self.disk_low()
-            high_swap = self.swap_high()
-            resources_low = low_disk or high_swap
+            self.swap_high()    # a note for the Steward only; swap never pauses the house
+            resources_low = low_disk
         if resources_low:
             start = False    # residents already working carry on
         with service_trace.phase(self, "admission"):

@@ -143,7 +143,7 @@ class MailboxFairnessTests(fixtures.MailboxCase):
                 self.assertEqual(options['wanted'][0], self.record.ref(REF))
                 self.assertEqual(options.get('launch_new', True), free == home.LOW_DISK_BYTES)
 
-    def test_swap_pauses_start_and_publication_once_per_crossing(self):
+    def test_high_swap_is_noted_once_per_crossing_and_never_pauses(self):
         self.coordinator.next_poll = self.coordinator.next_housekeeping = float('inf')
         demand = {'wanted_starts': 1, 'pending_help': []}
         limit = home.HIGH_SWAP_BYTES
@@ -166,17 +166,17 @@ class MailboxFairnessTests(fixtures.MailboxCase):
                 start.reset_mock()
                 self.coordinator.next_publish_check = 0
                 self.coordinator.tick()
-                self.assertEqual(start.called, not high)
-                self.assertEqual(publish.call_args.kwargs.get('launch_new', True), not high)
+                self.assertTrue(start.called)
+                self.assertTrue(publish.call_args.kwargs.get('launch_new', True))
                 self.assertIn(self.run, self.coordinator.running)
                 self.assertEqual((self.coordinator.private / 'high-swap.json').exists(), high)
         notes = [event['data']['text'] for event in self.record.read()[1]
-                 if event['op'] == 'say' and 'swap' in event['data']['text']]
+                 if event['op'] == 'say' and 'swap' in event['data']['text'].lower()]
         self.assertEqual(len(notes), 2)
-        self.assertIn('8.0 GB of swap is used', notes[0])
-        self.assertIn('8 GB limit', notes[0])
-        self.assertIn('Residents already at work carry on', notes[0])
-        self.assertIn('New residents may start again', notes[1])
+        self.assertIn('8.0 GB of swap is in use, at or above 8 GB', notes[0])
+        self.assertIn('Residents keep working', notes[0])
+        self.assertNotIn('paused', notes[0])
+        self.assertIn('Swap use is back to 7.0 GB, below 8 GB', notes[1])
 
     def test_fseventsd_only_notifies_on_crossing(self):
         limit = home.FSEVENTSD_NOTE_BYTES
