@@ -1891,7 +1891,7 @@ class Coordinator:
     def prompt(self, state: dict, run: str, resident: str, workspace: Path, client: Path,
                help_request: dict | None) -> str:
         efficient = providers.efficiency_changed(state)
-        council_focus = self.focus == COUNCIL_FOCUS and providers.council_turn_changed(state)
+        council_focus = getattr(self, "focus", None) == COUNCIL_FOCUS and providers.council_turn_changed(state)
         current, events, _ = self.record.read()
         assigned = current["life"]["runs"][run]
         # Only the journal's one-use admission selects the reviewed prose. The
