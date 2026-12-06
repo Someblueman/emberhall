@@ -1,4 +1,5 @@
 """CLI artifact recovery and advice-only transfer to a separate house."""
+import copy
 import json
 import os
 from unittest.mock import patch
@@ -32,13 +33,15 @@ class ArtifactAndSeedTests(HouseCase):
         finish = ["finish", "work", "--as", "writer", "--token", "fixture", "--result", "Done",
                   "--request", "writer-finish"]
         read = self.record.read
+        verified_state = self.record._verified_state
 
-        def migrated():
-            state, events, head = read()
-            state.setdefault("maintenance", {}).setdefault("migrations", {})[providers.REVIEW_QUEUE] = {}
-            return state, events, head
+        def migrated(*args, **kwargs):
+            state, commits, head = verified_state(*args, **kwargs)
+            copied = copy.deepcopy(state)
+            copied.setdefault("maintenance", {}).setdefault("migrations", {})[providers.REVIEW_QUEUE] = {}
+            return copied, commits, head
 
-        with patch.object(self.record, "read", side_effect=migrated):
+        with patch.object(self.record, "_verified_state", side_effect=migrated):
             before = read()[2]
             misplaced = workspace / "docs/report.md"
             misplaced.write_text("Task report.\n")
