@@ -82,6 +82,24 @@ assert.equal(all(root).filter(n=>n.tag==='h4'&&!text(n).trim()).length,0);
 `);
 ''')
 
+    def test_cross_links_only_when_destination_is_open_in_the_viewed_moment(self):
+        self.run_js(r'''
+run(`
+for (const [render, room, linkId] of [
+  [renderCharterRoom, 'steward', 'charter-steward-link'],
+  [renderStewardDesk, 'charter', 'steward-charter-link']
+]) {
+  for (const status of ['absent', 'construction', 'closed', 'open']) {
+    frame={seq:12,rooms:status==='absent'?[]:[{id:room,status}]};
+    const root=new Element('div');
+    render(root);
+    const link=all(root).find(node=>node.id===linkId);
+    assert.equal(link?.href,status==='open'?'#room/'+room:undefined);
+  }
+}
+`);
+''')
+
     def test_panel_lists_active_rules_from_the_viewed_moment(self):
         self.run_js(r'''
 run(`

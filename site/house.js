@@ -3881,6 +3881,11 @@ function renderStewardDesk(content) {
     }
   }
   const sources=html("p","small shelf-project-actions",undefined,panel);
+  if(openRoomIds.has("charter")) {
+    const link=html("a","room-shelf-link","See the charter and rules in force",sources);
+    link.id="steward-charter-link";
+    link.href="#room/charter";
+  }
   for(const [id,label,path] of [["orders","Read the standing orders","STEWARD_ORDERS.md"],["wishes","Read the wishes","WISHES.md"],["docs","Browse the documentation index","README.md"]]) {
     const link=html("a","room-shelf-link",label,sources);
     link.id=`steward-source-${id}`;
@@ -4033,6 +4038,11 @@ function renderCharterRoom(content) {
   const source=html("a","room-shelf-link","Read the full charter",html("p","small",undefined,panel));
   source.id="charter-source-text";
   source.href=charterSource;
+  if(frame?.rooms?.some(room=>room.id==="steward"&&roomStatus(room)==="open")) {
+    const link=html("a","room-shelf-link","See standing orders at the Steward’s Desk",html("p","small",undefined,panel));
+    link.id="charter-steward-link";
+    link.href="#room/steward";
+  }
   const rulesTitle=current?"Rules in force in the latest published record":`Rules in force at event ${frame.seq}`;
   const rulesHeading=html("h4","",rulesTitle,panel);
   rulesHeading.id="charter-rules-heading";
