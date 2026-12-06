@@ -78,9 +78,32 @@ class SceneTests(unittest.TestCase):
         projection = record(); projection['frames'][0]['rooms'] = []
         body = scene.render(projection, {'projects': []})
         self.assertNotIn('<svg', body)
+        self.assertNotIn('hall-in-words', body)
         self.assertIn('People without a recorded room', body)
         self.assertEqual(scene.point(0, 0), [470, 140])
         self.assertEqual(scene.point(100, 100, 62), [470, 164])
+
+    def test_ground_floor_reading_in_dated_page(self):
+        projection = json.loads((ROOT / 'previews/first-page/record.json').read_text())
+        body = scene.render(projection, {'projects': []})
+        reading = body.split('<section id="hall-in-words"', 1)[1].split('</section>', 1)[0]
+        self.assertIn('Ground floor at event 67339', reading)
+        self.assertIn('Read the room record for The Long Table</a> (open). '
+                      'Across the hall: No doorway. Next on this side: No further doorway.', reading)
+        self.assertNotIn('<svg', reading)
+        self.assertTrue(set(Links(reading).fragments) <= set(Links(body).ids))
+        self.assertIn('href="#hall-in-words">Read the ground floor', body)
+
+        frame = projection['frames'][-1]
+        frame['rooms'].extend([
+            {'id': 'tool:shed', 'name': 'Tool Shed & Store', 'floor': 0, 'status': 'closed'},
+            {'id': 'bench', 'name': 'Repair Bench', 'floor': 0},
+        ])
+        body = scene.render(projection, {'projects': []})
+        reading = body.split('<section id="hall-in-words"', 1)[1].split('</section>', 1)[0]
+        self.assertIn('Across the hall: Tool Shed &amp; Store. Next on this side: Repair Bench.', reading)
+        self.assertIn('href="#room/tool:shed">Read the room record for Tool Shed &amp; Store</a> (closed)', reading)
+        self.assertTrue(set(Links(reading).fragments) <= set(Links(body).ids))
 
     def test_composed_size_budget_includes_drawing(self):
         from unittest.mock import patch
