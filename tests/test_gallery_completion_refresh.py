@@ -15,7 +15,7 @@ import json
 import shutil
 from pathlib import Path
 
-from tests import test_gallery_picture as picture
+from tests.house_page_stage import DEFAULT_HOUSE_JS, node_available, run_stage
 
 
 def write_fixture(destination):
@@ -56,9 +56,43 @@ for(const [id,changed] of [['trial-refresh',false],['trial-changed',true]])docum
     (base / 'steps.json').write_text(json.dumps(steps))
 
 
-@unittest.skipUnless(picture.shutil.which('node'), 'Node executes the renderer')
+@unittest.skipUnless(node_available(), 'Node executes the renderer')
 class GalleryCompletionRefreshTests(unittest.TestCase):
-    run_renderer = picture.GalleryPictureTests.run_renderer
+    source = DEFAULT_HOUSE_JS
+
+    def run_renderer(self, checks):
+        site = DEFAULT_HOUSE_JS.parent
+        manifest = (site / 'projects.json').read_text()
+        run_stage(
+            """
+const roomView = mount('house-view', 'section', {class: 'page-view'});
+const galleryView = mount('gallery-view', 'section', {class: 'page-view', hidden: ''});
+const roomRoot = document.createElement('div');
+roomRoot.id = 'room-content';
+roomView.appendChild(roomRoot);
+Object.assign(ctx, {all, toggle, deliverToggle, redraw, roomRoot, galleryView});
+run(""" + json.dumps(f"""
+const manifest = {manifest};
+const root = roomRoot;
+catalog = manifest.projects;
+current = true;
+frame = {{seq: 90, rooms: [{{id: 'gallery', name: 'The Gallery', status: 'open'}}],
+ residents: [], tasks: [], scars: [],
+ shelf: {{projects: manifest.projects.map(p => ({{idea: p.id, status: 'done'}}))}}}};
+const show = () => {{root.replaceChildren(); renderGalleryRoom(root);}};
+const mountCollection = (host = galleryView) => {{
+  const box = document.createElement('div');
+  box.id = 'creations';
+  host.appendChild(box);
+  return box;
+}};
+lighting = drawHouse = renderViewContext = renderRecentGrowth = renderLately = () => {{}};
+""" + checks) + """);
+assertUniqueIds();
+""",
+            source=self.source,
+            extra_scripts=[site / 'gallery-room.js'],
+        )
 
     SETUP = r'''
 const chapter={id:'every-promise-two-endings',title:'Every Promise Has Two Endings — Opening chapter',
@@ -69,15 +103,13 @@ catalog=[...catalog.filter(p=>p.id!==chapter.id),chapter];
 frame.shelf.projects.push({id:'long-story',idea:chapter.id,status:'active',stage:1,
  completed:[{stage:0,sequence:80,evidence:'reviewed-opening',milestone:'The bridge and its next morning.'}]});
 lighting=drawHouse=renderViewContext=renderRecentGrowth=renderLately=()=>{};
-const record=()=>all(root).find(n=>n.tag==='details'&&text(n).includes('completion record'));
+const record=(host=root)=>all(host).find(n=>n.tag==='details'&&n.textContent.includes('completion record'));
 const summaryOf=d=>d&&d.children.find(n=>n.tag==='summary');
 '''
 
     def test_action_link_focus_survives_refresh_in_each_mounted_view(self):
         self.run_renderer(self.SETUP + r'''
-const room=root,collection=new Element('section');
-document.body.appendChild(room);document.body.appendChild(collection);
-nodes.creations=collection;
+const room=root,collection=mountCollection();
 roomPanel=show;
 renderAuxiliaryViews=renderCollection;
 render=()=>{roomPanel();renderAuxiliaryViews();};
@@ -89,7 +121,7 @@ for(const host of [room,collection]) {
   for(const changed of [true,false]) {
     const before=action(host);
     before.focus();
-    refreshView(changed);
+    redraw(() => refreshView(changed));
     assert.notEqual(action(host),before,'refresh replaces the action link');
     assert.equal(document.activeElement,action(host),'focus returns to the link in the same view');
   }
@@ -103,7 +135,7 @@ show();
 assert(record(),'completion record renders in the Gallery room');
 assert.equal(record().open,false,'completion record starts closed');
 assert(summaryOf(record()).id?.startsWith('gallery-'),'summary carries a gallery- id for focus restore');
-record().open=true;record().listeners.toggle();
+toggle(record(),true);
 summaryOf(record()).focus();
 frame={...frame,seq:91};refreshView(true);
 assert.equal(record().open,true,'opened record stays open after a new record');
@@ -111,7 +143,7 @@ assert.equal(document.activeElement,summaryOf(record()),'summary keeps focus aft
 frame={...frame,seq:92};refreshView(false);
 assert.equal(record().open,true,'opened record stays open after an unchanged check');
 assert.equal(document.activeElement,summaryOf(record()),'summary keeps focus after an unchanged check');
-record().open=false;record().listeners.toggle();
+toggle(record(),false);
 frame={...frame,seq:93};refreshView(true);
 assert.equal(record().open,false,'closed record stays closed');
 ''')
@@ -119,13 +151,15 @@ assert.equal(record().open,false,'closed record stays closed');
     def test_collection_path_keeps_record_open(self):
         self.run_renderer(self.SETUP + r'''
 roomPanel=()=>{};render=renderCollection;
-nodes.creations=root;renderCollection();
-assert(record(),'completion record renders in the collection');
-record().open=true;record().listeners.toggle();
-summaryOf(record()).focus();
+root.parentNode.hidden=true;galleryView.hidden=false;
+const collection=mountCollection();
+renderCollection();
+assert(record(collection),'completion record renders in the collection');
+toggle(record(collection),true);
+summaryOf(record(collection)).focus();
 frame={...frame,seq:91};refreshView(false);
-assert.equal(record().open,true,'collection record stays open after a refresh');
-assert.equal(document.activeElement,summaryOf(record()),'collection summary keeps focus');
+assert.equal(record(collection).open,true,'collection record stays open after a refresh');
+assert.equal(document.activeElement,summaryOf(record(collection)),'collection summary keeps focus');
 ''')
 
     def test_focus_stays_in_each_view_with_both_copies_mounted(self):
@@ -133,20 +167,20 @@ assert.equal(document.activeElement,summaryOf(record()),'collection summary keep
             for focused in ('room', 'collection'):
                 with self.subTest(changed=changed, focused=focused):
                     self.run_renderer(self.SETUP + r''' 
-const roomHost=new Element('div'),collectionHost=new Element('div');
-root.appendChild(roomHost);root.appendChild(collectionHost);
-nodes.creations=collectionHost;
+const roomHost=root,collectionHost=mountCollection();
+root.parentNode.hidden=FOCUSED!=='room';
+galleryView.hidden=FOCUSED!=='collection';
 const rebuildBoth=()=>{
  roomHost.replaceChildren();renderGalleryRoom(roomHost);renderCollection();
 };
 render=rebuildBoth;roomPanel=()=>{};renderAuxiliaryViews=rebuildBoth;
 rebuildBoth();
-const summaryIn=host=>all(host).find(n=>n.tag==='summary'&&text(n).includes('Chapter completion record'));
-const detailIn=host=>all(host).find(n=>n.tag==='details'&&text(n).includes('Chapter completion record'));
+const summaryIn=host=>all(host).find(n=>n.tag==='summary'&&n.textContent.includes('Chapter completion record'));
+const detailIn=host=>all(host).find(n=>n.tag==='details'&&n.textContent.includes('Chapter completion record'));
 assert(summaryIn(roomHost)&&summaryIn(collectionHost));
 const host=FOCUSED==='room'?roomHost:collectionHost;
-detailIn(host).open=true;detailIn(host).listeners.toggle();
-summaryIn(host).focus();refreshView(CHANGED);
+toggle(detailIn(host),true);
+summaryIn(host).focus();redraw(() => refreshView(CHANGED));
 assert(document.activeElement===summaryIn(host),'focus stays in its visible view');
 assert.notEqual(summaryIn(roomHost).id,summaryIn(collectionHost).id,'mounted summaries have distinct ids');
 assert(detailIn(host).open,'focused completion stays open');
@@ -154,25 +188,24 @@ assert(detailIn(host).open,'focused completion stays open');
 
     def test_pending_toggle_survives_either_live_refresh_in_the_visible_gallery(self):
         self.run_renderer(self.SETUP + r"""
-const room=root,collection=new Element('section');
-nodes.creations=collection;
+const room=root,collection=mountCollection();
 roomPanel=show;renderAuxiliaryViews=renderCollection;
 render=()=>{roomPanel();renderAuxiliaryViews();};
-const detail=host=>all(host).find(n=>n.tag==='details'&&text(n).includes('Chapter completion record'));
+const detail=host=>all(host).find(n=>n.tag==='details'&&n.textContent.includes('Chapter completion record'));
 selected='gallery';
-document.body.appendChild(room);document.body.appendChild(collection);
-for(const [host,id] of [[room,'house-view'],[collection,'gallery-view']]) {
-  document.querySelector=()=>({id,querySelectorAll:()=>all(host).filter(n=>n.tag==='details')});
+for(const host of [room,collection]) {
+  room.parentNode.hidden=host!==room;
+  galleryView.hidden=host!==collection;
   for(const changed of [true,false]) {
     render();
     const before=detail(host);
-    before.open=true;
+    toggle(before,true,{deliver:false});
     summaryOf(before).focus();
-    refreshView(changed);
+    redraw(() => refreshView(changed));
     assert(detail(host).open,'pending open survives');
     assert.equal(document.activeElement,summaryOf(detail(host)));
-    detail(host).open=false;
-    refreshView(changed);
+    toggle(detail(host),false,{deliver:false});
+    redraw(() => refreshView(changed));
     assert(!detail(host).open,'pending close survives despite the hidden copy');
   }
 }
@@ -180,10 +213,12 @@ for(const [host,id] of [[room,'house-view'],[collection,'gallery-view']]) {
 
     def test_removed_toggle_cannot_erase_open_state_or_affect_another_entry(self):
         self.run_renderer(self.SETUP + r'''
-show();const old=record();old.open=true;old.listeners.toggle();
-show();assert(record().open);old.isConnected=false;old.open=false;old.listeners.toggle();
+show();const old=record();toggle(old,true);
+show();assert(record().open);
+assert.equal(old.isConnected,false,'the replaced record is detached');
+toggle(old,false,{deliver:false});deliverToggle(old);
 show();assert(record().open,'queued toggle from removed record is ignored');
-record().open=false;record().listeners.toggle();show();assert(!record().open);
+toggle(record(),false);show();assert(!record().open);
 const other={...chapter,id:'other-chapter',completedChapter:{milestone:'Other',sequence:81,evidence:'other'}};
 renderCreationCard(other,root);
 assert(!all(root).filter(n=>n.tag==='details').at(-1).open,'separate entry starts closed');
@@ -192,8 +227,8 @@ assert(!all(root).filter(n=>n.tag==='details').at(-1).open,'separate entry start
     def test_record_absent_without_completion_receipt(self):
         self.run_renderer(r'''
 frame.shelf.projects=manifest.projects.map(p=>({id:'x-'+p.id,idea:p.id,status:'done',completed:[{sequence:85}]}));
-nodes.creations=root;renderCollection();
-assert(!all(root).some(n=>n.tag==='details'&&text(n).includes('completion record')),
+const collection=mountCollection();renderCollection();
+assert(!all(collection).some(n=>n.tag==='details'&&n.textContent.includes('completion record')),
   'no completion record without a chapter receipt');
 ''')
 
@@ -206,8 +241,8 @@ const entry={id:'what-a-blended-colour-can-say',title:'What a Blended Colour Can
 catalog=[...catalog.filter(p=>p.id!==entry.id),entry];
 frame.shelf.projects.push({id:'blend',idea:entry.id,status:'done',
  completed:[{stage:0,sequence:87,evidence:'reviewed-first-legend',milestone:'The first legend is complete.'}]});
-nodes.creations=root;renderCollection();
-const milestones=all(root).filter(n=>n.tag==='details'&&text(n).includes('Milestone completion record'));
+const collection=mountCollection();renderCollection();
+const milestones=all(collection).filter(n=>n.tag==='details'&&n.textContent.includes('Milestone completion record'));
 assert(milestones.length,'milestone completion record renders');
 assert.equal(milestones[0].open,false,'milestone record starts closed');
 ''')
@@ -215,10 +250,12 @@ assert.equal(milestones[0].open,false,'milestone record starts closed');
     def test_closed_record_stays_closed_in_collection(self):
         self.run_renderer(self.SETUP + r'''
 roomPanel=()=>{};render=renderCollection;
-nodes.creations=root;renderCollection();
-assert.equal(record().open,false,'collection record starts closed');
+root.parentNode.hidden=true;galleryView.hidden=false;
+const collection=mountCollection();
+renderCollection();
+assert.equal(record(collection).open,false,'collection record starts closed');
 frame={...frame,seq:91};refreshView(false);
-assert.equal(record().open,false,'closed collection record stays closed');
+assert.equal(record(collection).open,false,'closed collection record stays closed');
 assert(!document.activeElement||document.activeElement.id!=='gallery-completion-every-promise-two-endings',
  'no focus steal when nothing was focused');
 ''')
