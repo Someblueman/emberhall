@@ -7,6 +7,7 @@ import fcntl
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import time
 import uuid
@@ -21,6 +22,8 @@ REF = "refs/heads/house-ledger"
 ANCHOR = "refs/house/foundation"
 ZERO = "0" * 40
 VERIFY_BATCH = 512
+DEFAULT_CHECKPOINT_SUBDIR = "house-home"
+_AUTO_CHECKPOINT = object()
 
 
 class _LazyEventPrefix:
@@ -53,10 +56,19 @@ class _LazyEventPrefix:
 
 
 class Record:
-    def __init__(self, root: str | Path = ".", *, checkpoint_dir: str | Path | None = None) -> None:
+    def __init__(self, root: str | Path = ".", *,
+                 checkpoint_dir: str | Path | None | object = _AUTO_CHECKPOINT) -> None:
         record_work.initialize(self)
         self.root = Path(root).resolve()
-        self.checkpoint_dir = None if checkpoint_dir is None else Path(checkpoint_dir).absolute()
+        if checkpoint_dir is _AUTO_CHECKPOINT:
+            self._auto_checkpoint = True
+            self.checkpoint_dir: Path | None = None
+        elif checkpoint_dir is None:
+            self._auto_checkpoint = False
+            self.checkpoint_dir = None
+        else:
+            self._auto_checkpoint = False
+            self.checkpoint_dir = Path(checkpoint_dir).absolute()
         self.gitdir = Path(self.git("rev-parse", "--absolute-git-dir").decode().strip())
         self.common = Path(self.git("rev-parse", "--path-format=absolute",
                                     "--git-common-dir").decode().strip())
@@ -227,12 +239,34 @@ class Record:
         require(bool(commits) and commits[0] == anchor, "foundation anchor mismatch")
         return head, anchor, commits
 
+    def _active_checkpoint_dir(self) -> Path | None:
+        """Return the configured checkpoint directory, or auto-discover a keyed private house-home."""
+        explicit = getattr(self, "checkpoint_dir", None)
+        if explicit is not None:
+            return explicit
+        if not getattr(self, "_auto_checkpoint", False):
+            return None
+        folder = self.common / DEFAULT_CHECKPOINT_SUBDIR
+        try:
+            info = os.lstat(folder)
+        except OSError:
+            return None
+        if (not stat.S_ISDIR(info.st_mode)
+                or stat.S_ISLNK(info.st_mode)
+                or info.st_uid != os.getuid()
+                or info.st_mode & 0o077):
+            return None
+        if record_checkpoint.read_key(folder) is None:
+            return None
+        return folder
+
     def _maybe_save_checkpoint(self, anchor: str, commits: list[str], state: dict) -> None:
-        if self.checkpoint_dir is None or not commits:
+        folder = self._active_checkpoint_dir()
+        if folder is None or not commits:
             return
         try:
             record_checkpoint.save_checkpoint(
-                self.checkpoint_dir, anchor, commits[-1], len(commits), state
+                folder, anchor, commits[-1], len(commits), state
             )
         except (OSError, ValueError, TypeError, KeyError, RuntimeError, ImportError, zipfile.BadZipFile):
             # The checkpoint is optional. The verified Git state is still usable.
@@ -257,9 +291,10 @@ class Record:
             kept_events = kept.get("events")
         else:
             require(not extension_only or kept is None, "journal no longer extends retained replay")
+            folder = self._active_checkpoint_dir()
             loaded = (
-                record_checkpoint.load_checkpoint(self.checkpoint_dir, anchor, commits)
-                if self.checkpoint_dir is not None
+                record_checkpoint.load_checkpoint(folder, anchor, commits)
+                if folder is not None
                 else None
             )
             if loaded is not None:
@@ -343,7 +378,7 @@ class Record:
         """Append an event, optionally checking current state under the writer lock."""
         request = request or str(uuid.uuid4())
         with self.locked():
-            if self.checkpoint_dir is not None and not self._uses_legacy_read_hook():
+            if not self._uses_legacy_read_hook():
                 state, commits, head = self._verified_state()
                 if request in state["receipts"]:
                     sequence = state["receipts"][request]
@@ -413,7 +448,7 @@ class Record:
                             "selected checkpoint is outside the bundle's first-parent history")
                     refs[REF] = selected_head
                 # Validate the imported chain using an isolated Record view.
-                reader = Record(self.root)
+                reader = Record(self.root, checkpoint_dir=None)
                 original_ref = reader.ref
                 reader.ref = lambda name: refs[name] if name in refs else original_ref(name)
                 state, _, head = reader.read()

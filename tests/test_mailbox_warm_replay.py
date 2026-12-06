@@ -78,12 +78,14 @@ class WarmMailboxTests(HouseCase):
 
     def test_warm_mutation_reads_only_inside_locked_append(self):
         mailbox.snapshot(self.record)
-        with patch.object(self.record, "read", wraps=self.record.read) as reads, \
+        with patch.object(self.record, "read", side_effect=AssertionError("full read")), \
+                patch.object(self.record, "_verified_state",
+                             wraps=self.record._verified_state) as state_reads, \
                 patch.object(self.record, "locked", wraps=self.record.locked) as locks:
             response = self.call("say", "--as", "alice", "One locked read")
         self.assertTrue(response["ok"], response)
         self.assertEqual(1, locks.call_count)
-        self.assertEqual(1, reads.call_count)
+        self.assertEqual(1, state_reads.call_count)
 
     def test_returned_data_cannot_change_later_results_or_replay(self):
         mailbox.snapshot(self.record)
