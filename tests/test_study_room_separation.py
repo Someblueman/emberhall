@@ -85,6 +85,31 @@ assert.match(text(root),/6 of 6 ideas match/);
 assert.match(text(root),/Checked idea/);
 ''')
 
+    def test_promise_filter_combines_with_search_and_keeps_comparison(self):
+        self.run_renderer(r'''
+ideas.find(idea=>idea.id==='second').brief={...brief,worth:'fun'};
+show();
+get('study-compare-add-checked').listeners.click();
+let worth=get('study-worth');
+worth.value='fun';worth.listeners.change();
+assert.match(get('study-results').textContent,/1 of 6 ideas match/);
+assert.ok(get('study-compare-add-second'));
+assert.equal(get('study-compare-add-checked'),null);
+assert.match(text(get('study-comparison')),/Checked idea/);
+const search=get('study-search');
+search.value='no matching proposal';search.listeners.input();
+assert.match(get('study-results').textContent,/0 of 6 ideas match/);
+show();
+worth=get('study-worth');
+assert.equal(worth.value,'fun');
+get('study-reset').listeners.click();
+assert.equal(worth.value,'all');
+assert.match(get('study-results').textContent,/6 of 6 ideas match/);
+worth.value='unrecorded';worth.listeners.change();
+assert.match(get('study-results').textContent,/3 of 6 ideas match/);
+assert.ok(get('study-compare-add-legacy'));
+''')
+
     def test_missing_incompatible_and_throwing_study_asset_stays_local_and_leaves_workshop_usable(self):
         self.run_renderer(r'''
 const content=new Element('div');
