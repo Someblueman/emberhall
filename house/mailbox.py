@@ -14,7 +14,7 @@ import sys
 import time
 import uuid
 
-from .__main__ import parser, run as dispatch
+from .__main__ import parser, read_state_head, run as dispatch
 from .record import REF, Record
 from .resident_actions import ACTIONS
 from .files import workspace_location
@@ -232,7 +232,32 @@ def snapshot(record: Record):
     if cached is None or cached[2] != head:
         cached = record.read()
         record._mailbox_snapshot = cached
+    record._mailbox_state_snapshot = (cached[0], cached[2])
     return cached
+
+
+def state_snapshot(record: Record) -> tuple[dict, str]:
+    cached = getattr(record, "_mailbox_state_snapshot", None)
+    head = record.ref(REF)
+    if cached is None or cached[1] != head:
+        cached = read_state_head(record)
+        record._mailbox_state_snapshot = cached
+    return cached
+
+
+def _read_events_from(record: Record, resident: str, start: int, end: int) -> list[dict]:
+    """Read only events[start:end] in bounded pages without materializing full history."""
+    collected: list[dict] = []
+    cursor = max(0, start)
+    while cursor < end:
+        batch = min(200, end - cursor)
+        page, _ = record.read_page(resident, after=cursor, limit=batch)
+        items = page["events"]
+        if not items:
+            break
+        collected.extend(items)
+        cursor = page["through"]
+    return collected
 
 
 def release(record: Record, run: str) -> None:
@@ -267,7 +292,7 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
             pass  # Safe read: re-execute so a lost delivery still answers in full.
         else:
             return current
-    state, events, head = snapshot(record)
+    state, head = state_snapshot(record)
     try:
         if args.command in ACTIONS:
             from . import mailbox_jobs
@@ -289,14 +314,20 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
             args.request = "mailbox-" + run + "-" + key
             if args.request in state["receipts"]:
                 sequence = state["receipts"][args.request]
-                previous = events[sequence - 1]
+                page, _ = record.read_page(resident, after=sequence - 1, limit=1)
+                previous = page["events"][0]
                 if previous["actor"] != resident or previous["op"] != args.command:
                     raise ValueError("mailbox receipt does not match its assigned command")
                 result = {"request": args.request, "sequence": sequence, "replayed": True}
             else:
                 if args.command == "sleep":
                     from . import stay
-                    stay.gate(state, events, run, args.note, receipts)
+                    if stay.needs_events(state, run):
+                        started = state["life"]["runs"][run]["started_sequence"]
+                        tail = _read_events_from(record, resident, started, state["sequence"])
+                        stay.gate(state, stay.tail_events(started, tail), run, args.note, receipts)
+                    else:
+                        stay.gate(state, [], run, args.note, receipts)
                     from .providers import housekeeping_changed
                     if housekeeping_changed(state):
                         from .mailbox_jobs import unfinished_changes
@@ -434,7 +465,7 @@ def service(record: Record, private: Path, run: str) -> int:
     """Service at most 32 requests for one accepted active run, without waiting."""
     if private != record.common / "house-home" or RUN.fullmatch(run) is None:
         raise ValueError("invalid coordinator mailbox root or run")
-    state = snapshot(record)[0]
+    state = state_snapshot(record)[0]
     item = state.get("life", {}).get("runs", {}).get(run)
     if not item or item["status"] != "active" or "launched_sequence" not in item:
         release(record, run)

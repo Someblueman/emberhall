@@ -164,7 +164,8 @@ class MailboxTests(MailboxCase):
         saved = self.private / self.run / "mailbox" / request.name
         first_deadline = json.loads(saved.read_text())["deadline"]
         fresh = Record(self.repo)
-        with patch.object(fresh, "read", wraps=fresh.read) as reads:
+        with patch.object(fresh, "read", side_effect=AssertionError("full read")), \
+                patch.object(fresh, "read_state", wraps=fresh.read_state) as reads:
             for _ in range(5):
                 mailbox.service(fresh, self.private, self.run)
             self.assertEqual(reads.call_count, 1)

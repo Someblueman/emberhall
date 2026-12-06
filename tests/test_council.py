@@ -274,7 +274,7 @@ class CouncilTests(unittest.TestCase):
         self.authorize()
         args = parser().parse_args(["rules"])
         with patch("house.__main__.Record") as record:
-            record.return_value.read.return_value = (self.state, [], "")
+            record.return_value.read_state.return_value = self.state
             before = run(args)["governing_process"]["requirements"]
             self.state["maintenance"] = {"migrations": {council.QUICK_RENOVATIONS: {}}}
             after = run(args)["governing_process"]["requirements"]

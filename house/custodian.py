@@ -11,7 +11,7 @@ import re
 import signal
 import sys
 
-from .__main__ import briefing
+from .__main__ import briefing, read_state_head
 from .governance import ballot, canonical
 from .model import require, string
 from .record import ANCHOR, Record
@@ -49,6 +49,21 @@ def finite(value: str) -> float:
     return number
 
 
+def _trim_page(items: list[dict], cursor: int, latest: int) -> dict:
+    selected = []
+    used = 0
+    for item in items:
+        size = len(canonical(item)) + 1
+        if used + size > MAX_RESPONSE - 4096:
+            break
+        selected.append(item)
+        used += size
+    require(bool(selected) or cursor == latest, "event exceeds response page budget")
+    through = cursor + len(selected)
+    return {"through": through, "latest": latest, "has_more": through < latest,
+            "events": selected}
+
+
 def read_page(state: dict, events: list[dict], resident: str, data: dict) -> dict:
     fields(data, {"after", "limit"})
     cursor = data["after"]
@@ -57,23 +72,14 @@ def read_page(state: dict, events: list[dict], resident: str, data: dict) -> dic
     require(type(cursor) is int and 0 <= cursor <= len(events), "invalid read cursor")
     limit = data["limit"]
     require(type(limit) is int and 1 <= limit <= 200, "invalid read limit")
-    selected = []
-    used = 0
+    summaries = []
     for sequence, event in enumerate(events[cursor:cursor + limit], cursor + 1):
         body = dict(event["data"])
         if "artifacts" in body:
             body["artifacts"] = {name: {"sha256": item["sha256"]}
                                  for name, item in body["artifacts"].items()}
-        item = {**event, "data": body, "sequence": sequence}
-        size = len(canonical(item)) + 1
-        if used + size > MAX_RESPONSE - 4096:
-            break
-        selected.append(item)
-        used += size
-    require(bool(selected) or cursor == len(events), "event exceeds response page budget")
-    through = cursor + len(selected)
-    return {"through": through, "latest": len(events), "has_more": through < len(events),
-            "events": selected}
+        summaries.append({**event, "data": body, "sequence": sequence})
+    return _trim_page(summaries, cursor, len(events))
 
 
 def handle(record: Record, anchor: str, resident: str, request: dict) -> dict:
@@ -85,38 +91,52 @@ def handle(record: Record, anchor: str, resident: str, request: dict) -> dict:
     data = request["data"]
     require(isinstance(data, dict), "invalid data")
     require(record.ref(ANCHOR) == anchor, "foundation anchor mismatch")
-    state, events, head = record.read()
-    require(request["house"] == state["house_id"], "house binding mismatch")
-    if action in ("verify", "status", "rules"):
-        fields(data, set())
-        if action == "verify":
-            result = {"valid": True, "events": len(events), "head": head,
-                      "house": state["house_id"], "rule_revision": state["rule_revision"]}
-        elif action == "status":
-            result = briefing(state)
-        else:
-            result = {"revision": state["rule_revision"], "text": state["rules"]}
-    elif action == "read":
-        result = read_page(state, events, resident, data)
-    elif action == "receipt":
+    if action == "receipt":
+        state, events, _ = record.read()
+        require(request["house"] == state["house_id"], "house binding mismatch")
         fields(data, {"id"})
         sequence = state["receipts"][string(data, "id", 200)]
         result = {"sequence": sequence, "event": events[sequence - 1]}
-    elif action == "ballot":
-        fields(data, {"proposal"})
-        payload = ballot(state, string(data, "proposal", 100))
-        result = {"payload_base64": base64.b64encode(payload).decode()}
-    elif action == "append":
-        fields(data, {"operation", "body"})
-        operation = string(data, "operation", 40)
-        require(operation in BODY_FIELDS, "operation is not available to residents")
-        expected = BODY_FIELDS[operation]
-        if operation == "learn" and isinstance(data["body"], dict) and "artifacts" in data["body"]:
-            expected = expected | {"artifacts"}
-        fields(data["body"], expected)
-        result = record.append(operation, resident, data["body"], request_id)
+    elif action == "verify":
+        state, head = read_state_head(record)
+        require(request["house"] == state["house_id"], "house binding mismatch")
+        fields(data, set())
+        result = {"valid": True, "events": state["sequence"], "head": head,
+                  "house": state["house_id"], "rule_revision": state["rule_revision"]}
     else:
-        raise ValueError("action is not available to residents")
+        state = record.read_state()
+        require(request["house"] == state["house_id"], "house binding mismatch")
+        if action in ("status", "rules"):
+            fields(data, set())
+            if action == "status":
+                result = briefing(state)
+            else:
+                result = {"revision": state["rule_revision"], "text": state["rules"]}
+        elif action == "read":
+            fields(data, {"after", "limit"})
+            cursor = data["after"]
+            if cursor is None:
+                cursor = state["residents"][resident]["cursor"]
+            require(type(cursor) is int and 0 <= cursor <= state["sequence"], "invalid read cursor")
+            limit = data["limit"]
+            require(type(limit) is int and 1 <= limit <= 200, "invalid read limit")
+            page, _ = record.read_page(resident, after=cursor, limit=limit)
+            result = _trim_page(page["events"], cursor, page["latest"])
+        elif action == "ballot":
+            fields(data, {"proposal"})
+            payload = ballot(state, string(data, "proposal", 100))
+            result = {"payload_base64": base64.b64encode(payload).decode()}
+        elif action == "append":
+            fields(data, {"operation", "body"})
+            operation = string(data, "operation", 40)
+            require(operation in BODY_FIELDS, "operation is not available to residents")
+            expected = BODY_FIELDS[operation]
+            if operation == "learn" and isinstance(data["body"], dict) and "artifacts" in data["body"]:
+                expected = expected | {"artifacts"}
+            fields(data["body"], expected)
+            result = record.append(operation, resident, data["body"], request_id)
+        else:
+            raise ValueError("action is not available to residents")
     return {"version": 1, "ok": True, "house": state["house_id"], "resident": resident,
             "request": request_id, "result": result}
 

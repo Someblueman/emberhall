@@ -201,6 +201,18 @@ def briefing(state: dict, *, observed_at: float | None = None) -> dict:
                            else "owner signatures" if state["owner_key"] else "sealed")}
 
 
+def read_state_head(record: Record) -> tuple[dict, str]:
+    """Read verified state and its matching journal head without loading events."""
+    for _ in range(8):
+        before = record.ref(REF)
+        state = record.read_state()
+        after = record.ref(REF)
+        if before is not None and before == after:
+            return state, after
+    state, _, head = record.read()
+    return state, head
+
+
 def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
     # Mailbox dispatch shares the coordinator's verified incremental replay.
     # Readers return caller-owned projections; append() uses locked validation.
@@ -220,9 +232,13 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
     if command in {"life", "shelf"}:
         return record.append(command, args.actor, json.loads(args.data), args.request)
     if command in {"arrive", "rename", "wake", "sleep", "say", "task", "ready", "withdraw", "claim",
-                   "renew", "release", "finish", "learn", "review", "supersede"}:
+                   "renew", "release", "finish", "learn", "review", "supersede", "propose", "ratify"}:
         # These commands need no projection before append's locked read.
         return append_command(record, args)
+    if command == "review-complete":
+        from .review_completion import complete
+
+        return complete(record, args.task, args.actor, args.token, args.request or f"review-complete-{args.task}-{args.actor}")
     if command in {"read", "digest"}:
         page, head = record.read_page(args.actor, after=args.after, limit=args.limit)
         if command == "digest":
@@ -232,8 +248,8 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                 "next": f"read --as {args.actor} --after {cursor} --limit {args.limit}",
                 "note": "A summary is not acknowledgement. Read cited raw events before advancing your sleep cursor."}
         return page
-    state, events, head = record.read()
     if command == "wait":
+        state, head = read_state_head(record)
         if args.actor not in state["residents"] or not 0 <= args.after <= state["sequence"]:
             raise ValueError("invalid waiting resident or cursor")
         if not 1 <= args.seconds <= 3600:
@@ -242,7 +258,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         while state["sequence"] <= args.after and time.monotonic() < deadline:
             time.sleep(min(2, max(0, deadline - time.monotonic())))
             if record.ref(REF) != head:
-                state, events, head = record.read()
+                state, head = read_state_head(record)
         return {"changed": state["sequence"] > args.after, "through": state["sequence"],
                 "head": head, "note": "Resident process waited; no model call was required."}
     if command == "status":
@@ -254,11 +270,13 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         if args.since is not None:
             if args.snapshot is not None:
                 raise ValueError("status --since cannot be combined with --snapshot")
+            state, events, head = record.read()
             from .status_delta import status_delta
             return status_delta(state, events, head, args.since, args.base_at,
                                 args.base_sha256, time.time(), briefing)
         if args.base_at is not None or args.base_sha256 is not None:
             raise ValueError("status base options require --since")
+        state, head = read_state_head(record)
         if args.snapshot is not None:
             from .status_snapshot import snapshot_page
             return snapshot_page(head, args.snapshot, lambda at: briefing(state, observed_at=at))
@@ -296,9 +314,11 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             raise ValueError("status --limit and --offset require --tasks, --shelf or --queue")
         return briefing(state)
     if command == "verify":
-        return {"valid": True, "events": len(events), "head": head,
+        state, head = read_state_head(record)
+        return {"valid": True, "events": state["sequence"], "head": head,
                 "house": state["house_id"], "rule_revision": state["rule_revision"]}
     if command == "rules":
+        state = record.read_state()
         result = {"revision": state["rule_revision"], "text": state["rules"]}
         if "council" in state:
             from .council import veto_window
@@ -317,6 +337,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             }
         return result
     if command == "lens":
+        state, events, head = record.read()
         from .hearth_lens import build_trace
         if not 1 <= args.limit <= 200 or (args.before is not None and args.before < 1):
             raise ValueError("limit must be 1..200 and before must be positive")
@@ -325,17 +346,21 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         return build_trace(state, events, head, task=args.task, resident=args.resident,
                            limit=args.limit, before=args.before)
     if command == "ballot":
+        state = record.read_state()
         sys.stdout.buffer.write(ballot(state, args.proposal))
         return None
     if command == "receipt":
+        state, events, _ = record.read()
         seq = state["receipts"][args.request]
         return {"sequence": seq, "event": events[seq - 1]}
     if command == "lesson":
+        state = record.read_state()
         from .lesson_evidence import read
         if (args.artifact is None) != (args.output is None):
             raise ValueError("fetch requires both --artifact and --output")
         return read(state, args.lesson, args.actor, args.artifact)
     if command == "extract":
+        state = record.read_state()
         task = state["tasks"][args.task]
         if task["status"] != "done":
             raise ValueError("task has no accepted artifacts")
@@ -348,6 +373,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                 output.write(base64.b64decode(content["base64"], validate=True))
         return {"directory": str(target), "files": sorted(task["artifacts"])}
     if command == "adopt":
+        state = record.read_state()
         raw = Path(args.path).read_bytes()
         if len(raw) > 1000000:
             raise ValueError("seed exceeds 1 MB")
@@ -379,6 +405,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         return {"adopted": len(receipts), "receipts": receipts,
                 "notice": "Imported as unreviewed advice; rules and authority unchanged."}
     if command == "seed":
+        state, head = read_state_head(record)
         # No residents, task history, claims, authority, or contested/unreviewed lore.
         lessons = [{"key": item["key"], "claim": item["claim"], "evidence": item["evidence"],
                     "source_lesson": key}
@@ -391,10 +418,6 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             json.dump(seed, output, indent=2)
             output.write("\n")
         return {"path": args.path, "lessons": len(lessons)}
-    if command == "review-complete":
-        from .review_completion import complete
-
-        return complete(record, args.task, args.actor, args.token, args.request or f"review-complete-{args.task}-{args.actor}")
     return append_command(record, args)
 
 

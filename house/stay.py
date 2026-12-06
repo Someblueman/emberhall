@@ -30,6 +30,47 @@ class NotYet(ValueError):
     """A sleep asked for before the stretch is over; the text says what to do next."""
 
 
+class _TailEvents:
+    """Read-only tail view representing events[offset:] under full-journal indexing."""
+    __slots__ = ("_offset", "_items")
+
+    def __init__(self, offset: int, items: list[dict]) -> None:
+        self._offset = max(0, offset)
+        self._items = items
+
+    def __getitem__(self, key):
+        if isinstance(key, slice):
+            start = None if key.start is None else max(0, key.start - self._offset)
+            stop = None if key.stop is None else max(0, key.stop - self._offset)
+            return self._items[slice(start, stop, key.step)]
+        index = key - self._offset
+        if index < 0:
+            raise IndexError("event index precedes tail offset")
+        return self._items[index]
+
+    def __len__(self) -> int:
+        return self._offset + len(self._items)
+
+
+def tail_events(offset: int, items: list[dict]) -> _TailEvents:
+    """Wrap a bounded tail slice so stay helpers can slice from started_sequence."""
+    return _TailEvents(offset, items)
+
+
+def needs_events(state: dict, run: str) -> bool:
+    """Whether stretch() needs claim events from started_sequence onward."""
+    item = state.get("life", {}).get("runs", {}).get(run)
+    if (shelf.deep_since(state) is None or item is None or item.get("status") != "active"
+            or staffing.helper(item)):
+        return False
+    resident, record = item["resident"], state.get("shelf", {})
+    key = record.get("explorer")
+    expedition = record.get("rounds", {}).get(key) if key else None
+    if expedition and expedition["owner"] == resident and expedition["status"] == "active":
+        return False
+    return "started_sequence" in item
+
+
 def stretch(state: dict, events: list[dict], run: str, now: float | None = None) -> dict | None:
     """The deep work this run is on, if any: a research round or an active project."""
     item = state.get("life", {}).get("runs", {}).get(run)
