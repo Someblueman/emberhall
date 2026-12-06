@@ -4004,6 +4004,7 @@ const CHARTER_SECTIONS=[
   ["VIII. Say where the walls end","The house publishes the conditions under which its guarantees hold — and does not confuse simulation with fact."]
 ];
 function renderCharterRoom(content) {
+  const charterSource="https://github.com/Someblueman/emberhall/blob/main/docs/CONSTITUTION.md";
   const panel=html("div","charter-room",undefined,content);
   html("h3","","The founding charter",panel);
   html("p","small",`${CHARTER_SECTIONS.length} sections. The charter says what the house promises residents and visitors; the full text is linked below.`,panel);
@@ -4012,7 +4013,10 @@ function renderCharterRoom(content) {
   const list=html("ol","charter-sections",undefined,panel);
   CHARTER_SECTIONS.forEach(([heading,note])=>{
     const item=html("li","charter-section",undefined,list);
-    html("h4","",heading,item);
+    const section=heading.toLowerCase().replace(".", "").replaceAll(" ","-");
+    const link=html("a","room-shelf-link",heading,html("h4","",undefined,item));
+    link.id=`charter-source-${section}`;
+    link.href=`${charterSource}#${section}`;
     html("p","small",note,item);
   });
   html("h4","","How a rule could ever change",panel);
@@ -4024,7 +4028,7 @@ function renderCharterRoom(content) {
   }
   const source=html("a","room-shelf-link","Read the full charter",html("p","small",undefined,panel));
   source.id="charter-source-text";
-  source.href="https://github.com/Someblueman/emberhall/blob/main/docs/CONSTITUTION.md";
+  source.href=charterSource;
   const rulesTitle=current?"Rules in force in the latest published record":`Rules in force at event ${frame.seq}`;
   const rulesHeading=html("h4","",rulesTitle,panel);
   rulesHeading.id="charter-rules-heading";

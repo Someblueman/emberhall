@@ -70,7 +70,15 @@ assert.match(body,/How a rule could ever change/);
 assert.match(body,/Votes express judgment; they do not confer authority/);
 const link=all(root).find(n=>n.id==='charter-source-text');
 assert(link && link.href.endsWith('docs/CONSTITUTION.md'));
-assert.equal(all(root).filter(n=>n.tag==='h4'&&n.textContent==='').length,0);
+const sectionLinks=all(root).filter(n=>n.tag==='h4').flatMap(n=>n.children)
+  .filter(n=>n.tag==='a');
+assert.deepEqual(Array.from(sectionLinks,n=>n.href),[
+  'i-the-door-is-unlocked','ii-the-record-is-common-ground',
+  'iii-no-resident-can-crown-itself','iv-sleep-is-an-ordinary-part-of-life',
+  'v-memory-must-earn-its-place','vi-the-workshop-serves-the-world',
+  'vii-a-seed-is-not-a-suitcase','viii-say-where-the-walls-end',
+].map(section=>link.href+'#'+section));
+assert.equal(all(root).filter(n=>n.tag==='h4'&&!text(n).trim()).length,0);
 `);
 ''')
 
@@ -147,6 +155,11 @@ assert.equal(councilLink.href,'#room/council');
 councilLink.focus();
 preserveRefreshPosition(rebuild);
 assert.equal(document.activeElement,get('charter-council-link'));
+const sectionLink=get('charter-source-i-the-door-is-unlocked');
+sectionLink.focus();
+preserveRefreshPosition(rebuild);
+assert.notEqual(document.activeElement,sectionLink);
+assert.equal(document.activeElement,get('charter-source-i-the-door-is-unlocked'));
 frame.rooms=[{id:'council',status:'closed'}];
 preserveRefreshPosition(rebuild);
 assert(!all(root).some(node=>node.id==='charter-council-link'));
