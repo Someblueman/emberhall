@@ -205,7 +205,7 @@ def run_job(record, job, *, reader=None):
                 self.assertIsNot(old, self.record._mailbox_readers["reader.lock"].process)
                 self.assertEqual(self.applies(job), self.record.read_state()["sequence"])
 
-    def test_one_retained_process_and_cold_overflow_obey_inspection_slots(self):
+    def test_two_retained_processes_and_cold_overflow_obey_inspection_slots(self):
         self.upgrade(providers.WARM_WORKERS)
         self.write_runtime(self.runtime, b'''
 _run_job = run_job
@@ -215,15 +215,17 @@ def run_job(record, job, *, reader=None):
     deadline = time.monotonic() + 8
     while not proceed.exists() and time.monotonic() < deadline:
         time.sleep(.02)
-    return _run_job(record, job, reader=reader)
+    rc = _run_job(record, job, reader=reader)
+    if reader is not None and record._replay and record._replay.get("events") is not None:
+        raise AssertionError("retained inspection worker retained full event list")
+    return rc
 ''')
         jobs = [self.enqueue(f"concurrent-{n}") for n in range(4)]
         mailbox_jobs.tick(self.record)
         metadata = [self.metadata(job) for job in jobs]
         self.assertEqual([item["status"] for item in metadata], ["running"] * 3 + ["queued"])
         slots = [item.get("slot") for item in metadata]
-        self.assertEqual(slots[0], "reader.lock")
-        self.assertNotIn("reader-1.lock", slots)
+        self.assertEqual(slots[:3], ["reader.lock", "reader-1.lock", "inspection.lock"])
         self.assertIsNone(slots[3])
         self.assertEqual(len({item["pgid"] for item in metadata[:3]}), 3)
         foreign = Record(self.repo)
@@ -233,4 +235,28 @@ def run_job(record, job, *, reader=None):
         results = [self.output(job) for job in jobs]
         self.assertEqual(results, [results[0]] * 4)
         self.assertIn(b"Committed inspection bytes.", results[0])
-        self.assertLessEqual(len(self.record._mailbox_readers), 1)
+        self.assertEqual(len(self.record._mailbox_readers), 2)
+        self.assertEqual(set(self.record._mailbox_readers), {"reader.lock", "reader-1.lock"})
+
+    def test_warm_inspection_cold_start_loads_sealed_checkpoint_without_event_list(self):
+        self.upgrade(providers.WARM_WORKERS)
+        key_path = self.private / "history-cache-integrity.key"
+        key_path.write_bytes(os.urandom(32))
+        os.chmod(self.private, 0o700)
+        os.chmod(key_path, 0o600)
+        # Coordinator's read_state() seals the checkpoint for the unmodified runtime;
+        # a brand-new retained inspection worker starts with zero replay applies.
+        Record(self.repo).read_state()
+        self.assertTrue((self.private / "record-state-v1.ckpt").is_file())
+        cold_after_ckpt = self.enqueue("checkpoint-cold-start")
+        output = self.output(cold_after_ckpt)
+        self.assertIn(b"Committed inspection bytes.", output)
+        self.assertEqual(self.applies(cold_after_ckpt), 0)
+        # Appending 1 event while the checkpoint stays at N-1 requires only 1 tail apply.
+        mailbox_jobs.close_readers(self.record)
+        self.record.checkpoint_dir = None
+        self.record._auto_checkpoint = False
+        Record(self.repo, checkpoint_dir=None).append("say", self.resident, {"text": "Single tail event"})
+        tail_job = self.enqueue("checkpoint-tail-start")
+        self.assertIn(b"Committed inspection bytes.", self.output(tail_job))
+        self.assertEqual(self.applies(tail_job), 1)

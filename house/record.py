@@ -143,6 +143,25 @@ class Record:
             state, _, _ = self._verified_state()
         return copy.deepcopy(state)
 
+    def read_receipt(self, request: str | None) -> tuple[dict, int | None, dict | None]:
+        """Return verified state and, when present, the 1-based sequence and event for a receipt."""
+        if self._uses_legacy_read_hook():
+            state, events, _ = self._verified_read()
+            if isinstance(request, str) and request in state["receipts"]:
+                sequence = state["receipts"][request]
+                return copy.deepcopy(state), sequence, copy.deepcopy(events[sequence - 1])
+            return copy.deepcopy(state), None, None
+        state, commits, _ = self._verified_state()
+        if isinstance(request, str) and request in state["receipts"]:
+            sequence = state["receipts"][request]
+            cached_events = self._replay.get("events") if self._replay else None
+            if cached_events is not None:
+                event = cached_events[sequence - 1]
+            else:
+                event = self._read_verified_events_slice(commits, sequence - 1, sequence)[0]
+            return copy.deepcopy(state), sequence, copy.deepcopy(event)
+        return copy.deepcopy(state), None, None
+
     def read_page(self, resident: str, *, after: int | None = None,
                   limit: int = 50) -> tuple[dict, str]:
         """Verify normally without loading all events, then return an isolated redacted page.

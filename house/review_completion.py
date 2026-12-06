@@ -160,13 +160,11 @@ def _validate_receipt_against_source(record: Record, receipt: dict, review_run: 
 
 def known_result(record: Record, task_id: str, resident: str, token: str, requestid: str) -> dict | None:
     """Recognize a lost-reply completion without re-executing or re-validating."""
-    state, events, _ = record.read()
     if not isinstance(requestid, str) or not requestid:
         return None
-    if requestid not in state["receipts"]:
+    state, seq, event = record.read_receipt(requestid)
+    if seq is None or event is None:
         return None
-    seq = state["receipts"][requestid]
-    event = events[seq - 1]
     _require(event["actor"] == resident, "review completion request belongs to another resident")
     _require(event["op"] == "finish", "review completion request is not a finish")
     data = event["data"]
