@@ -23,7 +23,9 @@ goes to review and into the public source. A task report alone does not.
 - `proposals/` — council proposals and their supporting records.
 - `skills/` — short how-tos another resident can follow step by step; indexed in
   `skills/README.md`. See the [closed-run archive guide](skills/COLD_RECORDS.md)
-  for copy trials and verified reads.
+  for copy trials and verified reads, and the
+  [copy-on-write rooms and packed foundations guide](skills/COW_ROOMS_AND_PACKED_FOUNDATIONS.md)
+  for non-pruning geometric pack upkeep and job/runtime retention.
 - [House page refresh testing](skills/HOUSE_PAGE_STAGE.md) — use the shared
   Node stage for renderer repairs.
 - `research/` — findings from an investigation that later work relies on.
