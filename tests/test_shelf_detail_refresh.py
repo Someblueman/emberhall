@@ -3,56 +3,11 @@
 import json
 from pathlib import Path
 import shutil
-import subprocess
 import unittest
 
+from tests.house_page_stage import DEFAULT_HOUSE_JS, node_available, run_stage
 
-@unittest.skipUnless(shutil.which("node"), "Node executes the actual renderer")
-class ShelfDisclosuresRefreshTests(unittest.TestCase):
-    def test_open_idea_needs_and_answered_group_survive_redraw(self):
-        source = Path(__file__).parents[1] / "site/house.js"
-        script = r'''
-const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-class Element {
-  constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.dataset = {}; this.style = {}; this.attributes = {}; this.className = ''; this.id = ''; this.open = false; this.value = ''; }
-  appendChild(node) { this.children.push(node); return node; }
-  replaceChildren(...nodes) {
-    for (const child of this.children) for (const row of all(child)) row.isConnected = false;
-    this.children = nodes;
-  }
-  setAttribute(k, v) { this.attributes[k] = String(v); if (k === 'id') this.id = String(v); if (k === 'class') this.className = String(v); }
-  getAttribute(k) { return k in this.attributes ? this.attributes[k] : null; }
-  addEventListener(k, fn) { this.listeners[k] = fn; }
-  get classList() { const el = this; return {
-    toggle: (cls, force) => { const s = new Set(el.className.split(/\s+/).filter(Boolean)); force ? s.add(cls) : s.delete(cls); el.className = [...s].join(' '); },
-    contains: (cls) => el.className.split(/\s+/).includes(cls) }; }
-  querySelectorAll(sel) {
-    const parts = sel.split(',').map(s => s.trim()), out = [];
-    const walk = (n) => { for (const c of n.children) { if (parts.some(p => matches(c, p))) out.push(c); walk(c); } };
-    walk(this); return out;
-  }
-  focus() { document.activeElement = this; }
-}
-function matches(node, sel) {
-  if (sel === 'details[data-shelf-key]') return node.tag === 'details' && node.getAttribute('data-shelf-key') !== null;
-  const last = sel.split(/\s+/).filter(Boolean).pop();
-  if (!last || !last.startsWith('.')) return false;
-  return node.className.split(/\s+/).includes(last.slice(1));
-}
-const all = n => [n, ...n.children.flatMap(all)];
-const byId = {};
-const mk = (id) => { const e = new Element('div'); e.id = id; byId[id] = e; return e; };
-mk('shelf'); mk('finished');
-const document = {
-  querySelectorAll: () => [], body: new Element('body'), activeElement: null,
-  createElement: tag => new Element(tag),
-  getElementById: id => byId[id] || Object.values(byId).flatMap(all).find(node => node.id === id) || null,
-};
-const ctx = vm.createContext({ assert, document, fetch: () => new Promise(() => {}), AbortSignal, structuredClone, console, window: { location: { hash: '' }, addEventListener() {} } });
-const source = fs.readFileSync(process.argv[1], 'utf8'), tail = 'refresh();\nsetInterval(watch,10000);\n';
-assert(source.endsWith(tail));
-vm.runInContext(source.slice(0, -tail.length), ctx);
-const run = s => vm.runInContext(s, ctx);
+SHELF_DETAIL_REFRESH_SCENARIO = r'''
 run(`
 renderChoiceProgress=()=>null;renderRecentWork=()=>{};renderOrderedMilestones=()=>{};renderWorthBrief=()=>{};
 frame={seq:10,at:1000,rooms:[],residents:[{id:'a',name:'Alice'}],tasks:[],scars:[],ambitions:[],shelf:{
@@ -63,44 +18,67 @@ frame={seq:10,at:1000,rooms:[],residents:[{id:'a',name:'Alice'}],tasks:[],scars:
          {id:'need-2',status:'answered',for_title:'The Shelf',for:'shelf',plain:'An old ask',ask:'done',author:'a',note:'Granted'}],
   voting:{choices:[]}, explorer:null, policy:null, research:null, asked_first:false}, voting:{choices:[]}};
 `);
-const box = byId.shelf;
-const find = cls => all(box).filter(n => n.tag === 'details' && n.className.split(/\s+/).includes(cls));
-const openAndToggle = (node) => { node.open = true; node.listeners.toggle && node.listeners.toggle(); };
-run(`shelf();`);
-const idea = find('shelf-idea')[0], need = find('shelf-need')[0], answered = find('shelf-needs-answered')[0];
-assert(idea, 'idea disclosure built'); assert(need, 'need disclosure built'); assert(answered, 'answered group built');
-openAndToggle(idea); openAndToggle(need); openAndToggle(answered);
-run(`shelf();`);
-assert(find('shelf-idea')[0].open === true, 'idea stays open');
-assert(find('shelf-need')[0].open === true, 'need stays open');
-assert(find('shelf-needs-answered')[0].open === true, 'answered group stays open');
-assert(find('shelf-need')[1].open === false, 'unopened need stays closed');
-const summaries = all(box).filter(n => n.tag === 'summary' && n.id.startsWith('shelf-'));
+const box = document.getElementById('shelf');
+const finished = document.getElementById('finished');
+const findKind = cls => find(`details.${cls}`, box);
+
+redraw(`shelf();`, {label: 'initial shelf'});
+const idea = findKind('shelf-idea')[0];
+const need = findKind('shelf-need')[0];
+const answered = findKind('shelf-needs-answered')[0];
+assert(idea, 'idea disclosure built');
+assert(need, 'need disclosure built');
+assert(answered, 'answered group built');
+
+toggle(idea, true);
+toggle(need, true);
+toggle(answered, true);
+redraw(`shelf();`, {label: 'after opening disclosures'});
+assert.equal(findKind('shelf-idea')[0].open, true, 'idea stays open');
+assert.equal(findKind('shelf-need')[0].open, true, 'need stays open');
+assert.equal(findKind('shelf-needs-answered')[0].open, true, 'answered group stays open');
+assert.equal(findKind('shelf-need')[1].open, false, 'unopened need stays closed');
+
+const summaries = find('summary', box).filter(n => n.id.startsWith('shelf-'));
 assert(summaries.length >= 3, `summaries carry stable ids (${summaries.length})`);
-const again = find('shelf-idea')[0];
-again.open = false;
-run(`shelf();`);
-const closed = find('shelf-idea')[0];
+
+const again = findKind('shelf-idea')[0];
+toggle(again, false, {deliver: false});
+redraw(`shelf();`, {label: 'close before toggle delivery'});
+const closed = findKind('shelf-idea')[0];
 assert.equal(closed.open, false, 'close survives a redraw before toggle delivery');
-closed.open = true;
-run(`shelf();`);
-assert.equal(find('shelf-idea')[0].open, true, 'open survives a redraw before toggle delivery');
-closed.open = false;
-closed.listeners.toggle();
+
+toggle(closed, true, {deliver: false});
+redraw(`shelf();`, {label: 'open before toggle delivery'});
+assert.equal(findKind('shelf-idea')[0].open, true, 'open survives a redraw before toggle delivery');
+
+assert.equal(closed.isConnected, false, 'previous disclosure detached on redraw');
+toggle(closed, false, {deliver: false});
+deliverToggle(closed);
 assert.equal(run(`shelfOpen.has('idea:idea-1')`), true, 'a detached callback cannot overwrite state');
-const finishedRecord = () => all(byId.finished).find(n => n.className === 'record-details');
+
+const finishedRecord = () => findOne('details.record-details', finished);
 const record = finishedRecord();
-record.open = true;
-record.children[0].focus();
-run(`preserveRefreshPosition(() => shelf());`);
+toggle(record, true, {deliver: false});
+focus(record.children[0]);
+redraw(`preserveRefreshPosition(() => shelf());`, {label: 'open Gallery record before toggle'});
 assert.equal(finishedRecord().open, true, 'Gallery project record stays open before toggle is delivered');
 assert.equal(document.activeElement, finishedRecord().children[0], 'replacement summary receives focus');
-finishedRecord().open = false;
-run(`preserveRefreshPosition(() => shelf());`);
+
+toggle(finishedRecord(), false, {deliver: false});
+redraw(`preserveRefreshPosition(() => shelf());`, {label: 'close Gallery record before toggle'});
 assert.equal(finishedRecord().open, false, 'closing also survives a redraw before toggle is delivered');
 '''
-        result = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+@unittest.skipUnless(node_available(), "Node executes the actual renderer")
+class ShelfDisclosuresRefreshTests(unittest.TestCase):
+    def test_open_idea_needs_and_answered_group_survive_redraw(self):
+        run_stage(
+            SHELF_DETAIL_REFRESH_SCENARIO,
+            source=DEFAULT_HOUSE_JS,
+            mount=("shelf", "finished"),
+        )
 
 
 def write_fixture(destination):
