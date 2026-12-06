@@ -1,5 +1,6 @@
 """Finished rooms and integration checkouts are removed only when nothing still needs them."""
 import fcntl
+import threading
 import json
 import os
 from pathlib import Path
@@ -383,7 +384,9 @@ class HousekeepingTests(unittest.TestCase):
         paths = (self.private / "publisher.lock", worker / "worker.lock", stage / "lock",
                  self.record.common / "house-writer.lock")
         with patch.object(housekeeping, "_light_upkeep"), patch.object(housekeeping, "_full_upkeep") as full, \
-             patch.object(housekeeping.shutil, "disk_usage", return_value=SimpleNamespace(free=2**30)):
+             patch.object(housekeeping.shutil, "disk_usage", return_value=SimpleNamespace(free=2**30)), \
+             patch.object(housekeeping, "UPKEEP_LOCK_WAIT_SECONDS", 0.2), \
+             patch.object(housekeeping, "UPKEEP_LOCK_POLL_SECONDS", 0.05):
             for path in paths:
                 with self.subTest(lock=path), path.open("a+b") as lock:
                     fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
@@ -391,6 +394,26 @@ class HousekeepingTests(unittest.TestCase):
                     full.assert_not_called()
             self.sweep(apply=True, now=NOW + 1)
             full.assert_called_once()
+
+    def test_full_git_upkeep_waits_for_a_running_publication_to_finish(self):
+        self.migrations[providers.HOUSEKEEPING] = {}
+        worker = self.private / "publication"
+        worker.mkdir()
+        holder = (worker / "worker.lock").open("a+b")
+        fcntl.flock(holder.fileno(), fcntl.LOCK_EX)
+        timer = threading.Timer(0.3, holder.close)    # the running publication finishes
+        with patch.object(housekeeping, "_light_upkeep"), patch.object(housekeeping, "_full_upkeep") as full, \
+             patch.object(housekeeping.shutil, "disk_usage", return_value=SimpleNamespace(free=2**30)), \
+             patch.object(housekeeping, "UPKEEP_LOCK_WAIT_SECONDS", 5), \
+             patch.object(housekeeping, "UPKEEP_LOCK_POLL_SECONDS", 0.05):
+            timer.start()
+            try:
+                saved = self.sweep(apply=True)["git"]
+            finally:
+                timer.cancel()
+                holder.close()
+        full.assert_called_once()
+        self.assertNotIn("full_deferred", saved)
 
     def test_full_git_upkeep_defers_if_a_room_borrows_outside_main(self):
         self.migrations[providers.HOUSEKEEPING] = {}
