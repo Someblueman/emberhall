@@ -30,8 +30,8 @@ RETAINED_READS = {"status", "wake-prompt"}
 RETAINED_MARKER = "--retained-read-worker"
 RETAIN_READS_ENV = "EMBERHALL_RETAIN_MAILBOX_READS"
 READER_SLOTS = ("reader.lock", "reader-1.lock")
-# Each retained replay holds the whole journal in memory (about 1.5 GB). Keep one
-# for inspections; overflow uses the lane's ordinary cold slots.
+# Keep one retained inspection worker. Explicit full reads can still hold the
+# whole journal; overflow uses the lane's ordinary cold slots.
 INSPECTION_READERS = READER_SLOTS[:1]
 BOOT = "import sys;sys.path.insert(0,sys.argv[1]);from house.mailbox_jobs import main;raise SystemExit(main(sys.argv[2:]))"
 
@@ -52,11 +52,17 @@ class ColdInspection(Exception):
 class ReaderRecord(Record):
     inspection = False
 
-    def _verified_read(self):
+    def _verified_read(self, *, extension_only: bool = False):
+        return self._verify_for_worker(super()._verified_read, extension_only=extension_only)
+
+    def _verified_state(self, *, extension_only: bool = False):
+        return self._verify_for_worker(super()._verified_state, extension_only=extension_only)
+
+    def _verify_for_worker(self, verify, *, extension_only: bool):
         if not self.inspection:
-            return super()._verified_read()
+            return verify(extension_only=extension_only)
         try:
-            verified = super()._verified_read(extension_only=True)
+            verified = verify(extension_only=True)
         except (*ERRORS, subprocess.SubprocessError) as error:
             raise ColdInspection from error
         if not warm_workers_changed(verified[0]):

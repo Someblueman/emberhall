@@ -14,10 +14,36 @@ import zipfile
 from unittest.mock import Mock, patch
 
 from house import council, mailbox, mailbox_jobs, renovation, resident_actions
-from house.record import Record
-from tests.support import SOURCE
+from house.record import REF, Record
+from tests.support import HouseCase, SOURCE
 from tests.test_council import approval
 from tests.test_mailbox import MailboxCase
+
+
+class RetainedInspectionReplayTests(HouseCase):
+    def test_state_reads_keep_compact_replay_and_reject_a_rewound_chain(self):
+        original_state, _, original_head = self.record.read()
+        worker = mailbox_jobs.ReaderRecord(self.repo)
+        worker.inspection = True
+        with patch.object(mailbox_jobs, "warm_workers_changed", return_value=True), \
+                patch.object(Record, "_verified_read", side_effect=AssertionError("full replay")):
+            self.assertEqual(original_state, worker.read_state())
+            self.assertIsNone(worker._replay["events"])
+            self.record.append("arrive", "carol", {"name": "Carol"})
+            self.assertEqual(self.record.read_state(), worker.read_state())
+            self.assertIsNone(worker._replay["events"])
+            self.record.git("update-ref", REF, original_head)
+            with self.assertRaises(mailbox_jobs.ColdInspection):
+                worker.read_state()
+
+    def test_both_read_paths_refuse_disabled_inspection_policy(self):
+        worker = mailbox_jobs.ReaderRecord(self.repo)
+        worker.inspection = True
+        with patch.object(mailbox_jobs, "warm_workers_changed", return_value=False):
+            for read in (worker.read_state, worker.read):
+                with self.subTest(read=read.__name__):
+                    with self.assertRaises(mailbox_jobs.ColdInspection):
+                        read()
 
 
 @unittest.skipIf(os.environ.get("EMBERHALL_CANDIDATE_SANDBOX") == "1",
