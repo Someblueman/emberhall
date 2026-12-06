@@ -44,7 +44,7 @@ const records=Array.from({length:14},(_,i)=>({...runs[0],id:'stay'+i,
  sequence:30+i,last_sequence:50+i,start:3000+i,end:4000+i}));
 frame={...frame,seq:100,runs:[...records,...records.map(r=>({...r,id:'other-'+r.id,resident:'r1'}))]};
 const before=JSON.stringify(frame);show();
-const visible=id=>all(get('beds-runs-'+id)).filter(n=>n.tag==='code').map(n=>n.textContent);
+const visible=id=>get('beds-runs-'+id).querySelectorAll('code').map(n=>n.textContent);
 assert.equal(visible('r0').join(','),'stay13,stay12,stay11,stay10,stay9,stay8');
 assert.match(text(get('beds-runs-status-r0')),/14 recorded runs.*1–6 shown.*latest start first/);
 assert(get('beds-runs-newer-r0').disabled);assert(!get('beds-runs-older-r0').disabled);
@@ -77,7 +77,7 @@ assert(get('beds-event-end-stay0'));get('beds-event-end-stay0').listeners.click(
 assert.equal(frame.seq,50);assert.equal(current,false);
 assert.equal(document.activeElement,get('beds-name-r0'));
 assert.match(text(get('beds-runs-status-r0')),/1 recorded run.*1–1 shown/);
-assert.equal(all(root).filter(n=>n.className==='beds-run').length,1);
+assert.equal(root.querySelectorAll('.beds-run').length,1);
 assert(!get('beds-event-end-stay12'));
 assert(!get('beds-runs-older-r0'),'One page needs no paging controls');
 // Even an over-complete input frame may not leak future-started runs.
@@ -89,7 +89,7 @@ assert(!text(root).includes('future'));assert.match(text(get('beds-runs-status-r
         self.run_renderer(r'''
 frame={...frame,residents:[{...people[0],name:'<img src=x>'}],runs:[]};show();
 assert.match(text(root),/No supervised run receipts/);assert(!get('beds-runs-older-r0'));
-assert(!all(root).some(n=>n.tag==='img'));
+assert(!root.querySelector('img'));
 assert.equal(get('beds-runs-r0').attrs['aria-label'],'Run history for <img src=x>');
 ''')
 

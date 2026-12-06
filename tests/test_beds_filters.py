@@ -41,7 +41,7 @@ show();const change=(id,value)=>{get(id).value=value;get(id).listeners.change();
 change('beds-agent','unrecorded');assert.match(text(get('beds-results')),/3 of 3/);
 change('beds-presence','unknown');assert.match(text(get('beds-results')),/2 of 3/);
 assert.match(text(root),/presence unrecorded/);assert.match(text(root),/<script>literal/);
-assert(!all(root).some(n=>n.tag==='script'));
+assert(!root.querySelector('script'));
 change('beds-presence','awake');assert.match(text(get('beds-results')),/0 of 3/);
 change('beds-presence','stopped');assert(get('beds-person-stopped'));
 ''')
