@@ -41,6 +41,7 @@ class BedsHistoryReturnTests(unittest.TestCase):
 
     def run_trip(self, checks):
         self.run_renderer(r'''
+(async()=>{
 const records=Array.from({length:14},(_,i)=>({...runs[0],id:'stay'+i,
  sequence:30+i,last_sequence:50+i,start:3000+i,end:4000+i}));
 const earlier={...frame,seq:50,runs:records.slice(0,1)};
@@ -53,7 +54,9 @@ get('beds-runs-older-r0').listeners.click();get('beds-runs-older-r0').listeners.
 bedsRunPages.set('r1',1);
 const saved=JSON.stringify(bedsState),before=JSON.stringify(data);
 const visit=()=>get('beds-event-end-stay0').listeners.click();
-''' + checks)
+// DOM dispatch returns a boolean. Let the navigation promise chain settle after a click.
+const afterNavigation=()=>new Promise(resolve=>setTimeout(resolve,0));
+''' + checks + '\n})()')
 
     def test_round_trip_restores_search_disclosure_pages_and_receipt_focus(self):
         self.run_trip(r'''
@@ -135,13 +138,12 @@ data.history={current_only:true,last_sequence:63,total_frames:2};
 let complete;ensureHistory=()=>new Promise(resolve=>{complete=()=>{
  data.frames=frames;delete data.history;resolve(true);
 };});
-const pending=visit();assert.equal(bedsHistoryTrail,null);assert.equal(frame.seq,63);
-complete();pending.then(()=>{
- assert.equal(frame.seq,50);assert(get('beds-history-return'));
- get('beds-history-return').listeners.click();
- assert.equal(frame.seq,63);assert.equal(bedsRunPages.get('r0'),2);
- assert.equal(JSON.stringify(bedsState),saved);
-});
+visit();assert.equal(bedsHistoryTrail,null);assert.equal(frame.seq,63);
+complete();await afterNavigation();
+assert.equal(frame.seq,50);assert(get('beds-history-return'));
+get('beds-history-return').listeners.click();
+assert.equal(frame.seq,63);assert.equal(bedsRunPages.get('r0'),2);
+assert.equal(JSON.stringify(bedsState),saved);
 ''')
 
     def test_bounded_return_failure_keeps_the_origin_available(self):
@@ -151,13 +153,12 @@ publicationIdentity=()=>({...identity});
 boundedNavigation={present:{identity},jump:async()=>{
  index=0;frame=earlier;show();return {sequence:50};
 }};
-visit().then(()=>{
- const trail=bedsHistoryTrail;boundedNavigation.jump=async()=>null;
- return get('beds-history-return').listeners.click().then(()=>{
-  assert.equal(frame.seq,50);assert.equal(bedsHistoryTrail,trail);
-  assert(get('beds-history-return'));assert.equal(trail.pages.get('r0'),2);
- });
-});
+visit();await afterNavigation();
+const trail=bedsHistoryTrail;boundedNavigation.jump=async()=>null;
+get('beds-history-return').listeners.click();
+await afterNavigation();
+assert.equal(frame.seq,50);assert.equal(bedsHistoryTrail,trail);
+assert(get('beds-history-return'));assert.equal(trail.pages.get('r0'),2);
 ''')
 
     def test_bounded_success_and_return_restore_after_selection(self):
@@ -167,15 +168,14 @@ publicationIdentity=()=>({...identity});
 boundedNavigation={present:{identity},jump:async seq=>{
  index=seq===50?0:1;frame=data.frames[index];current=seq===63;show();return {sequence:seq};
 }};
-visit().then(()=>{
- assert.equal(frame.seq,50);assert(get('beds-history-return'));
- return get('beds-history-return').listeners.click();
-}).then(()=>{
- assert.equal(frame.seq,63);assert.equal(JSON.stringify(bedsState),saved);
- assert.equal(bedsRunPages.get('r0'),2);assert.equal(bedsRunPages.get('r1'),1);
- assert.equal(document.activeElement,get('beds-event-end-stay0'));
- assert.equal(bedsHistoryTrail,null);assert.equal(JSON.stringify(data),before);
-});
+visit();await afterNavigation();
+assert.equal(frame.seq,50);assert(get('beds-history-return'));
+get('beds-history-return').listeners.click();
+await afterNavigation();
+assert.equal(frame.seq,63);assert.equal(JSON.stringify(bedsState),saved);
+assert.equal(bedsRunPages.get('r0'),2);assert.equal(bedsRunPages.get('r1'),1);
+assert.equal(document.activeElement,get('beds-event-end-stay0'));
+assert.equal(bedsHistoryTrail,null);assert.equal(JSON.stringify(data),before);
 ''')
 
     def test_bounded_failed_selection_and_new_publication(self):
@@ -183,21 +183,20 @@ visit().then(()=>{
 const identity={journal_head:'j',source_head:'s',last_sequence:63,total_frames:2};
 publicationIdentity=()=>({...identity});
 boundedNavigation={present:{identity},jump:async()=>null};
-visit().then(()=>{
- assert.equal(bedsHistoryTrail,null);assert.equal(bedsRunPages.get('r0'),2);
- boundedNavigation.jump=async()=>{index=0;frame=earlier;show();return {sequence:50};};
- return visit();
-}).then(()=>{
- boundedNavigation.present.identity={...identity,journal_head:'new'};show();
- assert.equal(get('beds-history-return'),null);
- assert.match(text(root),/earlier publication/);
- // A fresh trip in the new publication replaces the unusable old trail.
- identity.journal_head='new';frame=origin;index=1;bedsRunPages.set('r0',2);show();
- return visit();
-}).then(()=>{
- assert.equal(bedsHistoryTrail.identity.journal_head,'new');
- assert(get('beds-history-return'));
-});
+visit();await afterNavigation();
+assert.equal(bedsHistoryTrail,null);assert.equal(bedsRunPages.get('r0'),2);
+boundedNavigation.jump=async()=>{index=0;frame=earlier;show();return {sequence:50};};
+visit();
+await afterNavigation();
+boundedNavigation.present.identity={...identity,journal_head:'new'};show();
+assert.equal(get('beds-history-return'),null);
+assert.match(text(root),/earlier publication/);
+// A fresh trip in the new publication replaces the unusable old trail.
+identity.journal_head='new';frame=origin;index=1;bedsRunPages.set('r0',2);show();
+visit();
+await afterNavigation();
+assert.equal(bedsHistoryTrail.identity.journal_head,'new');
+assert(get('beds-history-return'));
 ''')
 
 
