@@ -1,16 +1,17 @@
 """Private source rooms and reviewable contributions; never a shared worker index."""
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
-import shutil
 
 from .record import Record
 from .resident_client import client
@@ -23,6 +24,65 @@ def git(root: Path, *args: str) -> str:
                           text=True).stdout.strip()
 
 
+def _clone_room(source: Path, target: Path, base: str) -> None:
+    # Network-style Git transport copies only source history, including when
+    # other refs such as the journal live in the same repository.
+    subprocess.run(["git", "clone", "--quiet", "--no-local", "--single-branch", "--no-tags",
+                    str(source), str(target)], check=True, capture_output=True)
+    target.chmod(0o700)
+    git(target, "checkout", "--quiet", "--detach", base)
+    git(target, "update-ref", "--no-deref", "-d", "refs/remotes/origin/HEAD")
+    git(target, "remote", "remove", "origin")
+
+
+def _clonefile(source: Path, target: Path) -> None:
+    import ctypes
+
+    clone = ctypes.CDLL(None, use_errno=True).clonefile
+    clone.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int)
+    clone.restype = ctypes.c_int
+    if clone(os.fsencode(source), os.fsencode(target), 0) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), str(target))
+
+
+def _copy_room(source: Path, private: Path, target: Path, base: str) -> bool:
+    from .mailbox import directory
+
+    if sys.platform != "darwin" or private.stat().st_dev != target.parent.stat().st_dev:
+        return False
+    cache = private / "room-seed"
+    seed = cache / "source"
+    try:
+        with directory(private, cache.name, create=True) as cache_fd:
+            lock_fd = os.open("lock", os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW,
+                              0o600, dir_fd=cache_fd)
+            with os.fdopen(lock_fd, "wb") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                with tempfile.TemporaryDirectory(prefix=".room-", dir=target.parent) as staging:
+                    copy = Path(staging) / "copy"
+                    if seed.is_symlink():
+                        return False
+                    if seed.is_dir() and git(seed, "rev-parse", "HEAD") == base:
+                        _clonefile(seed, copy)
+                    else:
+                        # Publish the replacement only after it has produced
+                        # a usable clone. Keep at most one reusable seed.
+                        with tempfile.TemporaryDirectory(prefix=".seed-", dir=cache) as fresh:
+                            checkout = Path(fresh) / "source"
+                            _clone_room(source, checkout, base)
+                            _clonefile(checkout, copy)
+                            if seed.is_dir():
+                                shutil.rmtree(seed)
+                            checkout.rename(seed)
+                    if target.exists() or target.is_symlink():
+                        raise FileExistsError("resident workspace already exists; preserve it")
+                    copy.rename(target)
+    except (OSError, subprocess.CalledProcessError, AttributeError):
+        return False
+    return True
+
+
 def room(record: Record, private: Path, run: str, base: str) -> Path:
     from .mailbox import directory
     if private != record.common / "house-home":
@@ -33,12 +93,10 @@ def room(record: Record, private: Path, run: str, base: str) -> Path:
         pass
     if target.exists() or target.is_symlink():
         raise ValueError("resident workspace already exists; preserve it")
-    # Ordinary independent clone: no shared index/working tree or worktree registry.
-    subprocess.run(["git", "clone", "--quiet", "--no-local", "--single-branch", "--no-tags",
-                    str(record.root), str(target)], check=True, capture_output=True)
-    target.chmod(0o700)
-    git(target, "checkout", "--quiet", "--detach", base)
-    git(target, "remote", "remove", "origin")
+    if not _copy_room(record.root, private, target, base):
+        if target.exists() or target.is_symlink():
+            raise ValueError("resident workspace already exists; preserve it")
+        _clone_room(record.root, target, base)
     return target
 
 
