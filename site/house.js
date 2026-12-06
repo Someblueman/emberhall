@@ -1299,8 +1299,101 @@ function renderLately() {
   });
   restore();
 }
+let hallInWordsQuery="";
+let lastHallLayouts=[];
+let hallInWordsBound=false;
+function renderHallInWords(layouts) {
+  const host=$("hall-in-words");
+  if(!host)return;
+  lastHallLayouts=Array.isArray(layouts)?layouts:[];
+  if(typeof EmberhallHallInWords==="undefined"||typeof EmberhallHallInWords.render!=="function") {
+    host.replaceChildren();
+    return;
+  }
+  if(!hallInWordsBound) {
+    hallInWordsBound=true;
+    host.addEventListener("click",event=>{
+      const link=event.target?.closest?.('a[href^="#room/"]');
+      if(!link)return;
+      let roomId=link.getAttribute("data-room");
+      if(!roomId) {
+        try{roomId=decodeURIComponent(String(link.getAttribute("href")||"").slice(6));}catch{roomId="";}
+      }
+      if(!roomId)return;
+      event.preventDefault();
+      choose(roomId);
+    });
+  }
+  let search=$("hall-in-words-search");
+  let clear=$("hall-in-words-clear");
+  let status=$("hall-in-words-status");
+  let mount=$("hall-in-words-reading");
+  if(!search||!mount||!host.contains?.(search)) {
+    host.replaceChildren();
+    const controls=html("div","hall-in-words-controls",undefined,host);
+    const label=html("label","","Filter doorways",controls);
+    label.setAttribute("for","hall-in-words-search");
+    const row=html("div","hall-in-words-filter-row",undefined,controls);
+    search=html("input","",undefined,row);
+    search.id="hall-in-words-search";
+    search.setAttribute("type","search");
+    search.setAttribute("autocomplete","off");
+    search.setAttribute("placeholder","Room, neighbor, side, or state");
+    clear=html("button","quiet-button","Clear filter",row);
+    clear.id="hall-in-words-clear";
+    clear.setAttribute("type","button");
+    status=html("p","small hall-in-words-status","",controls);
+    status.id="hall-in-words-status";
+    status.setAttribute("role","status");
+    status.setAttribute("aria-live","polite");
+    search.addEventListener("input",()=>{
+      hallInWordsQuery=search.value;
+      renderHallInWords(lastHallLayouts);
+    });
+    clear.addEventListener("click",()=>{
+      hallInWordsQuery="";
+      search.value="";
+      renderHallInWords(lastHallLayouts);
+      search.focus?.({preventScroll:true});
+    });
+    mount=html("div","hall-in-words-reading",undefined,host);
+    mount.id="hall-in-words-reading";
+  }
+  if(search.value!==hallInWordsQuery)search.value=hallInWordsQuery;
+  const trimmed=hallInWordsQuery.trim();
+  clear.hidden=!trimmed;
+  const floor=floorsAt(frame).find(f=>f.level===selectedFloor);
+  const floorLabel=selectedFloor===0
+    ?"Ground floor"
+    :(floor?.name?`Floor ${selectedFloor} · ${floor.name}`:`Floor ${selectedFloor}`);
+  mount.replaceChildren();
+  const section=EmberhallHallInWords.render(mount,{
+    moment:frame,
+    layouts:lastHallLayouts,
+    floorLabel,
+    selectedRoomId:selected,
+    linkIdPrefix:"hall-in-words-",
+    query:hallInWordsQuery,
+    describeRoom(room) {
+      const state=roomStatus(room);
+      return {
+        stateLabel:state==="construction"?"under construction":state,
+        entranceHref:`#room/${encodeURIComponent(room.id)}`,
+      };
+    },
+  });
+  const total=lastHallLayouts.length;
+  const matched=Number(section?.dataset?.matched??total);
+  if(trimmed) {
+    status.textContent=`${matched} of ${total} ${total===1?"doorway":"doorways"} match "${trimmed}".`;
+  } else if(total) {
+    status.textContent=`Showing all ${total} ${total===1?"doorway":"doorways"} on ${floorLabel}.`;
+  } else {
+    status.textContent="No doorways recorded on this floor.";
+  }
+}
 function drawHouse(selectionOnly=false) {
-  if(selectionOnly){selectDrawingRoom();return;}
+  if(selectionOnly){selectDrawingRoom();renderHallInWords(lastHallLayouts);return;}
   const stage = $("stage");
   // Remember a visitor's crop before an opened room shrinks the drawing.
   if(overviewMapVisible && overviewMapScroll!==null && stage?.clientWidth>0 && stage.scrollWidth>stage.clientWidth)
@@ -1312,6 +1405,7 @@ function drawHouse(selectionOnly=false) {
   el("title",{id:"map-title"},map,`${data.name} · floor ${selectedFloor} · event ${frame.seq}`);
   el("desc",{id:"map-desc"},map,`${frame.residents.length} remembered residents in ${frame.rooms.length} rooms. Touch or focus a room for its residents, work and scars. Lamps indicate recorded awake, not process liveness.`);
   const {rooms,layouts,totalDepth,bounds}=houseScene(frame,selectedFloor,roomOccupants);
+  renderHallInWords(layouts);
   const dorm=dormView(frame,dormPage);dormPage=dorm.page;
   wholeBounds=bounds.join(" ");
   roomBounds={};
@@ -1867,7 +1961,7 @@ function showViewForHash(hash, focusTarget=false) {
   if(repairEntry)Object.assign(repairBenchState,{query:repairEntry,room:"all",status:"all",linkScoped:true});
   if(targetId==="room/bench")clearRepairLinkScope();
   pendingRoomTarget=focusTarget&&!frame&&roomRoute?{wish,repair:repairEntry}:null;
-  const routes={"house-view":"house-view","projects-view":"projects-view","shelf-card":"projects-view",
+  const routes={"house-view":"house-view","hall-in-words":"house-view","projects-view":"projects-view","shelf-card":"projects-view",
     "gallery-view":"gallery-view","creations-card":"gallery-view","finished-card":"gallery-view",
     "council-view":"council-view","voting-card":"council-view","accounts-view":"accounts-view"};
   const viewId=(councilRoute?"council-view":routes[targetId])||"house-view",view=$(viewId);
@@ -7395,8 +7489,8 @@ function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
   const roomReadingLink=(selected==="library"&&(activeId?.startsWith("library-doc-")||
     activeId?.startsWith("library-room-")))||
     (selected==="charter"&&activeId?.startsWith("charter-"));
-  const focusId=activeId&&(roomReadingLink||activeId==="room-card"||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("room-bookmark-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||(!globalThis.DomPatch&&activeId.startsWith("toolshed-"))||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("presence-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
-  const selectionId=activeId==="repair-search"||activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||(!globalThis.DomPatch&&activeId==="toolshed-search")||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"||activeId==="long-table-search"?activeId:null;
+  const focusId=activeId&&(roomReadingLink||activeId==="room-card"||activeId.startsWith("hall-in-words-")||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("room-bookmark-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||(!globalThis.DomPatch&&activeId.startsWith("toolshed-"))||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("presence-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
+  const selectionId=activeId==="hall-in-words-search"||activeId==="repair-search"||activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||(!globalThis.DomPatch&&activeId==="toolshed-search")||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"||activeId==="long-table-search"?activeId:null;
   const searchSelection=selectionId?{id:selectionId,start:document.activeElement.selectionStart,
     end:document.activeElement.selectionEnd,direction:document.activeElement.selectionDirection}:null;
   redraw();

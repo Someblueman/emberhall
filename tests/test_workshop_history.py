@@ -121,7 +121,7 @@ assert.doesNotMatch(text(panel()),/PRIVATE-RESULT|a.txt|Immutable fixture/);
         parser = Assets()
         parser.feed(page)
         self.assertLessEqual(
-            {"house.js", "house.css", "gallery-room.js", "archive-room.js", "study-room.js", "dom-patch.js"},
+            {"house.js", "house.css", "gallery-room.js", "archive-room.js", "study-room.js", "dom-patch.js", "hall-in-words.js"},
             parser.paths,
         )
         for path in sorted(parser.paths | {"index.html"}):

@@ -19,7 +19,7 @@ class CraftPublication(HouseCase):
         (self.repo / "site").mkdir()
         source = SOURCE / "site"
         target = self.repo / "site"
-        assets = ("house.js", "house.css", "index.html", "dom-patch.js")
+        assets = ("house.js", "house.css", "index.html", "dom-patch.js", "hall-in-words.js")
         for asset in [*(source / name for name in assets), *source.glob("*-room.js")]:
             shutil.copyfile(asset, target / asset.name)
         (self.repo / "site/projects.json").write_text('{"version":1,"projects":[]}')

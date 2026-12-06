@@ -458,7 +458,8 @@ class CommittedHistoryActivationTests(HouseCase):
         # Use the actual activation pair, not a synthetic requesting comment.
         source = ROOT / 'site'
         assets = ('index.html', 'house.js', 'house.css', 'history-companions.js',
-                  'history-companion-loader.js', 'history-archive.js', 'dom-patch.js')
+                  'history-companion-loader.js', 'history-archive.js', 'dom-patch.js',
+                  'hall-in-words.js')
         for asset in [*(source / name for name in assets), *source.glob('*-room.js')]:
             shutil.copyfile(asset, target / asset.name)
         renderer = target / 'house.js'

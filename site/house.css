@@ -1441,7 +1441,8 @@ footer a {
   .house-layout.room-open .room-card { order:3; padding:18px 0 22px; margin:14px 0 20px; border-top:1px solid var(--line); border-bottom:1px solid var(--line); }
   .house-layout.room-open .lately-strip { order:4; }
   .house-layout.room-open .time-machine { order:5; }
-  .house-layout.room-open .journal-pane > :not(.room-card) { order:6; }
+  .house-layout.room-open .hall-in-words { order:6; }
+  .house-layout.room-open .journal-pane > :not(.room-card) { order:7; }
 }
 .room-card { scroll-margin-top:120px; }
 /* Three inhabited interiors. The architecture is a visual convention; the
@@ -1575,7 +1576,8 @@ footer a {
   max-height:38vh;
 }
 .house-layout.room-open:has(.composed-room) .time-machine { order:3; }
-.house-layout.room-open:has(.composed-room) .journal-pane > :not(.room-card) { order:4; }
+.house-layout.room-open:has(.composed-room) .hall-in-words { order:4; }
+.house-layout.room-open:has(.composed-room) .journal-pane > :not(.room-card) { order:5; }
 
 .room-workbench { position:relative; margin-bottom:30px; }
 .room-workbench::before { content:""; position:absolute; left:12%; bottom:-32px; width:76%; height:25px; box-sizing:border-box; border-left:11px solid #6f4d30; border-right:11px solid #6f4d30; }
@@ -1848,4 +1850,129 @@ footer a {
 body:has(#record-load:not([hidden])):not(:has(#house g))
   :is(.view-nav, .gallery-invitation, #house-explorer, .journal-pane) {
   display:none;
+}
+
+/* The Hall in Words: searchable text floor plan synced with the drawn hall. */
+.hall-words-link {
+  display:inline-block;
+  margin-left:6px;
+  color:var(--gold);
+  text-decoration:underline;
+  text-underline-offset:3px;
+}
+.hall-words-link:focus-visible {
+  outline:2px solid var(--gold);
+  outline-offset:3px;
+  border-radius:4px;
+}
+.hall-in-words {
+  margin-top:16px;
+  padding:16px;
+  border:1px solid var(--line);
+  border-radius:8px;
+  background:var(--room);
+  scroll-margin-top:84px;
+  min-width:0;
+}
+.hall-in-words:empty { display:none; }
+.hall-in-words:focus-visible { outline:2px solid var(--gold); outline-offset:3px; }
+.hall-in-words-controls {
+  margin-bottom:14px;
+  padding-bottom:12px;
+  border-bottom:1px solid var(--line);
+}
+.hall-in-words-controls label {
+  display:block;
+  font-size:12px;
+  color:var(--muted);
+  margin-bottom:6px;
+}
+.hall-in-words-filter-row {
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+  align-items:center;
+}
+.hall-in-words-controls input {
+  flex:1 1 200px;
+  min-width:0;
+  min-height:44px;
+  padding:9px 12px;
+  border:1px solid var(--line);
+  border-radius:6px;
+  background:var(--night);
+  color:var(--paper);
+  font:inherit;
+}
+.hall-in-words-controls input:focus-visible,
+.hall-in-words-controls button:focus-visible,
+.hall-in-words-reading a:focus-visible {
+  outline:2px solid var(--gold);
+  outline-offset:3px;
+}
+.hall-in-words-controls button { min-height:44px; }
+.hall-in-words-status { margin:6px 0 0; }
+.hall-in-words-reading h2 {
+  margin:0 0 6px;
+  font:600 18px/1.3 Georgia,serif;
+}
+.hall-in-words-reading > section > p {
+  margin:0 0 8px;
+  font-size:13.5px;
+  color:var(--muted);
+}
+.hall-in-words-reading ol {
+  list-style:none;
+  margin:12px 0 0;
+  padding:0;
+  display:grid;
+  gap:10px;
+}
+.hall-in-words-reading li {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:10px;
+}
+.hall-in-words-reading li > div,
+.hall-in-words-reading li > p {
+  margin:0;
+  padding:12px;
+  border:1px solid var(--line);
+  border-radius:6px;
+  background:var(--night);
+  min-width:0;
+  overflow-wrap:anywhere;
+}
+.hall-in-words-reading li > div[data-selected="true"] {
+  border-color:var(--gold);
+  box-shadow:inset 0 0 0 1px var(--gold);
+}
+.hall-in-words-reading li > p {
+  color:var(--muted);
+  font-size:13px;
+  display:flex;
+  align-items:center;
+}
+.hall-in-words-reading h3 {
+  margin:0 0 6px;
+  font:600 15px/1.3 Georgia,serif;
+}
+.hall-in-words-reading li > div > p {
+  margin:0 0 4px;
+  font-size:13px;
+  color:var(--muted);
+}
+.hall-in-words-reading li > div > p:last-child { margin-bottom:0; }
+.hall-in-words-reading a {
+  display:inline-flex;
+  align-items:center;
+  min-height:44px;
+  color:var(--gold);
+  text-decoration:underline;
+  text-underline-offset:3px;
+  font-weight:500;
+}
+@media (max-width:640px) {
+  .hall-in-words { padding:12px; }
+  .hall-in-words-reading li { grid-template-columns:minmax(0,1fr); }
 }

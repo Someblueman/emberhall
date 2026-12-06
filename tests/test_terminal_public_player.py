@@ -35,7 +35,7 @@ class TerminalPublicPlayerTests(HouseCase):
 
         (self.repo / 'site').mkdir()
         source = SOURCE / 'site'
-        assets = ('index.html', 'house.js', 'house.css', 'projects.json', 'dom-patch.js')
+        assets = ('index.html', 'house.js', 'house.css', 'projects.json', 'dom-patch.js', 'hall-in-words.js')
         for asset in [*(source / name for name in assets), *source.glob('*-room.js')]:
             (self.repo / 'site' / asset.name).write_bytes(asset.read_bytes())
         for project in manifest['projects']:

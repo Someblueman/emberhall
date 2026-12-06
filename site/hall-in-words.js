@@ -1,6 +1,14 @@
-// Native reading of the ground-floor layouts returned by houseScene.
+// Native reading of the floor layouts returned by houseScene.
 (() => {
-  function render(container, {moment, layouts, describeRoom = () => ({})}) {
+  function render(container, {
+    moment,
+    layouts,
+    describeRoom = () => ({}),
+    floorLabel = "Ground floor",
+    selectedRoomId = null,
+    linkIdPrefix = "",
+    query = "",
+  }) {
     const document = container.ownerDocument;
     function append(parent, tag, text) {
       const node = document.createElement(tag);
@@ -11,7 +19,7 @@
 
     const section = document.createElement("section");
     append(section, "h2", "The Hall in Words");
-    const event = append(section, "p", `Ground floor · Event ${moment.seq}`);
+    const event = append(section, "p", `${floorLabel} · Event ${moment.seq}`);
     if (Number.isFinite(moment.at)) {
       const date = new Date(moment.at * 1000).toISOString();
       const time = append(event, "time", date);
@@ -35,32 +43,80 @@
       nextByColumn.set(layout.col, layout);
     }
 
+    const trimmedQuery = String(query || "").trim();
+    const needle = trimmedQuery.toLowerCase();
+    let matchedCount = 0;
+
     if (rows.size) {
-      const pairs = append(section, "ol");
+      const pairs = document.createElement("ol");
       for (const row of rows.values()) {
-        const pair = append(pairs, "li");
+        const entries = [];
         for (const [column, side] of ["Left", "Right"].entries()) {
           const layout = row[column];
           if (!layout) {
-            append(pair, "p", `${side} · No room on this side.`);
+            if (!needle) entries.push({empty: true, side});
             continue;
           }
-
           const {room} = layout;
-          const {stateLabel, entranceHref, recordHref} = describeRoom(room);
+          const described = describeRoom(room) || {};
           const facing = row[1 - column]?.room.name;
           const next = nextByRoom.get(layout)?.room.name;
+          if (needle) {
+            const haystack = [side, room.name, described.stateLabel, facing, next]
+              .filter(Boolean).join(" ").toLowerCase();
+            if (!haystack.includes(needle)) continue;
+          }
+          matchedCount += 1;
+          entries.push({empty: false, side, room, described, facing, next});
+        }
+        if (!entries.length) continue;
+
+        const pair = append(pairs, "li");
+        for (const entry of entries) {
+          if (entry.empty) {
+            append(pair, "p", `${entry.side} · No room on this side.`);
+            continue;
+          }
+          const {side, room, described, facing, next} = entry;
+          const {stateLabel, entranceHref, recordHref} = described;
           const details = append(pair, "div");
+          const isSelected = selectedRoomId !== null && selectedRoomId === room.id;
+          if (isSelected) details.setAttribute("data-selected", "true");
           append(details, "h3", `${side} · ${room.name}`);
           append(details, "p", stateLabel ? `Recorded state: ${stateLabel}.` : "No state label supplied.");
           append(details, "p", facing ? `Across the hall: ${facing}.` : "No room across the hall.");
           append(details, "p", next ? `Next on this side: ${next}.` : "End of the hall on this side.");
-          if (entranceHref) append(append(details, "p"), "a", `Enter ${room.name}`).setAttribute("href", entranceHref);
-          if (recordHref) append(append(details, "p"), "a", `Read the room record for ${room.name}`).setAttribute("href", recordHref);
+          if (entranceHref) {
+            const link = append(append(details, "p"), "a", `Enter ${room.name}`);
+            link.setAttribute("href", entranceHref);
+            link.setAttribute("data-room", room.id);
+            if (linkIdPrefix) link.setAttribute("id", `${linkIdPrefix}enter-${encodeURIComponent(room.id)}`);
+            if (isSelected) link.setAttribute("aria-current", "location");
+          }
+          if (recordHref) {
+            const link = append(append(details, "p"), "a", `Read the room record for ${room.name}`);
+            link.setAttribute("href", recordHref);
+            if (linkIdPrefix) link.setAttribute("id", `${linkIdPrefix}record-${encodeURIComponent(room.id)}`);
+          }
         }
       }
+      if (matchedCount || !needle) {
+        section.appendChild(pairs);
+      } else {
+        append(section, "p", `No doorways match "${trimmedQuery}" on this floor.`);
+      }
     } else {
-      append(section, "p", "No ground-floor rooms are shown at this event.");
+      append(
+        section,
+        "p",
+        floorLabel === "Ground floor"
+          ? "No ground-floor rooms are shown at this event."
+          : "No rooms are shown on this floor at this event.",
+      );
+    }
+    if (section.dataset) {
+      section.dataset.total = String(ordered.length);
+      section.dataset.matched = String(matchedCount);
     }
     container.appendChild(section);
     return section;

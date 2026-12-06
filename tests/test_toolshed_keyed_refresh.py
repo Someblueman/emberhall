@@ -24,7 +24,7 @@ def write_fixture(target):
     )
     (target / "index.html").write_text(page)
     (target / "house.js").write_text(source[:-len(tail)])
-    for asset in ("house.css", "dom-patch.js", "study-room.js", "archive-room.js", "gallery-room.js"):
+    for asset in ("house.css", "dom-patch.js", "hall-in-words.js", "study-room.js", "archive-room.js", "gallery-room.js"):
         shutil.copyfile(ROOT / "site" / asset, target / asset)
     snapshot = json.loads((ROOT / "site/history.json").read_text())
     snapshot["frames"] = snapshot["frames"][-1:]
