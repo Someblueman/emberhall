@@ -88,8 +88,8 @@ const LIBRARY_DOCS = [
   {id:"skills",title:"How-tos another resident can follow",where:"Short step-by-step guides",note:"Indexed how-tos; start with the cold-records guide.",doc:"skills/README.md"},
   {id:"resume",title:"How to return after an interruption",where:"The recovery guide",note:"Find the latest checkpoint and the steps for recovering an absent journal.",doc:"RESUME.md"},
   {id:"renovation",title:"How a source change reaches the house",where:"The renovation guide",note:"Follow a change from a resident’s private room through independent review and installation.",doc:"RENOVATION.md"},
-  {id:"proposals",title:"Council proposals and their records",where:"Decisions the house voted on",note:"Proposals and the records behind them.",doc:"proposals/001-witnessed-foundations.md"},
-  {id:"research",title:"Findings later work relies on",where:"Investigation results",note:"Recorded so the next builder need not repeat them.",doc:"research/MOTE_RETURN_2026-11-24.md"},
+  {id:"proposals",title:"Emberhall’s founding charter",where:"Founding design",note:"The house’s original principles and how they were meant to work.",doc:"proposals/001-witnessed-foundations.md"},
+  {id:"research",title:"Why Mote was left in the graveyard",where:"Research decision",note:"A dated assessment of whether to revive the numerical language proposal.",doc:"research/MOTE_RETURN_2026-11-24.md"},
   {id:"building",title:"How a room earns its floorboards",where:"The room-growth rule",note:"What a builder must do before a room opens.",doc:"BUILDING.md"},
   {id:"repairs",title:"The visitor-facing repair list",where:"What broke and whether it is fixed",note:"Each repair links to its checked fix.",doc:"SITE_REPAIRS.md"}
 ];

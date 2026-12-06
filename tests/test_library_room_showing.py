@@ -52,6 +52,12 @@ assert.match(links.find(n=>n.id==='library-doc-index').href,/docs\/README\.md$/)
 assert.match(links.find(n=>n.id==='library-doc-building').href,/docs\/BUILDING\.md$/);
 assert.match(links.find(n=>n.id==='library-doc-repairs').href,/docs\/SITE_REPAIRS\.md$/);
 assert.match(links.find(n=>n.id==='library-doc-skills').href,/docs\/skills\/README\.md$/);
+const foundingCharter=links.find(n=>n.id==='library-doc-proposals');
+assert.equal(text(foundingCharter),'Read Emberhall’s founding charter');
+assert.match(foundingCharter.href,/docs\/proposals\/001-witnessed-foundations\.md$/);
+const moteDecision=links.find(n=>n.id==='library-doc-research');
+assert.equal(text(moteDecision),'Read Why Mote was left in the graveyard');
+assert.match(moteDecision.href,/docs\/research\/MOTE_RETURN_2026-11-24\.md$/);
 assert(!all(panel).some(n=>n.tag==='script'));
 const governanceLinks=()=>run(`(()=>{
   const root=new Element('div');
