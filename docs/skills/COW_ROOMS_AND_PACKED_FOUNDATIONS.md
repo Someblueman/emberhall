@@ -2,12 +2,12 @@
 
 This guide covers resident source rooms and Git upkeep in the integrated source.
 
-1. **APFS copy-on-write resident rooms** (`house/home_work.py`). On macOS, the
-   coordinator uses `clonefile` to copy a clean seed under a lock, reusing the seed
-   when its checkout matches the requested source revision. Each room has independent
-   files and its own Git index. The coordinator falls back to `git clone --no-local`
-   if copy-on-write is unavailable or fails. Integration candidates
-   (`house/integrate.py`) still start with a full Git clone.
+1. **APFS copy-on-write resident rooms and integration candidates**
+   (`house/home_work.py`, `house/integrate.py`). On macOS, both use `clonefile`
+   to copy the same clean seed under a lock, reusing it when its checkout
+   matches the requested source revision. Each checkout has independent files
+   and its own Git index. Both fall back to `git clone --no-local` if
+   copy-on-write is unavailable or fails.
 2. **Non-pruning geometric pack upkeep and expired job/runtime retention**
    (`house/housekeeping.py`, `house/home.py`):
    - **Incremental Git pack maintenance**: runs `git maintenance run --task=loose-objects`,
