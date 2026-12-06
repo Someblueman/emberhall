@@ -56,17 +56,22 @@ redraw('roomPanel()', {{ label: 'initial desk render' }});
     def test_letters_refresh_close_and_selected_frame(self):
         self.run_renderer(r'''
 const original = run('JSON.stringify(frame)');
-const pending = rows('steward-order')[0];
+const [latest, pending] = rows('steward-order');
+assert.equal(latest.open, true, 'The latest order is readable on entry');
+assert.equal(pending.open, false, 'Older orders start folded');
 toggle(pending, true, { deliver: false });
 focus(summary(pending));
 redraw('refreshView()', { label: 'desk pending open refresh' });
-assert.equal(rows('steward-order')[0].open, true, 'The open state survives before toggle fires');
-assert(document.activeElement === summary(rows('steward-order')[0]), 'The order summary keeps focus');
+assert.equal(rows('steward-order')[1].open, true, 'The open state survives before toggle fires');
+assert(document.activeElement === summary(rows('steward-order')[1]), 'The order summary keeps focus');
 assert.equal(pending.isConnected, false, 'replaced order disclosure is detached');
 
 toggle(rows('steward-order')[0], false, { deliver: false });
 redraw('refreshView(true)', { label: 'desk pending close refresh' });
 assert.equal(rows('steward-order')[0].open, false, 'The closed state survives before toggle fires');
+run('clearCountingContents(root);');
+redraw('roomPanel()', { label: 'desk return after closing latest order' });
+assert.equal(rows('steward-order')[0].open, false, 'Returning keeps the latest order folded');
 
 toggle(rows('steward-order')[0], true);
 toggle(rows('steward-ask')[0], true);
@@ -104,13 +109,13 @@ redraw('refreshView()', { label: 'desk closed ask refresh' });
 assert.equal(rows('steward-ask')[0].open, false);
 
 // A queued toggle from a detached old letter cannot undo newer reading state.
-assert.equal(pending.isConnected, false, 'detached old order stays disconnected');
-toggle(pending, false);
+assert.equal(latest.isConnected, false, 'detached old order stays disconnected');
+toggle(latest, false);
 redraw('refreshView()', { label: 'desk detached toggle guard' });
 assert.equal(rows('steward-order')[0].open, true);
 // Even after leaving the room, a late detached toggle must not clear remembered state.
 run('clearCountingContents(root);');
-toggle(pending, false);
+toggle(latest, false);
 redraw('renderStewardDesk(root)', { label: 'desk return after detached toggle' });
 assert.equal(rows('steward-order')[0].open, true, 'late detached toggle after leaving Desk cannot close remembered order');
 

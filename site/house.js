@@ -3984,17 +3984,17 @@ function wishAttempts(dataShelf) {
   }));
   return {attempts,stopped};
 }
-const stewardLettersOpen=new Set();
+const stewardLetterOpenState=new Map();
 const stewardLetterKeys=new WeakMap();
 function rememberStewardLetter(row) {
   const key=stewardLetterKeys.get(row);
   if(!key)return;
-  if(row.open)stewardLettersOpen.add(key);else stewardLettersOpen.delete(key);
+  stewardLetterOpenState.set(key,row.open);
 }
-function stewardLetter(parent,cls,key) {
+function stewardLetter(parent,cls,key,defaultOpen=false) {
   const row=html("details",cls,undefined,parent);
   stewardLetterKeys.set(row,key);
-  row.open=stewardLettersOpen.has(key);
+  row.open=stewardLetterOpenState.get(key)??defaultOpen;
   row.addEventListener("toggle",()=>{
     // A toggle can be queued before refresh removes the old disclosure.
     if(row.isConnected===false)return;
@@ -4059,12 +4059,12 @@ function renderStewardDesk(content) {
   ];
   const needs=Array.isArray(frame.shelf?.needs)?frame.shelf.needs:[];
   const keys=new Set([...orders.map(([title])=>`order-${title}`),"answered",...needs.map(need=>`ask-${need.id}`)]);
-  for(const key of stewardLettersOpen)if(!keys.has(key))stewardLettersOpen.delete(key);
+  for(const key of stewardLetterOpenState.keys())if(!keys.has(key))stewardLetterOpenState.delete(key);
   const orderList=html("div","steward-orders",undefined,panel);
   const openRoomIds=new Set((frame.rooms||[]).filter(room=>roomStatus(room)==="open").map(room=>room.id));
-  for(const [title,detail,roomId,linkText,sourceHeading] of orders) {
+  for(const [index,[title,detail,roomId,linkText,sourceHeading]] of orders.entries()) {
     const key=`order-${title}`;
-    const row=stewardLetter(orderList,"steward-order",key);
+    const row=stewardLetter(orderList,"steward-order",key,index===0);
     html("summary","",title,row).id=`steward-${encodeURIComponent(key)}`;
     html("p","small",detail,row);
     if(openRoomIds.has(roomId)) {
