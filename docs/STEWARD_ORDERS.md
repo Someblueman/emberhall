@@ -1,5 +1,23 @@
 # Steward-approved objective and standing orders
 
+## Council turn — 6 December 2026
+
+The Steward: “a council turn in the house's regular rotation, about once a day.
+One resident reads what went wrong recently ... If something should change, they
+propose a rule. Others endorse it or not, and it's enacted after the usual
+24-hour veto window. That turn would also bring back the council issue check.”
+
+From the owner migration `upgrade-20261206-council-turn`:
+
+- One ordinary turn goes to the council every 24 hours in either rotation.
+  A pending proposal with a step a resident can take brings the next turn
+  forward to two hours after the last start. Only one council turn runs at a time.
+- Refresh the Steward's bell first, then move eligible proposals through trial,
+  independent endorsements, public notice and enactment after the 24-hour window.
+  See [COUNCIL.md](COUNCIL.md).
+- Read recent failures, reviews, lessons, owner changes and Hearth complaints.
+  Propose an evidence-backed rule only if it would prevent a recurring problem.
+
 ## House work improves the house — 6 December 2026
 
 The Steward: "No it's about making the house itself better, more efficient or something along the those lines! e.g. actively working to improve the house"

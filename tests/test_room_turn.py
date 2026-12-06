@@ -1,8 +1,10 @@
 """A room turn builds rooms again, whatever house project is active (29 November)."""
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
-from house import home
+from house import course, home, providers
 
 
 def state(migrated: bool) -> dict:
@@ -52,6 +54,134 @@ class RoomTurnTests(unittest.TestCase):
         self.assertNotIn("ADVANCE THE HOUSE PROJECT", after)
         self.assertIn("ROOM TURN", after)
         self.assertTrue(after.endswith(".\n"))
+
+
+class CouncilTurnTests(unittest.TestCase):
+    def setUp(self):
+        self.state = state(True)
+        self.state.update(tasks={}, proposals={}, rule_revision="current")
+        self.migrations = self.state["maintenance"]["migrations"]
+        self.migrations[course.SCOPE] = {"at": 1}
+        self.now = self.state["at"]
+        self.coordinator = home.Coordinator.__new__(home.Coordinator)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.coordinator.private = Path(folder.name)
+        self.coordinator.running = {}
+
+    def focus(self, house_only):
+        with patch("house.shelf.house_only", return_value=house_only), \
+                patch("house.home.time.time", return_value=self.now):
+            return self.coordinator.home_focus(self.state)
+
+    def record(self, run, focus, hours_ago):
+        with patch("house.home.time.time", return_value=self.now - hours_ago * 3600):
+            self.coordinator.record_focus(run, focus)
+
+    def enable(self):
+        self.migrations[providers.COUNCIL_TURN] = {"at": 1}
+        self.migrations[providers.INSTALL_AFTER_REVIEW] = {"at": 1}
+
+    def test_daily_turn_interrupts_both_rotations_and_the_ordinary_count_resumes(self):
+        for index in range(5):
+            self.record(f"ordinary-{index}", "improve", 1)
+        before = [self.focus(house_only) for house_only in (False, True)]
+        self.assertNotIn("council", before)
+        self.assertEqual("room", before[1])
+        self.enable()
+        self.assertEqual(["council", "council"], [self.focus(False), self.focus(True)])
+        self.record(None, "council", 0)
+        self.assertEqual("council", self.focus(False), "refused admission did not start a turn")
+        self.record("daily", "council", 0)
+        self.assertEqual(5, self.coordinator.focus_record()["count"])
+        self.assertEqual(before, [self.focus(False), self.focus(True)])
+        self.record("ordinary-5", "room", 0)
+        self.assertEqual("daily", self.coordinator.focus_record()["council"]["run"])
+        self.assertEqual("improve", self.focus(True))
+        self.now += 24 * 3600 - 1
+        self.assertNotEqual("council", self.focus(True))
+        self.now += 1
+        self.assertEqual("council", self.focus(True))
+
+    def test_pending_steps_allow_a_followup_after_two_hours(self):
+        self.enable()
+        proposal = {"mode": "rule", "status": "pending", "base": "current", "author": "alice",
+                    "trial": {"task": "trial"}, "endorsements": {"bob": {}, "carol": {}},
+                    "notice": {"at": self.now - 24 * 3600}}
+        for step, changes in (
+            ("trial", {"trial": None, "endorsements": {}, "notice": None}),
+            ("endorsement", {"endorsements": {"bob": {}}, "notice": None}),
+            ("notice", {"notice": None}),
+            ("enact", {}),
+        ):
+            with self.subTest(step=step):
+                self.state["proposals"]["rule"] = proposal | changes
+                self.record("earlier", "council", 1.99)
+                self.assertNotEqual("council", self.focus(True))
+                self.record("earlier", "council", 2)
+                self.assertEqual("council", self.focus(False))
+                self.assertEqual("council", self.focus(True))
+
+        for reason, changes in (
+            ("veto window", {"notice": {"at": self.now - 24 * 3600 + 1}}),
+            ("vetoed", {"status": "vetoed"}),
+            ("stale", {"base": "previous"}),
+            ("retired install path", {"mode": "renovation", "trial": None}),
+            ("Steward enactment", {"mode": "wake-prompt"}),
+        ):
+            with self.subTest(reason=reason):
+                self.state["proposals"]["rule"] = proposal | changes
+                self.assertNotEqual("council", self.focus(True))
+
+    def test_active_council_run_blocks_another_even_after_24_hours(self):
+        self.enable()
+        self.record("still-home", "council", 25)
+        run = {"status": "active", "started_at": self.now - 25 * 3600}
+        self.state["life"]["runs"] = {"still-home": run}
+        self.assertNotEqual("council", self.focus(False), "also blocked before reconnecting to the run")
+        self.assertNotEqual("council", self.focus(True))
+        run["status"] = "ended"
+        self.assertEqual("council", self.focus(True))
+
+    def test_council_prompt_has_all_steps_in_both_variants(self):
+        self.enable()
+        for slim in (False, True):
+            for house_only in (False, True):
+                with self.subTest(slim=slim, house_only=house_only), \
+                        patch("house.shelf.house_only", return_value=house_only):
+                    prompt = home.focus_prompt(self.state, "council", slim=slim)
+                    steps = ["python3 -m house.steward --as YOUR-ID sync", "Run and record a trial",
+                             "failed or rejected runs and reviews", "docs/proposals/<rule-id>.md",
+                             "Never post VETO or REPEAL"]
+                    positions = [prompt.index(step) for step in steps]
+                    self.assertEqual(sorted(positions), positions)
+                    for words in ("fixed journal channel", "independent assessment", "never your own proposal",
+                                  "never to make up a quorum", "Post notice", "24-hour veto window", "house status",
+                                  "the journal", "`learn` events", "docs/STEWARD_ORDERS.md", "owner changes",
+                                  "Hearth complaints", "propose --mode rule", "citing the evidence",
+                                  "one Hearth line", "No ceremonial proposals", "docs/COUNCIL.md"):
+                        self.assertIn(words, prompt)
+
+    def test_install_guidance_preserves_earlier_prompts(self):
+        for slim in (False, True):
+            with self.subTest(slim=slim):
+                self.migrations.pop(providers.COUNCIL_TURN, None)
+                self.migrations.pop(providers.INSTALL_AFTER_REVIEW, None)
+
+                def prompts():
+                    return (home.focus_prompt(self.state, "improve", slim=slim),
+                            home.course_prompt(self.state, {}, slim=slim))
+
+                for prompt in prompts():
+                    self.assertIn("council renovation", prompt)
+                self.migrations[providers.INSTALL_AFTER_REVIEW] = {"at": 1}
+                for prompt in prompts():
+                    self.assertNotIn("integrate RUN --publish", prompt)
+                self.enable()
+                for prompt in prompts():
+                    self.assertNotIn("council renovation", prompt)
+                    self.assertIn("Independent review and successful integration", prompt)
+                    self.assertIn("integrate RUN --publish", prompt)
 
 
 if __name__ == "__main__":

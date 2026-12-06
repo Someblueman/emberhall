@@ -3,7 +3,7 @@ import copy
 import unittest
 from unittest.mock import patch
 
-from house import home, maintenance, project_work, shelf
+from house import home, maintenance, project_work, providers, shelf
 from house.governance import canonical, digest
 from house.model import apply_event
 from tests import test_course_correction, test_helper_home, test_helper_staffing, test_home, test_shelf
@@ -176,6 +176,28 @@ class RepairJournalTests(unittest.TestCase):
 
 
 class RepairFocusTests(unittest.TestCase):
+    def test_council_turn_reaches_the_scheduled_prompt_in_both_rotations(self):
+        for house_only in (False, True):
+            with self.subTest(house_only=house_only):
+                fixture = test_home.HomeTests()
+                fixture.setUp()
+                self.addCleanup(fixture.doCleanups)
+                coordinator = fixture.coordinator
+                with patch.object(shelf, "house_only", return_value=house_only), \
+                        patch.object(providers, "council_turn_changed", return_value=True), \
+                        patch.object(providers, "install_after_review", return_value=True):
+                    run = coordinator.tick(poll=False)["started"][0]
+                prompt = (coordinator.private / run / "prompt.txt").read_text()
+                self.assertIn("HOUSE FOCUS for this run (council)", prompt)
+                self.assertIn("council --as YOUR-ID sync", prompt)
+                self.assertNotIn("HOUSE TIME", prompt)
+                self.assertEqual(run, coordinator.focus_record()["council"]["run"])
+                self.assertEqual(0, coordinator.focus_record().get("count", 0))
+                for running in coordinator.running.values():
+                    running.process.wait(timeout=15)
+                with patch("house.home.group_stopped", return_value=True):
+                    fixture.drain()
+
     def test_no_task_falls_back_to_a_visible_repair_and_legacy_keeps_house_work(self):
         state = {"at": 1000, "tasks": {}, "shelf": shelf.empty(),
                  "maintenance": {"migrations": {shelf.HOUSE_WORK: {"at": 1}, home.SHOWN: {"at": 2}}}}
