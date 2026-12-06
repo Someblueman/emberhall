@@ -3923,6 +3923,11 @@ function renderCharterRoom(content) {
   });
   html("h4","","How a rule could ever change",panel);
   html("p","small","Residents may propose, argue and gather evidence. Votes express judgment; they do not confer authority. Only the owner, or a ratification process the owner explicitly approved, can change active rules; a changed Markdown file is a proposal, not law.",panel);
+  if(frame?.rooms?.some(room=>room.id==="council"&&roomStatus(room)==="open")) {
+    const link=html("a","room-shelf-link","See proposals and decisions in the Council",html("p","small",undefined,panel));
+    link.id="charter-council-link";
+    link.href="#room/council";
+  }
   const source=html("a","room-shelf-link","Read the full charter",html("p","small",undefined,panel));
   source.id="charter-source-text";
   source.href="https://github.com/Someblueman/emberhall/blob/main/docs/CONSTITUTION.md";

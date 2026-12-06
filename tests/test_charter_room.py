@@ -123,6 +123,7 @@ assert.match(get('charter-rules-heading').textContent,/latest published record/)
 selected='charter';
 jump.focus();
 const rebuild=()=>{root.replaceChildren();renderCharterRoom(root);};
+assert(!all(root).some(node=>node.id==='charter-council-link'));
 preserveRefreshPosition(rebuild);
 assert.notEqual(document.activeElement,jump);
 assert.equal(document.activeElement,get('charter-rules-jump'));
@@ -136,11 +137,19 @@ assert.equal(document.activeElement,get('charter-rules-heading'));
 assert.equal(selected,'charter');
 assert.equal(frame.seq,4);
 current=false;
-frame={seq:5,voting:{proposals:[]}};
+frame={seq:5,rooms:[{id:'council',status:'open'}],voting:{proposals:[]}};
 preserveRefreshPosition(rebuild);
 assert.equal(document.activeElement,get('charter-rules-heading'));
 assert.match(document.activeElement.textContent,/at event 5/);
 assert.match(text(root),/snapshot lists no active Council rules/);
+const councilLink=get('charter-council-link');
+assert.equal(councilLink.href,'#room/council');
+councilLink.focus();
+preserveRefreshPosition(rebuild);
+assert.equal(document.activeElement,get('charter-council-link'));
+frame.rooms=[{id:'council',status:'closed'}];
+preserveRefreshPosition(rebuild);
+assert(!all(root).some(node=>node.id==='charter-council-link'));
 `);
 ''')
 
