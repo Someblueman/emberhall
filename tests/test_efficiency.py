@@ -95,7 +95,9 @@ class EfficiencyTests(HouseCase):
             for run, resident in (("other-wake", regular), ("owner-wake", owner)):
                 with self.subTest(resident=resident):
                     prompt = self.prompt(run, resident)
-                    orders = (SOURCE / "docs/STEWARD_ORDERS.md").read_text().split("\n## ", 2)[1]
+                    # The efficiency order by its heading; newer orders are added above it.
+                    orders = "5 December 2026\n" + (SOURCE / "docs/STEWARD_ORDERS.md").read_text().split(
+                        "\n## 5 December 2026\n", 1)[1].split("\n## ", 1)[0]
                     for line in orders.splitlines()[2:]:
                         if line:
                             self.assertIn(line.removeprefix("- "), prompt)
