@@ -527,7 +527,11 @@ class CommittedHistoryActivationTests(HouseCase):
         changes.open_index(seal, blob(seal['path']), identity['journal_head'], identity['source_head'])
         archive.validate_listing(json.loads(blob('archive.json')), identity)
         self.assertEqual(blob('house.js'), (ROOT / 'site/house.js').read_bytes())
-        self.assertEqual(blob('index.html'), (ROOT / 'site/index.html').read_bytes())
+        source_page = (ROOT / 'site/index.html').read_bytes()
+        marker = b'<!-- portrait-hall-link -->'
+        self.assertEqual(source_page.count(marker), 1)
+        self.assertEqual(blob('index.html'), source_page.replace(
+            marker, b'<a href="portraits/index.html">Portrait Hall</a>', 1))
         self.assertFalse(publisher.publish(self.record)['changed'])
         from unittest.mock import patch
         with patch.object(history_runs, 'source_generation', return_value='e' * 64):

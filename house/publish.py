@@ -684,6 +684,7 @@ def _history_with_cache(
         save()
     snapshot = {
         "final": final,
+        "replay_state": context["state"],
         "journal_events": events if journal is not None else None,
         "head": head,
         "source_head": source_head,
@@ -862,6 +863,23 @@ def chronicle_body(record: Record, contents: dict[str, bytes], snapshot=None) ->
     return chronicle_page.render_html(chronicle_page.select_milestones(numbered), through=len(events),
                                       house_id=state.get("house_id"),
                                       catalog=json.loads(contents.get("projects.json", b"null"))).encode()
+
+
+def add_portrait_hall(contents, snapshot):
+    """Publish the Hall and its front-door link from one verified snapshot."""
+    marker = b"<!-- portrait-hall-link -->"
+    index = contents["index.html"]
+    if marker not in index:
+        return
+
+    from .portrait_folios import render_folios
+    from .portrait_hall import project_portraits
+
+    events = snapshot["journal_events"]
+    portraits = project_portraits(snapshot["replay_state"], events)
+    contents["portraits/index.html"] = render_folios(portraits, through=len(events)).encode()
+    contents["index.html"] = index.replace(
+        marker, b'<a href="portraits/index.html">Portrait Hall</a>', 1)
 
 
 def retain_history_companions(contents, read_previous, *, range_checks=None):
@@ -1485,6 +1503,7 @@ def _publish_locked(record, private, stage, *, push, notes, reset_writer=False, 
         if missing_page is not None:
             contents["404.html"] = missing_page
         contents.update(project_contents(record, head))
+        add_portrait_hall(contents, snapshot)
         craft_path = None
         if b"craft.json" in contents["house.js"]:
             from .craft_outcomes import PUBLIC_WINDOW, PUBLIC_WINDOW_BYTES, public_window
