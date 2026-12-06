@@ -150,6 +150,10 @@ class RecordRetentionTests(unittest.TestCase):
 
             def read(self):
                 return test.state, [], "h"
+
+            def read_state(self):
+                return self.read()[0]
+
         with patch.object(housekeeping, "candidates", return_value={}), \
              patch.object(housekeeping, "_git_upkeep", return_value={}):
             self.state["maintenance"]["migrations"] = {}

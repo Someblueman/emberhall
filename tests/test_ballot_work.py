@@ -152,6 +152,7 @@ class BallotWorkTests(HouseCase):
         private = coordinator.private
         with patch.object(coordinator, 'refresh_runtime'), patch.object(coordinator, 'resolve_completed_help'), \
              patch.object(coordinator.record, 'read', return_value=(state, [], 'a' * 40)), \
+             patch.object(coordinator.record, 'read_state', return_value=state), \
              patch('house.home.active_policy', return_value={'revision': 'fixture'}), \
              patch('house.home.source_head', return_value='a' * 40), \
              patch.object(coordinator, 'life', side_effect=ValueError('ballot choice state changed')):

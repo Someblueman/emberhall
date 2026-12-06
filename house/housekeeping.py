@@ -417,7 +417,7 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return report | {"skipped": "an integration is running"}
-        state = record.read()[0]
+        state = record.read_state()
         retained = providers.housekeeping_changed(state)
         backfills = BACKFILL_LIMIT
         jobs = open_jobs(private)
@@ -898,7 +898,7 @@ def main() -> int:
     if args.budget:
         try:
             record = Record(args.repo)
-            state = record.read()[0]
+            state = record.read_state()
         except (OSError, ValueError) as error:
             print(f"housekeeping: {error}", file=sys.stderr)
             return 2

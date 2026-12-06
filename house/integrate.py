@@ -42,7 +42,7 @@ def source(record: Record, run: str, actor: str, *, admitted: bool = False,
            allow_absent_workspace: bool = False):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", run):
         raise ValueError("invalid run ID")
-    state, _, _ = record.read()
+    state = record.read_state()
     item = state.get("life", {}).get("runs", {}).get(run)
     if not item or item["status"] != "completed":
         raise ValueError("contribution requires a stopped resident")

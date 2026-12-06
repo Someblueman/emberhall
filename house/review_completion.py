@@ -142,7 +142,7 @@ def _validate_receipt_against_source(record: Record, receipt: dict, review_run: 
             _require(contains.returncode == 0,
                      "accepted contribution is absent from its merge commit")
     # Independent reviewer: author of the stopped contribution cannot close it.
-    state = record.read()[0]
+    state = record.read_state()
     item = state.get("life", {}).get("runs", {}).get(review_run, {})
     author = item.get("resident")
     _require(isinstance(author, str) and reviewer != author,
@@ -206,7 +206,7 @@ def complete(record: Record, task_id: str, resident: str, token: str, requestid:
     if previous is not None:
         return previous
     # Fresh attempt: strict live-claim and receipt fences.
-    state = record.read()[0]
+    state = record.read_state()
     task = _validate_live_claim(state, task_id, resident, token)
     review_run: str = task["review_run"]
     receipt = _load_receipt(record, review_run)

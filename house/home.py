@@ -1572,7 +1572,7 @@ class Coordinator:
     def cooldown(self, kind: str, run: str, outcome: str, reset: float | None = None,
                  model: str | None = None) -> None:
         request = f"home-{run}-cooldown"
-        state = self.record.read()[0]
+        state = self.record.read_state()
         if request in state["receipts"]:
             return
         now = time.time()
@@ -2148,7 +2148,7 @@ class Coordinator:
         self.focus = focus
         self.refresh_runtime()
         service_trace.call(self, "help", self.resolve_completed_help)
-        state = self.record.read()[0]
+        state = self.record.read_state()
         request = state.get("life", {}).get("requests", {}).get(help_id, {})
         if help_id is not None and request.get("status") == "resolved":
             return None
@@ -2450,7 +2450,7 @@ class Coordinator:
                 if interrupted:
                     kill_group(process.pid)
                     code = process.wait()
-            item = self.record.read()[0]["life"]["runs"][run]
+            item = self.record.read_state()["life"]["runs"][run]
             if running.result is None:
                 running.result = self.run_result(run, item, code, reconnected=process is None,
                                                  interrupted=interrupted)
@@ -2567,7 +2567,7 @@ class Coordinator:
                     write_private(self.private / "renovation-delivered.json", report | {"at": time.time()})
                 except OSError:
                     pass
-        state = self.record.read()[0]
+        state = self.record.read_state()
         owner = owner_upgrade.pending_install(self.private)
         if providers.install_after_review(state):
             waiting = renovation.pending(state)
@@ -2847,8 +2847,8 @@ class Coordinator:
             start = False    # residents already working carry on
         with service_trace.phase(self, "admission"):
             if start and not self.stopping:
-                for _ in range(staffing.capacity(self.record.read()[0])["total_limit"]):
-                    state = self.record.read()[0]
+                for _ in range(staffing.capacity(self.record.read_state())["total_limit"]):
+                    state = self.record.read_state()
                     at = max(time.time(), state["at"])
                     demand = workload(state, at)
                     from . import shelf as shelf_model
@@ -3057,7 +3057,7 @@ def execute(record: Record, gate: int, run: str) -> int:
     os.close(gate)
     path = record.common / "house-home" / run
     launch = json.loads((path / "launch.json").read_text())
-    state = record.read()[0]
+    state = record.read_state()
     item = state["life"]["runs"][run]
     if item["status"] != "active" or item.get("pgid") != os.getpid():
         raise ValueError("native process lacks its accepted launch receipt")

@@ -191,7 +191,7 @@ def unchanged_main(record, state: dict, candidate: dict) -> str | None:
 
 def queue_review(record, private: Path) -> None:
     from .home import pending_contributions
-    state = record.read()[0]
+    state = record.read_state()
     if not enabled(state):
         return
     from .providers import help_backoff_changed, review_queue_changed
@@ -243,7 +243,7 @@ def queue_review(record, private: Path) -> None:
                 closing[run] = candidate
         if closing:
             expire_stale_reviews(record, private, list(closing.values()))
-            requests = record.read()[0]["life"]["requests"]
+            requests = record.read_state()["life"]["requests"]
     if opened(requests) >= limit:
         return
     already_present = 0
@@ -308,7 +308,7 @@ def queue_review(record, private: Path) -> None:
             continue
         if not keeping_up:
             return
-        state = record.read()[0]
+        state = record.read_state()
         requests = state["life"]["requests"]
         if opened(requests) >= limit:    # counted afresh: others may have written meanwhile
             return
@@ -369,7 +369,7 @@ def approved_remote(root: Path) -> str:
 
 def deliver(record, private: Path) -> dict | None:
     """A failed/lost push retries the same accepted SHA; never force or push HEAD."""
-    state = record.read()[0]
+    state = record.read_state()
     if not enabled(state):
         return None
     with (private / "integration.lock").open("a+b") as lock:

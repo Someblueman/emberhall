@@ -44,7 +44,7 @@ def main() -> None:
     args = parser.parse_args()
     authenticate_owner()
     record = Record(args.repo)
-    state = record.read()[0]
+    state = record.read_state()
     data = {"house": state["house_id"], "owner_id": council.OWNER_ID,
             "scope": maintenance.KEEP_MOVING_SCOPE,
             "approval_sha256": maintenance.KEEP_MOVING_SHA256,

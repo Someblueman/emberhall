@@ -129,6 +129,9 @@ class QueueReviewTests(unittest.TestCase):
             def read(self):
                 return outer, [], "head"
 
+            def read_state(self):
+                return self.read()[0]
+
             def append(self, op, actor, data, request):
                 assert op == "life" and data["kind"] == "help", (op, data)
                 outer["life"]["requests"][request] = {"status": "pending", "review_run": data["review_run"], "resident": actor}
@@ -620,6 +623,7 @@ class ReviewAdmissionTests(HouseCase):
 
     def tick(self, *, after=True):
         with patch.object(self.record, "read", side_effect=lambda: self.read(after)), \
+                patch.object(self.record, "read_state", side_effect=lambda: self.read(after)[0]), \
                 patch.object(self.coordinator, "start", side_effect=self.start), \
                 patch.object(self.coordinator, "reap", return_value=[]), \
                 patch("house.source_delivery.queue_review"):

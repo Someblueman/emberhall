@@ -85,6 +85,7 @@ class SourceReviewTests(unittest.TestCase):
             harness = self.h
             class Record:
                 def read(self): return (harness.state, [], "fixture")
+                def read_state(self): return self.read()[0]
                 def append(self, op, actor, data, request): harness.event(op, data, actor)
             record = Record()
             (private / "z/integration.json").write_text("{")

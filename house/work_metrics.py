@@ -91,7 +91,7 @@ def waiting(private, run: str, start: float, end: float) -> dict:
 
 def observe_wait(record, private, run: str, item: dict, elapsed: float) -> None:
     request = f"home-{run}-mailbox-time"
-    if request in record.read()[0]["receipts"]:
+    if request in record.read_state()["receipts"]:
         return
     observation = waiting(private, run, item["started_at"], item["started_at"] + elapsed)
     record.append("say", CONTROLLER, {"text": WAIT_PREFIX + json.dumps(observation, sort_keys=True)}, request)

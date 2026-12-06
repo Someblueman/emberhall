@@ -49,6 +49,9 @@ class HousekeepingTests(unittest.TestCase):
                 return {"life": {"runs": test.runs, "requests": test.requests},
                         "maintenance": {"migrations": test.migrations}}, [], "h"
 
+            def read_state(self):
+                return self.read()[0]
+
             def append(self, op, actor, data, request, *, check=None):
                 if op == "life":
                     test.requests[request] = dict(data, resident=actor, status="pending")
