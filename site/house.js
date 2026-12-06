@@ -6847,14 +6847,17 @@ function renderShelfIdea(idea, group, greatMode, residentName) {
   const houseScaleTag = (greatMode || idea.scale) && idea.scale === "house";
   const fieldLabel = houseBrief ? (houseScaleTag ? null : "House work")
     : idea.brief?.field ? idea.brief.field[0].toUpperCase() + idea.brief.field.slice(1) : null;
-  const worthTag = idea.brief?.worth ? idea.brief.worth[0].toUpperCase() + idea.brief.worth.slice(1) : null;
+  // House work carries no worth or "Researched" tag (Steward, 6 December): a house brief has to
+  // pick useful, beautiful, enabling or fun, and every house idea on the shelf has a brief, so
+  // neither tag tells a reader anything. Warnings that ask for action still show.
+  const worthTag = !houseBrief && idea.brief?.worth ? idea.brief.worth[0].toUpperCase() + idea.brief.worth.slice(1) : null;
   const summaryTags = [
     (greatMode || idea.scale) ? (idea.scale === "great" ? {text: "Great work", cls: "shelf-tag shelf-tag-great"}
       : idea.scale === "house" ? {text: "House work", cls: "shelf-tag"} : {text: "Small project", cls: "shelf-tag"}) : null,
     fieldLabel ? {text: fieldLabel, cls: "shelf-tag"} : null,
     worthTag ? {text: worthTag, cls: "shelf-tag"} : null,
     idea.brief ? (ungrounded ? {text: asked ? "Awaiting a second" : "Who asked?", cls: "shelf-tag shelf-tag-warn"}
-      : due ? {text: "Renew brief", cls: "shelf-tag shelf-tag-warn"} : {text: "Researched", cls: "shelf-tag"}) : (due ? {text: "Needs brief", cls: "shelf-tag shelf-tag-warn"} : null),
+      : due ? {text: "Renew brief", cls: "shelf-tag shelf-tag-warn"} : houseBrief ? null : {text: "Researched", cls: "shelf-tag"}) : (due ? {text: "Needs brief", cls: "shelf-tag shelf-tag-warn"} : null),
   ].filter(Boolean);
   if (summaryTags.length) {
     const tagRow = html("span", "shelf-idea-tags", undefined, summary);
