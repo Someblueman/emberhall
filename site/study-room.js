@@ -79,6 +79,18 @@ function studyReadiness(idea) {
       const option=html("option","",title,scale);option.value=value;
   });
     scale.value=state.scale;
+    const worthLabel=html("label","small","What the idea promises",controls);
+    const worth=html("select","",undefined,worthLabel);
+    worth.id="study-worth";worthLabel.htmlFor=worth.id;
+    const worthOptions=new Map([
+      ["useful","To be useful"],["beautiful","To be beautiful"],
+      ["enabling","To make something possible"],["fun","To be fun"]
+    ]);
+    for(const [value,title] of [["all","All promises"],...worthOptions,["unrecorded","No promise recorded"]]) {
+      html("option","",title,worth).value=value;
+    }
+    state.worth??="all";
+    worth.value=state.worth;
     const searchLabel=html("label","small","Find an idea",controls),search=html("input","",undefined,searchLabel);
     search.id="study-search";searchLabel.htmlFor=search.id;search.type="search";search.placeholder="Idea, evidence, source or resident";search.value=state.query;
     search.setAttribute("aria-describedby","study-results");
@@ -172,10 +184,11 @@ function studyReadiness(idea) {
       const query=workshopSearchText(state.query);
       const matches=ideas.filter(idea=>(state.filter==="all"||studyReadiness(idea)===state.filter)&&
         (state.scale==="all"||ideaScale(idea)===state.scale)&&
+        (state.worth==="all"||state.worth===(worthOptions.has(idea.brief?.worth)?idea.brief.worth:"unrecorded"))&&
         (!query||matchesRecordId?.(idea.id,query)||studySearchValues(idea).some(value=>workshopSearchText(value).includes(query))));
       const pages=Math.ceil(matches.length/pageSize);
       state.page=Math.min(state.page,Math.max(0,pages-1));
-      reset.disabled=state.filter==="all"&&state.scale==="all"&&!state.query;
+      reset.disabled=state.filter==="all"&&state.scale==="all"&&state.worth==="all"&&!state.query;
       results.textContent=`${matches.length} of ${ideas.length} ideas match at this moment${pages?` · page ${state.page+1} of ${pages}`:""}`;
       // Capture pending idea cards before replacing them.
       rememberStudyDisclosures(list, state);
@@ -223,10 +236,11 @@ function studyReadiness(idea) {
   }
     filter.addEventListener("change",()=>{state.filter=filter.value;state.page=0;draw();});
     scale.addEventListener("change",()=>{state.scale=scale.value;state.page=0;draw();});
+    worth.addEventListener("change",()=>{state.worth=worth.value;state.page=0;draw();});
     search.addEventListener("input",()=>{state.query=search.value;state.page=0;draw();});
     reset.addEventListener("click",()=>{
-      state.filter="all";state.scale="all";state.query="";state.page=0;
-      filter.value="all";scale.value="all";search.value="";
+      state.filter="all";state.scale="all";state.worth="all";state.query="";state.page=0;
+      filter.value="all";scale.value="all";worth.value="all";search.value="";
       draw();search.focus({preventScroll:true});
   });
     draw();
