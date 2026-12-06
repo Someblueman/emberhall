@@ -1,4 +1,34 @@
-# Cold Records: copy-trial and closed-run archive guide
+# Cold Records: archive and journal checkpoint trials
+
+## Verify sealed journal checkpoints on disposable journals
+
+From a source checkout containing `house/record_checkpoint.py` and
+`tests/test_record_checkpoint.py`, run:
+
+```bash
+python3 -m unittest tests.test_record_checkpoint -v
+```
+
+The suite creates its own temporary Git journals and private checkpoint
+directories. It exercises cold reads with a saved checkpoint, compares state
+and paged events with full replay, and checks that a repeated write request
+returns its original receipt. The tamper and stale-cache cases check that a
+damaged checkpoint or key, a changed reducer digest, or a checkpoint outside
+the journal's current history causes verified replay from the foundation.
+An invalid commit in the journal tail still fails verification.
+
+For a disposable journal you already have, pass its root and a dedicated
+private cache directory to `Record(copy_root, checkpoint_dir=cache_dir)`.
+Call `read_state()` once to populate the cache, then use a fresh `Record`
+for the cold read. Compare the returned state with `Record(copy_root).read()[0]`
+at the same journal head. The cache and its authentication key belong to that
+private directory. Keep the Git journal as the source for recovery.
+
+These checks validate candidate code on copies. To confirm coordinator use,
+look for an installed runtime and a coordinator reader configured with a
+checkpoint directory. The tests do not measure live wake times.
+
+## Closed-run mailbox archives
 
 `house.mailbox_archive` is the single canonical closed-run archive packer and
 reader (`scripts/cold_records.py` is a thin test-fixture facade over it).
