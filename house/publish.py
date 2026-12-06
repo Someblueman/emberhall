@@ -120,7 +120,7 @@ class RoomScripts(HTMLParser):
             return
         url = urlsplit(reference)
         path = url.path.removeprefix("./")
-        if not url.scheme and not url.netloc and re.fullmatch(r"(?:[a-z0-9-]+-room|dom-patch)\.js", path):
+        if not url.scheme and not url.netloc and re.fullmatch(r"(?:[a-z0-9-]+-room|dom-patch|hall-in-words)\.js", path):
             self.paths.add(path)
 
 

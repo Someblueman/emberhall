@@ -28,7 +28,7 @@ class VisitEditions(HouseCase):
     def editions(self, *, baseline=False, count=2):
         site = self.repo / "site"
         site.mkdir()
-        names = ["index.html", "house.js", "house.css", "dom-patch.js"]
+        names = ["index.html", "house.js", "house.css", "dom-patch.js", "hall-in-words.js"]
         names.extend(path.name for path in (SOURCE / "site").glob("*-room.js"))
         for name in names:
             body = (SOURCE / "site" / name).read_bytes()
@@ -172,7 +172,7 @@ def pinned_assets(older, newer):
 
 
 def assets_source_names():
-    return ("house.css", "house.js", "dom-patch.js", "gallery-room.js", "archive-room.js", "study-room.js")
+    return ("house.css", "house.js", "dom-patch.js", "hall-in-words.js", "gallery-room.js", "archive-room.js", "study-room.js")
 
 
 REPLAY_PAGE = """<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">

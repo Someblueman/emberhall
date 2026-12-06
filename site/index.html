@@ -989,7 +989,8 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Embe
   <script src="archive-room.js?v=1" defer></script>
   <script src="study-room.js?v=1" defer></script>
   <script src="dom-patch.js?v=1" defer></script>
-  <script src="house.js?v=choice-progress-1&amp;toolshed-keyed=1&amp;shelf-live=1&amp;gallery-room=1&amp;archive-room=1&amp;study-room=1&amp;workshop=search-1&amp;load-recovery=1&amp;rooms=fit-1&amp;living=26&amp;council=room-2&amp;balance=legend-1&amp;assay=2&amp;skein=2&amp;bookmarks=1&amp;room-visits=1&amp;hearth-speaker=1&amp;study-keeps=1&amp;study-filters=1&amp;beds-runs=1&amp;council-links=1&amp;door=1&amp;interiors=2&amp;current=1&amp;bounded-history=1&amp;longtable=1&amp;history-feedback=1&amp;run-receipts=2&amp;catchup-budget=2&amp;history-contract=3&amp;run-generation=1&amp;record-reload=1&amp;craft-editions=1" id="house-renderer" defer></script>
+  <script src="hall-in-words.js?v=1" defer></script>
+  <script src="house.js?v=choice-progress-1&amp;toolshed-keyed=1&amp;shelf-live=1&amp;gallery-room=1&amp;archive-room=1&amp;study-room=1&amp;workshop=search-1&amp;load-recovery=1&amp;rooms=fit-1&amp;living=26&amp;council=room-2&amp;balance=legend-1&amp;assay=2&amp;skein=2&amp;bookmarks=1&amp;room-visits=1&amp;hearth-speaker=1&amp;study-keeps=1&amp;study-filters=1&amp;beds-runs=1&amp;council-links=1&amp;door=1&amp;interiors=2&amp;current=1&amp;bounded-history=1&amp;longtable=1&amp;history-feedback=1&amp;run-receipts=2&amp;catchup-budget=2&amp;history-contract=3&amp;run-generation=1&amp;record-reload=1&amp;craft-editions=1&amp;hall-in-words=1" id="house-renderer" defer></script>
 </head>
 <body>
   <a class="skip-link" id="skip-content" href="#house-view">Skip to content</a>
@@ -1081,7 +1082,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Embe
           <title id="map-title">Emberhall, with the roof lifted away</title>
           <desc id="map-desc">Loading rooms and residents from the verified journal.</desc>
         </svg>
-        <p class="map-hint">Touch a room. Meet who’s there.</p>
+        <p class="map-hint">Touch a room. Meet who’s there. <a class="hall-words-link" id="hall-in-words-jump" href="#hall-in-words">Read the hall in words</a></p>
         <nav id="room-nav" class="room-nav" aria-label="Choose a room"></nav>
       </div>
       <section class="lately-strip" aria-labelledby="lately-title"><h2 id="lately-title" class="eyebrow-small">LATELY IN THE HOUSE</h2><ol id="lately" class="lately"></ol></section>
@@ -1099,6 +1100,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Embe
           <p id="history-publication-result" role="status" aria-live="polite" aria-atomic="true"></p>
         </form>
       </div>
+      <div id="hall-in-words" class="hall-in-words" tabindex="-1"></div>
       </div>
     </section>
     <aside class="journal-pane" aria-label="Inside the house">

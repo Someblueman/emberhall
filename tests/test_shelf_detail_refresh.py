@@ -123,7 +123,7 @@ def write_projects_viewer_fixture(target, updater):
     tail = "refresh();\nsetInterval(watch,10000);\n"
     assert source.endswith(tail)
     (target / "house.js").write_text(source.removesuffix(tail))
-    for asset in ("house.css", "study-room.js", "archive-room.js", "gallery-room.js"):
+    for asset in ("house.css", "hall-in-words.js", "study-room.js", "archive-room.js", "gallery-room.js"):
         shutil.copyfile(site / asset, target / asset)
     shutil.copyfile(updater, target / "dom-patch.js")
     snapshot = json.loads((site / "history.json").read_text())
