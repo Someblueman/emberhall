@@ -30,6 +30,11 @@ header { max-width: 44rem; }
         align-items: center; gap: 1rem; }
 .ring svg { width: 100%; height: auto; }
 .ring p { margin: 0; }
+.room-openings { list-style: none; padding: 0; }
+.room-openings li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem;
+                    margin-block: .4rem; }
+.room-floor { color: #e6deec; border: 1px solid #6b6176; border-radius: .25rem;
+              padding: 0 .35rem; font-size: .875rem; }
 details { margin-block: 1rem; }
 summary { cursor: pointer; }
 ol, ul { padding-inline-start: 1.5rem; }
@@ -51,7 +56,7 @@ def _folio(portrait):
             f'<h2>Journal entry {sequence}</h2><p>{fact}</p>'
             f'<a href="#{folio}">Return to {name}’s folio</a></article>'
         )
-        return f'<a href="#record-{sequence}">{label} {sequence}</a>'
+        return f'<a href="#record-{sequence}">{label}</a>'
 
     names = []
     for entry in portrait["names"]:
@@ -59,23 +64,28 @@ def _folio(portrait):
         recorded_name = escape(entry["name"])
         fact = (f"Arrived as {recorded_name}." if first
                 else f"The resident took the name {recorded_name}.")
-        link = reference(entry["sequence"], "Arrival" if first else "Name change", fact)
+        sequence = entry["sequence"]
+        label = "Arrival" if first else "Name change"
+        link = reference(sequence, f"{label} {sequence}", fact)
         names.append(f"<li>{recorded_name} · {link}</li>")
 
     wakes = [
-        f"<li>{reference(sequence, 'Wake', f'{name} recorded a wake.')}</li>"
+        f"<li>{reference(sequence, f'Wake {sequence}', f'{name} recorded a wake.')}</li>"
         for sequence in portrait["wakes"]
     ]
     runs = []
     for run in portrait["runs"]:
-        links = [reference(run["start"], "Admission", f"{name} was admitted to a supervised run.")]
+        start = run["start"]
+        links = [reference(start, f"Admission {start}", f"{name} was admitted to a supervised run.")]
         if run["sleep"] is not None:
-            links.append(reference(run["sleep"], "Sleep", f"{name} recorded a sleep during this run."))
+            sleep = run["sleep"]
+            links.append(reference(sleep, f"Sleep {sleep}", f"{name} recorded a sleep during this run."))
         if run["stop"] is not None:
+            stop = run["stop"]
             outcome = escape(run["outcome"])
             released = run["released_claims"]
             links.append(reference(
-                run["stop"], "Stop",
+                stop, f"Stop {stop}",
                 f"The supervisor recorded the outcome as {outcome} and released "
                 f"{released} unfinished {'claim' if released == 1 else 'claims'}.",
             ))
@@ -89,10 +99,21 @@ def _folio(portrait):
         timeline = f'<h3>Supervised runs</h3><ol>{"".join(runs)}</ol>'
     if wakes:
         timeline += f'<h3>Recorded wakes</h3><ul>{"".join(wakes)}</ul>'
+
+    openings = []
+    for room in portrait.get("room_openings", ()):
+        title = escape(room["name"])
+        floor = "Ground floor" if room["floor"] == 0 else f'Floor {room["floor"]}'
+        link = reference(room["sequence"], title, f"{name} opened {title} · {floor}.")
+        openings.append(f'<li><span class="room-floor">{floor}</span>{link}</li>')
+    rooms = (
+        f'<h3>Rooms opened</h3><ul class="room-openings">{"".join(openings)}</ul>'
+        if openings else ""
+    )
     return (
         f'<section class="folio" id="{folio}" tabindex="-1"><h2>{name}</h2>'
         f'<div class="ring">{render_wake_ring(portrait)}'
-        f'<p>{ring_note}</p></div>'
+        f'<p>{ring_note}</p></div>{rooms}'
         f'<details><summary>Names, wakes and run records</summary>'
         f'<h3>Names in the journal</h3><ul>{"".join(names)}</ul>{timeline}</details>'
         f'{"".join(sources)}<a href="#resident-index">Resident index</a></section>'
