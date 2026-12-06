@@ -87,7 +87,11 @@ for(const cls of ['courtyard-plaza','courtyard-walkway','courtyard-garden','cour
  assert(!upperSvg.includes(cls),cls);
 }
 assert(html.includes('.map{overflow-x:auto;overscroll-behavior-x:contain;'));
+assert(html.includes('.map:focus-visible{outline:3px solid #f3e8cf;outline-offset:2px}'));
 assert(html.includes('@media(max-width:600px){.map svg{width:960px;max-width:none}}'));
+for(const floor of [0,1]) {
+ assert(html.includes(`<h2 id="floor-${floor}-drawing">Floor ${floor}</h2>\n<div class="map" role="region" aria-labelledby="floor-${floor}-drawing" tabindex="0">`),`floor ${floor} region`);
+}
 
 const single={journal_head:'j',source_head:'s',frames:[{seq:1,at:1000,rooms:[
  {id:'hearth',name:'The Hearth',floor:0},
@@ -108,7 +112,9 @@ class RetainedPreviewTests(unittest.TestCase):
         self.assertEqual(html.count('class="courtyard-garden"'), 1)
         self.assertEqual(html.count('class="courtyard-lantern"'), 1)
         self.assertIn('.map{overflow-x:auto;overscroll-behavior-x:contain;', html)
+        self.assertIn('.map:focus-visible{outline:3px solid #f3e8cf;outline-offset:2px}', html)
         self.assertIn('@media(max-width:600px){.map svg{width:960px;max-width:none}}', html)
+        self.assertIn('<h2 id="floor-0-drawing">Floor 0</h2>\n<div class="map" role="region" aria-labelledby="floor-0-drawing" tabindex="0">', html)
     @unittest.skipUnless(shutil.which('node'), 'Node regenerates the retained preview')
     def test_public_record_seed_reproduces_the_delivered_document(self):
         with tempfile.TemporaryDirectory() as folder:

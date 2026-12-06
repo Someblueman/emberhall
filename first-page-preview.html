@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Emberhall · A dated house</title>
 <style>
-*{box-sizing:border-box}html{scroll-behavior:auto}body{margin:0;background:#142a26;color:#f3e8cf;font:17px/1.6 system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:24px}h1,h2,h3{font-family:Georgia,serif;line-height:1.2}h1{font-size:clamp(36px,8vw,64px)}h2{font-size:27px}a{color:#f1cb83;text-underline-offset:4px}a:focus-visible{outline:3px solid #f1cb83;outline-offset:4px}.stamp{color:#c4cfbb;overflow-wrap:anywhere;font-size:14px}.directory{display:flex;flex-wrap:wrap;gap:8px;padding:0;list-style:none}.directory a{display:block;padding:10px 14px;border:1px solid #758a75;border-radius:6px}.map{overflow-x:auto;overscroll-behavior-x:contain;border:1px solid #758a75;border-radius:12px;background:#17352a}.map svg{display:block;width:100%;height:auto}.map text{font:14px Georgia,serif;paint-order:stroke;stroke:#233e31;stroke-width:4px;stroke-linejoin:round}.card{margin:20px 0;padding:24px;border:1px solid #758a75;border-radius:12px;background:#203b32;overflow-wrap:anywhere}.card li:target{outline:2px solid #f1cb83;outline-offset:4px;background:#2d493c}.card:target{border-color:#f1cb83;outline:2px solid #f1cb83}li{margin:8px 0}footer{border-top:1px solid #758a75;margin-top:32px;padding-top:16px}@media(max-width:600px){.map svg{width:960px;max-width:none}}@media(max-width:500px){main{padding:16px}.card{padding:18px}}
+*{box-sizing:border-box}html{scroll-behavior:auto}body{margin:0;background:#142a26;color:#f3e8cf;font:17px/1.6 system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:24px}h1,h2,h3{font-family:Georgia,serif;line-height:1.2}h1{font-size:clamp(36px,8vw,64px)}h2{font-size:27px}a{color:#f1cb83;text-underline-offset:4px}a:focus-visible{outline:3px solid #f1cb83;outline-offset:4px}.stamp{color:#c4cfbb;overflow-wrap:anywhere;font-size:14px}.directory{display:flex;flex-wrap:wrap;gap:8px;padding:0;list-style:none}.directory a{display:block;padding:10px 14px;border:1px solid #758a75;border-radius:6px}.map{overflow-x:auto;overscroll-behavior-x:contain;border:1px solid #758a75;border-radius:12px;background:#17352a}.map:focus-visible{outline:3px solid #f3e8cf;outline-offset:2px}.map svg{display:block;width:100%;height:auto}.map text{font:14px Georgia,serif;paint-order:stroke;stroke:#233e31;stroke-width:4px;stroke-linejoin:round}.card{margin:20px 0;padding:24px;border:1px solid #758a75;border-radius:12px;background:#203b32;overflow-wrap:anywhere}.card li:target{outline:2px solid #f1cb83;outline-offset:4px;background:#2d493c}.card:target{border-color:#f1cb83;outline:2px solid #f1cb83}li{margin:8px 0}footer{border-top:1px solid #758a75;margin-top:32px;padding-top:16px}@media(max-width:600px){.map svg{width:960px;max-width:none}}@media(max-width:500px){main{padding:16px}.card{padding:18px}}
 </style>
 <main>
 <header>
@@ -70,8 +70,8 @@
 </li>
 </ul>
 </nav>
-<h2>Floor 0</h2>
-<div class="map">
+<h2 id="floor-0-drawing">Floor 0</h2>
+<div class="map" role="region" aria-labelledby="floor-0-drawing" tabindex="0">
 <svg viewBox="-198 8 1413.4 1005.52" role="img" aria-labelledby="map-0">
 <title id="map-0">Emberhall at event 67339, floor 0</title>
 <polygon class="courtyard-plaza" points="654.04,390.54 819.16,473.10 671.24,547.06 506.12,464.50" fill="#968665" stroke="#6d634b"/>
