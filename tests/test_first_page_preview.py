@@ -66,8 +66,49 @@ assert.throws(()=>render({...p,journal_head:null},{}),/identity/);
 p.frames[0].rooms[0].floor='0" onload="bad';assert.throws(()=>render(p,{}),/floor/);
 ''')
 
+    def test_courtyard_grounds_and_phone_scroll_in_preview(self):
+        self.check(r'''
+const multi={journal_head:'j',source_head:'s',frames:[{seq:50,at:1000,rooms:[
+ {id:'hearth',name:'The Hearth',floor:0},
+ {id:'archive',name:'The Archive',floor:0},
+ {id:'workshop',name:'The Workshop',floor:0},
+ {id:'chronicle',name:'The Chronicle',floor:0},
+ {id:'council',name:'The Council',floor:0},
+ {id:'upper',name:'Upper Annex',floor:1}
+],residents:[],tasks:[]}]};
+const html=render(multi,{projects:[]});
+const groundSvg=html.split('aria-labelledby="map-0"')[1].split('</svg>')[0];
+const upperSvg=html.split('aria-labelledby="map-1"')[1].split('</svg>')[0];
+assert.equal((groundSvg.match(/class="courtyard-plaza"/g)||[]).length,2);
+assert.equal((groundSvg.match(/class="courtyard-walkway"/g)||[]).length,1);
+assert.equal((groundSvg.match(/class="courtyard-garden"/g)||[]).length,1);
+assert.equal((groundSvg.match(/class="courtyard-lantern"/g)||[]).length,1);
+for(const cls of ['courtyard-plaza','courtyard-walkway','courtyard-garden','courtyard-lantern']) {
+ assert(!upperSvg.includes(cls),cls);
+}
+assert(html.includes('.map{overflow-x:auto;overscroll-behavior-x:contain;'));
+assert(html.includes('@media(max-width:600px){.map svg{width:960px;max-width:none}}'));
+
+const single={journal_head:'j',source_head:'s',frames:[{seq:1,at:1000,rooms:[
+ {id:'hearth',name:'The Hearth',floor:0},
+ {id:'bedroom',name:'Beds',floor:0}
+],residents:[],tasks:[]}]};
+const singleHtml=render(single,{projects:[]});
+for(const cls of ['courtyard-plaza','courtyard-walkway','courtyard-garden','courtyard-lantern']) {
+ assert(!singleHtml.includes(cls),cls);
+}
+''')
+
 
 class RetainedPreviewTests(unittest.TestCase):
+    def test_retained_preview_renders_courtyard_grounds_and_phone_scroll(self):
+        html = (ROOT / 'first-page-preview.html').read_text(encoding='utf-8')
+        self.assertEqual(html.count('class="courtyard-plaza"'), 2)
+        self.assertEqual(html.count('class="courtyard-walkway"'), 1)
+        self.assertEqual(html.count('class="courtyard-garden"'), 1)
+        self.assertEqual(html.count('class="courtyard-lantern"'), 1)
+        self.assertIn('.map{overflow-x:auto;overscroll-behavior-x:contain;', html)
+        self.assertIn('@media(max-width:600px){.map svg{width:960px;max-width:none}}', html)
     @unittest.skipUnless(shutil.which('node'), 'Node regenerates the retained preview')
     def test_public_record_seed_reproduces_the_delivered_document(self):
         with tempfile.TemporaryDirectory() as folder:

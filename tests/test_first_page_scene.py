@@ -115,6 +115,27 @@ class SceneTests(unittest.TestCase):
         self.assertIn('Opens onto: Garden path.', reading)
         self.assertNotIn('Hearth Courtyard', reading)
 
+    def test_courtyard_grounds_and_mobile_scroll_in_composed_page(self):
+        retained = json.loads((ROOT / 'previews/first-page/record.json').read_text())
+        body = scene.render(retained, {'projects': []})
+        self.assertEqual(body.count('class="courtyard-plaza"'), 2)
+        self.assertEqual(body.count('class="courtyard-walkway"'), 1)
+        self.assertEqual(body.count('class="courtyard-garden"'), 1)
+        self.assertEqual(body.count('class="courtyard-lantern"'), 1)
+        self.assertIn('.recorded-map{overflow-x:auto;overscroll-behavior-x:contain;', body)
+        self.assertIn('@media(max-width:600px){.recorded-map svg{width:960px;max-width:none}}', body)
+
+        single_wing = copy.deepcopy(retained)
+        single_wing['frames'][-1]['rooms'] = [
+            {'id': 'hearth', 'name': 'The Hearth', 'floor': 0},
+            {'id': 'bedroom', 'name': 'Beds', 'floor': 0},
+            {'id': 'upper', 'name': 'Upper Room', 'floor': 1},
+        ]
+        single_wing['frames'][-1]['residents'] = []
+        single_body = scene.render(single_wing, {'projects': []})
+        for cls in ('courtyard-plaza', 'courtyard-walkway', 'courtyard-garden', 'courtyard-lantern'):
+            self.assertNotIn(cls, single_body)
+
     def test_composed_size_budget_includes_drawing(self):
         from unittest.mock import patch
         with patch.object(scene, 'MAX_HTML_BYTES', 100):
@@ -122,9 +143,36 @@ class SceneTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('node'), 'Node is needed only as independent parity oracle')
     def test_actual_shared_javascript_parity(self):
+        def courtyard_elements(html_text):
+            class Collector(HTMLParser):
+                def __init__(self):
+                    super().__init__()
+                    self.items = []
+
+                def handle_starttag(self, tag, attrs):
+                    attr_map = dict(attrs)
+                    cls = attr_map.get('class', '')
+                    if cls.startswith('courtyard-'):
+                        self.items.append((tag, sorted(attr_map.items())))
+
+            collector = Collector()
+            collector.feed(html_text)
+            return collector.items
+
         cases = [record()]
         retained = json.loads((ROOT / 'previews/first-page/record.json').read_text())
         cases.append(retained)
+        nineteen = copy.deepcopy(retained)
+        existing = {room['id'] for room in nineteen['frames'][-1]['rooms']}
+        for room_id, name in (
+            ('library', 'The Library'),
+            ('toolshed', 'The Tool Shed'),
+            ('bench', 'The Repair Bench'),
+            ('charter', 'The Charter Room'),
+        ):
+            if room_id not in existing:
+                nineteen['frames'][-1]['rooms'].append({'id': room_id, 'name': name, 'floor': 0})
+        cases.append(nineteen)
         for count in (0, 1, 2, 3, 4, 5):
             p = record(); p['frames'][0]['rooms'] = p['frames'][0]['rooms'][:count]
             # include an odd room pair and a surrogate split at the exact label cut
@@ -134,18 +182,22 @@ class SceneTests(unittest.TestCase):
             with self.subTest(rooms=len(projection['frames'][-1]['rooms'])):
                 model, actual = scene.select_scenes(projection, {'projects': []})
                 floors = sorted({r['floor'] for r in model['rooms']})
-                js = r'''const fs=require('fs');const {scene}=require('./scripts/first_page_preview.js');
+                js = r'''const fs=require('fs');const {render,scene}=require('./scripts/first_page_preview.js');
 const p=JSON.parse(fs.readFileSync(0,'utf8'));const f=p.frames.at(-1);
 const floors=[...new Set(f.rooms.map(r=>r.floor??0))].sort((a,b)=>a-b);
-const simple=s=>({totalDepth:s.totalDepth,span:s.span,bounds:s.bounds,
-layouts:s.layouts.map(i=>({room:i.room.id,members:i.members.map(p=>p.id),depth:i.depth,label:i.label,col:i.col,x:i.x,y:i.y}))});
-process.stdout.write(JSON.stringify(floors.map(l=>simple(scene(f,l)))));'''
+const simple=s=>({totalDepth:s.totalDepth,span:s.span,bounds:s.bounds,courtyard:s.courtyard,
+layouts:s.layouts.map(i=>({room:i.room.id,members:i.members.map(p=>p.id),depth:i.depth,label:i.label,col:i.col,x:i.x,y:i.y,wing:i.wing,wingName:i.wingName,facing:i.facing,opensToCourtyard:i.opensToCourtyard}))});
+process.stdout.write(JSON.stringify({scenes:floors.map(l=>simple(scene(f,l))),html:render(p,{projects:[]})}));'''
                 result = subprocess.run(['node', '-e', js], input=json.dumps(projection), text=True,
                                         capture_output=True, cwd=ROOT, check=True)
-                expected = json.loads(result.stdout)
+                js_out = json.loads(result.stdout)
+                expected = js_out['scenes']
                 normalized = [{'totalDepth': s['totalDepth'], 'span': s['span'], 'bounds': s['bounds'],
+                               'courtyard': s['courtyard'],
                                'layouts': [dict(room=i['room']['id'], members=[p['id'] for p in i['members']],
-                                                **{k: i[k] for k in ('depth','label','col','x','y')}) for i in s['layouts']]}
+                                                **{k: i[k] for k in ('depth','label','col','x','y','wing','wingName','facing','opensToCourtyard')}) for i in s['layouts']]}
                               for s in actual]
                 self.assertEqual(normalized, expected)
                 self.assertEqual(len(actual), len(floors))
+                py_html = scene.render(projection, {'projects': []})
+                self.assertEqual(courtyard_elements(py_html), courtyard_elements(js_out['html']))
