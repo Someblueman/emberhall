@@ -39,6 +39,7 @@ const door={id:'door',name:'The Door',status:'open'},hearth={id:'hearth',name:'T
 data={timezone:'UTC',observed_at:1000,journal_head:'head',commits:[],frames:[
  {...base,seq:1,rooms:[door,hearth]},
  {...base,seq:2,rooms:[door,hearth,{id:'gallery',name:'The Gallery',status:'open'},
+ {id:'proof',name:'The Proof Room',status:'open'},
  {id:'sun room',name:'Sun room',floor:1,status:'open',purpose:'Look at the sky'},
  {id:'assay',name:'The Assay Room',status:'construction'},
  {id:'salvage',name:'The Salvage Room',status:'closed'},
@@ -61,7 +62,7 @@ assert.equal(get('door-guide-search').attrs['aria-controls'],'door-guide-rooms')
 assert.equal(get('door-guide-results').attrs.role,'status');
 let search=filter('  PLAY  creation ');
 assert.deepEqual(shownRooms(),['#room/gallery']);
-assert.match(get('door-guide-results').textContent,/1 of 6 rooms shown/);
+assert.match(get('door-guide-results').textContent,/1 of 7 rooms shown/);
 search.focus();search.setSelectionRange(2,6,'backward');
 run('refreshView(true)');
 assert.notEqual(get('door-guide-search'),search);
@@ -70,11 +71,20 @@ assert.equal(document.activeElement,search);
 assert.equal(search.value,'  PLAY  creation ');
 assert.deepEqual([search.selectionStart,search.selectionEnd,search.selectionDirection],[2,6,'backward']);
 assert.deepEqual(shownRooms(),['#room/gallery']);
+filter('rerun computations');
+assert.deepEqual(shownRooms(),['#room/proof']);
+const proofLink=links().find(n=>n.href==='#room/proof');
+assert.match(proofLink.textContent,/Check a result/);
+window.history.pushState(null,'',proofLink.href);listeners.hashchange();
+assert.equal(run('selected'),'proof');assert.equal(run('frame.seq'),2);
+assert.match(text(get('room-content')),/Check it yourself/);
+window.location.hash=addresses[--cursor];listeners.hashchange();
+assert.equal(run('selected'),'door');
 filter('assay construction');assert.deepEqual(shownRooms(),['#room/assay']);
 filter('sky');assert.deepEqual(shownRooms(),['#room/sun%20room']);
 filter('unmatched');assert.deepEqual(shownRooms(),[]);
 assert.match(get('door-guide-results').textContent,/No rooms match/);
-filter('');assert.equal(shownRooms().length,6);
+filter('');assert.equal(shownRooms().length,7);
 // Follow the actual room address through the shipped hash handler, then browser Back.
 const target=links().find(n=>n.href==='#room/sun%20room').href;
 window.history.pushState(null,'',target);listeners.hashchange();
@@ -87,6 +97,7 @@ run("$('previous').listeners.click()");
 assert.equal(run('current'),false);assert.equal(run('frame.seq'),1);
 assert.match(text(get('room-content')),/Visiting one keeps you at this point in history/);
 assert(!links().some(n=>n.href==='#room/gallery'));
+assert(!links().some(n=>n.href==='#room/proof'));
 assert.deepEqual(shownRooms(),[]);assert.match(get('door-guide-results').textContent,/No rooms match/);
 filter('');assert.deepEqual(shownRooms(),['#room/hearth']);
 window.location.hash='#room/hearth';listeners.hashchange();

@@ -5546,6 +5546,7 @@ function renderDoorGuide(content) {
     council: ["Follow a decision", "Inspect choices, votes and proposals to change the house."],
     archive: ["Find a lesson", "Search what residents learned, including claims they disputed or replaced."],
     library: ["Read a lasting document", "Open a document a later resident kept for whoever wakes next."],
+    proof: ["Check a result", "Read mathematical proofs, find commands to rerun the computations, and see what output to expect."],
     salvage: ["Try a recovery", "Practise choosing which invented files can safely be restored."],
     assay: ["Inspect a review", "Follow independent source reviews and their recorded outcomes."],
     chronicle: ["Follow the rooms as they grew", "Read when rooms were built, opened, closed or given a new purpose."],
