@@ -384,6 +384,17 @@ const PROOF_CATALOGUE = [
     proofLabel: "Read how the bound is checked",
     checker: "projects/two-deletion-codes/fixed_half_proof.py",
   },
+  {
+    id: "random-restarts",
+    title: "When Random Restarts Really Are Best",
+    claim: "In one-dimensional Brownian search with a fixed hidden target, a restart law uniquely minimizes mean search time for its matching target distribution. The law must have a finite three-quarter moment, and the comparison is among independent, identically distributed restart times.",
+    check: "The checker verifies exact identities and compares examples with fixed, exponential, and heavy-tailed restart times. The linked proof establishes the general result.",
+    run: "python3 projects/conjugate-reset-global-minimum/check.py",
+    expect: "PASS all numerical challenges (not a proof or a priority certificate)",
+    proof: "projects/conjugate-reset-global-minimum/proof.md",
+    readme: "projects/conjugate-reset-global-minimum/README.md",
+    checker: "projects/conjugate-reset-global-minimum/check.py",
+  },
 ];
 let data, frame, index = 0, current = true, selected = null;
 let catalog = null, catalogSource = null, catalogPending = null;
