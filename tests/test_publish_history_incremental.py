@@ -8,8 +8,12 @@ from unittest.mock import patch
 
 from house import publish as publisher
 from house.history_companion_publish import IncrementalProducer
+from house.history_journal import VerifiedJournal
 from house.history_portions import MAX_VISIT
+from house.history_writer_store import WriterStore
 from house.home_work import git
+from house.record import REF, Record
+from house.record_archive import prepare_archive
 from tests.support import HouseCase
 from tests import test_publish_history_companions as companion_tests
 
@@ -69,6 +73,32 @@ class IncrementalPublicationTests(HouseCase):
         restored = IncrementalProducer(saved)
         self.assertEqual(restored.checkpoint(), saved)
         self.assertFalse(self.record.git('ls-tree', publisher.BRANCH, '--', publisher.HISTORY_COMPANION_CACHE))
+
+    def test_publication_keeps_its_history_caches_across_a_journal_cut(self):
+        source_head = self.record.ref("HEAD")
+        bundle = self.root / "publication-cut.bundle"
+        seed = self.record.bundle(str(bundle))
+        prepared = prepare_archive(bundle, self.root / "publication-cut",
+                                   expected_anchor=seed["anchor"], expected_head=seed["head"])
+        attached = Record(self.repo, journal_root=prepared["hot"])
+
+        publisher.publish(self.record)
+        with (patch.object(VerifiedJournal, "reset", side_effect=AssertionError("lost verified history")),
+              patch.object(WriterStore, "initialize", side_effect=AssertionError("lost writer checkpoint"))):
+            for text in ("First entry after the cut", "Next entry after the cut"):
+                receipt = attached.append("say", "alice", {"text": text})
+                with self.assertRaises(ValueError):
+                    self.record.git("cat-file", "-e", receipt["head"])
+                self.assertTrue(publisher.publish(attached)["changed"])
+                summary = json.loads(self.shown("head.json"))
+                self.assertEqual(summary["seq"], receipt["sequence"])
+                self.assertEqual(summary["journal_head"], receipt["head"])
+                self.assertEqual(summary["source_head"], source_head)
+
+        self.assertEqual(self.record.ref(REF), seed["head"])
+        self.assertEqual(self.record.ref("HEAD"), source_head)
+        self.assertEqual(self.shown("index.html"), b"committed index.html")
+        self.assertIsNone(Record(prepared["hot"]).ref("refs/heads/" + publisher.BRANCH))
 
     def test_corrupt_oversized_and_obsolete_cache_rebuild_without_refusal(self):
         with self.requesting():
