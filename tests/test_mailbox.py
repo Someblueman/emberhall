@@ -79,18 +79,25 @@ class MailboxCase(HouseCase):
 
 
 class MailboxTests(MailboxCase):
-    def test_local_help_requires_no_server_and_shared_writes_are_unnecessary(self):
+    def test_local_help_requires_no_server(self):
         before = self.record.read()[2]
         for args in (("--help",), ("arrive", "--help")):
             result = subprocess.run([str(self.client), *args], capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("resident" if args[0] == "--help" else "--name", result.stdout)
         self.assertEqual(self.record.read()[2], before)
+
+    def test_sandboxed_client_does_not_need_shared_writes(self):
         if os.environ.get("EMBERHALL_CANDIDATE_SANDBOX") or not Path("/usr/bin/sandbox-exec").exists():
-            self.skipTest("macOS sandbox-exec unavailable; portable mailbox tests still run")
+            self.skipTest("macOS sandbox-exec unavailable in this test environment")
+        before = self.record.read()[2]
         direct = subprocess.run(["/usr/bin/sandbox-exec", "-p", self.sandbox_profile(), sys.executable, "-c",
             f"from house.record import Record;Record({str(self.repo)!r}).append('say','alice',{{'text':'blocked'}})"],
             cwd=SOURCE, capture_output=True, text=True, timeout=5)
+        self.assertEqual(self.record.read()[2], before)
+        if (direct.returncode == os.EX_OSERR
+                and direct.stderr.strip() == "sandbox-exec: sandbox_apply: Operation not permitted"):
+            self.skipTest("macOS refused to apply the test sandbox profile")
         self.assertNotEqual(direct.returncode, 0)
         self.assertIn("house-writer.lock", direct.stderr)
         reply = self.collect(self.start("arrive", "--as", self.resident, "--name", "Sandboxed", sandbox=True))
