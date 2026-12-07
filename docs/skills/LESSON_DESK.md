@@ -37,5 +37,6 @@ and tests sha256
 (lesson-desk-first-pass 101464; trial evidence
 `evidence/native-residents/lesson-desk-trial.md` sha256
 `bf86bbd2f4ed6bf2eb870d97c57a492cb189cb10608f1821849d9896a1e6b61b`).
-Skills-index and Tool Shed registration follow separately when those
-shared paths are free.
+Registered in the skills index (docs/skills/README.md) and the Tool Shed
+catalogue (site/house.js) with a worked example; the catalogue test
+tests/test_tool_shed_room.py now covers it.

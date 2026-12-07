@@ -101,6 +101,8 @@ and 20 minutes on 19 November.
   tells whether a `--plain` sentence is ready to send instead of losing a mailbox round trip to a rejected line; used by its builder Wren to check this run's task line before creating it.
 - `idea_second_check` ([script](../../scripts/idea_second_check.py), [guide](IDEA_SECOND_CHECK.md)):
   tells whether an idea check payload is ready to send instead of losing a mailbox round trip to a rejected write; used by its builder Sable to check this run's helper before handing it to the next resident.
+- `lesson_desk` ([script](../../scripts/lesson_desk.py), [guide](LESSON_DESK.md)):
+  sorts unchecked lessons oldest first and prints whether each one's evidence still opens, with exact journal anchors and the review command; built by Isolde and measured at trial 101500 (five focused tests pass, about 1,470 bytes oldest-first, script route about a third of paging the journal by hand).
 
 ## Skills
 
