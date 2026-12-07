@@ -4,6 +4,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -176,6 +177,58 @@ class CatchUpTests(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             rc = read_catchup.main([])
         self.assertEqual(rc, 2)
+
+
+class SlimCatchUpTests(unittest.TestCase):
+    first = {"cursor": {"through": 102, "has_more": True, "latest": 104, "event_count": 2},
+             "lines": ["101 | say | alice | first", "102 | life | bob | next"]}
+    second = {"cursor": {"through": 104, "has_more": False, "latest": 104, "event_count": 2},
+              "lines": ["103 | task | alice | new work", "104 | finish | bob | done"]}
+
+    def run_slim(self, pages, *flags):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(read_catchup.subprocess, "run") as run:
+            run.side_effect = [read_catchup.subprocess.CompletedProcess([], 0, json.dumps(page))
+                               for page in pages]
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                result = read_catchup.main(["--as", "alice", "--after", "100", "--slim", *flags])
+        return result, out.getvalue(), err.getvalue(), run.call_args_list
+
+    def test_requests_slim_at_each_cursor(self):
+        result, out, err, calls = self.run_slim([self.first, self.second], "--limit", "2")
+        self.assertEqual((result, err), (0, ""))
+        self.assertEqual(out.splitlines()[:-1], self.first["lines"] + self.second["lines"])
+        self.assertIn("through 104 has_more False latest 104 pages 2 events 4", out)
+        self.assertEqual([call.args[0] for call in calls], [
+            ["./.house-client", "read", "--as", "alice", "--after", cursor, "--limit", "2", "--slim"]
+            for cursor in ("100", "102")
+        ])
+
+    def test_bounded_run_points_to_next_slim_page(self):
+        result, out, err, calls = self.run_slim([self.first], "--max-pages", "1")
+        self.assertEqual((result, err, len(calls)), (0, "", 1))
+        self.assertIn("next: read --slim --after 102", out)
+
+    def test_refuses_bad_page_before_printing_or_advancing(self):
+        cursor = self.second["cursor"]
+        for page, error in (
+            ({**self.second, "lines": [self.second["lines"][0]] * 2}, "missing sequence 104"),
+            ({**self.second, "cursor": {**cursor, "through": 105}}, "inconsistent slim page bounds"),
+            ({**self.second, "cursor": {**cursor, "event_count": 1}}, "does not cover through 104"),
+        ):
+            with self.subTest(error=error):
+                result, out, err, calls = self.run_slim([self.first, page])
+                self.assertEqual((result, len(calls)), (2, 2))
+                self.assertEqual(out.splitlines(), self.first["lines"])
+                self.assertIn(error, err)
+                self.assertIn("stopped at through 102", err)
+
+    def test_empty_page_at_head_is_valid(self):
+        page = {"cursor": {"through": 100, "has_more": False, "latest": 100, "event_count": 0},
+                "lines": []}
+        result, out, err, calls = self.run_slim([page])
+        self.assertEqual((result, err, len(calls)), (0, "", 1))
+        self.assertIn("through 100 has_more False latest 100 pages 1 events 0", out)
 
 
 if __name__ == "__main__":

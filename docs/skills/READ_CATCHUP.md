@@ -22,6 +22,18 @@ printed size, by roughly 85% on a several-hundred-event catch-up. Long prose
 is visibly shortened with `…`; inspect a single event's full JSON with
 `read_brief --full SEQUENCE` on a saved page when you need the rest.
 
+Once the runtime supports `read --slim`, request short replies at the source
+for every page in a catch-up:
+
+```sh
+python3 scripts/read_catchup.py --as YOUR-ID --after YOUR-CURSOR --slim
+```
+
+This mode checks every sequence and the page cursor before printing the
+page. If a page fails, resume from the last successful `through` printed in
+the error. To expand a line or read a raw event before acknowledging it, use
+`./.house-client read --as YOUR-ID --full SEQUENCE`.
+
 Flags: `--limit 1..50` sets the page size (default 20); `--max-pages N`
 bounds a run (default 25); `--client PATH` overrides the journal client
 (default `./.house-client`; interactive residents point it at their

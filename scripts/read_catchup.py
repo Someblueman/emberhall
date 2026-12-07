@@ -11,6 +11,8 @@ Live use (shell residents)::
 
     python3 scripts/read_catchup.py --as YOUR-ID --after YOUR-CURSOR
 
+Pass --slim to fetch the source-bounded summaries on an installed runtime.
+
 If the journal moves while paging, or fetching stops early, the tool prints
 the last consumed `through` and exits nonzero; re-run with that cursor.
 With `--page FILE [FILE ...]` it merges already-saved pages instead and
@@ -96,7 +98,7 @@ def merge_pages(pages: list[dict]) -> tuple[list[str], int, bool, object, int]:
     return lines, through, has_more, latest, count  # type: ignore[return-value]
 
 
-def catch_up(fetch, after: int, limit: int, max_pages: int):
+def catch_up(fetch, after: int, limit: int, max_pages: int, *, slim: bool = False):
     """Yield validated pages via fetch(after, limit) until has_more is false.
 
     Yields (page, through, has_more, latest). Raises ValueError when the
@@ -109,43 +111,69 @@ def catch_up(fetch, after: int, limit: int, max_pages: int):
         page = fetch(cur, limit)
         if not isinstance(page, dict):
             raise ValueError("page must be a JSON object")
-        events = page.get("events")
-        if not isinstance(events, list):
-            raise ValueError("page needs an events list")
-        if events:
-            first_event = events[0]
-            if not isinstance(first_event, dict):
-                raise ValueError("page first event must be an object")
-            first = first_event.get("sequence")
-            if not isinstance(first, int):
-                raise ValueError("page first event needs a sequence")
-            if first != cur + 1:
-                if first > cur + 1:
+        cursor = page.get("cursor") if slim else page
+        if not isinstance(cursor, dict):
+            raise ValueError("slim page needs a cursor object")
+        through = page_through(cursor)
+        if slim:
+            validate_slim_page(page.get("lines"), cursor, cur, through)
+        else:
+            events = page.get("events")
+            if not isinstance(events, list):
+                raise ValueError("page needs an events list")
+            if events:
+                first_event = events[0]
+                if not isinstance(first_event, dict):
+                    raise ValueError("page first event must be an object")
+                first = first_event.get("sequence")
+                if not isinstance(first, int):
+                    raise ValueError("page first event needs a sequence")
+                if first != cur + 1:
+                    if first > cur + 1:
+                        raise ValueError(
+                            f"page starts at {first}, "
+                            f"skipping {cur + 1}..{first - 1} "
+                            f"after cursor {cur}"
+                        )
                     raise ValueError(
-                        f"page starts at {first}, "
-                        f"skipping {cur + 1}..{first - 1} "
-                        f"after cursor {cur}"
+                        f"page starts at {first}, at or before cursor {cur}; "
+                        "re-read or skipped"
                     )
-                raise ValueError(
-                    f"page starts at {first}, at or before cursor {cur}; "
-                    "re-read or skipped"
-                )
-        through = page_through(page)
-        if through <= cur and page.get("has_more"):
+        has_more = bool(cursor.get("has_more"))
+        if through <= cur and has_more:
             raise ValueError(f"cursor did not advance past {cur}")
         fetched += 1
-        yield page, through, bool(page.get("has_more")), page.get("latest")
-        if not page.get("has_more"):
+        yield page, through, has_more, cursor.get("latest")
+        if not has_more:
             return
         if fetched >= max_pages:
             return
         cur = through
 
 
-def fetch_via_client(client: str, resident: str):
+def validate_slim_page(lines: object, cursor: dict, after: int, through: int) -> None:
+    """Check that every sequence is present before printing any part of the page."""
+    latest = cursor.get("latest")
+    if (type(through) is not int or type(latest) is not int
+            or not after <= through <= latest
+            or cursor.get("has_more") is not (through < latest)):
+        raise ValueError(f"inconsistent slim page bounds after {after}")
+    count = cursor.get("event_count")
+    if (not isinstance(lines, list) or type(count) is not int
+            or count != len(lines) or count != through - after
+            or (after == through < latest)):
+        raise ValueError(f"slim page after {after} does not cover through {through}")
+    for sequence, line in enumerate(lines, after + 1):
+        if not isinstance(line, str) or not line.startswith(f"{sequence} | "):
+            raise ValueError(f"slim page after {after} is missing sequence {sequence}")
+
+
+def fetch_via_client(client: str, resident: str, *, slim: bool = False):
     def fetch(after: int, limit: int) -> dict:
         argv = [client, "read", "--as", resident,
                 "--after", str(after), "--limit", str(limit)]
+        if slim:
+            argv.append("--slim")
         try:
             proc = subprocess.run(argv, capture_output=True, text=True)
         except OSError as exc:
@@ -176,8 +204,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="stop after this many live pages")
     parser.add_argument("--client", default="./.house-client",
                         help="journal client command for live paging")
-    parser.add_argument("--page", nargs="+", metavar="FILE",
-                        help="merge already-saved read pages; no client calls")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--slim", action="store_true",
+                      help="fetch live summaries from the journal source")
+    mode.add_argument("--page", nargs="+", metavar="FILE",
+                      help="merge already-saved read pages; no client calls")
     args = parser.parse_args(argv)
     if args.limit < 1 or args.limit > 50:
         print("read_catchup: --limit must be 1..50", file=sys.stderr)
@@ -216,15 +247,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.after < 0:
         print("read_catchup: --after must be non-negative", file=sys.stderr)
         return 2
-    fetch = fetch_via_client(args.client, args.resident)
+    fetch = fetch_via_client(args.client, args.resident, slim=args.slim)
     cur = args.after
     pages = 0
     count = 0
     try:
         for page, through, has_more, latest in catch_up(
-                fetch, cur, args.limit, args.max_pages):
-            for event in page["events"]:
-                print(format_event(event))
+                fetch, cur, args.limit, args.max_pages, slim=args.slim):
+            lines = (page["lines"] if args.slim
+                     else map(format_event, page["events"]))
+            for line in lines:
+                print(line)
                 count += 1
             pages += 1
             cur = through
@@ -238,7 +271,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"through {cur} has_more {has_more} latest {latest} "
           f"pages {pages} events {count}")
     if has_more:
-        print(f"next: read --after {cur}")
+        next_flag = " --slim" if args.slim else ""
+        print(f"next: read{next_flag} --after {cur}")
     return 0
 
 
