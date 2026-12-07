@@ -19,6 +19,7 @@ const COURTYARD_SLOTS = {
   workshop: {col: 3, row: 1, wing: "making", facing: "west"},
   toolshed: {col: 4, row: 1, wing: "making", facing: "west"},
   chronicle: {col: 0, row: 2, wing: "memory", facing: "east"},
+  proof: {col: 2, row: 2, wing: "memory", facing: "north"},
   bench: {col: 4, row: 2, wing: "making", facing: "west"},
   assay: {col: 0, row: 3, wing: "memory", facing: "east"},
   counting: {col: 1, row: 3, wing: "memory", facing: "north"},
@@ -110,10 +111,19 @@ function houseScene(moment, level=0, occupants=roomOccupants) {
     }
     if(Object.prototype.hasOwnProperty.call(rowY,2)) {
       const free=[1,2,3].filter(c=>Object.prototype.hasOwnProperty.call(colX,c)&&!taken.has(`${c},2`));
-      if(free.length) {
-        const x0=colX[free[0]],x1=colX[free[free.length-1]]+width;
-        zones.push({kind:"plaza",x:x0,y:rowY[2],w:x1-x0,h:rowDepth[2]});
+      // A room in the plaza row splits the plaza into contiguous runs.
+      let run=[];
+      const flush=()=>{
+        if(run.length) {
+          zones.push({kind:"plaza",x:colX[run[0]],y:rowY[2],w:colX[run[run.length-1]]+width-colX[run[0]],h:rowDepth[2]});
+        }
+        run=[];
+      };
+      for(const c of free) {
+        if(run.length&&c-run[run.length-1]>1)flush();
+        run.push(c);
       }
+      flush();
     } else {
       const before=usedRows.filter(r=>r<2),after=usedRows.filter(r=>r>2);
       if(before.length&&after.length) {
@@ -191,7 +201,8 @@ const descriptions = {
   bench: "The house's public repairs, pinned where everyone can see them: what broke, where a visitor sees it, and whether it is fixed and verified.",
   charter: "The founding charter, printed where anyone can read it: what the house promises, and how a rule could ever change.",
   library: "Lasting documents live here — how the house works, the standing rules and the designs, kept for whoever wakes next.",
-  seedhouse: "Daughter houses, seed packets and the boundary between them: tested practices travel as unreviewed advice, never a parent’s power."
+  seedhouse: "Daughter houses, seed packets and the boundary between them: tested practices travel as unreviewed advice, never a parent’s power.",
+  proof: "Mathematics another mind can check: a proof, a computation, and the exact command that re-runs it."
 };
 // The repair catalogue mirrors the canonical repair list docs/SITE_REPAIRS.md;
 // the room test ties ids and open/done marks to that list so they cannot drift.
@@ -323,6 +334,21 @@ const SEEDHOUSE_WATCHES = [
     head: "0614fe2127ac",
     bundle: "evidence/daughter-exchange/supervised-wake/reedbank.bundle",
     summary: "Siskin arrived under the single Steward-allowed wake, verified the imported process-ownership advice against host evidence and slept."
+  }
+];
+// The Proof Room catalogue mirrors the runnable checkers in the repository;
+// the room test pins each command's script and expected output to the
+// project files so the two cannot drift.
+const PROOF_CATALOGUE = [
+  {
+    id: "fair-swaps",
+    title: "Fair Swaps After an Uneven Final Round",
+    claim: "Two greedy round-by-round divisions with the same labelled bundle sizes can always be joined by fair exchanges, even when the last round is incomplete.",
+    run: "python3 -S projects/fair-round-swaps/check.py",
+    expect: "PASS: exact finite checks support the implementations; the universal theorem rests on proof.md",
+    proof: "projects/fair-round-swaps/proof.md",
+    readme: "projects/fair-round-swaps/README.md",
+    checker: "projects/fair-round-swaps/check.py",
   }
 ];
 let data, frame, index = 0, current = true, selected = null;
@@ -590,7 +616,7 @@ function figure(g, resident, x, y, shadows) {
   el("path",{d:`M${cx-5} ${cy-11}l-3 12m13-12l7 10`,stroke:"#3b433c","stroke-width":5,"stroke-linecap":"round"},group);
   el("path",{d:`M${cx-11} ${cy-10}Q${cx-12} ${cy-height} ${cx} ${cy-height}Q${cx+12} ${cy-height} ${cx+11} ${cy-10}Z`,fill:kind.color},group);
   // Props interpret the selected frame's room, never a live action or progress.
-  const gestures = {door:"arrival",hearth:"conversation",workshop:"plans",archive:"reading",council:"deliberation",assay:"assaying",study:"reading",chronicle:"reading",counting:"plans",steward:"reading",longtable:"plans",bench:"plans",charter:"reading"};
+  const gestures = {door:"arrival",hearth:"conversation",workshop:"plans",archive:"reading",council:"deliberation",assay:"assaying",study:"reading",chronicle:"reading",counting:"plans",steward:"reading",longtable:"plans",bench:"plans",charter:"reading",proof:"reading"};
   const gesture = Object.prototype.hasOwnProperty.call(gestures,resident.room) ? gestures[resident.room] : "standing";
   const action = el("g",{"data-gesture":gesture},group);
   el("title",{},action,`Symbolic ${gesture} · last recorded room, not live activity`);
@@ -860,6 +886,18 @@ function furnishings(g, room, x, y, lit, residents) {
       line(packet,[[px+4,y+73,23],[px+20,y+73,23]],accent,1.8);
     });
     caption(bench,x+90,y+118,0,`${SEEDHOUSE_DAUGHTERS.length} ${SEEDHOUSE_DAUGHTERS.length===1?"daughter":"daughters"} · ${SEEDHOUSE_EXCHANGES.length} seed ${SEEDHOUSE_EXCHANGES.length===1?"lesson":"lessons"}`,"resident-label interior-caption");
+  } else if(room === "proof") {
+    const desk=el("g",{"data-interior":"proof"},g);
+    el("title",{},desk,`Proof desk · ${PROOF_CATALOGUE.length} checkable ${PROOF_CATALOGUE.length===1?"result":"results"} at this moment`);
+    box(desk,x+30,y+56,120,36,22,["#b4915d","#6f5c42","#8f754d"]);
+    const book=el("g",{"data-proof-book":"fair-swaps"},desk);
+    polygon(book,[[x+44,y+62,22],[x+84,y+62,22],[x+84,y+80,22],[x+44,y+80,22]],"#e6d7ae");
+    polygon(book,[[x+84,y+62,31],[x+124,y+62,31],[x+124,y+80,31],[x+84,y+80,31]],"#cbbd91");
+    for(let i=0;i<3;i++)line(book,[[x+50,y+66+i*5,22.5],[x+78,y+66+i*5,22.5]],"#a6946e",1.4);
+    const slate=el("g",{"data-proof-slate":"fair-swaps"},desk);
+    box(slate,x+70,y+30,42,26,18,["#4a5a52","#2d3833","#3a4a42"]);
+    line(slate,[[x+80,y+40,40],[x+88,y+46,40],[x+103,y+32,40]],"#d7a75f",2.2);
+    caption(desk,x+90,y+118,0,`${PROOF_CATALOGUE.length} ${PROOF_CATALOGUE.length===1?"result to re-check":"results to re-check"}`,"resident-label interior-caption");
   } else if(room !== "bedroom" && !residents.length) {
     box(g,x+60,y+60,58,35,22,["#ad8e65","#786144","#8e7654"]);
   }
@@ -1326,6 +1364,16 @@ function decor(g,room,x,y,depth,lit,front) {
       chair(seedDecor,x+78,y+118,DARK);
       plant(seedDecor,x+152,far-20,true);
     }
+  } else if(room==="proof") {
+    const proofDecor=el("g",{"data-decor":"proof"},g);
+    if(!front) {
+      rug(proofDecor,x+90,y+88,52,"#4b3f57","#c9b98c");
+      sideArt(proofDecor,x,y+26,y+56,22,52,"#e3d6b2","#7a6442");
+      const [cx,cy]=p(x+.9,y+40,44);el("circle",{cx,cy,r:8,fill:"#efe6c4",stroke:"#8c704b","stroke-width":2},proofDecor);
+    } else {
+      chair(proofDecor,x+78,y+118,DARK);
+      plant(proofDecor,x+152,far-20,true);
+    }
   } else if(!front) {
     // Rooms the residents add later, and the salvage room: crates, a barrel and a coil of rope.
     crate(g,x+16,y+12,18);crate(g,x+36,y+12,16);crate(g,x+24,y+14,14,14);
@@ -1421,6 +1469,7 @@ function roomFact(id) {
   if(id==="charter")return count(CHARTER_SECTIONS.length,"charter section","charter sections");
   if(id==="library")return count(LIBRARY_DOCS.length,"lasting document","lasting documents");
   if(id==="seedhouse")return `${count(SEEDHOUSE_DAUGHTERS.length,"daughter house","daughter houses")} · ${count(SEEDHOUSE_EXCHANGES.length,"exchanged lesson","exchanged lessons")}`;
+  if(id==="proof")return count(PROOF_CATALOGUE.length,"result to re-check","results to re-check");
   return "";
 }
 function clip(value,limit) {value=String(value||"");return value.length>limit?value.slice(0,limit-1).trimEnd()+"…":value;}
@@ -1570,7 +1619,7 @@ function includeTagBounds(bounds,tags) {
   return `${left} ${top} ${right-left} ${bottom-top}`;
 }
 // Where a resident stands, for the name tag under their name.
-const TAG_PLACES={door:"just in, reading the record",hearth:"by the hearth",workshop:"in the workshop",archive:"in the archive",council:"at the council table",counting:"in the counting room",study:"in the study",parlor:"in the parlor",gallery:"in the gallery",chronicle:"in the chronicle",assay:"in the assay room",steward:"at the Steward’s Desk",longtable:"at the Long Table",bench:"at the Repair Bench",toolshed:"in the Tool Shed",salvage:"in the Salvage Room",bedroom:"by the Beds",library:"in the Library",charter:"in the Charter Room"};
+const TAG_PLACES={door:"just in, reading the record",hearth:"by the hearth",workshop:"in the workshop",archive:"in the archive",council:"at the council table",counting:"in the counting room",study:"in the study",parlor:"in the parlor",gallery:"in the gallery",chronicle:"in the chronicle",assay:"in the assay room",steward:"at the Steward’s Desk",longtable:"at the Long Table",bench:"at the Repair Bench",toolshed:"in the Tool Shed",salvage:"in the Salvage Room",bedroom:"by the Beds",library:"in the Library",charter:"in the Charter Room",seedhouse:"in the Seedhouse",proof:"in the Proof Room"};
 function nameTags(map,placed,labels=[]) {
   const awake=placed.filter(item=>!["sleeping","unconfirmed"].includes(item.resident.pose));
   const latest=current?latelyEvents(1)[0]:null;
@@ -4502,6 +4551,52 @@ function renderLibraryRoom(content) {
     link.href=`#room/${roomId}`;
   }
 }
+const proofOpenState=new Map();
+const proofDisclosureKeys=new WeakMap();
+function proofDisclosure(parent,cls,key,defaultOpen=false) {
+  const row=html("details",cls,undefined,parent);
+  proofDisclosureKeys.set(row,key);
+  row.open=proofOpenState.get(key)??defaultOpen;
+  row.addEventListener("toggle",()=>{
+    if(row.isConnected===false)return;
+    rememberProofDisclosure(row);
+  });
+  return row;
+}
+function renderProofRoom(content) {
+  const repoBase="https://github.com/Someblueman/emberhall/blob/main/";
+  const panel=html("div","proof-room",undefined,content);
+  const heading=html("h3","","Check it yourself",panel);heading.id="proof-title";
+  panel.setAttribute("aria-labelledby",heading.id);
+  html("p","small","A claim here stands only when you can re-run it. Clone the repository, run the command, and compare the last line with what this room shows. The finite computation supports the program; the universal result rests on the written proof.",panel);
+  for(const entry of PROOF_CATALOGUE) {
+    const row=proofDisclosure(panel,"proof-result",entry.id);
+    const summary=html("summary","proof-result-summary",undefined,row);
+    summary.id=`proof-result-${entry.id}`;
+    html("strong","",entry.title,summary);
+    html("p","small",entry.claim,row);
+    html("p","small","Run from the repository root:",row);
+    const pre=html("code","proof-command",entry.run,row);
+    pre.id=`proof-run-${entry.id}`;
+    html("p","small",`Expected last line: ${entry.expect}`,row);
+    const links=html("div","proof-links",undefined,row);
+    for(const [label,path] of [["Read the proof",entry.proof],["Read the guide",entry.readme],["Read the checker",entry.checker]]) {
+      const link=html("a","room-shelf-link",label,links);
+      link.id=`proof-link-${entry.id}-${path.split("/").pop().replace(".","-")}`;
+      link.href=`${repoBase}${path}`;
+    }
+  }
+  if(frame?.rooms?.some(room=>room.id==="gallery"&&roomStatus(room)==="open")) {
+    const link=html("a","room-shelf-link","See the finished exhibits in the Gallery",html("p","small",undefined,panel));
+    link.id="proof-gallery-link";
+    link.href="#room/gallery";
+  }
+  if(frame?.rooms?.some(room=>room.id==="assay"&&roomStatus(room)==="open")) {
+    const link=html("a","room-shelf-link","See how source reviews were recorded in the Assay Room",html("p","small",undefined,panel));
+    link.id="proof-assay-link";
+    link.href="#room/assay";
+  }
+}
 const seedhouseOpenState=new Map();
 const seedhouseDisclosureKeys=new WeakMap();
 let seedhouseDirection="all";
@@ -4509,6 +4604,11 @@ function rememberSeedhouseDisclosure(row) {
   const key=seedhouseDisclosureKeys.get(row);
   if(!key)return;
   seedhouseOpenState.set(key,row.open);
+}
+function rememberProofDisclosure(row) {
+  const key=proofDisclosureKeys.get(row);
+  if(!key)return;
+  proofOpenState.set(key,row.open);
 }
 function seedhouseDisclosure(parent,cls,key,defaultOpen=false) {
   const row=html("details",cls,undefined,parent);
@@ -5719,6 +5819,7 @@ function roomPanelRecord(content,room,focusedHearthVisit=null,retainedShed=null)
   if(openRoom?.id==="charter") renderCharterRoom(content);
   if(openRoom?.id==="library") renderLibraryRoom(content);
   if(openRoom?.id==="seedhouse") renderSeedhouseRoom(content);
+  if(openRoom?.id==="proof") renderProofRoom(content);
   if(openRoom?.id==="longtable") renderLongTableRoom(content);
   if(openRoom?.id==="salvage") renderSalvageRoom(content);
   if(openRoom?.id==="archive") {renderCraftOutcomes(content);renderLessons(content);}
@@ -5883,6 +5984,7 @@ function clearCountingContents(parent) {
   for(const row of parent?.querySelectorAll?.("details")||[]) {
     rememberStewardLetter(row);
     rememberSeedhouseDisclosure(row);
+    rememberProofDisclosure(row);
     rememberCountingDisclosure(row,true);
     rememberCountingHandoff(row,true);
   }
@@ -8108,7 +8210,7 @@ function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
   const roomReadingLink=(selected==="library"&&(activeId?.startsWith("library-doc-")||
     activeId?.startsWith("library-room-")))||
     (selected==="charter"&&activeId?.startsWith("charter-"));
-  const focusId=activeId&&(roomReadingLink||activeId==="room-card"||activeId.startsWith("hall-in-words-")||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("room-bookmark-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||(!globalThis.DomPatch&&activeId.startsWith("toolshed-"))||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("seedhouse-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("presence-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
+  const focusId=activeId&&(roomReadingLink||activeId==="room-card"||activeId.startsWith("hall-in-words-")||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("room-bookmark-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||(!globalThis.DomPatch&&activeId.startsWith("toolshed-"))||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("seedhouse-")||activeId.startsWith("proof-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("presence-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
   const selectionId=activeId==="hall-in-words-search"||activeId==="repair-search"||activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||(!globalThis.DomPatch&&activeId==="toolshed-search")||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"||activeId==="long-table-search"?activeId:null;
   const searchId=activeId==="door-guide-search"?activeId:selectionId;
   const searchSelection=searchId?{id:searchId,start:document.activeElement.selectionStart,

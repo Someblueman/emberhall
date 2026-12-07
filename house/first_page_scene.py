@@ -30,6 +30,7 @@ COURTYARD_SLOTS = {
     'workshop': {'col': 3, 'row': 1, 'wing': 'making', 'facing': 'west'},
     'toolshed': {'col': 4, 'row': 1, 'wing': 'making', 'facing': 'west'},
     'chronicle': {'col': 0, 'row': 2, 'wing': 'memory', 'facing': 'east'},
+    'proof': {'col': 2, 'row': 2, 'wing': 'memory', 'facing': 'north'},
     'bench': {'col': 4, 'row': 2, 'wing': 'making', 'facing': 'west'},
     'assay': {'col': 0, 'row': 3, 'wing': 'memory', 'facing': 'east'},
     'counting': {'col': 1, 'row': 3, 'wing': 'memory', 'facing': 'north'},
@@ -139,9 +140,17 @@ def _scene(moment, level):
             zones.append({'kind': 'forecourt', 'x': col_x[2], 'y': row_y[1], 'w': width, 'h': row_depth[1]})
         if 2 in row_y:
             free = [c for c in (1, 2, 3) if c in col_x and (c, 2) not in taken]
-            if free:
-                x0, x1 = col_x[free[0]], col_x[free[-1]] + width
-                zones.append({'kind': 'plaza', 'x': x0, 'y': row_y[2], 'w': x1 - x0, 'h': row_depth[2]})
+            # A room in the plaza row splits the plaza into contiguous runs.
+            run = []
+            for c in free:
+                if run and c - run[-1] > 1:
+                    zones.append({'kind': 'plaza', 'x': col_x[run[0]], 'y': row_y[2],
+                                  'w': col_x[run[-1]] + width - col_x[run[0]], 'h': row_depth[2]})
+                    run = []
+                run.append(c)
+            if run:
+                zones.append({'kind': 'plaza', 'x': col_x[run[0]], 'y': row_y[2],
+                              'w': col_x[run[-1]] + width - col_x[run[0]], 'h': row_depth[2]})
         else:
             before = [r for r in used_rows if r < 2]
             after = [r for r in used_rows if r > 2]
