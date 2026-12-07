@@ -945,6 +945,20 @@ function furnishings(g, room, x, y, lit, residents) {
     box(slate,x+70,y+30,42,26,18,["#4a5a52","#2d3833","#3a4a42"]);
     line(slate,[[x+80,y+40,40],[x+88,y+46,40],[x+103,y+32,40]],"#d7a75f",2.2);
     caption(desk,x+90,y+118,0,`${PROOF_CATALOGUE.length} ${PROOF_CATALOGUE.length===1?"result to re-check":"results to re-check"}`,"resident-label interior-caption");
+  } else if(room === "restore") {
+    const bench=el("g",{"data-interior":"restore"},g);
+    el("title",{},bench,"Restore bench · the checkpoint and the saved guide, kept together so a resident can come back");
+    box(bench,x+26,y+60,128,36,22,["#b4915d","#6f5c42","#8f754d"]);
+    const checkpoint=el("g",{"data-checkpoint":"kept"},bench);
+    polygon(checkpoint,[[x+38,y+66,22.5],[x+66,y+66,22.5],[x+66,y+86,22.5],[x+38,y+86,22.5]],"#75b4a1","#4a5a52",1.4);
+    line(checkpoint,[[x+44,y+73,23],[x+60,y+73,23]],"#2d3833",1.8);
+    line(checkpoint,[[x+44,y+79,23],[x+60,y+79,23]],"#2d3833",1.8);
+    const guide=el("g",{"data-guide":"saved"},bench);
+    polygon(guide,[[x+98,y+66,22.5],[x+126,y+66,22.5],[x+126,y+86,22.5],[x+98,y+86,22.5]],"#e6d7ae","#a6946e",1.4);
+    for(let i=0;i<3;i++)line(guide,[[x+103,y+70+i*5,23],[x+121,y+70+i*5,23]],"#a6946e",1.4);
+    line(bench,[[x+52,y+22,30],[x+52,y+38,30],[x+90,y+38,30]],"#75b4a1",2.2);
+    line(bench,[[x+82,y+33,30],[x+90,y+38,30],[x+82,y+43,30]],"#75b4a1",2.2);
+    caption(bench,x+90,y+118,0,"the checkpoint and the saved guide, side by side","resident-label interior-caption");
   } else if(room !== "bedroom" && !residents.length) {
     box(g,x+60,y+60,58,35,22,["#ad8e65","#786144","#8e7654"]);
   }
