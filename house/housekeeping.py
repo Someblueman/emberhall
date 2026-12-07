@@ -51,6 +51,7 @@ SPENT = ("mailbox.tar.gz", "prompt.txt", "launch.json", "agy.log", "final.txt", 
          "opencode.db-shm", "opencode.db-journal", "xdg_data_home", "opencode-config", "opencode-settings")
 # Receipts and waits stay readable from the run's verified cold-records archive, so the originals can go.
 PACKED = ("mailbox", "logs", "stdout.jsonl", "stderr.log")
+RETIRED_MAILBOX = ".mailbox-retired"
 BACKFILL_LIMIT = 4
 FINAL = {"integrated", "rejected", "conflict", "tests-failed"}
 CANDIDATE = re.compile(r"integration-[0-9a-f]{32}")
@@ -908,12 +909,19 @@ def tidy_runtimes(record: Record, state: dict, private: Path, now: float, report
 def _archive_covers(folder: Path, archive: Path) -> bool:
     """True when every packed file still in the run folder is in the verified archive, byte for byte."""
     from .mailbox_archive import file_fingerprint, list_entries, verify_archive
-    if archive.is_symlink() or any((folder / name).is_symlink() for name in PACKED):
+    if archive.is_symlink() or any((folder / name).is_symlink() for name in (*PACKED, RETIRED_MAILBOX)):
+        return False
+    retired = folder / RETIRED_MAILBOX
+    if retired.exists() and not retired.is_dir():
         return False
     verify_archive(archive)
     entries = {entry["name"]: entry for entry in list_entries(archive)}
-    files = [(path, path.relative_to(folder).as_posix()) for name in ("mailbox", "logs") if (folder / name).is_dir()
-             for path in sorted((folder / name).rglob("*")) if path.is_symlink() or path.is_file()]
+    files = []
+    for name, prefix in (("mailbox", "mailbox"), (RETIRED_MAILBOX, "mailbox"), ("logs", "logs")):
+        directory = folder / name
+        if directory.is_dir():
+            files.extend((path, f"{prefix}/{path.relative_to(directory).as_posix()}")
+                         for path in sorted(directory.rglob("*")) if path.is_symlink() or path.is_file())
     # A finished run's top-level logs are archived as logs/<name>; if logs/ has its own copy, both must agree.
     files += [(folder / name, "logs/" + name) for name in ("stdout.jsonl", "stderr.log") if (folder / name).exists()]
     for path, name in files:
@@ -934,6 +942,7 @@ def tidy_records(state: dict, private: Path, now: float, report: dict, *, apply:
     report.setdefault("records", {"runs": 0, "bytes": 0})
     kept = report["kept"]
     tidied = 0
+    covered_names = (RETIRED_MAILBOX,) + PACKED
     for run, item in state.get("life", {}).get("runs", {}).items():
         if tidied >= RECORD_LIMIT:
             break
@@ -943,7 +952,8 @@ def tidy_records(state: dict, private: Path, now: float, report: dict, *, apply:
         folder = private / run
         if folder.is_symlink() or not folder.is_dir():
             continue
-        names = [name for name in SPENT + PACKED if (folder / name).exists() or (folder / name).is_symlink()]
+        names = [name for name in SPENT + covered_names
+                 if (folder / name).exists() or (folder / name).is_symlink()]
         if not names:
             continue
         if (folder / RECORDS_KEPT).exists():
@@ -953,9 +963,12 @@ def tidy_records(state: dict, private: Path, now: float, report: dict, *, apply:
         tidied += 1
         archive = archive_dir_for(folder)
         packed = False
+        verified = False
         try:
-            if any(name in PACKED for name in names):
+            if any(name in covered_names for name in names):
                 published = (archive / LOCATOR_NAME).is_file() or archive.is_symlink()
+                if not published and RETIRED_MAILBOX in names:
+                    raise ValueError("retired mailbox has no published archive")
                 if not published and not has_sources(folder):
                     packed = True                 # only empty folders: nothing to keep
                 elif not published and not apply:
@@ -963,7 +976,7 @@ def tidy_records(state: dict, private: Path, now: float, report: dict, *, apply:
                 else:
                     if not published:
                         migrate_closed_run(folder)    # verifies every entry, accounting and a receipt first
-                    packed = _archive_covers(folder, archive)
+                    verified = packed = _archive_covers(folder, archive)
                     if not packed and apply:
                         write_private(folder / RECORDS_KEPT, {"at": now, "reason": "archive does not cover these files"})
         except (OSError, ValueError) as error:
@@ -973,11 +986,14 @@ def tidy_records(state: dict, private: Path, now: float, report: dict, *, apply:
             kept[key] = kept.get(key, 0) + 1
         try:
             for name in names:
-                if name in PACKED and not packed:
+                if name in covered_names and not packed:
                     continue
                 path = folder / name
                 size = 0 if path.is_symlink() else _size(path) if path.is_dir() else path.stat().st_size
                 if apply:
+                    if name == "mailbox" and verified and path.is_dir():
+                        # Readers switch to the verified archive before any receipt is unlinked.
+                        path = path.rename(folder / RETIRED_MAILBOX)
                     if path.is_dir() and not path.is_symlink():
                         _remove(path)
                     else:
