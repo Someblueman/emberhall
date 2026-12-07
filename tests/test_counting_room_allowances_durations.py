@@ -314,7 +314,7 @@ const fixtureFrame = {
   runs: [
     { id: "run-c1", resident: "r-codex", agent: "codex", model: "gpt-6", outcome: "success", sequence: 190, elapsed_seconds: 120, assignment: { lane: "review" }, finished_tasks: [] },
     { id: "run-c2", resident: "r-codex", agent: "codex", model: "gpt-6", outcome: "success", sequence: 191, elapsed_seconds: 600, assignment: { lane: "work" }, finished_tasks: [] },
-    { id: "run-c3", resident: "r-codex", agent: "codex", model: "gpt-6", outcome: "success", sequence: 192, elapsed_seconds: 2700, assignment: { lane: "work" }, finished_tasks: [] },
+    { id: "run-c3", resident: "r-codex", agent: "codex", model: "gpt-6", outcome: "success", sequence: 192, elapsed_seconds: 2700, assignment: { lane: "work" }, finished_tasks: [], waiting: { mailbox_seconds: 3900, voluntary_seconds: 600, measured_requests: 33, unmeasured_requests: 2 } },
     { id: "run-c4", resident: "r-codex", agent: "codex", model: "gpt-6", outcome: "success", sequence: 193, assignment: { lane: "review" }, finished_tasks: [] },
     { id: "run-m1", resident: "r-muse", agent: "muse", model: "muse-1", outcome: "success", sequence: 194, elapsed_seconds: 60, assignment: { lane: "review" }, finished_tasks: [] },
     { id: "run-m2", resident: "r-muse", agent: "muse", model: "muse-1", outcome: "success", sequence: 195, elapsed_seconds: 180, assignment: { lane: "work" }, finished_tasks: [] },
@@ -356,9 +356,13 @@ const rows = runRows();
 const longRow = rows.find(r => r.some(t => t.includes("45m")));
 assert(longRow && longRow.some(t => t.includes("Lane: work · success · 45m")),
   "Expected 45m on timed work run row: " + JSON.stringify(rows));
+assert(longRow && longRow.some(t => t === "Mailbox waiting: 65 min · 33 requests"),
+  "Expected measured waiting line on timed work run row: " + JSON.stringify(rows));
 const untimedRow = rows.find(r => r.some(t => t.includes("Flint")));
 assert(untimedRow && untimedRow.some(t => t === "Lane: explore · success · event 197"),
   "Expected untimed row without bogus duration: " + JSON.stringify(untimedRow));
+assert(!untimedRow.some(t => t.startsWith("Mailbox waiting")),
+  "Expected no waiting line on unmeasured run row: " + JSON.stringify(untimedRow));
 
 // Frame data untouched.
 assert.equal(vm.runInContext("JSON.stringify(data.frames[0])", context), before);
