@@ -48,10 +48,9 @@ def finite(value) -> bool:
 
 
 def waiting(private, run: str, start: float, end: float) -> dict:
-    """Only completed, timestamped receipts; reads verified closed-run archive when raw mailbox is absent."""
+    """Count completed, timestamped receipts from the live mailbox or its verified archive."""
     intervals, voluntary = [], []
     measured = unknown = 0
-    missing_live = False
     try:
         with mailbox.directory(private, run, "mailbox") as directory:
             for name in os.listdir(directory):
@@ -75,11 +74,14 @@ def waiting(private, run: str, start: float, end: float) -> dict:
                             voluntary.append(interval)
                 except mailbox.ERRORS:
                     unknown += 1
+            # A sweep may have renamed the directory and removed files while
+            # this descriptor was open. Replace any partial scan with the archive.
+            read_archive = not mailbox.mailbox_directory_is_current(private, run, directory)
     except FileNotFoundError:
-        missing_live = True
+        read_archive = True
     except OSError:
         return {"run": run, "unavailable": True}
-    if missing_live:
+    if read_archive:
         archive_dir = mailbox.archive_dir_for_closed_run(private, run)
         if archive_dir is not None:
             from . import mailbox_archive

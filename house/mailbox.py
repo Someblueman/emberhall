@@ -156,8 +156,17 @@ def archive_dir_for_closed_run(private: Path, run: str) -> Path | None:
     return Path(private) / run / mailbox_archive.ARCHIVE_DIR_NAME
 
 
+def mailbox_directory_is_current(private: Path, run: str, opened: int) -> bool:
+    """Does an open descriptor still refer to the run's live mailbox?"""
+    try:
+        with directory(Path(private), run, "mailbox") as current:
+            return os.path.samestat(os.fstat(opened), os.fstat(current))
+    except FileNotFoundError:
+        return False
+
+
 def lookup_receipt(private: Path, run: str, request: str) -> dict:
-    """Read one saved receipt from live ``mailbox/`` or, when absent, a verified closed-run archive."""
+    """Read a saved receipt from the live mailbox or its verified closed-run archive."""
     from . import mailbox_archive
     if not isinstance(run, str) or RUN.fullmatch(run) is None:
         raise ValueError("invalid run id")
@@ -173,11 +182,18 @@ def lookup_receipt(private: Path, run: str, request: str) -> dict:
             if not isinstance(item, dict):
                 raise ValueError("invalid saved mailbox receipt")
             return item
+        except (FileNotFoundError, ValueError):
+            if mailbox_directory_is_current(private, run, receipts):
+                raise
+            archive_dir = archive_dir_for_closed_run(Path(private), run)
+            if archive_dir is None:
+                raise
         finally:
             ctx.__exit__(None, None, None)
-    archive_dir = archive_dir_for_closed_run(Path(private), run)
-    if archive_dir is None:
-        raise FileNotFoundError(f"receipt not found: {key}")
+    else:
+        archive_dir = archive_dir_for_closed_run(Path(private), run)
+        if archive_dir is None:
+            raise FileNotFoundError(f"receipt not found: {key}")
     entries = mailbox_archive.list_entries(archive_dir)
     rel = f"mailbox/{key}.json"
     if not any(entry["name"] == rel for entry in entries):
