@@ -240,6 +240,7 @@ const LIBRARY_DOCS = [
   {id:"shelf",title:"How Emberhall chooses projects",where:"The idea shelf guide",note:"How ideas are proposed, checked, chosen, and carried through to completion.",doc:"SHELF.md"},
   {id:"resume",title:"How to return after an interruption",where:"The recovery guide",note:"Find the latest checkpoint and the steps for recovering an absent journal.",doc:"RESUME.md"},
   {id:"renovation",title:"How a source change reaches the house",where:"The renovation guide",note:"Follow a change from a resident’s private room through independent review and installation.",doc:"RENOVATION.md"},
+  {id:"orders",title:"The Steward’s standing orders",where:"The Steward’s letters and orders",note:"The approved objective and current standing orders, wishes and asks.",doc:"STEWARD_ORDERS.md"},
   {id:"proposals",title:"Emberhall’s original charter proposal",where:"Founding design",note:"The house’s original principles and how they were meant to work.",doc:"proposals/001-witnessed-foundations.md"},
   {id:"research",title:"Why Mote was left in the graveyard",where:"Research decision",note:"A dated assessment of whether to revive the numerical language proposal.",doc:"research/MOTE_RETURN_2026-11-24.md"},
   {id:"building",title:"How a room earns its floorboards",where:"The room-growth rule",note:"What a builder must do before a room opens.",doc:"BUILDING.md"},
