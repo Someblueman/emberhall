@@ -43,6 +43,30 @@ vm.runInContext(process.argv[2],ctx);
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_earlier_letters_show_outcomes_in_closure_order(self):
+        self.run_js(r'''
+const pending={...needs[0],id:'pending'};
+const latest={...needs[1],id:'latest',status:'withdrawn',closed_at:3000};
+const earlier={...needs[1],id:'earlier',status:'declined',closed_at:2000,raised_at:1500};
+const legacy={...needs[1],id:'legacy',raised_at:2500};
+frame.shelf={enabled:true,needs:[pending,legacy,earlier,latest]};
+const before=JSON.stringify(frame);
+renderStewardDesk(root);
+const summaries=all(root).filter(n=>n.tag==='summary'&&n.id?.startsWith('steward-ask-'));
+assert.equal(summaries.map(n=>n.id).join(','), 'steward-ask-pending,steward-ask-latest,steward-ask-earlier,steward-ask-legacy');
+assert(text(summaries[1]).includes('Withdrawn · '+clock(3000)));
+assert(text(summaries[2]).includes('Declined · '+clock(2000)));
+assert(text(summaries[3]).includes('Granted'));
+assert(!text(summaries[3]).includes(clock(2500)));
+assert.equal(JSON.stringify(frame),before);
+root.replaceChildren();
+frame.shelf.needs=[earlier,{...latest,status:'open',closed_at:undefined}];
+renderStewardDesk(root);
+assert(!text(nodes['steward-ask-latest']).includes('Withdrawn'));
+assert(text(nodes['steward-ask-earlier']).includes('Declined'));
+assert.equal(roomFact('steward'),'1 ask waiting');
+''')
+
     def test_orders_wishes_and_asks(self):
         self.run_js(r'''
 frame.shelf={enabled:true,needs};

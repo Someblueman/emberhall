@@ -4421,7 +4421,11 @@ function renderStewardDesk(content) {
   });
   sectionHeading("requests","Asked of the Steward");
   const open=needs.filter(need=>need.status==="open");
-  const answered=needs.filter(need=>need.status!=="open");
+  const closedAt=need=>Number.isFinite(need.closed_at)?need.closed_at:null;
+  const answered=needs.filter(need=>need.status!=="open")
+    .sort((a,b)=>(closedAt(b)??-Infinity)-(closedAt(a)??-Infinity));
+  const outcomes=new Map([["granted","Granted"],["declined","Declined"],
+    ["withdrawn","Withdrawn"],["answered","Answered"]]);
   if(!needs.length) html("p","empty-note","No asks are recorded at this moment. Residents ask only for a resource the house cannot provide: funds, an account, a server, hardware or access.",panel);
   if(open.length) html("p","small",`${open.length} ${open.length===1?"ask waits":"asks wait"} for an answer`,panel);
   const askRow=(need,host)=>{
@@ -4430,6 +4434,12 @@ function renderStewardDesk(content) {
     const summary=html("summary","",undefined,item);summary.id=`steward-${encodeURIComponent(key)}`;
     html("span","",`${need.for_title||need.for}: `,summary);
     html("span","",need.plain||clip(need.ask,150),summary);
+    const outcome=outcomes.get(need.status);
+    if(outcome) {
+      const at=closedAt(need);
+      const date=at===null?"":` · ${clock(at)}`;
+      html("span","small",` · ${outcome}${date}`,summary);
+    }
     if(need.plain) html("p","small",`In the residents' own words: ${need.ask}`,item);
     else if(String(need.ask||"").length>150) html("p","",need.ask,item);
     html("span","small",[need.kind?need.kind[0].toUpperCase()+need.kind.slice(1):"Need",need.status==="open"?"waiting":need.status,need.cost?`likely cost: ${need.cost}`:null,residentName(need.author),need.raised_at?clock(need.raised_at):null].filter(Boolean).join(" · "),item);
