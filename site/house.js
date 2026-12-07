@@ -2294,15 +2294,23 @@ function linkedDoorWish(fragment) {
 function linkedCharterRule(fragment) {
   return /^#room\/charter\/(rule\/.+)$/.exec(fragment||"")?.[1]||null;
 }
-function focusRoomLink(wish,repair,rule) {
+function linkedProofResult(fragment) {
+  return /^#room\/proof\/([a-z0-9-]+)$/.exec(fragment||"")?.[1]||null;
+}
+function focusRoomLink(wish,repair,rule,proof) {
   const summary=wish?$(wish):null;
   if(summary?.parentElement?.tagName==="DETAILS") {
     summary.parentElement.open=true;
     doorWishesOpen.add(wish);
   }
+  const result=proof&&selected==="proof"?$(`proof-result-${proof}`):null;
+  if(result) {
+    result.parentElement.open=true;
+    rememberProofDisclosure(result.parentElement);
+  }
   const repairTitle=repair?$(`repair-title-${repair}`):null;
   const ruleHeading=rule&&selected==="charter"?$(`charter-${rule}`):null;
-  const target=summary||repairTitle||ruleHeading||document.querySelector(".room-card");
+  const target=summary||repairTitle||ruleHeading||result||document.querySelector(".room-card");
   target?.focus?.({preventScroll:true});
   target?.scrollIntoView?.({block:repairTitle?"center":"start"});
 }
@@ -2311,6 +2319,7 @@ function linkedRoom() {
   if(!fragment?.startsWith("#room/"))return null;
   if(linkedDoorWish(fragment))return "door";
   if(linkedCharterRule(fragment))return "charter";
+  if(linkedProofResult(fragment))return "proof";
   if(linkedRepairArea(fragment)||linkedRepairEntry(fragment))return "bench";
   try{return decodeURIComponent(fragment.slice(6));}catch{return "";}
 }
@@ -2396,10 +2405,11 @@ function showViewForHash(hash, focusTarget=false) {
   const repairArea=linkedRepairArea(hash);
   const repairEntry=linkedRepairEntry(hash);
   const rule=linkedCharterRule(hash);
+  const proof=linkedProofResult(hash);
   if(repairArea)Object.assign(repairBenchState,{query:"",room:repairArea,status:"open",linkScoped:true});
   if(repairEntry)Object.assign(repairBenchState,{query:repairEntry,room:"all",status:"all",linkScoped:true});
   if(targetId==="room/bench")clearRepairLinkScope();
-  pendingRoomTarget=focusTarget&&!frame&&roomRoute?{wish,repair:repairEntry,rule}:null;
+  pendingRoomTarget=focusTarget&&!frame&&roomRoute?{wish,repair:repairEntry,rule,proof}:null;
   const routes={"house-view":"house-view","hall-in-words":"house-view","projects-view":"projects-view","shelf-card":"projects-view",
     "gallery-view":"gallery-view","creations-card":"gallery-view","finished-card":"gallery-view",
     "council-view":"council-view","voting-card":"council-view","accounts-view":"accounts-view"};
@@ -2420,7 +2430,7 @@ function showViewForHash(hash, focusTarget=false) {
   if(focusTarget) {
     if(councilTarget&&(!frame||$(councilTarget)===document.activeElement))return;
     if(roomRoute) {
-      if(!pendingRoomTarget)focusRoomLink(wish,repairEntry,rule);
+      if(!pendingRoomTarget)focusRoomLink(wish,repairEntry,rule,proof);
       return;
     }
     const target=councilRoute?view:($(targetId)||view);
@@ -4663,6 +4673,10 @@ function renderProofRoom(content) {
       link.id=`proof-link-${entry.id}-${path.split("#")[0].split("/").pop().replace(".","-")}`;
       link.href=`${repoBase}${path}`;
     }
+    const permalink=html("a","room-shelf-link","Link to this result",links);
+    permalink.id=`proof-permalink-${entry.id}`;
+    permalink.href=`#room/proof/${entry.id}`;
+    permalink.setAttribute("aria-label",`Link to result: ${entry.title}`);
   }
   if(frame?.rooms?.some(room=>room.id==="gallery"&&roomStatus(room)==="open")) {
     const link=html("a","room-shelf-link","See the finished exhibits in the Gallery",html("p","small",undefined,panel));
@@ -8371,9 +8385,9 @@ function refreshView(changed=false,liveRefresh=current) {
     }
   },focusedHearthVisit);
   if(pendingRoomTarget&&frame) {
-    const {wish,repair,rule}=pendingRoomTarget;
+    const {wish,repair,rule,proof}=pendingRoomTarget;
     pendingRoomTarget=null;
-    focusRoomLink(wish,repair,rule);
+    focusRoomLink(wish,repair,rule,proof);
   }
 }
 function refresh(useHistory=historyOpened) {

@@ -145,6 +145,11 @@ for (const phrase of [
 }
 const repo = 'https://github.com/Someblueman/emberhall/blob/main/';
 const links = all(root).filter(node => node.tag === 'a');
+for (const id of ['fair-swaps', 'fair-ten-chores', 'diffusion-resonance', 'fixed-half-bound']) {
+  const permalink = document.getElementById(`proof-permalink-${id}`);
+  assert.equal(permalink.href, `#room/proof/${id}`);
+  assert.match(permalink.getAttribute('aria-label'), /^Link to result: /);
+}
 for (const [id, project] of [
   ['fair-swaps', 'fair-round-swaps'],
   ['fair-ten-chores', 'fair-ten-chores'],
@@ -168,12 +173,59 @@ const boundLinks = links.filter(node => all(bound).includes(node));
 assert.deepEqual(boundLinks.map(node => [node.textContent, node.href]), [
   ['Read how the bound is checked', `${repo}projects/two-deletion-codes/README.md#fixed-half-bound-via-shared-proof-replay`],
   ['Read the checker', `${repo}projects/two-deletion-codes/fixed_half_proof.py`],
+  ['Link to this result', '#room/proof/fixed-half-bound'],
 ]);
 const command = all(root).find(n => n.id === 'proof-run-fair-swaps');
 assert(command && command.textContent.includes('check.py'));
 assert(!all(root).some(n => n.tag === 'script'));
 """
         run_stage(scenario)
+
+    def test_result_bookmark_opens_and_focuses_its_disclosure(self):
+        scenario = r"""
+const view = mount('house-view', 'section', {class: 'page-view'});
+const card = mount('room-content', 'div', {class: 'room-card', tabindex: '-1'});
+view.appendChild(card);
+ctx.card = card;
+run(`
+current = true;
+roomPanel = () => { clearCountingContents(card); renderProofRoom(card); };
+lighting = drawHouse = renderViewContext = renderAuxiliaryViews = renderRecentGrowth = renderLately = () => {};
+render = () => { selected = linkedRoom(); roomPanel(); };
+bindViewRouting();
+`);
+assert.equal(document.activeElement, document.body, 'focus waits for the record');
+run(`
+frame = {seq: 99200, rooms: [{id: 'proof', status: 'open'}], residents: [], tasks: [], scars: []};
+refreshView(true);
+`);
+const summary = id => document.getElementById(`proof-result-${id}`);
+const first = 'fixed-half-bound';
+const second = 'fair-ten-chores';
+const other = 'fair-swaps';
+assert.equal(run('selected'), 'proof');
+assert.equal(document.activeElement, summary(first));
+assert.equal(summary(first).parentElement.open, true);
+assert.equal(summary(second).parentElement.open, false);
+
+window.location.hash = `#room/proof/${second}`;
+window.dispatchEvent('hashchange');
+assert.equal(document.activeElement, summary(second));
+assert.equal(summary(second).parentElement.open, true);
+assert.equal(summary(first).parentElement.open, true);
+assert.equal(summary(other).parentElement.open, false);
+
+redraw('refreshView(true)');
+assert.equal(document.activeElement, summary(second));
+assert.equal(summary(second).parentElement.open, true);
+
+window.location.hash = '#room/proof/retired-result';
+window.dispatchEvent('hashchange');
+assert.equal(run('selected'), 'proof');
+assert.equal(document.activeElement, card);
+assert.equal(summary(other).parentElement.open, false);
+"""
+        run_stage(scenario, location_hash="#room/proof/fixed-half-bound")
 
     def test_panel_disclosure_survives_live_refresh(self):
         scenario = r"""
