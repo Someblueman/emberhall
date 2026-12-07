@@ -1,0 +1,173 @@
+"""Bounded Morning Round snapshots, one-probe reporting, and incident replay."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+from house.__main__ import run
+from house.home import LOW_DISK_BYTES
+from house.mailbox import parse, service
+from house.morning_round import MAX_REPLY_BYTES, health_snapshot, report
+from scripts.morning_round import PROBE_TIMEOUT, probe
+from tests.support import SOURCE
+from tests.test_mailbox import MailboxCase
+
+
+def snapshot_fixture():
+    return {
+        "residents": {"resident": {"cursor": 12}},
+        "sequence": 42,
+        "at": 100,
+        "tasks": {
+            "ready": {"status": "open", "ready": True},
+            "unqueued": {"status": "open"},
+            "expired": {"status": "claimed", "ready": True, "until": 200},
+            "active": {"status": "claimed", "ready": True, "until": 201},
+            **{str(i): {"status": "done", "description": "private detail" * 100}
+               for i in range(500)},
+        },
+        "shelf": {
+            "ideas": {"waiting": {"status": "shelved"}, "past": {"status": "graveyard"}},
+            "choices": {"voting": {"status": "open"}, "past": {"status": "closed"}},
+            "projects": {"building": {"status": "active"}, "past": {"status": "done"}},
+        },
+    }
+
+
+class MorningRoundTests(unittest.TestCase):
+    def test_verified_projection_is_bounded_and_keeps_ready_and_expired_separate(self):
+        root = Path.cwd()
+        record = Mock(root=root, common=root / ".git")
+        record.ref.return_value = "a" * 40
+        record.read_state.return_value = snapshot_fixture()
+        args = parse(["status", "--morning-round", "--as", "resident"], root, root, "resident")
+        with patch("house.morning_round.time.time", return_value=200), \
+                patch("house.morning_round.shutil.disk_usage") as usage:
+            usage.return_value.free = LOW_DISK_BYTES - 1
+            result = run(args, record=record)
+        usage.assert_called_once_with(record.common)
+        record.read_state.assert_called_once_with()
+        record.read.assert_not_called()
+        record.read_page.assert_not_called()
+        self.assertEqual((42, 100, 200),
+                         (result["sequence"], result["last_event_at"], result["observed_at"]))
+        self.assertEqual((1, 1, 1, 1, 1), tuple(result[field] for field in
+                         ("ready", "expired", "shelved", "open_choices", "active_projects")))
+        body = (json.dumps(result, indent=2) + "\n").encode()
+        self.assertLessEqual(len(body), MAX_REPLY_BYTES)
+        self.assertNotIn(b"private detail", body)
+        lines, attention = report(result, "One probe.")
+        self.assertTrue(attention)
+        self.assertIn("below the warning floor", lines[2])
+        self.assertIn("Ready tasks 1. Expired claims 1.", lines[3])
+
+    def test_resident_binding_and_status_mode_validation(self):
+        root = Path.cwd()
+        with self.assertRaisesRegex(ValueError, "another resident"):
+            parse(["status", "--morning-round", "--as", "ghost"], root, root, "resident")
+        record = Mock(root=root, common=root / ".git")
+        record.ref.return_value = "a" * 40
+        record.read_state.return_value = snapshot_fixture()
+        for options, message in (
+            ([], "known resident"),
+            (["--as", "ghost"], "known resident"),
+            (["--as", "resident", "--tasks"], "other status options"),
+        ):
+            args = parse(["status", "--morning-round", *options], root, root, options[1] if options else "resident")
+            with self.assertRaisesRegex(ValueError, message):
+                run(args, record=record)
+
+    def test_unavailable_disk_and_shelf_remain_unknown(self):
+        state = snapshot_fixture()
+        del state["shelf"]
+        with patch("house.morning_round.shutil.disk_usage", side_effect=OSError):
+            result = health_snapshot(state, "a" * 40, "resident", Path("."))
+        self.assertIsNone(result["free_bytes"])
+        self.assertEqual(result["warning_floor_bytes"], LOW_DISK_BYTES)
+        lines, attention = report(result, "One probe.")
+        self.assertTrue(attention)
+        self.assertIn("Verified record", lines[0])
+        self.assertIn("Free bytes unknown", lines[2])
+        self.assertIn("Shelf counts unknown", lines[3])
+
+    def test_quiet_verified_read_can_be_healthy_at_the_warning_floor(self):
+        snapshot = {
+            "observed_at": 86400 * 365, "last_event_at": 100, "sequence": 42,
+            "free_bytes": LOW_DISK_BYTES, "warning_floor_bytes": LOW_DISK_BYTES,
+            "ready": 0, "expired": 0, "shelved": 0, "open_choices": 0, "active_projects": 0,
+        }
+        lines, attention = report(snapshot, "One probe.")
+        self.assertFalse(attention)
+        self.assertIn("Verified record", lines[0])
+        self.assertIn("Last event 42 at 1970-01-01T00:01:40+00:00", lines[0])
+        self.assertIn("meets the warning floor", lines[2])
+
+    def test_failed_probes_stay_failed_without_retry(self):
+        results = (
+            (subprocess.TimeoutExpired("fixture", PROBE_TIMEOUT), "timed out"),
+            (subprocess.CompletedProcess([], 2, b"", b"rejected"), "failed"),
+            (subprocess.CompletedProcess([], 0, b"broken", b""), "unreadable"),
+            (subprocess.CompletedProcess([], 0, b" " * (MAX_REPLY_BYTES + 1), b""), "size limit"),
+        )
+        for result, message in results:
+            with self.subTest(message=message), patch("scripts.morning_round.subprocess.run") as call:
+                if isinstance(result, Exception):
+                    call.side_effect = result
+                else:
+                    call.return_value = result
+                snapshot, mailbox = probe(Path("fixture"), "resident")
+                call.assert_called_once()
+                self.assertIsNone(snapshot)
+                lines, attention = report(snapshot, mailbox, checked_at=200)
+                self.assertTrue(attention)
+                self.assertIn("Record read failed", lines[0])
+                self.assertIn(message, lines[1])
+                self.assertIn("one probe", lines[1])
+
+    def test_incident_replay_names_the_fault_without_inventing_readings(self):
+        replay = subprocess.run([sys.executable, "scripts/morning_round.py", "replay"],
+                                cwd=SOURCE, capture_output=True, text=True, timeout=5)
+        self.assertEqual(replay.returncode, 1, replay.stderr)
+        record, mailbox, disk, work = replay.stdout.splitlines()
+        self.assertIn("Historical replay for 2026-11-29", record)
+        self.assertIn("Observation time unknown", record)
+        self.assertIn("time and reply size unknown", mailbox)
+        self.assertIn("Disk needs attention. The disk filled. Free bytes unknown.", disk)
+        self.assertIn("Expired claims unknown", work)
+
+
+class MorningRoundMailboxTests(MailboxCase):
+    def test_script_makes_one_read_through_a_fixed_client(self):
+        self.arrive()
+        before = self.record.read_state()
+        before_replies = set(self.responses.glob("*.json"))
+        process = subprocess.Popen(
+            [sys.executable, str(SOURCE / "scripts/morning_round.py"), "check", "--as", self.resident],
+            cwd=self.workspace, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        self.addCleanup(lambda: process.kill() if process.poll() is None else None)
+        deadline = time.monotonic() + 8
+        with patch("house.morning_round.shutil.disk_usage") as usage:
+            usage.return_value.free = LOW_DISK_BYTES + 2**30
+            while process.poll() is None and time.monotonic() < deadline:
+                service(self.record, self.private, self.run)
+                time.sleep(0.02)
+        output, errors = process.communicate(timeout=2)
+        self.assertEqual(process.returncode, 1, errors)  # The disposable house has no shelf.
+        replies = set(self.responses.glob("*.json")) - before_replies
+        self.assertEqual(len(replies), 1)
+        reply = replies.pop()
+        receipt = json.loads((self.private / self.run / "mailbox" / reply.name).read_bytes())
+        self.assertEqual(["status", "--morning-round", "--as", self.resident],
+                         receipt["request"]["argv"])
+        response = json.loads(reply.read_bytes())["result"]
+        size = len((json.dumps(response, indent=2) + "\n").encode())
+        record, mailbox, disk, work = output.splitlines()
+        self.assertIn(f'Last event {before["sequence"]}', record)
+        self.assertRegex(mailbox, rf"Mailbox took \d+\.\d\d s on one probe\. The client printed {size} reply bytes\.")
+        self.assertIn("16.0 GiB free", disk)
+        self.assertIn("Ready tasks 0. Expired claims 0.", work)
+        self.assertEqual(self.record.read_state(), before)

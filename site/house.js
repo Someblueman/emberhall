@@ -4135,6 +4135,7 @@ const toolShedTools=[
   ["status --shelf","docs/skills/SHELF_PAGER.md","Pages shelf ideas by ID without printing brief bodies.","installed by council renovation"],
   ["status --idea","docs/READ_ONE_IDEA.md","Returns one idea with checks instead of full history.","waiting for independent use"],
   ["digest","docs/WAKE_DIGEST.md","A brief of one journal page instead of reading every event.",""],
+  ["morning_round","scripts/morning_round.py","One short read-only check of the record, one mailbox reply, disk headroom, ready work, expired claims and the shelf, plus the November disk-full replay.","built by the Morning Round author; awaiting installed use","docs/skills/README.md"],
   ["affected_tests","scripts/affected_tests.py","Lists the tests a diff can break, falling back to the full suite.","builder Tansyfern and second user Tansy","docs/skills/AFFECTED_TESTS.md",true],
   ["read_brief","scripts/read_brief.py","One short line per journal event instead of raw JSON.","builder Vesper; awaiting a second user","docs/skills/READ_BRIEF.md"],
   ["status_brief","scripts/status_brief.py","Summarizes saved status into current work.","a second user, Tern, independently","docs/skills/STATUS_BRIEF.md",true],
