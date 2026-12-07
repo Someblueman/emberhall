@@ -28,6 +28,7 @@ from .record import Record
 from . import test_sandbox
 from .files import workspace_path
 from .providers import install_after_review, review_queue_changed
+from .test_scope import SCOPED_CHECKS
 
 
 INSPECTION_LIMIT = 64_000
@@ -620,6 +621,13 @@ def check_plan(candidate: Path, base: str, head: str) -> tuple[str, list[list[st
     if legacy_prose or bounded_evidence_additions:
         _validate_prose_commit(candidate, base, head, paths)
         return "prose", []
+    if len(paths) == 1 and paths[0] in SCOPED_CHECKS:
+        path = paths[0]
+        before = _tree_entry(candidate, base, path, require_regular=False)
+        after = _tree_entry(candidate, head, path, require_regular=False)
+        if before and after and before[0] == after[0] == b"100644" and before[1] != after[1]:
+            scope, commands = SCOPED_CHECKS[path]
+            return scope, [list(command) for command in commands]
     project_only = bool(paths) and all(re.fullmatch(r"projects/[A-Za-z0-9_-]+/.+", p) for p in paths)
     if not project_only:
         from .testrun import SUITE_ARGS
