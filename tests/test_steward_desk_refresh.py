@@ -134,3 +134,38 @@ run('frame.shelf.needs = [need];');
 redraw('refreshView()', { label: 'desk restored need refresh' });
 assert.equal(rows('steward-ask')[0].open, false);
 ''')
+
+    def test_order_search_survives_refresh_without_changing_letters(self):
+        self.run_renderer(r'''
+const visible = () => rows('steward-order').filter(row => !row.hidden);
+const search = () => document.getElementById('steward-order-search');
+const status = () => all(root).find(node => node.getAttribute('role') === 'status').textContent;
+function typeOrderQuery(value) {
+    search().value = value;
+    search().dispatchEvent('input');
+}
+const count = visible().length;
+const currentLetter = summary(visible()[0]).textContent;
+assert.equal(search().getAttribute('aria-controls'), 'steward-order-list');
+toggle(visible()[0], false);
+typeOrderQuery('  OPENCODE   allowance ');
+assert.deepEqual(visible().map(row => summary(row).textContent), ['Models (30 November)']);
+assert.equal(status(), `Showing 1 of ${count} standing orders.`);
+assert.equal(rows('steward-ask').filter(row => !row.hidden).length, 2);
+assert.equal(rows('steward-wish').filter(row => !row.hidden).length, 6);
+search().focus();
+search().setSelectionRange(2, 10, 'backward');
+redraw('refreshView(true)', { label: 'desk search survives record refresh' });
+assert.equal(document.activeElement, search());
+assert.equal(search().value, '  OPENCODE   allowance ');
+assert.deepEqual([search().selectionStart, search().selectionEnd, search().selectionDirection], [2, 10, 'backward']);
+assert.equal(visible().length, 1);
+typeOrderQuery('missing order topic');
+assert.equal(visible().length, 0);
+assert.equal(status(), 'No standing orders match your search.');
+typeOrderQuery('');
+assert.equal(visible().length, count);
+assert.equal(status(), `Showing ${count} of ${count} standing orders.`);
+assert.equal(summary(visible()[0]).textContent, currentLetter);
+assert.equal(visible()[0].open, false);
+''')
