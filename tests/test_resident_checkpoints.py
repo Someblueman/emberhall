@@ -11,6 +11,7 @@ from unittest.mock import patch
 from house import checkpoint
 from house.home_work import git, room
 from house.record import ANCHOR, REF, Record
+from house.record_archive import prepare_archive
 from tests.support import HouseCase
 
 
@@ -87,6 +88,36 @@ class ResidentCheckpointTests(HouseCase):
         for change in ({"resident": "bob"}, {"run": "other"}, {"task": "other"}, {"token": "new-token"}):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, "collision|mismatch"):
                 self.known(**change)
+
+    def test_separate_writer_retries_verification_of_the_original_prefix(self):
+        seed = self.root / "seed.bundle"
+        cut = self.record.bundle(str(seed))
+        pair = prepare_archive(seed, self.root / "prepared", expected_anchor=cut["anchor"],
+                               expected_head=cut["head"])
+        writer = Record(self.repo, journal_root=pair["hot"])
+        writer.append("say", "alice", {"text": "First event on the separate writer"})
+        prefix = writer.read()
+        save = checkpoint.save
+
+        def interrupt_after_prefix(fd, metadata):
+            save(fd, metadata)
+            if "prefix" in metadata:
+                raise OSError("synthetic interruption after retaining the prefix")
+
+        with patch("house.checkpoint.save", side_effect=interrupt_after_prefix):
+            with self.assertRaisesRegex(OSError, "after retaining the prefix"):
+                self.create(record=writer)
+
+        later = writer.append("say", "alice", {"text": "Outside the saved prefix"})
+        with patch.object(writer, "bundle", side_effect=AssertionError("must retain prefix")):
+            result = self.create(record=writer)
+        bundle = self.workspace / result["bundle"]
+        restored = Record(self.new_repo("restored-separate-writer"))
+        restored.restore(str(bundle), result["anchor"])
+        self.assertEqual(restored.read(), prefix)
+        self.assertEqual(result["head"], prefix[2])
+        self.assertEqual(writer.ref(REF), later["head"])
+        self.assertEqual(self.record.ref(REF), cut["head"])
 
     def test_identity_liveness_and_token_refusals(self):
         for changes in ({"workspace": self.repo}, {"resident": "bob"}, {"run": "missing"},

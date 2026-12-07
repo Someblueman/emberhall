@@ -207,7 +207,8 @@ def prepare(record: Record, fd: int, job: Path, metadata: dict) -> None:
                 "retained checkpoint prefix changed")
     metadata["prefix"] = {"head": refs[REF], "anchor": refs[ANCHOR]}
     save(fd, metadata)
-    view = Record(record.root)
+    # Verify the retained prefix in the journal that contains its objects.
+    view = Record(record.journal_root, checkpoint_dir=None)
     original_ref = view.ref
     view.ref = lambda name: refs[name] if name in refs else original_ref(name)
     state, events, head = view.read()
