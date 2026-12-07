@@ -4162,6 +4162,7 @@ function wishAttempts(dataShelf) {
 }
 const stewardLetterOpenState=new Map();
 const stewardLetterKeys=new WeakMap();
+let stewardOrderQuery="";
 function rememberStewardLetter(row) {
   const key=stewardLetterKeys.get(row);
   if(!key)return;
@@ -4238,11 +4239,24 @@ function renderStewardDesk(content) {
   const needs=Array.isArray(frame.shelf?.needs)?frame.shelf.needs:[];
   const keys=new Set([...orders.map(([title])=>`order-${title}`),"answered",...needs.map(need=>`ask-${need.id}`)]);
   for(const key of stewardLetterOpenState.keys())if(!keys.has(key))stewardLetterOpenState.delete(key);
+  const searchRow=html("div","workshop-search",undefined,panel);
+  const searchLabel=html("label","small","Find a standing order",searchRow);
+  const search=html("input","",undefined,searchLabel);
+  search.id="steward-order-search";
+  searchLabel.setAttribute("for",search.id);
+  search.type="search";
+  search.value=stewardOrderQuery;
+  search.setAttribute("aria-controls","steward-order-list");
+  const results=html("p","small",undefined,panel);
+  results.setAttribute("role","status");
   const orderList=html("div","steward-orders",undefined,panel);
+  orderList.id="steward-order-list";
+  const orderRows=[];
   const openRoomIds=new Set((frame.rooms||[]).filter(room=>roomStatus(room)==="open").map(room=>room.id));
   for(const [index,[title,detail,roomId,linkText,sourceHeading]] of orders.entries()) {
     const key=`order-${title}`;
     const row=stewardLetter(orderList,"steward-order",key,index===0);
+    orderRows.push({row,words:workshopSearchText(`${title} ${detail}`)});
     html("summary","",title,row).id=`steward-${encodeURIComponent(key)}`;
     html("p","small",detail,row);
     if(openRoomIds.has(roomId)) {
@@ -4256,6 +4270,22 @@ function renderStewardDesk(content) {
       source.href=`https://github.com/Someblueman/emberhall/blob/main/docs/STEWARD_ORDERS.md#${sourceHeading}`;
     }
   }
+  function filterOrders() {
+    const query=workshopSearchText(stewardOrderQuery);
+    const terms=query?query.split(" "):[];
+    let matches=0;
+    for(const {row,words} of orderRows) {
+      row.hidden=!terms.every(term=>words.includes(term));
+      if(!row.hidden)matches++;
+    }
+    results.textContent=matches===0?"No standing orders match your search.":
+      `Showing ${matches} of ${orderRows.length} standing orders.`;
+  }
+  search.addEventListener("input",()=>{
+    stewardOrderQuery=search.value;
+    filterOrders();
+  });
+  filterOrders();
   const sources=html("p","small shelf-project-actions",undefined,panel);
   if(openRoomIds.has("charter")) {
     const link=html("a","room-shelf-link","See the charter and rules in force",sources);
@@ -8110,7 +8140,7 @@ function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
     (selected==="charter"&&activeId?.startsWith("charter-"));
   const focusId=activeId&&(roomReadingLink||activeId==="room-card"||activeId.startsWith("hall-in-words-")||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("room-bookmark-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||(!globalThis.DomPatch&&activeId.startsWith("toolshed-"))||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("seedhouse-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("presence-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
   const selectionId=activeId==="hall-in-words-search"||activeId==="repair-search"||activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||(!globalThis.DomPatch&&activeId==="toolshed-search")||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"||activeId==="long-table-search"?activeId:null;
-  const searchId=activeId==="door-guide-search"?activeId:selectionId;
+  const searchId=activeId==="door-guide-search"||activeId==="steward-order-search"?activeId:selectionId;
   const searchSelection=searchId?{id:searchId,start:document.activeElement.selectionStart,
     end:document.activeElement.selectionEnd,direction:document.activeElement.selectionDirection}:null;
   redraw();
