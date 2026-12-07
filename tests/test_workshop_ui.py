@@ -124,6 +124,28 @@ assert.equal(workshopState.selectedId,before);
 assert.equal(document.activeElement.id,'workshop-readiness');
 ''')
 
+    def test_ready_to_pick_up_line_and_jump(self):
+        self.run_renderer(r'''
+draw([
+ {id:'ready',title:'Build ferry',status:'open',ready:true,project:'ferry'},
+ {id:'blocked',title:'Repair',status:'open',ready:false},
+ {id:'claimed',title:'Claimed work',status:'claimed',owner:'mallow',until:3000}
+]);
+assert.match(text(panel()),/1 ready to pick up · 1 claimed · 0 leases expired/);
+const btn=all(panel()).find(n=>n.id==='workshop-ready-now');
+assert.ok(btn);assert.equal(btn.textContent,'Show work that is ready to pick up');
+btn.click();
+assert.equal(cards().length,1);
+assert.match(text(panel()),/Build ferry/);
+assert.doesNotMatch(text(panel()),/Repair/);
+''')
+        self.run_renderer(r'''
+draw([{id:'blocked',title:'Repair',status:'open',ready:false}]);
+assert.match(text(panel()),/0 ready to pick up · 0 claimed · 0 leases expired/);
+assert.equal(all(panel()).find(n=>n.id==='workshop-ready-now'),undefined);
+assert.equal(cards().length,1);
+''')
+
 
 if __name__ == "__main__":
     unittest.main()
