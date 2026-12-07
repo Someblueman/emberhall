@@ -195,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.page:
             raw = sys.stdin.read() if args.page == "-" else \
-                open(args.page, encoding="utf-8").read()
+                Path(args.page).read_text(encoding="utf-8")
             page = json.loads(raw)
             if not isinstance(page, dict):
                 raise ValueError("page must be a JSON object")
