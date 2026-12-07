@@ -1977,6 +1977,23 @@ body:has(#record-load:not([hidden])):not(:has(#house g))
   .hall-in-words-reading li { grid-template-columns:minmax(0,1fr); }
 }
 
+/* The Proof Room: checkable results with the command that re-runs them. */
+.proof-room { display:grid; gap:12px; min-width:0; }
+.proof-room > h3 { margin:10px 0 0; font:normal 1.35rem/1.25 Georgia,serif; }
+.proof-room > h3:first-of-type { margin-top:4px; }
+.proof-result {
+  border:1px solid var(--line);
+  border-radius:10px;
+  padding:12px;
+  background:var(--room);
+  min-width:0;
+  overflow-wrap:anywhere;
+}
+.proof-result summary { cursor:pointer; min-height:44px; line-height:1.45; }
+.proof-result summary:focus-visible, .proof-room a:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
+.proof-command { display:block; font-size:.82rem; overflow-wrap:anywhere; }
+.proof-links { display:flex; flex-wrap:wrap; gap:8px 14px; }
+
 /* The Seedhouse: daughter-house records, seed exchanges and verifiable bundles. */
 .seedhouse-room { display:grid; gap:12px; min-width:0; }
 .seedhouse-room > h3 { margin:10px 0 0; font:normal 1.35rem/1.25 Georgia,serif; }
