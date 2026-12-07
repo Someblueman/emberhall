@@ -45,7 +45,12 @@
     const list = Array.isArray(layouts) ? layouts : [];
     const isCourtyard = list.some(layout => layout && typeof layout.wing === "string");
     const trimmedQuery = String(query || "").trim();
-    const needle = trimmedQuery.toLowerCase();
+    const terms = trimmedQuery.toLowerCase().split(/\s+/);
+    function matches(fields) {
+      if (!trimmedQuery) return true;
+      const haystack = fields.filter(Boolean).join(" ").toLowerCase();
+      return terms.every(term => haystack.includes(term));
+    }
     let matchedCount = 0;
 
     if (isCourtyard) {
@@ -85,11 +90,7 @@
                 : "Opens onto: Garden path.";
             const nextRoom = members[idx + 1]?.room.name || null;
             const nextLine = nextRoom ? `Next in ${wingName}: ${nextRoom}.` : "End of this wing.";
-            if (needle) {
-              const haystack = [wingName, room.name, described.stateLabel, opensLine, nextLine]
-                .filter(Boolean).join(" ").toLowerCase();
-              if (!haystack.includes(needle)) return;
-            }
+            if (!matches([wingName, room.name, described.stateLabel, opensLine, nextLine])) return;
             matchedCount += 1;
             entries.push({wingName, room, described, opensLine, nextLine});
           });
@@ -120,7 +121,7 @@
             }
           }
         }
-        if (matchedCount || !needle) {
+        if (matchedCount || !trimmedQuery) {
           section.appendChild(groups);
         } else {
           append(section, "p", `No doorways match "${trimmedQuery}" on this floor.`);
@@ -158,18 +159,14 @@
         for (const [column, side] of ["Left", "Right"].entries()) {
           const layout = row[column];
           if (!layout) {
-            if (!needle) entries.push({empty: true, side});
+            if (!trimmedQuery) entries.push({empty: true, side});
             continue;
           }
           const {room} = layout;
           const described = describeRoom(room) || {};
           const facing = row[1 - column]?.room.name;
           const next = nextByRoom.get(layout)?.room.name;
-          if (needle) {
-            const haystack = [side, room.name, described.stateLabel, facing, next]
-              .filter(Boolean).join(" ").toLowerCase();
-            if (!haystack.includes(needle)) continue;
-          }
+          if (!matches([side, room.name, described.stateLabel, facing, next])) continue;
           matchedCount += 1;
           entries.push({empty: false, side, room, described, facing, next});
         }
@@ -204,7 +201,7 @@
           }
         }
       }
-      if (matchedCount || !needle) {
+      if (matchedCount || !trimmedQuery) {
         section.appendChild(pairs);
       } else {
         append(section, "p", `No doorways match "${trimmedQuery}" on this floor.`);
