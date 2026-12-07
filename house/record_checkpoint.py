@@ -216,19 +216,12 @@ def save_checkpoint(
     return target
 
 
-def load_checkpoint(
+def _load_envelope(
     checkpoint_dir: Path | str,
     anchor: str,
-    commits: Sequence[str],
-    *,
-    reducer_sha256: str | None = None,
-) -> tuple[int, dict] | None:
-    """Verify and load a sealed checkpoint matching (anchor, commits, reducer_sha256).
-
-    Returns (sequence, state) on exact verification, or None on any missing,
-    insecure, tampered, mismatched, or unreadable checkpoint.
-    """
-    if not commits or not _is_hex(anchor, 40) or commits[0] != anchor:
+    reducer_sha256: str | None,
+) -> tuple[str, int, bytes] | None:
+    if not _is_hex(anchor, 40):
         return None
     folder = Path(checkpoint_dir)
     try:
@@ -273,13 +266,59 @@ def load_checkpoint(
             return None
         sequence = header.get("sequence")
         commit = header.get("commit")
-        if (type(sequence) is not int
-                or not (1 <= sequence <= len(commits))
-                or commit != commits[sequence - 1]):
+        if type(sequence) is not int or sequence < 1 or not _is_hex(commit, 40):
             return None
+        return commit, sequence, payload_bytes
+    except _FALLBACK_ERRORS:
+        return None
+
+
+def _decode_state(sequence: int, payload_bytes: bytes) -> dict | None:
+    try:
         state = json.loads(payload_bytes.decode("utf-8"))
         if not isinstance(state, dict) or state.get("sequence") != sequence:
             return None
-        return sequence, state
+        return state
     except _FALLBACK_ERRORS:
         return None
+
+
+def load_checkpoint(
+    checkpoint_dir: Path | str,
+    anchor: str,
+    commits: Sequence[str],
+    *,
+    reducer_sha256: str | None = None,
+) -> tuple[int, dict] | None:
+    """Verify and load a sealed checkpoint matching (anchor, commits, reducer_sha256).
+
+    Returns (sequence, state) on exact verification, or None on any missing,
+    insecure, tampered, mismatched, or unreadable checkpoint.
+    """
+    if not commits or commits[0] != anchor:
+        return None
+    envelope = _load_envelope(checkpoint_dir, anchor, reducer_sha256)
+    if envelope is None:
+        return None
+    commit, sequence, payload = envelope
+    if sequence > len(commits) or commit != commits[sequence - 1]:
+        return None
+    state = _decode_state(sequence, payload)
+    return (sequence, state) if state is not None else None
+
+
+def load_checkpoint_base(
+    checkpoint_dir: Path | str,
+    anchor: str,
+) -> tuple[str, dict] | None:
+    """Authenticate a replay base against the foundation and current reducer.
+
+    The caller must still verify that the returned commit is on its head's
+    first-parent chain before using the state.
+    """
+    envelope = _load_envelope(checkpoint_dir, anchor, None)
+    if envelope is None:
+        return None
+    commit, sequence, payload = envelope
+    state = _decode_state(sequence, payload)
+    return (commit, state) if state is not None else None
