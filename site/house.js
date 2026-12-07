@@ -2123,6 +2123,17 @@ function renderWorkshopTasks(content) {
     html("p","empty-note","No tasks are exposed at this moment. The house history controls remain available.",box);return;
   }
   html("p","small","Claims are recorded ownership, not live processes. Unassigned does not mean ready; not queued does not establish a blocker.",box);
+  const readyNow=tasks.filter(t=>t.state==="unassigned"&&t.ready===true);
+  const claimedCount=tasks.filter(t=>t.state==="claimed").length;
+  const expiredCount=tasks.filter(t=>t.state==="expired").length;
+  html("p","small",`${readyNow.length} ready to pick up · ${claimedCount} claimed · ${expiredCount} leases expired`,box);
+  if(readyNow.length){
+    const showReady=workshopButton(box,"Show work that is ready to pick up",()=>{
+      workshopState.filter="unassigned";workshopState.readiness="ready";workshopState.pages={};
+      workshopRedraw("workshop-readiness",true);
+    });
+    showReady.id="workshop-ready-now";
+  }
   if(!current) {
     const past=html("div","workshop-past",undefined,box);
     html("span","small",`Event ${frame.seq} · later outcomes hidden`,past);
