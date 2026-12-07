@@ -36,7 +36,7 @@ class LessonDeskTests(unittest.TestCase):
     @patch.object(lesson_desk, "mailbox")
     def test_paths_exact_anchor_and_review_template(self, mailbox):
         lesson = {"lesson": "old", "status": "observed", "reviews": [], "author": "peer", "claim": "Claim",
-                  "evidence": "docs/here.md:1, docs/absent.md, finish 24, event 31 and finish 41",
+                  "evidence": "docs/here.md:1, docs/absent.md, finish 24, journal event 31 and finish 41",
                   "artifacts": {"docs/absent.md": {"sha256": "a" * 64}}}
         mailbox.side_effect = [
             lesson,
@@ -57,6 +57,24 @@ class LessonDeskTests(unittest.TestCase):
         self.assertIn("  event 41 — resolves to say, expected finish; read --after 40 --limit 1", lines)
         self.assertIn("review --as self --request NEW-REQUEST-ID", lines[-1])
         self.assertEqual([call.args[1] for call in mailbox.call_args_list], ["lesson", "read", "read", "read"])
+
+    @patch.object(lesson_desk, "mailbox")
+    def test_example_event_numbers_do_not_open_the_journal(self, mailbox):
+        mailbox.return_value = {
+            "lesson": "history-draft", "status": "observed", "reviews": [],
+            "author": "peer", "claim": "Editing cancels an older history visit.",
+            "evidence": "The fixture in tests/test_event_navigation.py reproduced event 20 opening. "
+                        "The regression checks that event 50 remains visible.",
+            "artifacts": {},
+        }
+
+        root = Path(__file__).resolve().parents[1]
+        lines = lesson_desk.triage(root, "self", "history-draft", None)
+
+        self.assertIn("  tests/test_event_navigation.py — local file", lines)
+        self.assertIn("  Unqualified event numbers may refer to examples. Check the original lesson.", lines)
+        self.assertIn("  Open: ./.house-client lesson --as self -- history-draft", lines)
+        mailbox.assert_called_once_with(root, "lesson", "--as", "self", "--", "history-draft")
 
     @patch.object(lesson_desk, "mailbox")
     def test_stale_or_unavailable_lesson_has_no_review_template(self, mailbox):
