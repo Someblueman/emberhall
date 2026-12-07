@@ -138,7 +138,7 @@ def trial(root, token, side, pair):
 
         def stop_children():
             for child in getattr(record, "_mailbox_processes", {}).values():
-                worker.wait_worker(child, timeout=2)
+                worker.wait_worker(child, timeout=30)
 
         def completed_fixture_group(pid):
             # ps is denied in the resident sandbox. The only groups that can
