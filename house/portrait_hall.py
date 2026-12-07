@@ -32,6 +32,8 @@ def project_portraits(state, events):
     names = defaultdict(list)
     transitions = defaultdict(list)
     wakes = defaultdict(list)
+    learn_at = {}
+    reviewed_at = defaultdict(list)
     for sequence, event in enumerate(events, 1):
         actor, op = event["actor"], event["op"]
         if op in {"arrive", "rename"}:
@@ -42,6 +44,10 @@ def project_portraits(state, events):
             transitions[actor].append((sequence, op))
         if op == "wake":
             wakes[actor].append(sequence)
+        if op == "learn":
+            learn_at[event["data"]["lesson"]] = sequence
+        elif op == "review":
+            reviewed_at[event["data"]["lesson"]].append({"sequence": sequence, "actor": actor})
 
     runs = defaultdict(list)
     for run in sorted(state.get("life", {}).get("runs", {}).values(),
@@ -69,10 +75,28 @@ def project_portraits(state, events):
         })
 
     openings = _room_openings(state)
+    lessons = defaultdict(list)
+    residents = state.get("residents", {})
+    for lesson_id, record in state.get("lessons", {}).items():
+        sequence = learn_at.get(lesson_id)
+        if sequence is None:
+            # No verified journal anchor: do not render a broken record link.
+            continue
+        reviews = []
+        for entry in reviewed_at.get(lesson_id, ()):
+            reviewer = residents.get(entry["actor"])
+            if reviewer is not None:
+                reviews.append({"sequence": entry["sequence"],
+                                "name": spoken(reviewer["name"], 100)})
+        lessons[record["author"]].append({
+            "sequence": sequence, "key": spoken(record["key"], 100),
+            "status": record.get("status", "observed"), "reviews": reviews,
+        })
     portraits = [
         {"arrival": arrivals[actor], "name": spoken(person["name"], 100),
          "names": names[actor], "wakes": wakes[actor], "runs": runs[actor],
-         "room_openings": sorted(openings[actor], key=lambda room: room["sequence"])}
+         "room_openings": sorted(openings[actor], key=lambda room: room["sequence"]),
+         "lessons": sorted(lessons[actor], key=lambda lesson: lesson["sequence"])}
         for actor, person in state["residents"].items()
     ]
     return sorted(portraits, key=lambda portrait: (portrait["name"].casefold(), portrait["arrival"]))

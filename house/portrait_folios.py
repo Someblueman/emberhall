@@ -30,10 +30,10 @@ header { max-width: 44rem; }
         align-items: center; gap: 1rem; }
 .ring svg { width: 100%; height: auto; }
 .ring p { margin: 0; }
-.room-openings { list-style: none; padding: 0; }
-.room-openings li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem;
+.room-openings, .lessons { list-style: none; padding: 0; }
+.room-openings li, .lessons li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem;
                     margin-block: .4rem; }
-.room-floor { color: #e6deec; border: 1px solid #6b6176; border-radius: .25rem;
+.room-floor, .lesson-status { color: #e6deec; border: 1px solid #6b6176; border-radius: .25rem;
               padding: 0 .35rem; font-size: .875rem; }
 details { margin-block: 1rem; }
 summary { cursor: pointer; }
@@ -110,10 +110,28 @@ def _folio(portrait):
         f'<h3>Rooms opened</h3><ul class="room-openings">{"".join(openings)}</ul>'
         if openings else ""
     )
+    entries = []
+    for lesson in portrait.get("lessons", ()):
+        key = escape(lesson["key"])
+        status = escape(lesson["status"].capitalize())
+        link = reference(lesson["sequence"], key, f"{name} left a lesson on {key} · {status}.")
+        checks = []
+        for review in lesson["reviews"]:
+            reviewer = escape(review["name"])
+            checks.append(reference(
+                review["sequence"], f"{reviewer} checked it {review['sequence']}",
+                f"{reviewer} checked {name}’s lesson on {key}.",
+            ))
+        checks_line = f' · {" · ".join(checks)}' if checks else " · No checks recorded yet."
+        entries.append(f'<li><span class="lesson-status">{status}</span>{link}{checks_line}</li>')
+    taught = (
+        f'<h3>Lessons left</h3><ul class="lessons">{"".join(entries)}</ul>'
+        if entries else ""
+    )
     return (
         f'<section class="folio" id="{folio}" tabindex="-1"><h2>{name}</h2>'
         f'<div class="ring">{render_wake_ring(portrait)}'
-        f'<p>{ring_note}</p></div>{rooms}'
+        f'<p>{ring_note}</p></div>{rooms}{taught}'
         f'<details><summary>Names, wakes and run records</summary>'
         f'<h3>Names in the journal</h3><ul>{"".join(names)}</ul>{timeline}</details>'
         f'{"".join(sources)}<a href="#resident-index">Resident index</a></section>'
