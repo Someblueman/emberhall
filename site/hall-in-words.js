@@ -15,6 +15,10 @@
     west: [-1, 0],
   };
 
+  function normalizeSearchText(text) {
+    return text.toLowerCase().replace(/[‘’]/g, "'");
+  }
+
   function render(container, {
     moment,
     layouts,
@@ -45,10 +49,10 @@
     const list = Array.isArray(layouts) ? layouts : [];
     const isCourtyard = list.some(layout => layout && typeof layout.wing === "string");
     const trimmedQuery = String(query || "").trim();
-    const terms = trimmedQuery.toLowerCase().split(/\s+/);
+    const terms = normalizeSearchText(trimmedQuery).split(/\s+/);
     function matches(fields) {
       if (!trimmedQuery) return true;
-      const haystack = fields.filter(Boolean).join(" ").toLowerCase();
+      const haystack = normalizeSearchText(fields.filter(Boolean).join(" "));
       return terms.every(term => haystack.includes(term));
     }
     let matchedCount = 0;
