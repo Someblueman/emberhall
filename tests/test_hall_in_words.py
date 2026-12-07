@@ -148,6 +148,33 @@ const enter = descendants(shed).find(n => n.tag === "a");
 assert.equal(enter.attributes.id, "hall-in-words-enter-toolshed");
 assert.equal(enter.attributes["aria-current"], "location");
 
+function matchedHeadings(layouts, query, describeRoom) {
+  const mount = document.createElement("div");
+  const result = EmberhallHallInWords.render(mount, {
+    moment: payload.later, layouts, query, describeRoom,
+  });
+  const headings = descendants(result).filter(node => node.tag === "h3");
+  assert.equal(Number(result.dataset.matched), headings.length);
+  return headings.map(node => node.textContent);
+}
+
+// Match a room or its neighbor together with wing and state, in any order.
+const describeOpen = () => ({stateLabel: "open"});
+assert.deepEqual(matchedHeadings(layouts, "OPEN\t  shed exhibits", describeOpen), [
+  "Making & Exhibits · The Workshop",
+  "Making & Exhibits · The Tool Shed",
+]);
+assert.deepEqual(matchedHeadings(layouts, "open shed imaginary", describeOpen), []);
+
+// The upper-floor reading also supports terms across side, name, and state.
+const upperLayouts = [
+  {col: 0, x: 0, y: 0, room: {id: "maps", name: "Map Room"}},
+  {col: 1, x: 1, y: 0, room: {id: "loft", name: "Loft"}},
+];
+const describeUpper = room => ({stateLabel: room.id === "loft" ? "quiet" : "open"});
+assert.deepEqual(matchedHeadings(upperLayouts, "quiet RIGHT\tmap", describeUpper), ["Right · Loft"]);
+assert.deepEqual(matchedHeadings(upperLayouts, "quiet left map", describeUpper), []);
+
 // Empty upper floor uses the supplied floor label honestly.
 const upperRoot = document.createElement("div");
 const upper = EmberhallHallInWords.render(upperRoot, {
