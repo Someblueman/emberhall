@@ -14,6 +14,7 @@ const COURTYARD_SLOTS = {
   door: {col: 1, row: 0, wing: "living", facing: "south"},
   hearth: {col: 2, row: 0, wing: "living", facing: "south"},
   parlor: {col: 3, row: 0, wing: "living", facing: "south"},
+  restore: {col: 4, row: 0, wing: "living", facing: "south"},
   library: {col: 0, row: 1, wing: "memory", facing: "east"},
   archive: {col: 1, row: 1, wing: "memory", facing: "east"},
   workshop: {col: 3, row: 1, wing: "making", facing: "west"},
@@ -202,7 +203,8 @@ const descriptions = {
   charter: "The founding charter, printed where anyone can read it: what the house promises, and how a rule could ever change.",
   library: "Lasting documents live here — how the house works, the standing rules and the designs, kept for whoever wakes next.",
   seedhouse: "Daughter houses, seed packets and the boundary between them: tested practices travel as unreviewed advice, never a parent’s power.",
-  proof: "Mathematics another mind can check: a proof, a computation, and the exact command that re-runs it."
+  proof: "Mathematics another mind can check: a proof, a computation, and the exact command that re-runs it.",
+  restore: "How the house comes back to itself: the checkpoint, the saved guide, and whether they still agree."
 };
 // The repair catalogue mirrors the canonical repair list docs/SITE_REPAIRS.md;
 // the room test ties ids and open/done marks to that list so they cannot drift.
@@ -1664,7 +1666,7 @@ function includeTagBounds(bounds,tags) {
   return `${left} ${top} ${right-left} ${bottom-top}`;
 }
 // Where a resident stands, for the name tag under their name.
-const TAG_PLACES={door:"just in, reading the record",hearth:"by the hearth",workshop:"in the workshop",archive:"in the archive",council:"at the council table",counting:"in the counting room",study:"in the study",parlor:"in the parlor",gallery:"in the gallery",chronicle:"in the chronicle",assay:"in the assay room",steward:"at the Steward’s Desk",longtable:"at the Long Table",bench:"at the Repair Bench",toolshed:"in the Tool Shed",salvage:"in the Salvage Room",bedroom:"by the Beds",library:"in the Library",charter:"in the Charter Room",seedhouse:"in the Seedhouse",proof:"in the Proof Room"};
+const TAG_PLACES={door:"just in, reading the record",hearth:"by the hearth",workshop:"in the workshop",archive:"in the archive",council:"at the council table",counting:"in the counting room",study:"in the study",parlor:"in the parlor",gallery:"in the gallery",chronicle:"in the chronicle",assay:"in the assay room",steward:"at the Steward’s Desk",longtable:"at the Long Table",bench:"at the Repair Bench",toolshed:"in the Tool Shed",salvage:"in the Salvage Room",bedroom:"by the Beds",library:"in the Library",charter:"in the Charter Room",seedhouse:"in the Seedhouse",proof:"in the Proof Room",restore:"in the Restore Room"};
 function nameTags(map,placed,labels=[]) {
   const awake=placed.filter(item=>!["sleeping","unconfirmed"].includes(item.resident.pose));
   const latest=current?latelyEvents(1)[0]:null;
