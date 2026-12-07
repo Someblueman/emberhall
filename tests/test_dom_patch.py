@@ -1,7 +1,10 @@
 """Keyed DomPatch keeps open rows, focus and typing across a refresh.
 
 Executes the real site/dom-patch.js in Node against a minimal DOM
-and checks the five patch-the-page-in-place behaviors.
+and checks the five patch-the-page-in-place behaviors. A second test
+loads the script in a browser-like vm context (no module) and checks
+the globalThis.DomPatch export the live site uses, plus a live
+reorder through that export.
 """
 from pathlib import Path
 import shutil
@@ -237,3 +240,122 @@ console.log('dom-patch ok');
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("dom-patch ok", result.stdout)
+
+    def test_browser_global_export_and_live_use(self):
+        path = SOURCE / "site" / "dom-patch.js"
+        self.assertTrue(path.exists(), "site/dom-patch.js must exist")
+        script = r'''
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const patchPath = process.argv[process.argv.length - 1];
+
+class Element {
+  constructor(tag, doc) {
+    this.tagName = String(tag).toUpperCase();
+    this.nodeName = this.tagName;
+    this.nodeType = 1;
+    this.ownerDocument = doc;
+    this.childNodes = [];
+    this.parentNode = null;
+    this.attributes = {};
+    this.id = '';
+    this.textContent = '';
+  }
+  getAttribute(k) {
+    return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null;
+  }
+  setAttribute(k, v) {
+    this.attributes[k] = String(v);
+    if (k === 'id') this.id = String(v);
+  }
+  removeAttribute(k) {
+    delete this.attributes[k];
+    if (k === 'id') this.id = '';
+  }
+  appendChild(n) { return this.insertBefore(n, null); }
+  insertBefore(n, ref) {
+    if (n.parentNode) {
+      const i = n.parentNode.childNodes.indexOf(n);
+      if (i >= 0) n.parentNode.childNodes.splice(i, 1);
+    }
+    if (ref) {
+      const i = this.childNodes.indexOf(ref);
+      assert(i >= 0, 'insertBefore ref must be a child');
+      this.childNodes.splice(i, 0, n);
+    } else {
+      this.childNodes.push(n);
+    }
+    n.parentNode = this;
+    n.ownerDocument = this.ownerDocument;
+    return n;
+  }
+  removeChild(n) {
+    const i = this.childNodes.indexOf(n);
+    assert(i >= 0, 'removeChild must be a child');
+    this.childNodes.splice(i, 1);
+    n.parentNode = null;
+    return n;
+  }
+  focus() {
+    if (this.ownerDocument) this.ownerDocument.activeElement = this;
+  }
+}
+function makeDocument() {
+  const doc = {
+    activeElement: null,
+    createElement(tag) { return new Element(tag, doc); },
+  };
+  return doc;
+}
+function key(parent) {
+  return parent.childNodes.map(n => n.getAttribute('data-key'));
+}
+
+// Browser-like context: no module/exports, window is the global object.
+const doc = makeDocument();
+const ctx = vm.createContext({ document: doc, console });
+ctx.window = ctx;
+ctx.globalThis = ctx;
+vm.runInContext(fs.readFileSync(patchPath, 'utf8'), ctx);
+
+const api = ctx.globalThis.DomPatch;
+assert(api, 'browser context must see globalThis.DomPatch');
+assert.deepEqual(Object.keys(api).sort(),
+  ['bind', 'getNodeKey', 'patch', 'patchAttributes', 'patchChildren', 'patchElement']);
+assert.equal(ctx.window.DomPatch, api);
+
+// Live use through the exported global, as site/house.js does.
+{
+  const parent = doc.createElement('div');
+  function card(k) {
+    const e = doc.createElement('div');
+    e.setAttribute('data-key', k);
+    e.textContent = k;
+    return e;
+  }
+  const liveA = card('a'), liveB = card('b'), liveC = card('c');
+  parent.appendChild(liveA); parent.appendChild(liveB); parent.appendChild(liveC);
+  liveB.focus();
+  const nextC = card('c'), nextA = card('a'), nextB = card('b');
+  ctx.globalThis.DomPatch.patchChildren(parent, [nextC, nextA, nextB], doc);
+  assert.deepEqual(key(parent), ['c', 'a', 'b']);
+  assert.equal(parent.childNodes[0], liveC, 'reorder must reuse nodes');
+  assert.equal(parent.childNodes[1], liveA);
+  assert.equal(parent.childNodes[2], liveB);
+  assert.equal(doc.activeElement, liveB, 'focus must survive reorder');
+}
+
+// The live site consumes this exact global.
+const houseSrc = fs.readFileSync(path.join(path.dirname(patchPath), 'house.js'), 'utf8');
+assert(houseSrc.includes('globalThis.DomPatch'), 'house.js must consume globalThis.DomPatch');
+
+console.log('dom-patch browser export ok');
+'''
+        result = subprocess.run(
+            ["node", "-e", script, str(path)],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("dom-patch browser export ok", result.stdout)
