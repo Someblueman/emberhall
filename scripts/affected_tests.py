@@ -6,8 +6,11 @@ Stdlib only. From a git diff, map each changed path to test modules:
 * a changed ``tests/test_x.py`` runs itself;
 * a changed ``house/*.py`` module runs the tests that import it, directly or
   through other house modules (the import graph is read with ``ast``);
-* any other changed file runs the tests (or house modules, then their
-  tests) whose source names that path in a string literal.
+* any other changed file runs the tests that name that path directly in a
+  string literal, plus the tests that import directly a house/script module
+  that defines the path as a standalone literal (a data reader or a glob
+  root). Naming the path in prose or inside a longer sentence does not
+  count, nor does importing a defining module only transitively.
 
 Anything unmapped, shared (``tests/support.py``), a deleted house module,
 or a house module no test imports falls back to the **full suite**. The
@@ -130,6 +133,7 @@ class Graph:
 
     def tests_referencing(self, path: str) -> set[str]:
         base = path.rsplit("/", 1)[-1].lower()
+        ancestors = ["/".join(path.split("/")[:-1][:i]) for i in range(2, len(path.split("/")))]
 
         def names_path(lit: str) -> bool:
             if path in lit or (base not in GENERIC_BASENAMES and base in lit):
@@ -138,16 +142,52 @@ class Graph:
             # inside a longer sentence) covers files under it: globbing
             # tests name the directory, not the file. Single-component
             # ancestors ("docs") do not count; those stay unmapped -> full.
-            parts = path.split("/")[:-1]
             clean = lit.strip().rstrip("/")
-            return any(clean == "/".join(parts[:i]) or "/".join(parts[:i]) + "/" in lit
-                       for i in range(2, len(parts) + 1))
+            return any(clean == ancestor or ancestor + "/" in lit for ancestor in ancestors)
+
+        def names_exactly(lit: str) -> bool:
+            # A module that defines the path (or its directory) as a standalone
+            # literal, like a data reader (DATA = 'data/names.txt') or a glob
+            # root ('pages/guide'), is a real consumer. Prose sentences and
+            # bare asset names inside a long list are not: they name the path
+            # as documentation, not as a load.
+            clean = lit.strip().rstrip("/")
+            return clean == path or clean in ancestors
 
         hits = {name for name, literals in self.literals.items()
                 if any(names_path(lit) for lit in literals)}
+        # Tests that name the path directly are its dependents.
         found = {name for name in hits if name in self.test_closure}
-        for hit in hits:
-            found |= self.tests_for(hit)
+        # Add the tests that import a defining module directly. Defining
+        # means a house/script module that states the path as a standalone
+        # literal (a data reader), a test-support helper that names it
+        # (renderer harnesses such as tests/house_page_stage.py, where the
+        # path is split across literals), or -- for changed JavaScript that
+        # the harness executes -- a renderer test module whose runner the
+        # importer reuses (for example importing test_steward_desk to drive
+        # the desk renderer). Changed styles and documents are read as data
+        # only by direct readers, so renderer-test chains do not count for
+        # them. Transitively importing a defining house module (for example
+        # through the house coordinator) never counts: it makes a test
+        # depend on the code, not on the asset bytes. House prose (a
+        # sentence mentioning the path) and bare asset names in a list
+        # likewise do not count.
+        executable = path.endswith((".js", ".mjs", ".cjs"))
+
+        def defines(name: str) -> bool:
+            if name.startswith("scripts."):
+                return True
+            if name.startswith("house."):
+                return any(names_exactly(lit) for lit in self.literals.get(name, set()))
+            if name.startswith("tests."):
+                leaf = name.rsplit(".", 1)[-1]
+                return executable or not leaf.startswith("test_")
+            return False
+
+        defining = {name for name in hits if defines(name)}
+        for test, imported in self.deps.items():
+            if test in self.test_closure and imported & defining:
+                found.add(test)
         return found
 
 
@@ -308,7 +348,15 @@ def replay(count: int) -> dict:
         from_code = select(graph, non_test)
         changed_tests = sorted(
             name for p, s in changed if s != "D" and (name := module_name(p)) and p.startswith("tests/test_"))
-        misses = [] if from_code["full"] else [t for t in changed_tests if t not in from_code["tests"]]
+        # A doc/test-only commit changes no selectable code: its code-only
+        # selection is empty by design, so it cannot miss in practice (the
+        # full selection always runs the changed tests themselves). Count a
+        # miss only when foundation code changed and the selector would not
+        # have run the changed test from the code changes alone.
+        selectable = [p for p, _ in non_test
+                      if p.startswith(("house/", "scripts/", "site/", "tests/"))]
+        misses = [] if from_code["full"] or not selectable else [
+            t for t in changed_tests if t not in from_code["tests"]]
         total_tests = len(graph.test_imports)
         rows.append({
             "commit": commit[:9],
