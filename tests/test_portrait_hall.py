@@ -152,6 +152,94 @@ class PortraitHallTests(HouseCase):
         (alice,) = [p for p in project_portraits(state, events) if p["name"] == "Alice"]
         self.assertEqual(alice["lessons"], [])
 
+    def test_projects_carry_finish_anchors_without_private_task_text(self):
+        state, events, _ = self.record.read()
+        # Build a shelf with two projects.
+        state["shelf"] = {
+            "ideas": {
+                "idea-a": {"title": "Alpha Project", "author": "alice"},
+                "idea-b": {"title": "Beta Project", "author": "bob"},
+            },
+            "projects": {
+                "proj-a": {"idea": "idea-a"},
+                "proj-b": {"idea": "idea-b"},
+            },
+        }
+        # Build finished tasks: alice finished proj-a, bob finished proj-b.
+        state["tasks"] = {
+            "task-a": {
+                "title": "Private Alpha task title",
+                "description": "private description",
+                "status": "done",
+                "owner": "alice",
+                "project": "proj-a",
+                "finished_at": 10,
+                "result": "private result",
+            },
+            "task-b": {
+                "title": "Private Beta task title",
+                "description": "private description",
+                "status": "done",
+                "owner": "bob",
+                "project": "proj-b",
+                "finished_at": 12,
+                "result": "private result",
+            },
+            "task-open": {
+                "title": "Open task",
+                "description": "private description",
+                "status": "open",
+                "owner": "alice",
+                "project": "proj-a",
+            },
+            "task-noproject": {
+                "title": "No project task",
+                "description": "private description",
+                "status": "done",
+                "owner": "alice",
+                "finished_at": 13,
+                "result": "private result",
+            },
+        }
+        # Add finish events to the stream so the anchor exists.
+        events = list(events) + [
+            {"op": "finish", "actor": "alice", "data": {"task": "task-a", "result": "r", "artifacts": {}}},
+            {"op": "finish", "actor": "bob", "data": {"task": "task-b", "result": "r", "artifacts": {}}},
+            {"op": "finish", "actor": "alice", "data": {"task": "task-noproject", "result": "r", "artifacts": {}}},
+        ]
+        alice, bob = project_portraits(state, events)
+        # Sequences are enumeration order: existing events are length N, then  N+1, N+2...
+        # task-a and task-b should appear with their project titles.
+        self.assertEqual(len(alice["projects"]), 1)
+        self.assertEqual(alice["projects"][0]["title"], "Alpha Project")
+        self.assertEqual(alice["projects"][0]["sequence"], len(events) - 2)
+        self.assertEqual(bob["projects"][0]["title"], "Beta Project")
+        self.assertEqual(bob["projects"][0]["sequence"], len(events) - 1)
+        # No private task text in public projection.
+        public = json.dumps([alice["projects"], bob["projects"]])
+        for secret in ("Private Alpha task title", "Private Beta task title", "private description",
+                       "private result", "task-a", "task-b"):
+            self.assertNotIn(secret, public)
+
+    def test_project_without_anchor_is_skipped(self):
+        state, events, _ = self.record.read()
+        state["shelf"] = {
+            "ideas": {"idea-a": {"title": "Alpha Project"}},
+            "projects": {"proj-a": {"idea": "idea-a"}},
+        }
+        state["tasks"] = {
+            "ghost": {
+                "title": "Ghost task",
+                "description": "desc",
+                "status": "done",
+                "owner": "alice",
+                "project": "proj-a",
+                # No finished_at and no finish event => skipped.
+            }
+        }
+        (alice,) = [p for p in project_portraits(state, events) if p["name"] == "Alice"]
+        self.assertEqual(alice["projects"], [])
+
     def test_svg_references_and_grayscale_distinctions(self):
         portrait = {"arrival": 8, "name": "<Ash & Fern>", "runs": [
             {"start": 7, "status": "sleep"}, {"start": 11, "status": "unfinished"},

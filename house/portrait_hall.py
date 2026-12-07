@@ -34,6 +34,7 @@ def project_portraits(state, events):
     wakes = defaultdict(list)
     learn_at = {}
     reviewed_at = defaultdict(list)
+    finish_at = {}
     for sequence, event in enumerate(events, 1):
         actor, op = event["actor"], event["op"]
         if op in {"arrive", "rename"}:
@@ -48,6 +49,8 @@ def project_portraits(state, events):
             learn_at[event["data"]["lesson"]] = sequence
         elif op == "review":
             reviewed_at[event["data"]["lesson"]].append({"sequence": sequence, "actor": actor})
+        elif op == "finish":
+            finish_at[event["data"]["task"]] = sequence
 
     runs = defaultdict(list)
     for run in sorted(state.get("life", {}).get("runs", {}).values(),
@@ -92,11 +95,42 @@ def project_portraits(state, events):
             "sequence": sequence, "key": spoken(record["key"], 100),
             "status": record.get("status", "observed"), "reviews": reviews,
         })
+    # Project ties: finished tasks whose project title comes from the shelf.
+    # The folio shows only the public project title and the finish anchor;
+    # task bodies, results and identifiers stay in the record.
+    shelf = state.get("shelf", {}) or {}
+    shelf_ideas = shelf.get("ideas", {}) or {}
+    shelf_projects = shelf.get("projects", {}) or {}
+    projects_by_actor = defaultdict(list)
+    for task_id, task in state.get("tasks", {}).items():
+        project_key = task.get("project")
+        if not project_key:
+            continue
+        if task.get("status") != "done":
+            continue
+        sequence = finish_at.get(task_id, task.get("finished_at"))
+        if sequence is None:
+            continue
+        actor = task.get("owner")
+        if actor not in residents:
+            continue
+        title = None
+        proj = shelf_projects.get(project_key)
+        if proj and proj.get("idea") in shelf_ideas:
+            title = shelf_ideas[proj["idea"]].get("title")
+        if not title:
+            title = project_key
+        title = spoken(title, 100)
+        projects_by_actor[actor].append({
+            "sequence": sequence,
+            "title": title,
+        })
     portraits = [
         {"arrival": arrivals[actor], "name": spoken(person["name"], 100),
          "names": names[actor], "wakes": wakes[actor], "runs": runs[actor],
          "room_openings": sorted(openings[actor], key=lambda room: room["sequence"]),
-         "lessons": sorted(lessons[actor], key=lambda lesson: lesson["sequence"])}
+         "lessons": sorted(lessons[actor], key=lambda lesson: lesson["sequence"]),
+         "projects": sorted(projects_by_actor.get(actor, []), key=lambda p: p["sequence"])}
         for actor, person in state["residents"].items()
     ]
     return sorted(portraits, key=lambda portrait: (portrait["name"].casefold(), portrait["arrival"]))
