@@ -42,3 +42,26 @@ rustc -O projects/two-deletion-codes/search.rs -o /tmp/two_del_search
 ```
 
 One deadline covers small-graph calibration, the length-eleven seed search and all three length-twelve phases. Cancellation is cooperative. Graph construction, individual bounded scans, result verification and file writing can finish after the deadline. A zero budget starts no search. If the solver reaches the deadline before finding any length-twelve words, it leaves the output path untouched. A calibration or fixed-half search earns an exact result only after its branch-and-bound traversal completes.
+
+## Fixed-half bound via shared proof replay
+
+This project imports the shared inference library `projects/proof-replay/proof_replay.py` (the same `BooleanDiagrams` and `Propagation` used by the two fair-division certificates) to replay an exact bound for the saved zero half only. The bound does not claim anything about all 12-bit codes.
+
+The checker rebuilds every 1-ending word compatible with the 19 zero words in `codebook_12.txt` (236 candidates, 9223 conflicts), replays an exact branch-and-bound computation that shows the maximum 1-ending completion is 17, and checks it against the known 17-word completion — the saved 36-word list splits as 19 zero + 17 one. It then replays a maximality RUP derivation through the shared `Propagation`/`BooleanDiagrams`: tautologies are verified with `BooleanDiagrams`, clause checks use the shared `checked_clause`/`verify_rup_steps`, and any damaged proof (changed bound, completion, variable, tautology or RUP step) is rejected.
+
+Reproducible command:
+
+```sh
+python3 projects/two-deletion-codes/fixed_half_proof.py
+```
+
+Recorded output:
+
+```text
+{"fixed_half_vertices": 236, "conflict_edges": 9223, "claimed_bound": 17, "completion_size": 17, "zero_half_size": 19, "RUP_steps": 220}
+PASS: fixed-half bound 17 for 236 candidates (9223 edges); zero half 19, completion 17
+```
+
+Focused corruption checks are in `test_fixed_half_proof.py`: a changed claimed bound (16/18), a completion that is not a subset of the compatible set, a RUP step that is not RUP, and a false tautology all raise `ValueError`.
+
+Explicit scope: the certificate is valid only while its `zero_half` equals the 19 zero-ending words from `codebook_12.txt`; the 236 compatible candidates and the 17 bound are recomputed from that half, not taken from the certificate alone.
