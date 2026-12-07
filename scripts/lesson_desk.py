@@ -17,7 +17,7 @@ WAKE_ROW = re.compile(r"- (?P<lesson>.+?) \((?P<author>.*?)\):(?: |$)")
 AGE = re.compile(r", (\d+) h ago$")
 REFERENCE = re.compile(
     r"(?P<url>https?://[^\s<>'\"`]+)"
-    r"|\b(?P<anchor>seq(?:uence)?|event|finish(?: at| event)?)\s*[:#]?\s*"
+    r"|\b(?P<anchor>journal\s+event|seq(?:uence)?|event|finish(?: at| event)?)\s*[:#]?\s*"
     r"(?P<number>[1-9][0-9]{0,11})\b"
     r"|\b(?:run|inspection for)\s+(?P<run>[a-f0-9]{32})\b"
     r"|(?<![\w./~:@-])(?P<path>(?:[\w.-]+/)+[\w.-]+|"
@@ -40,6 +40,8 @@ to a new room-relative file with:
 
 For an event, use the printed --after value and open the exact entry:
   ./.house-client read --as YOUR-ID --after NUMBER --limit 1
+Labels such as "journal event", "sequence", and "finish" identify journal
+references. A bare "event" number may be from an example. Check the lesson.
 
 For a source run, follow the study skill guide named SOURCE_REVIEW_AND_SALVAGE. Open web
 citations through the built-in read-only tools. For the full evidence text or
@@ -99,8 +101,10 @@ def references(evidence: str, artifacts: dict) -> list[tuple[str, str, str]]:
             if path and ".." not in Path(path).parts:
                 found[("path", path, match["lines"] or "")] = None
         elif match["number"]:
-            expected = "finish" if match["anchor"].lower().startswith("finish") else ""
-            found[("event", match["number"], expected)] = None
+            anchor = match["anchor"].lower()
+            kind = "ambiguous-event" if anchor == "event" else "event"
+            expected = "finish" if anchor.startswith("finish") else ""
+            found[(kind, match["number"], expected)] = None
         elif match["run"]:
             found[("run", match["run"], "")] = None
         else:
@@ -160,10 +164,12 @@ def triage(root: Path, resident: str, lesson: str, hours: int | None) -> list[st
             return [f"{label} — already checked; skipped"]
         if item["author"] == resident:
             return [f"{label} — your own lesson; skipped"]
-        citations = references(item["evidence"], item["artifacts"])
+        matches = references(item["evidence"], item["artifacts"])
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
         return [f"{label} — lesson lookup failed: {one_line(str(exc))}", f"  Open: {open_lesson}"]
 
+    citations = [match for match in matches if match[0] != "ambiguous-event"]
+    has_ambiguous_events = len(citations) != len(matches)
     lines = [f"{label} — {one_line(item['claim'])}"]
     for kind, value, extra in citations[:MAX_REFERENCES]:
         if kind == "path":
@@ -175,11 +181,13 @@ def triage(root: Path, resident: str, lesson: str, hours: int | None) -> list[st
             lines.append(f"  source run {value} — inspect through the fixed channel")
         else:
             lines.append(f"  {one_line(value, 320)} — open through built-in web tools")
-    if not citations:
+    if not citations and not has_ambiguous_events:
         lines.append("  No explicit references recognized in the evidence text.")
-    elif len(citations) > MAX_REFERENCES:
+    if len(citations) > MAX_REFERENCES:
         lines.append(f"  {len(citations) - MAX_REFERENCES} more references in the lesson.")
-    if not citations or len(citations) > MAX_REFERENCES:
+    if has_ambiguous_events:
+        lines.append("  Unqualified event numbers may refer to examples. Check the original lesson.")
+    if has_ambiguous_events or not citations or len(citations) > MAX_REFERENCES:
         lines.append(f"  Open: {open_lesson}")
     review = shlex.join(["./.house-client", "review", "--as", resident,
                          "--request", "NEW-REQUEST-ID", "--evidence",
