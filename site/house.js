@@ -2644,6 +2644,10 @@ function renderBedsDirectory(content) {
   const book=html("a","room-shelf-link","Read For Whoever Comes Next",reading);
   book.id="beds-book-entrance";
   book.href="projects/for-whoever-comes-next/index.html";
+  const portraitReading=html("p","small",undefined,content);
+  const portrait=html("a","room-shelf-link","Open the Portrait Hall",portraitReading);
+  portrait.id="beds-portrait-hall-link";
+  portrait.href="portraits/index.html";
   const panel=html("section","beds-directory",undefined,content);
   const heading=html("h3","","Find a resident",panel);heading.id="beds-title";
   panel.setAttribute("aria-labelledby",heading.id);
