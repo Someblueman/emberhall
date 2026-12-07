@@ -886,7 +886,7 @@ def tidy_runtimes(record: Record, state: dict, private: Path, now: float, report
 
 def _archive_covers(folder: Path, archive: Path) -> bool:
     """True when every packed file still in the run folder is in the verified archive, byte for byte."""
-    from .mailbox_archive import list_entries, verify_archive
+    from .mailbox_archive import file_fingerprint, list_entries, verify_archive
     if archive.is_symlink() or any((folder / name).is_symlink() for name in PACKED):
         return False
     verify_archive(archive)
@@ -898,9 +898,8 @@ def _archive_covers(folder: Path, archive: Path) -> bool:
     for path, name in files:
         if path.is_symlink():
             return False
-        data = path.read_bytes()
         entry = entries.get(name)
-        if entry is None or entry["bytes"] != len(data) or entry["sha256"] != hashlib.sha256(data).hexdigest():
+        if entry is None or file_fingerprint(path) != (entry["bytes"], entry["sha256"]):
             return False
     return True
 
@@ -908,7 +907,7 @@ def _archive_covers(folder: Path, archive: Path) -> bool:
 def tidy_records(state: dict, private: Path, now: float, report: dict, *, apply: bool) -> None:
     """Pack a finished run's mailbox and logs into its verified archive, then drop what nothing reads."""
     from .maintenance import FAILED_ATTEMPTS
-    from .mailbox_archive import LOCATOR_NAME, archive_dir_for, collect_sources, migrate_closed_run
+    from .mailbox_archive import LOCATOR_NAME, archive_dir_for, has_sources, migrate_closed_run
     from .home import write_private
     keep = {proof.run for proof in FAILED_ATTEMPTS.values()}    # owner-release evidence stays exactly as it is
     report.setdefault("records", {"runs": 0, "bytes": 0})
@@ -936,7 +935,7 @@ def tidy_records(state: dict, private: Path, now: float, report: dict, *, apply:
         try:
             if any(name in PACKED for name in names):
                 published = (archive / LOCATOR_NAME).is_file() or archive.is_symlink()
-                if not published and not collect_sources(folder):
+                if not published and not has_sources(folder):
                     packed = True                 # only empty folders: nothing to keep
                 elif not published and not apply:
                     packed = True                 # a dry run reports what apply would remove once packed
