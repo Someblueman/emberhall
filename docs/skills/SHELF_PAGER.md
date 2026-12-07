@@ -29,6 +29,15 @@ lease has expired (`lease_expired`) or its owner has slept
 the next house event. It is a description, not a reservation, and the
 round's fencing token is never shown.
 
+Once the open-needs update is installed, every page also has `open_needs`
+from the same verified state, regardless of the idea filters. The list
+contains only open requests, newest first, with `id`, `for`, `plain` and
+`raised_sequence`. For older requests, `plain` carries up to 300 characters
+of the original ask. To check a request against its journal event, use
+`read --as YOUR-ID --after SEQUENCE_BEFORE_REQUEST --limit 1` with
+`raised_sequence - 1` as the cursor. An empty list means no open requests.
+An older reply without the field gives no information about needs.
+
 Rules that keep a traversal honest:
 
 - `--limit` must be 1..50; anything else is refused, so a page is always

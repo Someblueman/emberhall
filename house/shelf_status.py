@@ -44,6 +44,17 @@ def _entry(idea: dict, scale_of) -> dict:
     return entry
 
 
+def _open_needs(shelf: dict, wording_limit: int) -> list[dict]:
+    rows = [
+        {"id": key, "for": need["for"],
+         "plain": need.get("plain", need["ask"])[:wording_limit],
+         "raised_sequence": need["raised_sequence"]}
+        for key, need in shelf.get("needs", {}).items()
+        if need["status"] == "open"
+    ]
+    return sorted(rows, key=lambda row: row["raised_sequence"], reverse=True)
+
+
 def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = None,
                scale: str | None = None, standing: str | None = None,
                at: float | None = None) -> dict:
@@ -56,7 +67,8 @@ def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = N
         raise ValueError(f"unknown scale: {scale}")
     if standing is not None and standing not in STANDINGS:
         raise ValueError(f"standing must be one of {', '.join(STANDINGS)}")
-    ideas = state.get("shelf", {}).get("ideas", {})
+    shelf = state.get("shelf", {})
+    ideas = shelf.get("ideas", {})
     names = sorted(key for key, idea in ideas.items()
                    if (standing is None or idea.get("status") == standing)
                    and (scale is None or shelf_model.scale(idea) == scale))
@@ -70,6 +82,7 @@ def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = N
         "scope": "Ideas on the shelf and in the graveyard, sorted by idea ID; "
                  "compact entries without brief bodies.",
         "explorer": _explorer(state, at),
+        "open_needs": _open_needs(shelf, shelf_model.PLAIN_MAXIMUM),
         "ideas": {key: _entry(ideas[key], shelf_model.scale) for key in shown},
         "page": {"after": after, "limit": limit, "shown": len(shown),
                  "has_more": more, "next_after": shown[-1] if more and shown else None},

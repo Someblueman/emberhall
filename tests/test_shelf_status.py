@@ -3,6 +3,7 @@ import copy
 import json
 import unittest
 
+from house import shelf
 from house.shelf_status import shelf_page
 from tests.support import HouseCase
 
@@ -71,6 +72,34 @@ class ShelfPageTests(unittest.TestCase):
         self.assertFalse(page["page"]["has_more"])
         self.assertIsNone(page["page"]["next_after"])
 
+    def test_open_needs_follow_journal_state_even_on_an_empty_idea_page(self):
+        self.state["council"] = {"authorized_by": "steward"}
+        legacy_ask = "A longer description from before plain wording was required. " * 6
+        detail = "The current equipment is unavailable to residents of the house. " * 3
+        request = {"kind": "need-raise", "need": "legacy", "need_kind": "hardware",
+                   "for": "apple", "ask": legacy_ask, "cost": "none",
+                   "unlocks": detail, "without": detail}
+        shelf.need_action(self.state, request, "alice", 100.0, 11)
+        self.state["maintenance"] = {"migrations": {
+            shelf.WHO_ASKED: {"at": 101.0}, shelf.SECOND_LOOK: {"at": 101.0},
+        }}
+        plain = "The house needs access to a machine that can stay on overnight."
+        current = request | {"plain": plain, "tried": detail, "for": "dune"}
+        for sequence, need_id in enumerate(("current", "answered", "withdrawn"), 12):
+            shelf.need_action(self.state, current | {"need": need_id}, "alice", 102.0, sequence)
+        shelf.need_action(self.state, {"kind": "need-answer", "need": "answered",
+                                      "answer": "declined", "note": "Unavailable."},
+                          "steward", 103.0, 15)
+        shelf.need_action(self.state, {"kind": "need-withdraw", "need": "withdrawn",
+                                      "reason": "The equipment is back."}, "alice", 103.0, 16)
+
+        page = shelf_page(self.state, "head", limit=1, standing="graveyard", after="zzz")
+        self.assertEqual(page["ideas"], {})
+        self.assertEqual(page["open_needs"], [
+            {"id": "current", "for": "dune", "plain": plain, "raised_sequence": 12},
+            {"id": "legacy", "for": "apple", "plain": legacy_ask[:300], "raised_sequence": 11},
+        ])
+
     def with_round(self, until, awake=True, status="active"):
         state = copy.deepcopy(self.state)
         state["residents"] = {"alice": {"awake": awake}}
@@ -120,6 +149,7 @@ class ShelfPageCliTests(HouseCase):
         page = self.cli("status", "--shelf", "--limit", "5")
         self.assertEqual(page["ideas"], {})
         self.assertEqual(page["counts"]["matching"], 0)
+        self.assertEqual(page["open_needs"], [])
         self.assertEqual(page["explorer"],
                          {"generation": 0, "active": False, "round": None})
         err = self.cli("status", "--shelf", "--limit", "0", success=False)
