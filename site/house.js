@@ -4691,13 +4691,14 @@ function renderRestoreRoom(content, current) {
   if(!current)html("p","small","These links open the current recovery records.",panel);
   const links=html("ul","",undefined,panel);
   const repoBase="https://github.com/Someblueman/emberhall/blob/main/";
-  for(const [id,label,path] of [
+  for(const [id,label,path,local] of [
+    ["restore-room-record","Read the saved copy on this website","restore-room.html",true],
     ["restore-checkpoint-record","Open the saved copy record","evidence/checkpoint.json"],
     ["restore-recovery-guide","Read the recovery guide","docs/RESUME.md"]
   ]) {
     const link=html("a","room-shelf-link",label,html("li","",undefined,links));
     link.id=id;
-    link.href=repoBase+path;
+    link.href=local?path:repoBase+path;
   }
   html("p","small","From a source clone, check that the saved copy and the recovery guide agree.",panel);
   html("code","","python3 scripts/restore_room_check.py",html("p","",undefined,panel));

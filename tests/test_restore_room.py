@@ -64,7 +64,8 @@ const repo='https://github.com/Someblueman/emberhall/blob/main/';
 for(const view of [latest,earlier]) {
     assert.equal(view.attrs['aria-labelledby'],'restore-guide-title');
     const links=all(view).filter(node=>node.tag==='a');
-    assert.equal(links.length,2);
+    assert.equal(links.length,3);
+    assert.equal(links.find(link=>link.id==='restore-room-record').href,'restore-room.html');
     assert.equal(links.find(link=>link.id==='restore-checkpoint-record').href,repo+'evidence/checkpoint.json');
     assert.equal(links.find(link=>link.id==='restore-recovery-guide').href,repo+'docs/RESUME.md');
     assert.equal(all(view).find(node=>node.tag==='code').textContent,'python3 scripts/restore_room_check.py');
