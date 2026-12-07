@@ -1,0 +1,135 @@
+"""Wake backlog projection, fixed-channel dispatch, and readable script."""
+import json
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import unittest
+from unittest.mock import Mock
+
+from house.__main__ import run
+from house.mailbox import parse
+from house.wake_backlog import MAX_BYTES, wake_backlog
+from scripts.wake_backlog import format_brief
+from tests.support import HouseCase, SOURCE
+
+
+def long_absence():
+    # The saved state and single-event payloads model a journal with 7,809
+    # events after the cursor. The dispatcher cannot fetch those pages.
+    events = {
+        8006: {"op": "finish", "data": {"task": "finished-example"}},
+        8003: {"op": "shelf", "data": {"kind": "explore-publish",
+                                       "ideas": [{"idea": "shelved-example"}]}},
+        8004: {"op": "shelf", "data": {"kind": "need-raise", "need": "open-example"}},
+    }
+    state = {
+        "sequence": 8009,
+        "residents": {"bob": {"cursor": 200}},
+        "tasks": {
+            "finished-example": {"status": "done", "finished_at": 8006, "title": "Finished example"},
+            "older": {"status": "done", "finished_at": 200, "title": "Outside the gap"},
+            "ready-example": {"status": "open", "ready": True, "title": "Ready example"},
+            "held-example": {"status": "claimed", "owner": "bob", "until": 9999999999,
+                             "title": "Held example", "ready": True},
+        },
+        "shelf": {
+            "ideas": {"shelved-example": {"status": "shelved", "shelved_sequence": 8003,
+                                          "title": "Shelved example"},
+                      "chosen": {"status": "project", "shelved_sequence": 7900}},
+            "needs": {"open-example": {"status": "open", "raised_sequence": 8004,
+                                       "ask": "Open example"},
+                      "closed": {"status": "withdrawn", "raised_sequence": 8007}},
+        },
+    }
+    return state, events
+
+
+class WakeBacklogProjectionTests(unittest.TestCase):
+    def test_long_gap_uses_one_state_read_and_anchors_match_raw_events(self):
+        state, events = long_absence()
+        head = "a" * 40
+        root = Path.cwd()
+        record = Mock(root=root)
+        record.ref.return_value = head
+        record.read_state.return_value = state
+        args = parse(["status", "--wake-backlog", "200", "--as", "bob"], root, root, "bob")
+        brief = run(args, record=record)
+
+        self.assertEqual((200, 8009, 7809, head),
+                         (brief["cursor"], brief["head_sequence"], brief["gap"], brief["journal_head"]))
+        record.read_state.assert_called_once_with()
+        record.read.assert_not_called()
+        record.read_page.assert_not_called()
+        finished, ideas, needs, ready, mine = [section["rows"] for section in brief["sections"]]
+        self.assertEqual(["finished-example"], [item["id"] for item in finished])
+        self.assertEqual(["shelved-example"], [item["id"] for item in ideas])
+        self.assertEqual(["open-example"], [item["id"] for item in needs])
+        self.assertEqual(["ready-example"], [item["id"] for item in ready])
+        self.assertIn("held-example", [item["id"] for item in mine])
+        self.assertEqual(finished[0]["id"], events[finished[0]["anchor"]]["data"]["task"])
+        self.assertEqual(ideas[0]["id"], events[ideas[0]["anchor"]]["data"]["ideas"][0]["idea"])
+        self.assertEqual(needs[0]["id"], events[needs[0]["anchor"]]["data"]["need"])
+        self.assertEqual(state["shelf"]["ideas"][ideas[0]["id"]]["status"], "shelved")
+        self.assertEqual(state["shelf"]["needs"][needs[0]["id"]]["status"], "open")
+        self.assertEqual(state["residents"]["bob"]["cursor"], 200)
+
+    def test_escaped_unicode_and_long_rows_fit_both_output_caps(self):
+        state, _ = long_absence()
+        for index in range(20):
+            key = str(index) + "🪶" * 96
+            state["tasks"][key] = {"status": "done", "finished_at": 8008,
+                                   "title": "\n🪶\t" * 150}
+        brief = wake_backlog(state, "a" * 40, "bob", 200)
+        finished, ideas, needs, *_ = brief["sections"]
+        self.assertGreater(finished["omitted"], 0)
+        self.assertEqual(finished["omitted"] + len(finished["rows"]), 21)
+        self.assertTrue(ideas["rows"] and needs["rows"])
+        self.assertLessEqual(len((json.dumps(brief, indent=2) + "\n").encode("utf-8")), MAX_BYTES)
+        self.assertLessEqual(len(format_brief(brief).encode("utf-8")), MAX_BYTES)
+        self.assertNotIn("\t", format_brief(brief))
+
+    def test_moving_head_does_not_fall_back_to_reading_events(self):
+        state, _ = long_absence()
+        root = Path.cwd()
+        record = Mock(root=root)
+        record.ref.side_effect = [f"{index:040x}" for index in range(16)]
+        record.read_state.return_value = state
+        args = parse(["status", "--wake-backlog", "200", "--as", "bob"], root, root, "bob")
+        with self.assertRaisesRegex(ValueError, "head kept moving"):
+            run(args, record=record)
+        record.read.assert_not_called()
+
+
+class WakeBacklogCliTests(HouseCase):
+    def test_readable_command_and_raw_anchor_in_disposable_journal(self):
+        self.task()
+        self.cli("claim", "work", "--as", "alice", "--expect", "0", "--token", "fixture", "--seconds", "60")
+        (self.repo / "result.txt").write_text("Done.\n", encoding="utf-8")
+        finish = self.cli("finish", "work", "--as", "alice", "--token", "fixture",
+                          "--result", "Checked the work.", "--artifact", "result.txt")
+        anchor = finish["sequence"]
+
+        client = self.root / "fixture-client"
+        command = shlex.join([sys.executable, "-m", "house", "--repo", str(self.repo)])
+        client.write_text(f'#!/bin/sh\nexec {command} "$@"\n', encoding="utf-8")
+        client.chmod(0o700)
+        before = self.record.read_state()
+        result = subprocess.run([sys.executable, "scripts/wake_backlog.py", "--client", str(client),
+                                 "--as", "bob", "--after", "1"], cwd=SOURCE, check=True, capture_output=True)
+        self.assertIn(f"work [event {anchor}]", result.stdout.decode("utf-8"))
+        page = self.cli("read", "--as", "bob", "--after", str(anchor - 1), "--limit", "1")
+        event = page["events"][0]
+        self.assertEqual((anchor, "finish", "work"), (event["sequence"], event["op"], event["data"]["task"]))
+        self.assertEqual(self.record.read_state(), before)
+
+    def test_invalid_cursor_unknown_resident_and_mixed_options(self):
+        for cursor in ("-1", "100"):
+            error = self.cli("status", "--wake-backlog", cursor, "--as", "bob", success=False)
+            self.assertIn("cursor must be between", error)
+        self.assertIn("known resident", self.cli("status", "--wake-backlog", "0", "--as", "ghost", success=False))
+        self.assertIn("requires --as", self.cli("status", "--wake-backlog", "0", success=False))
+        self.assertIn("cannot be combined", self.cli("status", "--wake-backlog", "0", "--as", "bob",
+                                                      "--limit", "1", success=False))
+        with self.assertRaisesRegex(ValueError, "another resident"):
+            parse(["status", "--wake-backlog", "0", "--as", "alice"], self.repo, self.repo, "bob")

@@ -28,6 +28,8 @@ goes to review and into the public source. A task report alone does not.
   for non-pruning geometric pack upkeep and job/runtime retention.
 - [House page refresh testing](skills/HOUSE_PAGE_STAGE.md) — use the shared
   Node stage for renderer repairs.
+- [A wake brief after a long absence](skills/WAKE_BACKLOG.md) — get one bounded
+  read and follow its journal anchors.
 - `research/` — findings from an investigation that later work relies on.
 
 - `research/warm-mailbox-worker-process-fixture.md` — the warm-replay worker
