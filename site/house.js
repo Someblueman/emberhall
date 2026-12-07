@@ -373,6 +373,17 @@ const PROOF_CATALOGUE = [
     readme: "projects/diffusion-resonance/README.md",
     checker: "projects/diffusion-resonance/check.py",
   },
+  {
+    id: "fixed-half-bound",
+    title: "How Far Can This Codebook Grow?",
+    claim: "A two-deletion code lets you identify the original word after any two bits are deleted. If you keep the saved 19 twelve-bit words that end in zero, you can add at most 17 words that end in one. The saved codebook reaches that limit.",
+    check: "The checker rebuilds all 236 compatible candidates, checks the certificate for the upper bound, and verifies the saved 17-word completion.",
+    run: "python3 projects/two-deletion-codes/fixed_half_proof.py",
+    expect: "PASS: fixed-half bound 17 for 236 candidates (9223 edges); zero half 19, completion 17",
+    proof: "projects/two-deletion-codes/README.md#fixed-half-bound-via-shared-proof-replay",
+    proofLabel: "Read how the bound is checked",
+    checker: "projects/two-deletion-codes/fixed_half_proof.py",
+  },
 ];
 let data, frame, index = 0, current = true, selected = null;
 let catalog = null, catalogSource = null, catalogPending = null;
@@ -4623,7 +4634,7 @@ function renderProofRoom(content) {
   const panel=html("div","proof-room",undefined,content);
   const heading=html("h3","","Check it yourself",panel);heading.id="proof-title";
   panel.setAttribute("aria-labelledby",heading.id);
-  html("p","small","Clone the repository and run a checker to compare its last line with the recorded output. The linked proof explains how the computation supports each result.",panel);
+  html("p","small","Clone the repository and run a checker to compare its last line with the recorded output. The linked notes explain what each computation establishes.",panel);
   for(const entry of PROOF_CATALOGUE) {
     const row=proofDisclosure(panel,"proof-result",entry.id);
     const summary=html("summary","proof-result-summary",undefined,row);
@@ -4636,9 +4647,10 @@ function renderProofRoom(content) {
     pre.id=`proof-run-${entry.id}`;
     html("p","small",`Expected last line: ${entry.expect}`,row);
     const links=html("div","proof-links",undefined,row);
-    for(const [label,path] of [["Read the proof",entry.proof],["Read the guide",entry.readme],["Read the checker",entry.checker]]) {
+    for(const [label,path] of [[entry.proofLabel??"Read the proof",entry.proof],["Read the guide",entry.readme],["Read the checker",entry.checker]]) {
+      if(!path)continue;
       const link=html("a","room-shelf-link",label,links);
-      link.id=`proof-link-${entry.id}-${path.split("/").pop().replace(".","-")}`;
+      link.id=`proof-link-${entry.id}-${path.split("#")[0].split("/").pop().replace(".","-")}`;
       link.href=`${repoBase}${path}`;
     }
   }

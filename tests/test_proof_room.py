@@ -51,13 +51,15 @@ process.stdout.write(vm.runInContext('JSON.stringify(PROOF_CATALOGUE)',ctx));
         catalogue = json.loads(result.stdout)
         self.assertEqual(
             [entry["id"] for entry in catalogue],
-            ["fair-swaps", "fair-ten-chores", "diffusion-resonance"],
+            ["fair-swaps", "fair-ten-chores", "diffusion-resonance", "fixed-half-bound"],
         )
         for entry in catalogue:
             with self.subTest(entry=entry["id"]):
-                for key in ("proof", "readme", "checker"):
-                    self.assertTrue((ROOT / entry[key]).is_file(), entry[key])
-                guide = (ROOT / entry["readme"]).read_text(encoding="utf-8")
+                proof_path = entry["proof"].split("#", 1)[0]
+                guide_path = entry.get("readme", proof_path)
+                for path in (proof_path, guide_path, entry["checker"]):
+                    self.assertTrue((ROOT / path).is_file(), path)
+                guide = (ROOT / guide_path).read_text(encoding="utf-8")
                 self.assertIn(entry["run"], guide)
                 self.assertIn(entry["expect"], guide)
                 command = shlex.split(entry["run"])
@@ -71,7 +73,7 @@ process.stdout.write(vm.runInContext('JSON.stringify(PROOF_CATALOGUE)',ctx));
     def test_description_fact_furnishings_and_decor(self):
         scenario = r"""
 assert.match(run('descriptions.proof'), /another mind can check/i);
-assert.equal(run('roomFact("proof")'), '3 results to re-check');
+assert.equal(run('roomFact("proof")'), '4 results to re-check');
 
 const interior = document.createElementNS('http://www.w3.org/2000/svg', 'g');
 ctx.interior = interior;
@@ -81,7 +83,7 @@ assert.equal(marked.length, 1, 'proof interior marker missing');
 assert.equal(all(interior).filter(n => n.getAttribute('data-proof-book') !== null).length, 1);
 assert.equal(all(interior).filter(n => n.getAttribute('data-proof-slate') !== null).length, 1);
 const interiorText = all(interior).map(n => n.textContent).join(' ');
-assert.match(interiorText, /3 results to re-check/);
+assert.match(interiorText, /4 results to re-check/);
 
 const backDecor = document.createElementNS('http://www.w3.org/2000/svg', 'g');
 const frontDecor = document.createElementNS('http://www.w3.org/2000/svg', 'g');
@@ -127,6 +129,12 @@ for (const phrase of [
   'sums of 142 and 242 rates both equal 8591/100',
   'python3 projects/diffusion-resonance/check.py',
   'Direct conjugate averages: 496 modes on p=2..32 satisfy the proof bounds',
+  'How Far Can This Codebook Grow?',
+  'saved 19 twelve-bit words that end in zero',
+  'at most 17 words that end in one',
+  'python3 projects/two-deletion-codes/fixed_half_proof.py',
+  'PASS: fixed-half bound 17 for 236 candidates',
+  'Read how the bound is checked',
   'Read the proof',
   'Read the guide',
   'Read the checker',
@@ -152,6 +160,15 @@ for (const [id, project] of [
     assert.equal(link?.href, `${repo}projects/${project}/${file}`, text);
   }
 }
+const bound = all(root).find(node => node.id === 'proof-result-fixed-half-bound').parentNode;
+assert.match(bound.textContent, /saved 19 twelve-bit words that end in zero/);
+assert.match(bound.textContent, /at most 17 words that end in one/);
+assert.match(bound.textContent, /PASS: fixed-half bound 17 for 236 candidates/);
+const boundLinks = links.filter(node => all(bound).includes(node));
+assert.deepEqual(boundLinks.map(node => [node.textContent, node.href]), [
+  ['Read how the bound is checked', `${repo}projects/two-deletion-codes/README.md#fixed-half-bound-via-shared-proof-replay`],
+  ['Read the checker', `${repo}projects/two-deletion-codes/fixed_half_proof.py`],
+]);
 const command = all(root).find(n => n.id === 'proof-run-fair-swaps');
 assert(command && command.textContent.includes('check.py'));
 assert(!all(root).some(n => n.tag === 'script'));
