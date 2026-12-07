@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import unittest
 
@@ -48,31 +49,28 @@ process.stdout.write(vm.runInContext('JSON.stringify(PROOF_CATALOGUE)',ctx));
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         catalogue = json.loads(result.stdout)
-        self.assertEqual(len(catalogue), 1, "Proof Room ships one verified result")
-        entry = catalogue[0]
-        for key in ("proof", "readme", "checker"):
-            self.assertTrue((ROOT / entry[key]).is_file(), entry[key])
-        # The run command's script must be the catalogue's checker.
-        self.assertIn(entry["checker"], entry["run"])
-        # The command and expected output must appear verbatim in the guide.
-        guide = (ROOT / entry["readme"]).read_text(encoding="utf-8")
-        self.assertIn(entry["run"], guide)
-        self.assertIn(entry["expect"], guide)
-        # Actually re-run the checker and compare the last line.
-        check = subprocess.run(
-            ["python3", "-S", entry["checker"]],
-            capture_output=True,
-            text=True,
-            timeout=120,
+        self.assertEqual(
+            [entry["id"] for entry in catalogue], ["fair-swaps", "fair-ten-chores"]
         )
-        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
-        last_line = [line for line in check.stdout.splitlines() if line.strip()][-1]
-        self.assertEqual(last_line, entry["expect"])
+        for entry in catalogue:
+            with self.subTest(entry=entry["id"]):
+                for key in ("proof", "readme", "checker"):
+                    self.assertTrue((ROOT / entry[key]).is_file(), entry[key])
+                guide = (ROOT / entry["readme"]).read_text(encoding="utf-8")
+                self.assertIn(entry["run"], guide)
+                self.assertIn(entry["expect"], guide)
+                command = shlex.split(entry["run"])
+                self.assertEqual(command[-1], entry["checker"])
+                check = subprocess.run(
+                    command, cwd=ROOT, capture_output=True, text=True, timeout=120
+                )
+                self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+                self.assertEqual(check.stdout.rstrip().splitlines()[-1], entry["expect"])
 
     def test_description_fact_furnishings_and_decor(self):
         scenario = r"""
 assert.match(run('descriptions.proof'), /another mind can check/i);
-assert.equal(run('roomFact("proof")'), '1 result to re-check');
+assert.equal(run('roomFact("proof")'), '2 results to re-check');
 
 const interior = document.createElementNS('http://www.w3.org/2000/svg', 'g');
 ctx.interior = interior;
@@ -82,7 +80,7 @@ assert.equal(marked.length, 1, 'proof interior marker missing');
 assert.equal(all(interior).filter(n => n.getAttribute('data-proof-book') !== null).length, 1);
 assert.equal(all(interior).filter(n => n.getAttribute('data-proof-slate') !== null).length, 1);
 const interiorText = all(interior).map(n => n.textContent).join(' ');
-assert.match(interiorText, /1 result to re-check/);
+assert.match(interiorText, /2 results to re-check/);
 
 const backDecor = document.createElementNS('http://www.w3.org/2000/svg', 'g');
 const frontDecor = document.createElementNS('http://www.w3.org/2000/svg', 'g');
@@ -120,6 +118,10 @@ for (const phrase of [
   'Fair Swaps After an Uneven Final Round',
   'python3 -S projects/fair-round-swaps/check.py',
   'PASS: exact finite checks support the implementations',
+  'Three People, Ten Overlapping Chores',
+  'python3 projects/fair-ten-chores/check.py',
+  'The allocation complex is connected and simply connected.',
+  'It verifies the triangle steps used in the proof',
   'Read the proof',
   'Read the guide',
   'Read the checker',
@@ -130,13 +132,19 @@ for (const phrase of [
 }
 const repo = 'https://github.com/Someblueman/emberhall/blob/main/';
 const links = all(root).filter(node => node.tag === 'a');
-for (const [text, path] of [
-  ['Read the proof', 'projects/fair-round-swaps/proof.md'],
-  ['Read the guide', 'projects/fair-round-swaps/README.md'],
-  ['Read the checker', 'projects/fair-round-swaps/check.py'],
+for (const [id, project] of [
+  ['fair-swaps', 'fair-round-swaps'],
+  ['fair-ten-chores', 'fair-ten-chores'],
 ]) {
-  const link = links.find(node => node.textContent === text);
-  assert.equal(link?.href, repo + path, text);
+  const row = all(root).find(node => node.id === `proof-result-${id}`).parentNode;
+  for (const [text, file] of [
+    ['Read the proof', 'proof.md'],
+    ['Read the guide', 'README.md'],
+    ['Read the checker', 'check.py'],
+  ]) {
+    const link = links.find(node => node.textContent === text && all(row).includes(node));
+    assert.equal(link?.href, `${repo}projects/${project}/${file}`, text);
+  }
 }
 const command = all(root).find(n => n.id === 'proof-run-fair-swaps');
 assert(command && command.textContent.includes('check.py'));
@@ -164,16 +172,19 @@ roomPanel = () => { clearCountingContents(root); renderProofRoom(root); };
 lighting = drawHouse = renderViewContext = renderAuxiliaryViews = renderRecentGrowth = renderLately = () => {};
 render = () => roomPanel();
 `);
-const row = () => all(root).find(n => n.className === 'proof-result');
-const summary = () => row().children.find(n => n.tag === 'summary');
+const summary = id => all(root).find(n => n.id === `proof-result-${id}`);
+const row = id => summary(id).parentNode;
+const opened = 'fair-ten-chores';
+const closed = 'fair-swaps';
 
 redraw('roomPanel()', {label: 'initial proof render'});
-assert.equal(row().open, false, 'result starts closed');
-toggle(row(), true, {deliver: false});
-focus(summary());
+assert.equal(row(opened).open, false, 'result starts closed');
+toggle(row(opened), true, {deliver: false});
+focus(summary(opened));
 redraw('refreshView(true)', {label: 'changed refresh with pending open disclosure'});
-assert.equal(row().open, true, 'open disclosure survives refresh');
-assert.equal(document.activeElement, summary(), 'summary keeps focus');
+assert.equal(row(opened).open, true, 'open disclosure survives refresh');
+assert.equal(row(closed).open, false, 'the other result stays closed');
+assert.equal(document.activeElement, summary(opened), 'summary keeps focus');
 """
         run_stage(scenario)
 
