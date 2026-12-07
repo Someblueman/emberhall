@@ -158,7 +158,13 @@ def parser() -> argparse.ArgumentParser:
         read = sub.add_parser(name, help="read or summarize without moving your durable cursor")
         read.add_argument("--as", dest="actor", required=True)
         read.add_argument("--after", type=int)
-        read.add_argument("--limit", type=int, default=50)
+        read.add_argument("--limit", type=int)
+        if name == "read":
+            mode = read.add_mutually_exclusive_group()
+            mode.add_argument("--slim", action="store_true",
+                              help="server-side skim: short lines per event, exact sequences and cursor")
+            mode.add_argument("--full", type=int, metavar="SEQ",
+                              help="print exactly one full event by sequence")
     lens = sub.add_parser("lens", help="trace one task or resident without acknowledging events")
     selector = lens.add_mutually_exclusive_group(required=True)
     selector.add_argument("--task")
@@ -243,12 +249,30 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
 
         return complete(record, args.task, args.actor, args.token, args.request or f"review-complete-{args.task}-{args.actor}")
     if command in {"read", "digest"}:
-        page, head = record.read_page(args.actor, after=args.after, limit=args.limit)
+        if command == "read" and args.full is not None:
+            if args.after is not None or args.limit is not None:
+                raise ValueError("--full excludes --after and --limit")
+            page, head = record.read_page(args.actor, after=args.full - 1, limit=1)
+            if len(page["events"]) != 1 or page["events"][0].get("sequence") != args.full:
+                raise ValueError("invalid full-event sequence")
+            return {"sequence": args.full, "event": page["events"][0], "journal_head": head}
+        limit = 50 if args.limit is None else args.limit
+        page, head = record.read_page(args.actor, after=args.after, limit=limit)
+        if command == "read" and args.slim:
+            from .digest import slim_lines
+
+            through = page["through"]
+            cursor = page["through"] - len(page["events"])
+            next_page = f"read --as {args.actor} --after {through} --limit {limit} --slim"
+            return slim_lines(page) | {
+                "source": {"journal_head": head, "after": cursor},
+                "next": next_page if page["has_more"] else None,
+            }
         if command == "digest":
             from .digest import build_digest
             cursor = page["through"] - len(page["events"])
             return build_digest([page]) | {"source": {"journal_head": head, "after": cursor},
-                "next": f"read --as {args.actor} --after {cursor} --limit {args.limit}",
+                "next": f"read --as {args.actor} --after {cursor} --limit {limit}",
                 "note": "A summary is not acknowledgement. Read cited raw events before advancing your sleep cursor."}
         return page
     if command == "wait":

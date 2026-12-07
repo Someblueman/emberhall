@@ -330,6 +330,31 @@ def build_digest(payloads: list[Any]) -> dict[str, Any]:
     }
 
 
+def slim_lines(payload: Any) -> dict[str, Any]:
+    """One short line per event for a single read page, preserving every sequence.
+
+    Reuses :func:`_summarize_event` so the detail text matches the digest
+    formatter; returns exact cursor fields so a reader can page onward
+    without the raw payload. Never acknowledges events.
+    """
+    events, cursor = _extract_events_and_meta([payload])
+    lines: list[str] = []
+    for ev in events:
+        summary = _summarize_event(ev, telemetry=_parse_telemetry(ev))
+        parts = [str(summary["sequence"]), str(summary["op"]), str(summary["actor"])]
+        for key in ("task", "project", "proposal", "lesson", "choice", "idea", "verdict", "outcome"):
+            if summary.get(key):
+                parts.append(f"{key}={summary[key]}")
+        if summary.get("detail"):
+            parts.append(str(summary["detail"]))
+        lines.append(" | ".join(parts))
+    return {
+        "cursor": cursor,
+        "lines": lines,
+        "note": "A summary is not acknowledgement. Expand one event with read --full SEQ.",
+    }
+
+
 def _fmt_items(items: list[dict[str, Any]]) -> list[str]:
     if not items:
         return ["- (none)"]
