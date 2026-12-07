@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from house import housekeeping, mailbox_archive, providers
+from house import housekeeping, mailbox, mailbox_archive, providers, work_metrics
 from house.maintenance import FAILED_ATTEMPTS
 
 NOW = 10_000_000.0
@@ -54,6 +54,57 @@ class RecordRetentionTests(unittest.TestCase):
         self.assertEqual(mailbox_archive.lookup_receipt(archive, format(1, "064x"))["response"], {"ok": True})
         self.assertIn("logs/stdout.jsonl", {e["name"] for e in mailbox_archive.list_entries(archive)})
         self.assertEqual(self.tidy()["records"]["runs"], 0)    # nothing left to do
+
+    def test_receipts_remain_readable_during_retirement_and_after_retry(self):
+        folder = self.run_folder()
+        (folder / "stdout.jsonl").unlink()
+        (folder / "stderr.log").unlink()
+        live = folder / "mailbox"
+        retired = folder / housekeeping.RETIRED_MAILBOX
+        first, second = (format(index, "064x") for index in (1, 2))
+        shutil.copyfile(live / (first + ".json"), live / (second + ".json"))
+        receipts = [mailbox.lookup_receipt(self.private, RUN, key) for key in (first, second)]
+        waiting = work_metrics.waiting(self.private, RUN, 0, 10)
+        remove = housekeeping._remove
+
+        def interrupt_after_unlink(path):
+            if path != retired:
+                return remove(path)
+            self.assertFalse(live.exists())
+            (path / (first + ".json")).unlink()
+            self.assertEqual([mailbox.lookup_receipt(self.private, RUN, key) for key in (first, second)], receipts)
+            self.assertEqual(work_metrics.waiting(self.private, RUN, 0, 10), waiting)
+            raise PermissionError("interrupted retirement")
+
+        with patch.object(housekeeping, "_remove", side_effect=interrupt_after_unlink):
+            self.assertEqual(self.tidy()["kept"], {"records only partly removed": 1})
+
+        self.assertEqual([path.name for path in retired.iterdir()], [second + ".json"])
+        self.assertEqual(self.tidy(apply=False)["records"]["runs"], 1)
+        self.assertTrue(retired.is_dir())
+        self.assertEqual(self.tidy()["records"]["runs"], 1)
+        self.assertFalse(retired.exists())
+        self.assertEqual([mailbox.lookup_receipt(self.private, RUN, key) for key in (first, second)], receipts)
+        self.assertEqual(work_metrics.waiting(self.private, RUN, 0, 10), waiting)
+
+    def test_retired_mailbox_requires_a_verified_archive_covering_the_remaining_files(self):
+        for index, problem in enumerate(("missing", "corrupt", "uncovered"), 1):
+            with self.subTest(problem=problem):
+                folder = self.run_folder(format(index, "032x"))
+                if problem != "missing":
+                    mailbox_archive.migrate_closed_run(folder)
+                retired = (folder / "mailbox").rename(folder / housekeeping.RETIRED_MAILBOX)
+                receipt = retired / (format(1, "064x") + ".json")
+                if problem == "corrupt":
+                    (mailbox_archive.archive_dir_for(folder) / mailbox_archive.ARCHIVE_NAME).write_bytes(b"damaged")
+                if problem == "uncovered":
+                    receipt.write_text('{"changed": true}')
+                before = receipt.read_bytes()
+
+                self.tidy()
+
+                self.assertEqual(receipt.read_bytes(), before)
+                self.assertTrue((folder / housekeeping.RECORDS_KEPT).is_file())
 
     def test_recent_unfinished_and_failed_attempt_runs_are_left_alone(self):
         recent = self.run_folder("b" * 32, ended=NOW - 3600)
