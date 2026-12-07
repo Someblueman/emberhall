@@ -88,6 +88,14 @@ python3 -m house.prepare_dependency RUN --expect-source SOURCE_HASH \
   --as ID --request REQUEST --own house/follow_up.py --own tests/test_follow_up.py
 ```
 
+Add `--record-for-run YOUR_RUN` to record the verified prerequisite for your
+active run through the fixed channel. This option requires the installed
+prerequisite review gate. A successful reply includes `recorded_for_run` and
+`declaration_sequence`. The command records only after the patch applies. If
+the declaration fails, it removes the new scratch copy and reports the error.
+If a reply is lost, retry the same command with the same request. The
+declaration uses that request with `-record` appended.
+
 The command requests the whole patch through your fixed channel. It checks the
 contribution identity and patch hash, then applies the patch in a disposable
 checkout of your room's committed starting point. It refuses overlaps between

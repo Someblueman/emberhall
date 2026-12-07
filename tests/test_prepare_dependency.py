@@ -50,6 +50,15 @@ class PrepareDependencyTests(unittest.TestCase):
         client = self.room / ".house-client"
         client.write_text(
             "#!/bin/sh\n"
+            'if [ "$1" = "life" ]; then\n'
+            '    printf "%s\\n" "$@" > .git/declaration-argv\n'
+            '    if [ ! -f .git/declaration.json ]; then\n'
+            '        echo "declaration refused" >&2\n'
+            '        exit 4\n'
+            '    fi\n'
+            '    cat .git/declaration.json\n'
+            '    exit\n'
+            'fi\n'
             '[ "$*" = "integrate earlier --export-patch --as builder --request fixture-prepare" ] || exit 3\n'
             "cat .git/export.json\n"
         )
@@ -64,11 +73,12 @@ class PrepareDependencyTests(unittest.TestCase):
         self.git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@local",
                  "-c", "commit.gpgsign=false", "commit", "-qm", message)
 
-    def prepare(self, *, expected=None, own="follow-up.txt"):
+    def prepare(self, *, expected=None, own="follow-up.txt", record_for_run=None):
+        declaration = ("--record-for-run", record_for_run) if record_for_run is not None else ()
         return subprocess.run(
             [sys.executable, "-m", "house.prepare_dependency", "earlier",
              "--expect-source", expected or self.expected, "--as", "builder",
-             "--request", "fixture-prepare", "--own", own, "--parent", str(self.scratch)],
+             "--request", "fixture-prepare", "--own", own, "--parent", str(self.scratch), *declaration],
             cwd=self.room, env={**os.environ, "PYTHONPATH": str(SOURCE)},
             capture_output=True, text=True, timeout=30,
         )
@@ -83,6 +93,8 @@ class PrepareDependencyTests(unittest.TestCase):
         checkout = Path(receipt["checkout"])
         self.assertEqual(receipt["starting_source"], self.base)
         self.assertEqual(receipt["prerequisite_source"], self.expected)
+        self.assertNotIn("declaration_sequence", receipt)
+        self.assertFalse((self.room / ".git/declaration-argv").exists())
         self.assertEqual((checkout / "prerequisite.txt").read_text(), "earlier change\n")
         self.assertEqual((checkout / "binary").read_bytes(), bytes(range(256)))
         self.assertFalse((checkout / "obsolete.txt").exists())
@@ -118,9 +130,33 @@ class PrepareDependencyTests(unittest.TestCase):
         (self.room / "prerequisite.txt").write_text("different change\n")
         self.commit(self.room, "different source")
         before = self.git(self.room, "status", "--porcelain")
-        result = self.prepare()
+        result = self.prepare(record_for_run="follow-up")
         self.assertEqual(result.returncode, 2)
         self.assertIn("git apply failed", result.stderr)
+        self.assertFalse((self.room / ".git/declaration-argv").exists())
         self.assertEqual(list(self.scratch.iterdir()), [])
         self.assertEqual(self.git(self.room, "status", "--porcelain"), before)
         self.assertEqual((self.room / "prerequisite.txt").read_text(), "different change\n")
+
+    def test_records_exact_prepared_source(self):
+        (self.room / ".git/declaration.json").write_text('{"sequence": 81, "replayed": true}')
+        result = self.prepare(record_for_run="follow-up")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt["recorded_for_run"], "follow-up")
+        self.assertEqual(receipt["declaration_sequence"], 81)
+        self.assertTrue(Path(receipt["checkout"]).is_dir())
+        argv = (self.room / ".git/declaration-argv").read_text().splitlines()
+        self.assertEqual(argv[:-1], ["life", "--as", "builder", "--request",
+                                     "fixture-prepare-record", "--data"])
+        self.assertEqual(json.loads(argv[-1]), {
+            "kind": "source-prerequisite", "run": "follow-up", "prerequisite_run": "earlier",
+            "prerequisite_source": self.expected,
+        })
+
+    def test_refused_declaration_removes_prepared_copy(self):
+        result = self.prepare(record_for_run="follow-up")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("declaration failed: declaration refused", result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(list(self.scratch.iterdir()), [])
