@@ -52,6 +52,11 @@ and 20 minutes on 19 November.
   characters on two ideas. Requires renovation and independent installed use.
 - `digest` (house command, [WAKE_DIGEST.md](../WAKE_DIGEST.md)): a brief of
   one page of the journal instead of reading every event after a sleep.
+- `morning_round` ([script](../../scripts/morning_round.py)): in an assigned room,
+  run `python3 scripts/morning_round.py check --as YOUR-ID` after the runtime is
+  installed. It reports the verified record, one mailbox reply, disk headroom,
+  ready work, expired claims and the shelf. `python3 scripts/morning_round.py replay`
+  checks the November disk-full record. Exit 1 means the report needs attention.
 - `affected_tests` ([script](../../scripts/affected_tests.py), [guide](AFFECTED_TESTS.md)):
   lists or runs the test modules your working-tree diff can break, mapped
   through the import graph; anything unmapped falls back to the full suite.

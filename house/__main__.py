@@ -38,9 +38,11 @@ def parser() -> argparse.ArgumentParser:
                         help="page through one resident's outstanding work from verified state")
     status.add_argument("--wake-backlog", type=int, metavar="CURSOR",
                         help="show a bounded wake brief for the resident named by --as")
+    status.add_argument("--morning-round", action="store_true",
+                        help="read a short house health snapshot for the resident named by --as")
     status.add_argument("--idea", help="read one complete idea and its current brief revision")
     status.add_argument("--as", dest="actor", default=argparse.SUPPRESS,
-                        help="resident for --idea, --queue, --wake-backlog or --finished-task")
+                        help="resident for --idea, --queue, --wake-backlog, --morning-round or --finished-task")
     status.add_argument("--limit", type=int, help="task, shelf or queue page size, 1..50 (default 10)")
     status.add_argument("--offset", type=int, help="task or queue page offset (default 0)")
     status.add_argument("--shelf", action="store_true",
@@ -291,6 +293,18 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         return {"changed": state["sequence"] > args.after, "through": state["sequence"],
                 "head": head, "note": "Resident process waited; no model call was required."}
     if command == "status":
+        if args.morning_round:
+            if (args.tasks or args.queue or args.shelf
+                    or any(value is not None for value in (
+                        args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
+                        args.finished_task, args.wake_backlog, args.limit, args.offset,
+                        args.after, args.scale, args.standing))):
+                raise ValueError("status --morning-round cannot be combined with other status options")
+            if not hasattr(args, "actor"):
+                raise ValueError("status --morning-round requires --as with a known resident")
+            from .morning_round import health_snapshot
+            state, head = read_state_head(record, allow_event_fallback=False)
+            return health_snapshot(state, head, args.actor, record.common)
         if args.finished_task is not None:
             if (args.tasks or args.queue or args.shelf
                     or any(value is not None for value in (
@@ -346,7 +360,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                                   limit=10 if args.limit is None else args.limit,
                                   offset=0 if args.offset is None else args.offset)
         if hasattr(args, "actor"):
-            raise ValueError("status --as requires --idea, --queue, --wake-backlog or --finished-task")
+            raise ValueError("status --as requires --idea, --queue, --wake-backlog, --morning-round or --finished-task")
         if args.shelf:
             if args.tasks or args.offset is not None:
                 raise ValueError("status --shelf cannot be combined with --tasks or --offset")

@@ -1,0 +1,109 @@
+"""The Morning Round's verified projection and shared live and replay report."""
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from pathlib import Path
+import shutil
+import time
+
+from .shelf import active_projects, shelf_ids
+
+MAX_REPLY_BYTES = 1024
+
+
+def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict:
+    if resident not in state["residents"]:
+        raise ValueError("status --morning-round requires --as with a known resident")
+
+    # Use the coordinator's existing warning floor and the volume it measures.
+    from .home import LOW_DISK_BYTES
+
+    observed = time.time()
+    try:
+        free = shutil.disk_usage(volume).free
+    except OSError:
+        free = None
+    tasks = state["tasks"].values()
+    shelf = state.get("shelf")
+    return {
+        "observed_at": observed,
+        "journal_head": head,
+        "sequence": state["sequence"],
+        "last_event_at": state["at"],
+        "free_bytes": free,
+        "warning_floor_bytes": LOW_DISK_BYTES,
+        "ready": sum(task["status"] == "open" and task.get("ready", False) for task in tasks),
+        "expired": sum(task["status"] == "claimed" and task["until"] <= observed for task in tasks),
+        "shelved": len(shelf_ids(shelf)) if shelf is not None else None,
+        "open_choices": (sum(choice["status"] == "open" for choice in shelf["choices"].values())
+                         if shelf is not None else None),
+        "active_projects": len(active_projects(shelf)) if shelf is not None else None,
+    }
+
+
+def utc(value: object) -> str:
+    if type(value) in (int, float):
+        try:
+            return datetime.fromtimestamp(value, timezone.utc).isoformat(timespec="seconds")
+        except (OSError, ValueError, OverflowError):
+            pass
+    return "unknown"
+
+
+def count(value: object) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
+def display_count(value: int | None) -> str:
+    return "unknown" if value is None else f"{value:,}"
+
+
+def disk_line(snapshot: dict) -> tuple[str, bool]:
+    free = count(snapshot.get("free_bytes"))
+    floor = count(snapshot.get("warning_floor_bytes"))
+    details = (f"Free bytes {display_count(free)}. "
+               f"Warning floor in bytes {display_count(floor)}.")
+    if snapshot.get("disk_full") is True:
+        return f"Disk needs attention. The disk filled. {details}", True
+    if free == 0:
+        return f"Disk needs attention. The disk is full. {details}", True
+    if free is None or floor is None:
+        return f"Disk headroom unknown. {details}", True
+    if free < floor:
+        return f"Disk needs attention. Free space is below the warning floor. {details}", True
+    return f"Disk has {free / 2**30:.1f} GiB free and meets the warning floor. {details}", False
+
+
+def report(snapshot: dict | None, mailbox: str, *, checked_at: float | None = None,
+           incident_date: date | None = None) -> tuple[list[str], bool]:
+    """Return four lines and whether the run needs attention."""
+    read_failed = snapshot is None
+    snapshot = {} if snapshot is None else snapshot
+    observed = utc(snapshot.get("observed_at"))
+    when = utc(snapshot.get("last_event_at"))
+    sequence = count(snapshot.get("sequence"))
+    incomplete_record = sequence is None or "unknown" in (observed, when)
+    if read_failed:
+        record = f"Check at {utc(checked_at)}. Record read failed. Last event unknown."
+    else:
+        if incident_date is not None:
+            context = f"Historical replay for {incident_date.isoformat()}. Observation time"
+        else:
+            context = "Record observation time" if incomplete_record else "Verified record observed at"
+        event = ("Last event unknown." if sequence is None and when == "unknown"
+                 else f"Last event {display_count(sequence)} at {when}.")
+        record = f"{context} {observed}. {event}"
+    disk, disk_attention = disk_line(snapshot)
+    ready, expired, shelved, choices, projects = (
+        count(snapshot.get(field))
+        for field in ("ready", "expired", "shelved", "open_choices", "active_projects")
+    )
+    shelf = "Shelf counts unknown."
+    if (shelved, choices, projects) != (None, None, None):
+        shelf = (f"Shelf totals. Waiting ideas {display_count(shelved)}, open choices "
+                 f"{display_count(choices)}, active projects {display_count(projects)}.")
+    work = f"Ready tasks {display_count(ready)}. Expired claims {display_count(expired)}. {shelf}"
+    if expired:
+        work = "Waiting work needs attention. " + work
+    work_attention = bool(expired) or None in (ready, expired, shelved, choices, projects)
+    return [record, mailbox, disk, work], disk_attention or incomplete_record or work_attention
