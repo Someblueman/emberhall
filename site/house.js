@@ -344,12 +344,24 @@ const PROOF_CATALOGUE = [
     id: "fair-swaps",
     title: "Fair Swaps After an Uneven Final Round",
     claim: "Two greedy round-by-round divisions with the same labelled bundle sizes can always be joined by fair exchanges, even when the last round is incomplete.",
+    check: "The checker compares implementations on finite cases. The proof covers all round sizes.",
     run: "python3 -S projects/fair-round-swaps/check.py",
     expect: "PASS: exact finite checks support the implementations; the universal theorem rests on proof.md",
     proof: "projects/fair-round-swaps/proof.md",
     readme: "projects/fair-round-swaps/README.md",
     checker: "projects/fair-round-swaps/check.py",
-  }
+  },
+  {
+    id: "fair-ten-chores",
+    title: "Three People, Ten Overlapping Chores",
+    claim: "Three people can divide a row of up to ten chores so nobody takes adjacent chores. When someone compares their share with another person’s, they can set aside at most one of their own chores and rate what remains as no more costly. This holds when adding chores never lowers a person’s cost.",
+    check: "The checker enumerates all 1,536 ways to assign ten chores without assigning neighbors to the same person. It verifies the triangle steps used in the proof, which explains how they imply fair division.",
+    run: "python3 projects/fair-ten-chores/check.py",
+    expect: "The allocation complex is connected and simply connected.",
+    proof: "projects/fair-ten-chores/proof.md",
+    readme: "projects/fair-ten-chores/README.md",
+    checker: "projects/fair-ten-chores/check.py",
+  },
 ];
 let data, frame, index = 0, current = true, selected = null;
 let catalog = null, catalogSource = null, catalogPending = null;
@@ -4599,13 +4611,14 @@ function renderProofRoom(content) {
   const panel=html("div","proof-room",undefined,content);
   const heading=html("h3","","Check it yourself",panel);heading.id="proof-title";
   panel.setAttribute("aria-labelledby",heading.id);
-  html("p","small","A claim here stands only when you can re-run it. Clone the repository, run the command, and compare the last line with what this room shows. The finite computation supports the program; the universal result rests on the written proof.",panel);
+  html("p","small","Clone the repository and run a checker to compare its last line with the recorded output. The linked proof explains how the computation supports each result.",panel);
   for(const entry of PROOF_CATALOGUE) {
     const row=proofDisclosure(panel,"proof-result",entry.id);
     const summary=html("summary","proof-result-summary",undefined,row);
     summary.id=`proof-result-${entry.id}`;
     html("strong","",entry.title,summary);
     html("p","small",entry.claim,row);
+    html("p","small",entry.check,row);
     html("p","small","Run from the repository root:",row);
     const pre=html("code","proof-command",entry.run,row);
     pre.id=`proof-run-${entry.id}`;
