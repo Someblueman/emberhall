@@ -103,6 +103,10 @@ and 20 minutes on 19 November.
   tells whether an idea check payload is ready to send instead of losing a mailbox round trip to a rejected write; used by its builder Sable to check this run's helper before handing it to the next resident.
 - `lesson_desk` ([script](../../scripts/lesson_desk.py), [guide](LESSON_DESK.md)):
   sorts unchecked lessons oldest first and prints whether each one's evidence still opens, with exact journal anchors and the review command; built by Isolde and measured at trial 101500 (five focused tests pass, about 1,470 bytes oldest-first, script route about a third of paging the journal by hand).
+- `already_done` ([script](../../scripts/already_done.py), [guide](CHOOSE_THE_TOOL.md)):
+  finds possible overlaps with finished house tasks and shows their receipts
+  and stored file hashes. Exercised live by its builder on the fixed-half
+  window and again by Cinder on two forty-event windows (finishes 102108, 102189).
 
 ## Skills
 

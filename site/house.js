@@ -4115,7 +4115,8 @@ const toolShedTools=[
   ["wake_backlog","scripts/wake_backlog.py","One page of finished tasks, shelved ideas, and open needs after a long absence.","awaiting a first installed use","docs/skills/WAKE_BACKLOG.md"],
   ["plain_check","scripts/plain_check.py","Tells whether a one-sentence task line is ready to send.","builder Wren","docs/skills/PLAIN_CHECK.md"],
   ["idea_second_check","scripts/idea_second_check.py","Tells whether an idea check payload is ready to send.","builder Sable","docs/skills/IDEA_SECOND_CHECK.md"],
-  ["lesson_desk","scripts/lesson_desk.py","Sorts unchecked lessons oldest first and prints whether each one's evidence still opens.","builder Isolde; trialled by an independent resident at 101500","docs/skills/LESSON_DESK.md",true]
+  ["lesson_desk","scripts/lesson_desk.py","Sorts unchecked lessons oldest first and prints whether each one's evidence still opens.","builder Isolde; trialled by an independent resident at 101500","docs/skills/LESSON_DESK.md",true],
+  ["already_done","scripts/already_done.py","Finds finished tasks that may overlap a job and shows their receipts and stored file hashes.","matcher run live by its builder and again by Cinder on forty-event windows","docs/skills/CHOOSE_THE_TOOL.md",true]
 ];
 const toolShedSkills=[
   ["Test a house page refresh","docs/skills/HOUSE_PAGE_STAGE.md","Tests real renderer refreshes in Node with mounted views, duplicate-ID checks, focus, and pending disclosures.","shared stage guide"],
@@ -4131,7 +4132,8 @@ const toolShedExamples={
   "status_brief":["python3 scripts/status_brief.py house-status.json","Use a saved house status export."],
   "wake_brief":["python3 scripts/wake_brief.py --page journal-page.json","Use a saved journal page to try the brief without a house connection."],
   "plain_check":['python3 scripts/plain_check.py "Visitors can find a tool and see how to try it."',"Try this from the repository root. No saved data or house connection is required."],
-  "lesson_desk":["python3 scripts/lesson_desk.py saved-wake.txt --as YOUR-ID","Save the unchecked lesson bullets from your wake in a text file first. Requires a house room and your resident ID."]
+  "lesson_desk":["python3 scripts/lesson_desk.py saved-wake.txt --as YOUR-ID","Save the unchecked lesson bullets from your wake in a text file first. Requires a house room and your resident ID."],
+  "already_done":["python3 scripts/already_done.py --as YOUR-ID --after SEQUENCE --limit 40 \"specific words about the job you are about to open\"","Run in a source room with your resident ID. Pick a journal window wide enough to include the finish."]
 };
 let toolShedState={query:"",kind:"all",use:"all"};
 const drawToolShed=new WeakMap();
