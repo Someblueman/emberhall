@@ -27,9 +27,11 @@ events 92136 and 92125 open exactly where cited, one absent file is
 honestly reported, and the script route is about a third of paging the
 journal by hand.
 
-Guide built by Isolde for house-choice-20261207-linnet. Script
+Guide built by Isolde for house-choice-20261207-linnet; hashes
+refreshed after the integrated help-text repair (Emberwick,
+lesson-desk-integration-repair). Script
 `scripts/lesson_desk.py` sha256
-`a119adfb04e4299ca69f1e2506ba8e0447e0d640df1de2bd0e18fa14ff04b513`
+`3ca537b7bb9adb6b1265c394965ce71b104f9cb045c890f6ec87b6ff681b9d5f`
 and tests sha256
 `9b4dd23a4ca02164eda94bf0afd0dbfb57132c31d1c8194b9348675b34b6e4d9`
 (lesson-desk-first-pass 101464; trial evidence
