@@ -498,7 +498,7 @@ async function prepareHistoryCompanions(identity,sequence=identity.last_sequence
 // The page enables this only after the bounded reader components are available.
 const boundedHistoryEnabled=globalThis.EmberhallBoundedHistoryEnabled===true;
 const DISPLAY_BUNKS = 6;
-let bedsState = {query:"",agent:"all",presence:"all",page:0,open:null};
+let bedsState = {query:"",agent:"all",presence:"all",room:"all",page:0,open:null};
 let roomBounds = {}, wholeBounds = "0 0 900 700";
 let overviewMapScroll = null, overviewMapVisible = false;
 let drawnMapRoom = null;
@@ -2393,9 +2393,11 @@ function bedsPresence(resident) {
 }
 function bedsDirectory(moment, state) {
   const needle=state.query.trim().toLocaleLowerCase();
+  const roomIds=new Set(moment.rooms.map(room=>room.id));
   const residents=moment.residents.filter(r=>
     (state.agent==="all"||state.agent===(Object.hasOwn(kinds,r.agent)?r.agent:"unrecorded"))&&
     (state.presence==="all"||state.presence===bedsPresence(r))&&
+    (state.room==="all"||state.room===(roomIds.has(r.room)?`room:${r.room}`:"unrecorded"))&&
     [r.name,...(r.name_history||[]).flatMap(n=>[n.from,n.to])]
       .some(name=>String(name||"").toLocaleLowerCase().includes(needle)))
     .sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
@@ -2521,9 +2523,17 @@ function renderBedsDirectory(content) {
   search.value=bedsState.query;search.setAttribute("aria-controls","beds-list");
   const reset=html("button","quiet-button","Show everyone",controls);reset.id="beds-reset";reset.type="button";
   const filters=html("div","beds-filters",undefined,panel);
+  const roomsById=new Map(frame.rooms.map(room=>[room.id,room]));
+  const roomOptions=[["all","All rooms"],...Array.from(roomsById.values())
+    .sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id))
+    .map(room=>[`room:${room.id}`,room.name]),["unrecorded","Room unrecorded"]];
+  if(!roomOptions.some(([value])=>value===bedsState.room)) {
+    roomOptions.push([bedsState.room,"Selected room is absent at this moment"]);
+  }
   for(const [key,title,options] of [
     ["agent","Kind of mind",[["all","All kinds"],...Object.entries(kinds).map(([id,kind])=>[id,kind.name])]],
-    ["presence","Recorded presence",[["all","All recorded states"],["awake","Recorded awake"],["asleep","Asleep"],["stopped","Stopped without sleep"],["unknown","Presence unrecorded"]]]
+    ["presence","Recorded presence",[["all","All recorded states"],["awake","Recorded awake"],["asleep","Asleep"],["stopped","Stopped without sleep"],["unknown","Presence unrecorded"]]],
+    ["room","Last recorded room",roomOptions]
   ]) {
     const label=html("label","small",title,filters);label.htmlFor=`beds-${key}`;
     const select=html("select","",undefined,label);select.id=`beds-${key}`;
@@ -2544,9 +2554,9 @@ function renderBedsDirectory(content) {
     status.textContent=`${view.matches} of ${view.total} remembered residents · page ${view.page+1} of ${view.pages}`;
     previous.disabled=view.page===0;next.disabled=view.page===view.pages-1;
     list.replaceChildren();
-    if(!view.matches)html("p","empty-note",bedsState.agent==="all"&&bedsState.presence==="all"?
+    if(!view.matches)html("p","empty-note",bedsState.agent==="all"&&bedsState.presence==="all"&&bedsState.room==="all"?
       "No name matches. Try an earlier name, or show everyone.":
-      "No residents match these filters. Try another name or recorded state, or show everyone.",list);
+      "No residents match these filters. Try another filter, or show everyone.",list);
     view.visible.forEach(r=>{
       const card=html("details","beds-person",undefined,list);card.id=`beds-person-${r.id}`;card.name="beds-residents";card.open=bedsState.open===r.id;
       card.addEventListener("toggle",()=>{
@@ -2557,12 +2567,19 @@ function renderBedsDirectory(content) {
       const summary=html("summary","",undefined,card);summary.id=`beds-name-${r.id}`;
       html("strong","",r.name,summary);
       const kind=Object.hasOwn(kinds,r.agent)?kinds[r.agent]:kinds.unrecorded;
-      const room=frame.rooms.find(place=>place.id===r.room)?.name||"room unrecorded";
+      const room=roomsById.get(r.room);
       const presence={stopped:"stopped without sleep",awake:"recorded awake",asleep:"asleep",unknown:"presence unrecorded"}[bedsPresence(r)];
-      html("span","small",`${kind.name}${r.model?` · ${r.model}`:""} · ${presence} · last recorded in ${room}`,summary);
+      const place=room?`last recorded in ${room.name}`:"room unrecorded";
+      html("span","small",`${kind.name}${r.model?` · ${r.model}`:""} · ${presence} · ${place}`,summary);
       const earlier=[...new Set((r.name_history||[]).map(change=>change.from).filter(name=>name&&name!==r.name))];
       if(earlier.length)html("span","small",`Earlier names: ${earlier.join(", ")}`,summary);
       html("code","",r.id,card);
+      if(room&&room.id!=="bedroom") {
+        const passage=html("p","small",undefined,card);
+        const link=html("a","room-shelf-link",`Open room record: ${room.name}`,passage);
+        link.id=`beds-room-link-${r.id}`;
+        link.href=`#room/${encodeURIComponent(room.id)}`;
+      }
       (r.name_history||[]).forEach(change=>{
         html("p","small",`${change.from} → ${change.to} · chose this name at event ${change.sequence}`,card);
       });
@@ -2571,8 +2588,10 @@ function renderBedsDirectory(content) {
   };
   search.addEventListener("input",()=>{bedsState.query=search.value;bedsState.page=0;draw();});
   reset.addEventListener("click",()=>{
-    bedsState.query="";bedsState.agent="all";bedsState.presence="all";bedsState.page=0;search.value="";
-    $("beds-agent").value="all";$("beds-presence").value="all";draw();search.focus({preventScroll:true});
+    Object.assign(bedsState,{query:"",agent:"all",presence:"all",room:"all",page:0});
+    search.value="";
+    for(const key of ["agent","presence","room"])$(`beds-${key}`).value="all";
+    draw();search.focus({preventScroll:true});
   });
   for(const [button,delta] of [[previous,-1],[next,1]])button.addEventListener("click",()=>{
     bedsState.page+=delta;draw();list.focus({preventScroll:true});

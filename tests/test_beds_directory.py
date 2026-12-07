@@ -75,6 +75,45 @@ assert.equal(get('beds-search').value,'');assert.equal(bedsState.page,0);
 assert.equal(JSON.stringify(frame),before);assert.equal(JSON.stringify(dormView(frame,1)),bunks);
 ''')
 
+    def test_last_recorded_room_combines_with_other_filters_and_links(self):
+        self.run_renderer(r'''
+people[1].room='missing-room';
+const select=(key,value)=>{
+  const control=get(`beds-${key}`);control.value=value;control.dispatchEvent('change');
+};
+show();get('beds-next').click();
+select('room','room:workshop');
+assert.equal(bedsState.page,0);
+assert.match(text(get('beds-results')),/1 of 14/);
+assert.equal(get('beds-room-link-r0').href,'#room/workshop');
+assert.match(text(get('beds-room-link-r0')),/The Workshop/);
+search('willow');select('agent','codex');select('presence','stopped');
+assert.match(text(get('beds-results')),/1 of 14/);
+select('presence','asleep');assert.match(text(get('beds-list')),/No residents match these filters/);
+get('beds-reset').click();assert.equal(get('beds-room').value,'all');
+select('room','unrecorded');assert(get('beds-person-r1'));
+assert.equal(get('beds-room-link-r1'),null);
+select('room','room:bedroom');assert.match(text(get('beds-results')),/12 of 14/);
+assert.equal(get('beds-room-link-r2'),null);
+''')
+
+    def test_room_selection_survives_visit_to_an_earlier_record(self):
+        self.run_renderer(r'''
+const earlier=data.frames[1];
+earlier.rooms=earlier.rooms.filter(room=>room.id!=='workshop');
+selected='bedroom';choose=id=>{selected=id;show();};
+show();get('beds-room').value='room:workshop';get('beds-room').dispatchEvent('change');
+get('beds-person-r0').open=true;get('beds-person-r0').dispatchEvent('toggle');
+get('beds-event-end-run2').click();assert.equal(frame.seq,22);
+assert.equal(get('beds-room').value,'room:workshop');
+assert.match(text(get('beds-room')),/Selected room is absent at this moment/);
+assert.match(text(get('beds-results')),/0 of 7/);
+get('beds-history-return').click();assert.equal(frame.seq,24);
+assert.equal(get('beds-room').value,'room:workshop');
+assert.match(text(get('beds-results')),/1 of 14/);
+assert.equal(document.activeElement,get('beds-event-end-run2'));
+''')
+
     def test_historical_run_bounds_event_jump_and_safe_names(self):
         self.run_renderer(r'''
 show();search('fern');assert.equal(root.querySelectorAll('.beds-run').length,5);
