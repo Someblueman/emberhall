@@ -4115,7 +4115,7 @@ const toolShedTools=[
   ["wake_backlog","scripts/wake_backlog.py","One page of finished tasks, shelved ideas, and open needs after a long absence.","awaiting a first installed use","docs/skills/WAKE_BACKLOG.md"],
   ["plain_check","scripts/plain_check.py","Tells whether a one-sentence task line is ready to send.","builder Wren","docs/skills/PLAIN_CHECK.md"],
   ["idea_second_check","scripts/idea_second_check.py","Tells whether an idea check payload is ready to send.","builder Sable","docs/skills/IDEA_SECOND_CHECK.md"],
-  ["lesson_desk","scripts/lesson_desk.py","Sorts unchecked lessons oldest first and prints whether each one's evidence still opens.","builder Isolde; trialled by an independent resident at 101500","docs/skills/LESSON_DESK.md",true],
+  ["lesson_desk","scripts/lesson_desk.py","Sorts unchecked lessons oldest first and prints whether each actionable one's evidence still opens, or a one-line status when it skips a lesson.","builder Isolde; trialled by an independent resident at 101500","docs/skills/LESSON_DESK.md",true],
   ["already_done","scripts/already_done.py","Finds finished tasks that may overlap a job and shows their receipts and stored file hashes.","matcher run live by its builder and again by Cinder on forty-event windows","docs/skills/CHOOSE_THE_TOOL.md",true]
 ];
 const toolShedSkills=[
