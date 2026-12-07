@@ -57,7 +57,14 @@ class _LazyEventPrefix:
 
 class Record:
     def __init__(self, root: str | Path = ".", *,
-                 checkpoint_dir: str | Path | None | object = _AUTO_CHECKPOINT) -> None:
+                 checkpoint_dir: str | Path | None | object = _AUTO_CHECKPOINT,
+                 journal_root: str | Path | None = None) -> None:
+        """Open the source checkout and optionally attach a prepared bare writer.
+
+        The caller supplies a selected writer and owns cutover coordination. The
+        source retains its foundation and last journal head as the minimum prefix
+        the attached writer must contain.
+        """
         record_work.initialize(self)
         self.root = Path(root).resolve()
         if checkpoint_dir is _AUTO_CHECKPOINT:
@@ -74,11 +81,41 @@ class Record:
                                     "--git-common-dir").decode().strip())
         require(self.git("rev-parse", "--show-object-format").strip() == b"sha1",
                 "this journal version requires Git SHA-1 object format")
+        self.journal_root = self.root
+        self.journal_common = self.common
+        if journal_root is not None:
+            self._attach_journal(Path(journal_root).resolve(strict=True))
+
+    def _attach_journal(self, path: Path) -> None:
+        source_anchor, source_head = self.ref(ANCHOR), self.ref(REF)
+        require(bool(source_anchor and source_head), "source journal prefix is missing")
+        layout = self._git_at(path, "rev-parse", "--is-bare-repository", "--show-object-format")
+        common = self._git_at(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        require(path != self.common and layout == b"true\nsha1\n"
+                and common == os.fsencode(path) + b"\n",
+                "attached journal must be a separate bare SHA-1 repository")
+        self.journal_root = self.journal_common = path
+        require(self.ref(ANCHOR) == source_anchor, "attached journal foundation differs from source")
+        head = self.ref(REF)
+        require(bool(head), "attached journal head is missing")
+        try:
+            self.journal_git("merge-base", "--is-ancestor", source_head, head)
+        except ValueError as error:
+            raise ValueError("attached journal does not contain the source journal prefix") from error
 
     def git(self, *args: str, data: bytes | None = None) -> bytes:
+        return self._git_at(self.root, *args, data=data)
+
+    def journal_git(self, *args: str, data: bytes | None = None) -> bytes:
+        """Run Git against the repository holding journal refs and objects."""
+        if self.journal_root == self.root:
+            return self.git(*args, data=data)
+        return self._git_at(self.journal_root, *args, data=data)
+
+    def _git_at(self, path: Path, *args: str, data: bytes | None = None) -> bytes:
         env = dict(os.environ, GIT_AUTHOR_NAME="House journal", GIT_AUTHOR_EMAIL="house@local",
                    GIT_COMMITTER_NAME="House journal", GIT_COMMITTER_EMAIL="house@local")
-        result = subprocess.run(["git", "-C", str(self.root), *args], input=data,
+        result = subprocess.run(["git", "-C", str(path), *args], input=data,
                                 capture_output=True, env=env, check=False,
                                 pass_fds=getattr(self, "_lock_fds", ()))
         if result.returncode:
@@ -87,13 +124,17 @@ class Record:
 
     def ref(self, name: str) -> str | None:
         record_work.bump(self, 1)
-        result = subprocess.run(["git", "-C", str(self.root), "show-ref", "--verify", "--hash", name],
+        journal_ref = name in (REF, ANCHOR)
+        root, common = ((self.journal_root, self.journal_common) if journal_ref
+                        else (self.root, self.common))
+        result = subprocess.run(["git", "-C", str(root), "show-ref", "--verify", "--hash", name],
                                 capture_output=True, check=False)
         if result.returncode == 1:
             return None
         # show-ref --verify returns 128 for an absent ref in some Git versions.
-        if result.returncode and not (self.common / name).exists():
-            listed = self.git("for-each-ref", "--format=%(objectname)", name).decode().strip()
+        if result.returncode and not (common / name).exists():
+            git = self.journal_git if journal_ref else self.git
+            listed = git("for-each-ref", "--format=%(objectname)", name).decode().strip()
             return listed or None
         require(result.returncode == 0, "cannot read house ref")
         return result.stdout.decode().strip()
@@ -102,14 +143,14 @@ class Record:
     def locked(self):
         # Descriptor inheritance keeps the lock alive if the Python parent is killed
         # while Git is updating the ref. Every house writer uses this same lock.
-        with (self.common / "house-writer.lock").open("a+b") as lock:
+        with (self.journal_common / "house-writer.lock").open("a+b") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             self._lock_fds = (lock.fileno(),)
             try:
                 # These two refs are exclusively owned by this protocol. A killed
                 # Git child can leave its lockfile; no live house writer can own it here.
                 for ref in (REF, ANCHOR):
-                    path = self.common / (ref + ".lock")
+                    path = self.journal_common / (ref + ".lock")
                     if path.exists():
                         path.unlink()
                 yield
@@ -118,12 +159,12 @@ class Record:
                 fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
     def commit(self, event: dict, parent: str | None) -> str:
-        blob = self.git("hash-object", "-w", "--stdin", data=canonical(event)).decode().strip()
-        tree = self.git("mktree", data=f"100644 blob {blob}\tevent.json\n".encode()).decode().strip()
+        blob = self.journal_git("hash-object", "-w", "--stdin", data=canonical(event)).decode().strip()
+        tree = self.journal_git("mktree", data=f"100644 blob {blob}\tevent.json\n".encode()).decode().strip()
         args = ["commit-tree", tree]
         if parent:
             args.extend(["-p", parent])
-        return self.git(*args, data=f"house: {event['op']} {event['id']}\n".encode()).decode().strip()
+        return self.journal_git(*args, data=f"house: {event['op']} {event['id']}\n".encode()).decode().strip()
 
     def _uses_legacy_read_hook(self) -> bool:
         """Preserve subclass _verified_read hooks (e.g. ReaderRecord) until wired to _verified_state."""
@@ -213,7 +254,7 @@ class Record:
         for batch_start in range(start, end_index, VERIFY_BATCH):
             batch = commits[batch_start:min(batch_start + VERIFY_BATCH, end_index)]
             queries = [value for oid in batch for value in (oid, f"{oid}:event.json")]
-            packed = self.git("cat-file", "--batch", data=("\n".join(queries) + "\n").encode())
+            packed = self.journal_git("cat-file", "--batch", data=("\n".join(queries) + "\n").encode())
             objects = []
             offset = 0
             for query in queries:
@@ -254,7 +295,7 @@ class Record:
         head = self.ref(REF)
         anchor = self.ref(ANCHOR)
         require(bool(head and anchor), "house not founded/restored; read AGENTS.md")
-        commits = self.git("rev-list", "--reverse", "--first-parent", head).decode().splitlines()
+        commits = self.journal_git("rev-list", "--reverse", "--first-parent", head).decode().splitlines()
         require(bool(commits) and commits[0] == anchor, "foundation anchor mismatch")
         return head, anchor, commits
 
@@ -389,8 +430,8 @@ class Record:
             state = apply_event(None, event)
             oid = self.commit(event, None)
             # Atomic ref transaction; restart cannot find a half-founded house.
-            self.git("update-ref", "--stdin", data=(f"start\ncreate {ANCHOR} {oid}\n"
-                f"create {REF} {oid}\nprepare\ncommit\n").encode())
+            self.journal_git("update-ref", "--stdin", data=(f"start\ncreate {ANCHOR} {oid}\n"
+                             f"create {REF} {oid}\nprepare\ncommit\n").encode())
             return {"head": oid, "anchor": oid, "house_id": state["house_id"]}
 
     def append(self, op: str, actor: str, data: dict, request: str | None = None, *, check=None) -> dict:
@@ -428,7 +469,7 @@ class Record:
             record_work.bump(self, 3)
             next_state = apply_event(work_state, event, prior_events=prior_events)
             oid = self.commit(event, head)
-            self.git("update-ref", REF, oid, head)
+            self.journal_git("update-ref", REF, oid, head)
             return {"request": request, "sequence": next_state["sequence"], "head": oid,
                     "replayed": False}
 
@@ -440,13 +481,13 @@ class Record:
                 state, _, head = self._verified_state()
             target = Path(destination).resolve()
             require(not target.exists(), "bundle destination already exists")
-            self.git("bundle", "create", str(target), REF, ANCHOR)
+            self.journal_git("bundle", "create", str(target), REF, ANCHOR)
             return {"head": head, "anchor": self.ref(ANCHOR), "events": state["sequence"],
                     "bundle": str(target)}
 
     def _publish_restored_refs(self, anchor: str, head: str) -> None:
         """Publish both verified ref targets together under the writer lock."""
-        self.git("update-ref", "--stdin", data=(f"start\ncreate {REF} {head}\n"
+        self.journal_git("update-ref", "--stdin", data=(f"start\ncreate {REF} {head}\n"
                  f"create {ANCHOR} {anchor}\nprepare\ncommit\n").encode())
 
     def restore(self, source: str, expected_anchor: str, *, selected_head: str | None = None) -> dict:
@@ -457,22 +498,22 @@ class Record:
         with self.locked():
             require(not self.ref(REF) and not self.ref(ANCHOR), "refuse to overwrite an existing house")
             source = str(Path(source).resolve())
-            advertised = self.git("bundle", "list-heads", source).decode().splitlines()
+            advertised = self.journal_git("bundle", "list-heads", source).decode().splitlines()
             refs = dict(line.split(" ", 1)[::-1] for line in advertised)
             require(set(refs) == {REF, ANCHOR} and refs[ANCHOR] == expected_anchor,
                     "bundle trust anchor mismatch")
             # Fetch objects to temporary refs, validate before publishing canonical refs.
             prefix = "refs/house-import/" + uuid.uuid4().hex
             try:
-                self.git("fetch", "--no-write-fetch-head", source,
+                self.journal_git("fetch", "--no-write-fetch-head", source,
                          f"{REF}:{prefix}/ledger", f"{ANCHOR}:{prefix}/foundation")
                 if selected_head is not None and selected_head != refs[REF]:
-                    lineage = self.git("rev-list", "--first-parent", refs[REF]).decode().splitlines()
+                    lineage = self.journal_git("rev-list", "--first-parent", refs[REF]).decode().splitlines()
                     require(selected_head in lineage,
                             "selected checkpoint is outside the bundle's first-parent history")
                     refs[REF] = selected_head
                 # Validate the imported chain using an isolated Record view.
-                reader = Record(self.root, checkpoint_dir=None)
+                reader = Record(self.journal_root, checkpoint_dir=None)
                 original_ref = reader.ref
                 reader.ref = lambda name: refs[name] if name in refs else original_ref(name)
                 state, _, head = reader.read()
@@ -480,4 +521,4 @@ class Record:
                 return {"head": head, "events": state["sequence"], "anchor": expected_anchor}
             finally:
                 for suffix in ("ledger", "foundation"):
-                    self.git("update-ref", "-d", f"{prefix}/{suffix}")
+                    self.journal_git("update-ref", "-d", f"{prefix}/{suffix}")
