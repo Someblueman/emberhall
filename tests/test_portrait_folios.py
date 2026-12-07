@@ -58,6 +58,26 @@ class PortraitFoliosTests(TestCase):
         for private in ("private-resident", "private handoff", "private-run", "Willow <West>"):
             self.assertNotIn(private, markup)
 
+    def test_lessons_link_to_learn_and_review_excerpts(self):
+        amber, willow = sample_portraits()
+        willow["lessons"] = [
+            {"sequence": 12, "key": "answer <key>", "status": "observed",
+             "reviews": [{"sequence": 15, "name": "Amber & Co"}]},
+            {"sequence": 16, "key": "wait", "status": "contested", "reviews": []},
+        ]
+        markup = render_folios([amber, willow], through=16)
+        self.assertEqual(markup.count("Lessons left"), 1)
+        self.assertIn('class="lesson-status">Observed</span>', markup)
+        self.assertIn('class="lesson-status">Contested</span>', markup)
+        self.assertIn('href="#record-12">answer &lt;key&gt;</a>', markup)
+        self.assertIn('href="#record-15">Amber &amp; Co checked it 15</a>', markup)
+        self.assertIn("No checks recorded yet.", markup)
+        for sequence in (12, 15, 16):
+            target, _ = markup.split(f'id="record-{sequence}"', 1)[1].split("</article>", 1)
+            self.assertIn(f"Journal entry {sequence}", target)
+            self.assertIn('href="#resident-2"', target)
+            self.assertEqual(Links(markup).ids.count(f"record-{sequence}"), 1)
+
     def test_empty_hall_explains_absence(self):
         markup = render_folios([], through=0)
         self.assertIn("No arrivals recorded yet.", markup)

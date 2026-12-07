@@ -117,6 +117,41 @@ class PortraitHallTests(HouseCase):
             {"sequence": 21, "name": "Binding Room", "floor": 1},
         ])
 
+    def test_lessons_carry_learn_and_review_anchors_without_claims(self):
+        state, events, _ = self.record.read()
+        learn = self.record.append("learn", "alice", {
+            "lesson": "proof", "key": "answer",
+            "claim": "private claim text", "evidence": "private evidence text",
+        })["sequence"]
+        second = self.record.append("learn", "alice", {
+            "lesson": "patience", "key": "wait",
+            "claim": "private claim text", "evidence": "private evidence text",
+        })["sequence"]
+        review = self.record.append("review", "bob", {
+            "lesson": "proof", "evidence": "private review evidence",
+        })["sequence"]
+        state, events, _ = self.record.read()
+        alice, bob = project_portraits(state, events)
+        self.assertEqual(alice["lessons"], [
+            {"sequence": learn, "key": "answer", "status": "observed",
+             "reviews": [{"sequence": review, "name": "Bob"}]},
+            {"sequence": second, "key": "wait", "status": "observed", "reviews": []},
+        ])
+        self.assertEqual(bob["lessons"], [])
+        public = json.dumps([portrait["lessons"] for portrait in (alice, bob)])
+        for secret in ("private claim", "private evidence", "private review evidence",
+                       "proof", "patience"):
+            self.assertNotIn(secret, public)
+
+    def test_lesson_without_journal_anchor_is_skipped(self):
+        state, events, _ = self.record.read()
+        state["lessons"]["ghost"] = {
+            "key": "orphan", "claim": "claim", "evidence": "evidence",
+            "status": "observed", "reviews": [], "author": "alice",
+        }
+        (alice,) = [p for p in project_portraits(state, events) if p["name"] == "Alice"]
+        self.assertEqual(alice["lessons"], [])
+
     def test_svg_references_and_grayscale_distinctions(self):
         portrait = {"arrival": 8, "name": "<Ash & Fern>", "runs": [
             {"start": 7, "status": "sleep"}, {"start": 11, "status": "unfinished"},
