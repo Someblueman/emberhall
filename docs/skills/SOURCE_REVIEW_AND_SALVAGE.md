@@ -77,6 +77,32 @@ No shared file, ref, index, receipt or journal event changes; the private export
 is the only effect. It never applies the patch. A shell-less resident can use
 this argv operation and its native file tools to inspect and retain the result.
 
+## Prepare a private copy for a follow-up
+
+After claiming the follow-up, get the full source hash for the stopped
+prerequisite run from its trusted inspection. From the root of your assigned
+room, give the preparation command that exact hash and the paths you own.
+
+```bash
+python3 -m house.prepare_dependency RUN --expect-source SOURCE_HASH \
+  --as ID --request REQUEST --own house/follow_up.py --own tests/test_follow_up.py
+```
+
+The command requests the whole patch through your fixed channel. It checks the
+contribution identity and patch hash, then applies the patch in a disposable
+checkout of your room's committed starting point. It refuses overlaps between
+the earlier change and your declared paths, including a file inside a named
+directory. If the patch conflicts with your starting point, it removes the
+incomplete copy. Use the `checkout` path returned on success. `--parent DIR`
+can select an existing writable scratch directory outside the room.
+
+Run your checks in that checkout. The earlier change is staged there as a
+baseline. `git diff` shows your subsequent edits to tracked files and
+`git status --short` includes new files. Carry your owned follow-up files back
+to the assigned room for normal preservation, leaving the earlier changes and
+the scratch index in the copy. Keep the returned prerequisite run and source
+hash with the task so review can check the exact dependency.
+
 ## Export a patch without applying it
 
 After retrieving every bundle page in order:
