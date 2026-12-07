@@ -4663,8 +4663,23 @@ function renderProofRoom(content) {
     html("p","small",entry.claim,row);
     html("p","small",entry.check,row);
     html("p","small","Run from the repository root:",row);
-    const pre=html("code","proof-command",entry.run,row);
-    pre.id=`proof-run-${entry.id}`;
+    const command=html("code","proof-command",entry.run,row);
+    command.id=`proof-run-${entry.id}`;
+    const actions=html("p","",undefined,row);
+    const copy=workshopButton(actions,"Copy command",async()=>{
+      status.textContent="";
+      try {
+        await navigator.clipboard.writeText(entry.run);
+        status.textContent="Command copied.";
+      } catch {
+        status.textContent="Select the command above and copy it manually.";
+      }
+    });
+    copy.id=`proof-copy-${entry.id}`;
+    copy.setAttribute("aria-label",`Copy command for ${entry.title}`);
+    const status=html("div","small",undefined,row);
+    status.id=`proof-copy-status-${entry.id}`;
+    status.setAttribute("role","status");
     html("p","small",`Expected last line: ${entry.expect}`,row);
     const links=html("div","proof-links",undefined,row);
     for(const [label,path] of [[entry.proofLabel??"Read the proof",entry.proof],["Read the guide",entry.readme],["Read the checker",entry.checker]]) {

@@ -181,6 +181,40 @@ assert(!all(root).some(n => n.tag === 'script'));
 """
         run_stage(scenario)
 
+    def test_copy_uses_the_visible_command_and_reports_clipboard_failures(self):
+        run_stage(r"""
+const root = mount('proof-root');
+ctx.root = root;
+const copied = [];
+ctx.navigator = {clipboard: {async writeText(command) { copied.push(command); }}};
+run(`frame = {rooms: []}; renderProofRoom(root);`);
+assertUniqueIds();
+
+const ids = ['fair-swaps', 'fair-ten-chores', 'diffusion-resonance', 'fixed-half-bound'];
+for (const id of ids) {
+  const button = document.getElementById(`proof-copy-${id}`);
+  const status = document.getElementById(`proof-copy-status-${id}`);
+  assert.match(button.getAttribute('aria-label'), /^Copy command for .+/);
+  assert.equal(status.getAttribute('role'), 'status');
+  assert.equal(status.textContent, '');
+  button.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(copied.at(-1), document.getElementById(`proof-run-${id}`).textContent);
+  assert.equal(status.textContent, 'Command copied.');
+}
+assert.equal(copied.length, ids.length);
+
+const button = document.getElementById('proof-copy-fair-swaps');
+const status = document.getElementById('proof-copy-status-fair-swaps');
+ctx.navigator.clipboard.writeText = async () => { throw new Error('Permission denied'); };
+button.click();
+await new Promise(resolve => setImmediate(resolve));
+assert.equal(status.textContent, 'Select the command above and copy it manually.');
+delete ctx.navigator.clipboard;
+button.click();
+assert.equal(status.textContent, 'Select the command above and copy it manually.');
+""")
+
     def test_result_bookmark_opens_and_focuses_its_disclosure(self):
         scenario = r"""
 const view = mount('house-view', 'section', {class: 'page-view'});
