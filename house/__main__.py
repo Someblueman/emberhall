@@ -32,13 +32,15 @@ def parser() -> argparse.ArgumentParser:
     status.add_argument("--base-sha256", help="SHA-256 of the saved status bytes")
     status.add_argument("--tasks", action="store_true",
                         help="page through queued open and claimed tasks, without finished history")
+    status.add_argument("--finished-task", metavar="WORDS",
+                        help="find possible overlaps with verified finished tasks")
     status.add_argument("--queue", action="store_true",
                         help="page through one resident's outstanding work from verified state")
     status.add_argument("--wake-backlog", type=int, metavar="CURSOR",
                         help="show a bounded wake brief for the resident named by --as")
     status.add_argument("--idea", help="read one complete idea and its current brief revision")
     status.add_argument("--as", dest="actor", default=argparse.SUPPRESS,
-                        help="resident for --idea, --queue or --wake-backlog")
+                        help="resident for --idea, --queue, --wake-backlog or --finished-task")
     status.add_argument("--limit", type=int, help="task, shelf or queue page size, 1..50 (default 10)")
     status.add_argument("--offset", type=int, help="task or queue page offset (default 0)")
     status.add_argument("--shelf", action="store_true",
@@ -217,7 +219,7 @@ def read_state_head(record: Record, *, allow_event_fallback: bool = True) -> tup
         if before is not None and before == after:
             return state, after
     if not allow_event_fallback:
-        raise ValueError("journal head kept moving; retry the wake brief")
+        raise ValueError("journal head kept moving; retry the read")
     state, _, head = record.read()
     return state, head
 
@@ -289,6 +291,15 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         return {"changed": state["sequence"] > args.after, "through": state["sequence"],
                 "head": head, "note": "Resident process waited; no model call was required."}
     if command == "status":
+        if args.finished_task is not None:
+            if (args.tasks or args.queue or args.shelf
+                    or any(value is not None for value in (
+                        args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
+                        args.wake_backlog, args.limit, args.offset, args.after, args.scale, args.standing))):
+                raise ValueError("status --finished-task cannot be combined with other status options")
+            from .already_done import finished_task_search
+            state, head = read_state_head(record, allow_event_fallback=False)
+            return finished_task_search(state, head, args.finished_task)
         if args.wake_backlog is not None:
             if (args.tasks or args.queue or args.shelf
                     or any(value is not None for value in (
@@ -335,7 +346,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                                   limit=10 if args.limit is None else args.limit,
                                   offset=0 if args.offset is None else args.offset)
         if hasattr(args, "actor"):
-            raise ValueError("status --as requires --idea or --queue or --wake-backlog")
+            raise ValueError("status --as requires --idea, --queue, --wake-backlog or --finished-task")
         if args.shelf:
             if args.tasks or args.offset is not None:
                 raise ValueError("status --shelf cannot be combined with --tasks or --offset")

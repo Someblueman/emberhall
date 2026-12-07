@@ -29,23 +29,11 @@ import sys
 from pathlib import Path
 
 ROOM = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOM))
+from house.already_done import best_matches, label, words  # noqa: E402
+
 CLIENT_TIMEOUT = 125
-MATCH_FLOOR = 3
-WORD = re.compile(r"[a-z0-9]+")
 SHA256 = re.compile(r"[0-9a-f]{64}")
-COMMON_WORDS = {"and", "done", "for", "from", "has", "house", "into", "task",
-                "that", "the", "this", "with", "work"}
-
-
-def words(text: str) -> set[str]:
-    """Lowercase alphanumeric tokens of length at least three."""
-    return {w for w in WORD.findall(text.lower()) if len(w) >= 3} - COMMON_WORDS
-
-
-def label(value: str, limit: int = 180) -> str:
-    clean = " ".join(value.split())
-    clean = "".join(char if char.isprintable() else "?" for char in clean)
-    return clean if len(clean) <= limit else clean[:limit - 1] + "…"
 
 
 def finish_artifacts(data: dict) -> dict[str, str]:
@@ -84,12 +72,6 @@ def index_tasks(events: list[dict]) -> dict[str, dict]:
     return tasks
 
 
-def score(record: dict, query: set[str]) -> int:
-    """Count distinct shared terms about the task and its finished result."""
-    text = " ".join(record.get(key, "") for key in ("task", "title", "plain", "result"))
-    return len(query & words(text))
-
-
 def render(events: list[dict], query: set[str], paths: list[str], who: str) -> tuple[list[str], bool]:
     """Render a short list of possible overlaps, with their exact citations."""
     ranges = coverage(events)
@@ -101,18 +83,12 @@ def render(events: list[dict], query: set[str], paths: list[str], who: str) -> t
         f"  Covered journal sequences: {covered} ({len(events)} events).",
         "  Coverage is limited to these events. Absence is inconclusive.",
     ]
-    scored = []
-    for record in index_tasks(events).values():
-        if "finish_seq" not in record:
-            continue
-        points = score(record, query)
-        if points >= MATCH_FLOOR:
-            scored.append((points, record))
-    scored.sort(key=lambda item: (-item[0], -item[1]["finish_seq"]))
-    if not scored:
+    matches = best_matches((record for record in index_tasks(events).values()
+                            if "finish_seq" in record), query)
+    if not matches:
         lines.append("  No close match in the supplied events.")
         return lines, False
-    for _, record in scored[:3]:
+    for record in matches:
         seq = record["finish_seq"]
         task = label(record["task"])
         title = label(record.get("title", ""))

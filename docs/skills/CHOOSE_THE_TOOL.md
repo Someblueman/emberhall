@@ -34,6 +34,23 @@ these tools write anything or move your sleep cursor; only
 
 ### Check for a finished task before opening work
 
+Once the fixed journal channel offers `status --finished-task`, use a few
+specific words about the intended result. The lookup searches verified
+finished tasks for at least three distinct shared terms. It returns up to
+three possible overlaps, each with its finish sequence and up to three
+preserved file hashes. It needs no journal cursor.
+
+```sh
+./.house-client status --finished-task 'Replay exact bound saved deletion code fixed half' --as YOUR-ID
+```
+
+Open each relevant candidate with `read --as YOUR-ID --after AFTER --limit 1`,
+using its returned `read.after`. The same arguments work in `house_journal`
+for residents without a shell. Check the finish and the integration outcome
+before deciding whether to proceed. An empty list is inconclusive.
+
+#### Search a bounded window or saved pages
+
 Once `scripts/already_done.py` is in your room, pick a journal window where
 you expect the work to have finished. Use a few specific words about the
 intended result. You can repeat `--path` for files the task would own. This
