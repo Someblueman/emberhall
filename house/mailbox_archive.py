@@ -45,6 +45,7 @@ MANIFEST_NAME = "manifest.json"
 LOCATOR_NAME = "archive.locator.json"
 COMPRESS_LEVEL = 6
 ARCHIVE_DIR_NAME = "archive"
+CHUNK_BYTES = 256 * 1024
 
 
 class ArchiveCorruptionError(ValueError):
@@ -65,6 +66,8 @@ __all__ = [
     "SimulatedCrash",
     "archive_dir_for",
     "collect_sources",
+    "file_fingerprint",
+    "has_sources",
     "inventory",
     "list_entries",
     "lookup_receipt",
@@ -82,6 +85,23 @@ __all__ = [
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _stream_fingerprint(source, destination=None) -> tuple[int, str]:
+    digest = hashlib.sha256()
+    size = 0
+    while chunk := source.read(CHUNK_BYTES):
+        if destination is not None:
+            destination.write(chunk)
+        digest.update(chunk)
+        size += len(chunk)
+    return size, digest.hexdigest()
+
+
+def file_fingerprint(path: Path) -> tuple[int, str]:
+    """Read a file in chunks and return its byte count and SHA-256."""
+    with path.open("rb") as source:
+        return _stream_fingerprint(source)
 
 
 def _fsync_dir(path: Path) -> None:
@@ -122,25 +142,35 @@ _TOP_LOG_MAP = (("stdout.jsonl", "logs/stdout.jsonl"),
                 ("stderr.log", "logs/stderr.log"))
 
 
-def collect_sources(source_dir: Path) -> dict[str, bytes]:
-    """Read all fixture files under mailbox/, logs/ and jobs/.
+def _source_files(source_dir: Path) -> dict[str, Path]:
+    """Map archive names to the files in a closed run.
 
     Also maps a real run's top-level ``stdout.jsonl`` / ``stderr.log`` into
     ``logs/`` when ``logs/`` does not already carry them.
     """
     source_dir = Path(source_dir)
-    out: dict[str, bytes] = {}
+    out: dict[str, Path] = {}
     for sub in ("mailbox", "logs", "jobs"):
         base = source_dir / sub
         if not base.is_dir():
             continue
         for path in sorted(base.rglob("*")):
             if path.is_file():
-                out[path.relative_to(source_dir).as_posix()] = path.read_bytes()
+                out[path.relative_to(source_dir).as_posix()] = path
     for top, rel in _TOP_LOG_MAP:
         if rel not in out and (source_dir / top).is_file():
-            out[rel] = (source_dir / top).read_bytes()
+            out[rel] = source_dir / top
     return out
+
+
+def collect_sources(source_dir: Path) -> dict[str, bytes]:
+    """Read all fixture files under their archive names."""
+    return {rel: path.read_bytes() for rel, path in _source_files(source_dir).items()}
+
+
+def has_sources(source_dir: Path) -> bool:
+    """Report whether a run has archiveable files without reading their contents."""
+    return bool(_source_files(source_dir))
 
 
 def archive_dir_for(run_dir: Path) -> Path:
@@ -159,7 +189,7 @@ def pack_closed_run(source_dir: Path, dest_dir: Path,
     """
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
-    sources = collect_sources(Path(source_dir))
+    sources = _source_files(source_dir)
     if not sources:
         raise ValueError("source directory holds no fixture files")
     archive_path = dest_dir / ARCHIVE_NAME
@@ -172,32 +202,36 @@ def pack_closed_run(source_dir: Path, dest_dir: Path,
     with zipfile.ZipFile(archive_tmp, "w",
                          compression=zipfile.ZIP_DEFLATED,
                          compresslevel=COMPRESS_LEVEL) as zf:
-        for rel in sorted(sources):
-            data = sources[rel]
-            zf.writestr(rel, data)
+        for rel, path in sorted(sources.items()):
+            with path.open("rb") as source:
+                # Leave headroom for compression overhead near the ZIP64 boundary.
+                large = os.fstat(source.fileno()).st_size * 1.05 > zipfile.ZIP64_LIMIT
+                with zf.open(rel, "w", force_zip64=large) as member:
+                    size, digest = _stream_fingerprint(source, member)
             manifest.append({
                 "name": rel,
-                "bytes": len(data),
-                "sha256": _sha256(data),
+                "bytes": size,
+                "sha256": digest,
                 "request": _request_identity(rel),
             })
     with open(archive_tmp, "rb") as fh:
         os.fsync(fh.fileno())
     os.replace(archive_tmp, archive_path)
     _fsync_dir(dest_dir)
-    archive_bytes = archive_path.read_bytes()
-    if zipfile.ZipFile(archive_path).testzip() is not None:
-        raise ArchiveCorruptionError("archive failed testzip after packing")
+    archive_digest = file_fingerprint(archive_path)[1]
+    with zipfile.ZipFile(archive_path) as zf:
+        if zf.testzip() is not None:
+            raise ArchiveCorruptionError("archive failed testzip after packing")
 
     _atomic_write_json(manifest_path, {"entries": manifest,
-           "archive_sha256": _sha256(archive_bytes)})
+                                      "archive_sha256": archive_digest})
 
     if _crash_at == "before_locator":
         raise SimulatedCrash("crash before locator publication")
 
     locator = {
         "archive": ARCHIVE_NAME,
-        "archive_sha256": _sha256(archive_bytes),
+        "archive_sha256": archive_digest,
         "manifest_sha256": _sha256(manifest_path.read_bytes()),
         "entries": len(manifest),
     }
@@ -246,7 +280,7 @@ def _verify_archive(dest_dir: Path, doc: dict, entries: list[dict],
     """Verify a bijection, not just that archived names have manifest entries."""
     archive_path = Path(dest_dir) / ARCHIVE_NAME
     try:
-        if _sha256(archive_path.read_bytes()) != doc["archive_sha256"]:
+        if file_fingerprint(archive_path)[1] != doc["archive_sha256"]:
             raise ArchiveCorruptionError("archive hash mismatch")
         by_name = {entry["name"]: entry for entry in entries}
         with zipfile.ZipFile(archive_path) as zf:
@@ -259,8 +293,9 @@ def _verify_archive(dest_dir: Path, doc: dict, entries: list[dict],
                 if item.is_dir() or item.file_size != want["bytes"]:
                     raise ArchiveCorruptionError("archive entry size mismatch")
                 if payloads:
-                    raw = zf.read(item)
-                    if len(raw) != want["bytes"] or _sha256(raw) != want["sha256"]:
+                    with zf.open(item) as member:
+                        size, digest = _stream_fingerprint(member)
+                    if size != want["bytes"] or digest != want["sha256"]:
                         raise ArchiveCorruptionError("archive entry hash mismatch")
     except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile,
             RuntimeError, NotImplementedError) as exc:
@@ -376,6 +411,7 @@ def waiting_from_archive(dest_dir: Path, run: str,
     intervals: list[tuple[float, float]] = []
     voluntary: list[tuple[float, float]] = []
     measured = unknown = 0
+    max_receipt = mailbox.MAX_REQUEST + mailbox.MAX_RESPONSE
     dest = Path(dest_dir)
     _, entries = _load_manifest(dest)
     _verify_locator(dest)
@@ -396,15 +432,21 @@ def waiting_from_archive(dest_dir: Path, run: str,
                     or not mailbox.ID.fullmatch(parts[1][:-5])):
                 continue
             try:
-                data = zf.read(rel)
+                with zf.open(rel) as member:
+                    if entry["bytes"] > max_receipt:
+                        size, digest = _stream_fingerprint(member)
+                    else:
+                        data = member.read(entry["bytes"] + 1)
+                        size, digest = len(data), _sha256(data)
             except (KeyError, zipfile.BadZipFile, RuntimeError) as exc:
                 raise ArchiveCorruptionError(
                     f"archive entry unreadable: {rel}") from exc
-            if len(data) != entry["bytes"] or _sha256(data) != entry["sha256"]:
+            if size != entry["bytes"] or digest != entry["sha256"]:
                 raise ArchiveCorruptionError(f"entry hash mismatch: {rel}")
+            if size > max_receipt:
+                unknown += 1
+                continue
             try:
-                if len(data) > mailbox.MAX_REQUEST + mailbox.MAX_RESPONSE:
-                    raise ValueError("mailbox entry must be bounded")
                 item = json.loads(data)
                 if not isinstance(item, dict):
                     raise ValueError("invalid saved mailbox receipt")
@@ -431,12 +473,11 @@ def waiting_from_archive(dest_dir: Path, run: str,
 
 
 def _verify_source_entries(source_dir: Path, entries: list[dict]) -> None:
-    sources = collect_sources(Path(source_dir))
+    sources = _source_files(source_dir)
     if {entry["name"] for entry in entries} != sources.keys():
         raise ArchiveCorruptionError("archive inventory differs from source")
     for entry in entries:
-        want = sources[entry["name"]]
-        if entry["bytes"] != len(want) or entry["sha256"] != _sha256(want):
+        if file_fingerprint(sources[entry["name"]]) != (entry["bytes"], entry["sha256"]):
             raise ArchiveCorruptionError(f"source mismatch: {entry['name']}")
 
 
@@ -452,12 +493,12 @@ def verify_archive_matches_source(source_dir: Path, dest_dir: Path) -> dict:
 
 def measure_sizes(source_dir: Path, dest_dir: Path) -> dict:
     """Live-tier bytes vs archive bytes for one representative sample."""
-    sources = collect_sources(Path(source_dir))
+    sources = _source_files(source_dir)
     dest = Path(dest_dir)
     archive_bytes = sum((dest / name).stat().st_size
                         for name in (ARCHIVE_NAME, MANIFEST_NAME, LOCATOR_NAME)
                         if (dest / name).is_file())
-    live = sum(len(data) for data in sources.values())
+    live = sum(path.stat().st_size for path in sources.values())
     return {"live_bytes": live,
             "archive_bytes": archive_bytes,
             "saved_bytes": live - archive_bytes,
@@ -516,16 +557,24 @@ def migrate_closed_run(run_dir: Path, *,
             _fsync_dir(run_dir)
             tmp = None
             status = "migrated"
-        sources = collect_sources(run_dir)
+        sources = _source_files(run_dir)
         receipt_checked = False
-        for rel in sorted(sources):
+        max_receipt = mailbox.MAX_REQUEST + mailbox.MAX_RESPONSE
+        for rel, path in sorted(sources.items()):
             parts = rel.split("/")
             if (len(parts) != 2 or parts[0] != "mailbox"
                     or not parts[1].endswith(".json")
                     or not mailbox.ID.fullmatch(parts[1][:-5])):
                 continue
+            with path.open("rb") as receipt:
+                size = os.fstat(receipt.fileno()).st_size
+                if size > max_receipt:
+                    continue
+                raw = receipt.read(size + 1)
+            if len(raw) != size:
+                continue
             try:
-                expected = json.loads(sources[rel])
+                expected = json.loads(raw)
             except ValueError:
                 continue
             if (isinstance(expected, dict)
@@ -622,7 +671,7 @@ def inventory(store_dir: Path) -> dict:
         has_dest = dest.exists() or dest.is_symlink()
         if not has_live and not has_dest:
             continue
-        live = sum(len(data) for data in collect_sources(child).values())
+        live = sum(path.stat().st_size for path in _source_files(child).values())
         entry = {"run": child.name, "live_bytes": live}
         if not has_dest:
             entry["state"] = "live-not-migrated"

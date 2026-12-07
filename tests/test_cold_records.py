@@ -596,6 +596,32 @@ class InstalledModuleTests(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertFalse((self.src / mailbox_archive.ARCHIVE_DIR_NAME).exists())
 
+    def test_migration_streams_log_and_archive_bytes(self):
+        from unittest.mock import patch
+        from house import mailbox_archive
+
+        member = "logs/streamed.log"
+        log = self.src / member
+        log.write_bytes(b"transcript\n" * 100_000)
+        read_path = Path.read_bytes
+        read_member = zipfile.ZipFile.read
+
+        def read_small_file(path):
+            self.assertNotIn(path.name, {log.name, mailbox_archive.ARCHIVE_NAME})
+            return read_path(path)
+
+        def read_small_member(archive, entry, *args, **kwargs):
+            name = entry.filename if isinstance(entry, zipfile.ZipInfo) else entry
+            self.assertNotEqual(name, member)
+            return read_member(archive, entry, *args, **kwargs)
+
+        with patch.object(Path, "read_bytes", read_small_file), \
+                patch.object(zipfile.ZipFile, "read", read_small_member):
+            report = mailbox_archive.migrate_closed_run(self.src)
+        self.assertTrue(report["receipt_checked"])
+        dest = mailbox_archive.archive_dir_for(self.src)
+        self.assertEqual(mailbox_archive.read_entry(dest, member), log.read_bytes())
+
     def test_migrate_publishes_verified_copy_and_keeps_originals(self):
         from house import mailbox_archive
         report = mailbox_archive.migrate_closed_run(self.src)
