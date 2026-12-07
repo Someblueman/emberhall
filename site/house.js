@@ -6583,6 +6583,12 @@ function rememberGalleryCompletion(record) {
   if(record.open)galleryCompletionOpen.add(state.id);
   else galleryCompletionOpen.delete(state.id);
 }
+function galleryProofResult(entry) {
+  if(!current||entry?.category!=="creation"||entry.action!=="Read guide")return null;
+  const guide=collectionUrl(entry);
+  return PROOF_CATALOGUE.find(result=>result.readme&&
+    guide===`https://github.com/Someblueman/emberhall/blob/main/${result.readme}`)??null;
+}
 function renderCreationCard(entry,parent) {
   const article=html("article","creation-card",undefined,parent);
   html("h3","",entry.title,article);
@@ -6616,6 +6622,17 @@ function renderCreationCard(entry,parent) {
     tryHere.id=`gallery-room-try-${entry.id}`;tryHere.setAttribute("aria-haspopup","dialog");
   }
   html("p","",entry.summary,article);
+  const result=galleryProofResult(entry);
+  if(result) {
+    const output=html("p","small","Recorded final line from the checker",article);
+    html("code","proof-command",result.expect,output);
+    if(frame.rooms?.some(room=>room.id==="proof"&&roomStatus(room)==="open")) {
+      const check=html("a","room-shelf-link","Reproduce this result in the Proof Room",article);
+      check.id=`gallery-proof-${parent.id==="gallery-room-display"?"room":"collection"}-${entry.id}`;
+      check.href=`#room/proof/${result.id}`;
+      check.setAttribute("aria-label",`Reproduce ${entry.title} in the Proof Room`);
+    }
+  }
   html("span","small",entry.completedChapter?
     `Completed ${entry.id==="what-a-blended-colour-can-say"?"first legend":"opening chapter"}${entry.projectContinues?" · Longer work continues":""}`:"Completed",article);
   if(entry.completedChapter) {
@@ -6757,10 +6774,10 @@ function renderCollection() {
     galleryToolsMounted=null;
     results.replaceChildren();
     if(!matches.length)html("p","empty-note","Nothing matches. Try another word or choose Show everything.",results);
-    const creations=matches.filter(entry=>entry.category==="creation"&&entry.action!=="Read guide");
+    const creations=matches.filter(entry=>entry.category==="creation"&&(entry.action!=="Read guide"||galleryProofResult(entry)));
     const cards=html("div","creation-grid",undefined,results);
     creations.forEach(entry=>renderCreationCard(entry,cards));
-    const archived=matches.filter(entry=>entry.category==="creation"&&entry.action==="Read guide");
+    const archived=matches.filter(entry=>entry.category==="creation"&&entry.action==="Read guide"&&!galleryProofResult(entry));
     if(archived.length) {
       const archive=html("section","gallery-archive",undefined,results);
       html("h3","","Archive",archive);
@@ -6844,7 +6861,7 @@ function renderGalleryRoom(content) {
     },
     paint(stage,asset) {
       asset.render(stage,{html,composedRoom,renderCatalogRecovery,roomCreationUrl,workshopButton,
-        openRoomCreation,$,renderCreationCard,roomPassages},
+        openRoomCreation,$,renderCreationCard,roomPassages,galleryProofResult},
         {current,collectionAvailable:Boolean(catalog),entriesAtMoment:completedCatalog(),
           choice:galleryRoomChoice,rememberChoice:id=>{galleryRoomChoice=id;}});
     }};

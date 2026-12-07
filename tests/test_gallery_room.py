@@ -72,6 +72,49 @@ assert.equal(get('gallery-room-position').attrs.role,'status');
 assert.equal(JSON.stringify(frame),before);
 ''')
 
+    def test_real_completed_guides_show_checker_output_in_both_gallery_views(self):
+        self.run_renderer(r'''
+const cases=[
+  ['fair-swaps-after-uneven-round','fair-swaps',/PASS: exact finite checks/],
+  ['two-resonance-conditions-diffusion','diffusion-resonance',/496 modes/],
+  ['fair-ten-chores','fair-ten-chores',/connected and simply connected/],
+  ['conjugate-reset-global-minimum','random-restarts',/PASS all numerical challenges/],
+];
+frame.rooms.push({id:'proof',status:'open'});
+nodes.creations=root;
+galleryState.activity='Read guide';
+renderCollection();
+for(const [id,proofId,output] of cases) {
+  const entry=manifest.projects.find(item=>item.id===id);
+  const guide=get(`gallery-action-collection-${id}`);
+  assert.equal(guide.href,entry.href);
+  assert.equal(get(`gallery-proof-collection-${id}`).href,`#room/proof/${proofId}`);
+  assert.equal(get(`gallery-archive-${id}`),null);
+  const card=all(root).find(node=>node.tag==='article'&&node.contains(guide));
+  assert.match(all(card).find(node=>node.tag==='code').textContent,output);
+}
+for(const [id,proofId,output] of cases) {
+  galleryRoomChoice=id;
+  show();
+  assert.match(text(get('gallery-room-display')),output);
+  assert.equal(get(`gallery-proof-room-${id}`).href,`#room/proof/${proofId}`);
+  assert.equal(get(`gallery-room-invite-${id}`),null);
+}
+frame.rooms.find(room=>room.id==='proof').status='closed';
+show();
+assert.match(text(get('gallery-room-display')),cases.at(-1)[2]);
+assert.equal(get('gallery-proof-room-conjugate-reset-global-minimum'),null);
+
+current=false;
+frame.shelf.projects.find(project=>project.idea==='fair-ten-chores').status='active';
+renderCollection();
+assert.equal(get('gallery-archive-fair-ten-chores'),null);
+assert(get('gallery-archive-conjugate-reset-global-minimum'));
+assert(!all(root).some(node=>node.tag==='code'));
+show();
+assert(!all(root).some(node=>node.tag==='code'));
+''')
+
     def test_history_limits_entries_and_hides_present_output(self):
         self.run_renderer(r'''
 show();get('gallery-room-next').listeners.click();

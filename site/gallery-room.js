@@ -2,15 +2,16 @@
 (() => {
   function render(content, services, {current, collectionAvailable, entriesAtMoment, choice, rememberChoice}) {
     const {html, composedRoom, renderCatalogRecovery, roomCreationUrl, workshopButton,
-      openRoomCreation, renderCreationCard, roomPassages} = services;
+      openRoomCreation, renderCreationCard, roomPassages, galleryProofResult} = services;
     const panel=composedRoom(content,"gallery","Try a creation");
     panel.className+=" gallery-room";
     panel.setAttribute("aria-label","Try a creation");
     html("h3","","Take something off the shelf",panel);
-    html("p","small",current?"Finished works and completed chapters. Open one and try it.":"Finished by this recorded moment. Pictures are hidden; links open current published versions.",panel);
-    const entries=entriesAtMoment.filter(entry=>entry?.category==="creation"&&typeof entry.href==="string"&&entry.href.startsWith("projects/")&&entry.action!=="Read guide");
+    html("p","small",current?"Play a finished work, explore a completed chapter, or see the output of a calculation you can reproduce.":"Finished by this recorded moment. Pictures are hidden; links open current published versions.",panel);
+    const entries=entriesAtMoment.filter(entry=>entry?.category==="creation"&&typeof entry.href==="string"&&
+      (entry.action==="Read guide"?current&&galleryProofResult?.(entry):entry.href.startsWith("projects/")));
     if(!collectionAvailable)renderCatalogRecovery(panel,"gallery-room");
-    else if(!entries.length)html("p","empty-note","No browser creations were completed by this moment.",panel);
+    else if(!entries.length)html("p","empty-note",current?"No finished works are on display yet.":"No browser creations were completed by this moment.",panel);
     else {
       const within=entries.filter(entry=>current&&roomCreationUrl(entry));
       if(within.length) {
