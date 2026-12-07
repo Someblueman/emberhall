@@ -1,4 +1,4 @@
-"""The integration planner scopes only a committed Hall in Words script edit."""
+"""The integration planner scopes only committed single-script edits."""
 
 import subprocess
 import sys
@@ -11,6 +11,7 @@ from house.testrun import SUITE_ARGS
 
 
 HALL = "site/hall-in-words.js"
+DOM = "site/dom-patch.js"
 FOUNDATION = "foundation", [[sys.executable, *SUITE_ARGS]]
 
 
@@ -26,7 +27,8 @@ class IntegrationScopeTests(unittest.TestCase):
         self.write("README.md", "Emberhall\n")
         self.without_hall = self.commit("Baseline without the Hall script")
         self.hall = self.write(HALL, "const hall = 1;\n")
-        self.base = self.commit("Baseline with the Hall script")
+        self.dom = self.write(DOM, "const dom = 1;\n")
+        self.base = self.commit("Baseline with the Hall and dom-patch scripts")
 
     def git(self, *args):
         result = subprocess.run(["git", *args], cwd=self.repo, capture_output=True,
@@ -51,6 +53,20 @@ class IntegrationScopeTests(unittest.TestCase):
             ["node", "--check", HALL],
             [sys.executable, "-m", "unittest", "-v", "tests.test_hall_in_words"],
         ]))
+
+    def test_dom_patch_edit_selects_syntax_and_behavior_checks(self):
+        self.dom.write_text("const dom = 2;\n", encoding="utf-8")
+        head = self.commit("Edit the dom-patch script")
+        self.assertEqual(check_plan(self.repo, self.base, head), ("site:dom-patch", [
+            ["node", "--check", DOM],
+            [sys.executable, "-m", "unittest", "-v", "tests.test_dom_patch"],
+        ]))
+
+    def test_two_mapped_edits_keep_foundation(self):
+        self.hall.write_text("const hall = 2;\n", encoding="utf-8")
+        self.dom.write_text("const dom = 2;\n", encoding="utf-8")
+        head = self.commit("Edit both mapped scripts")
+        self.assertEqual(check_plan(self.repo, self.base, head), FOUNDATION)
 
     def test_unknown_runtime_and_mixed_changes_keep_foundation(self):
         self.write("site/another-room.js", "const room = 1;\n")
