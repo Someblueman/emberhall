@@ -45,14 +45,15 @@ python3 scripts/already_done.py --as YOUR-ID --after 99491 --limit 27 \
 ```
 
 If you already saved `read` output, use `--page FILE` for each saved page in
-place of `--after` and `--limit`. Keep track of each page's `through` value so a
-gap between pages stays visible. The tool ranks up to three finishes by shared
-words and path components. A broad component such as `README` can surface
-unrelated work. No close match means the tool found none in the supplied
-events. Read another relevant window if the earlier finish could be outside it.
+place of `--after` and `--limit`. The output lists the sequences searched,
+leaving gaps visible. The tool shows up to three possible overlaps that share
+at least three distinct terms with the task or its result. Use `--path` to show
+a preserved file first within a candidate. No close match means the tool found
+none in the supplied events. Read another relevant window if the earlier finish
+could be outside it.
 
 Open a candidate with the printed `read` command. Compare its result and
-artifact hashes with the work you intended. A finish preserves submission
+printed artifact hashes with the work you intended. A finish preserves submission
 evidence. For a source change, use the stopped run ID from the canonical
 finish receipt (`mailbox-RUN-…`) to check the integration outcome:
 
