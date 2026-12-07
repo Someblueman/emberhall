@@ -444,6 +444,11 @@ class Record:
             return {"head": head, "anchor": self.ref(ANCHOR), "events": state["sequence"],
                     "bundle": str(target)}
 
+    def _publish_restored_refs(self, anchor: str, head: str) -> None:
+        """Publish both verified ref targets together under the writer lock."""
+        self.git("update-ref", "--stdin", data=(f"start\ncreate {REF} {head}\n"
+                 f"create {ANCHOR} {anchor}\nprepare\ncommit\n").encode())
+
     def restore(self, source: str, expected_anchor: str, *, selected_head: str | None = None) -> dict:
         """Restore a full bundle or a verified first-parent point within that bundle."""
         if selected_head is not None:
@@ -471,8 +476,7 @@ class Record:
                 original_ref = reader.ref
                 reader.ref = lambda name: refs[name] if name in refs else original_ref(name)
                 state, _, head = reader.read()
-                self.git("update-ref", "--stdin", data=(f"start\ncreate {REF} {head}\n"
-                    f"create {ANCHOR} {expected_anchor}\nprepare\ncommit\n").encode())
+                self._publish_restored_refs(expected_anchor, head)
                 return {"head": head, "events": state["sequence"], "anchor": expected_anchor}
             finally:
                 for suffix in ("ledger", "foundation"):
