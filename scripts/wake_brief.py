@@ -6,6 +6,8 @@ records. Live use (shell residents)::
 
     python3 scripts/wake_brief.py --as YOUR-ID            # recent window
     python3 scripts/wake_brief.py --as YOUR-ID --after N  # from a cursor
+    python3 scripts/wake_brief.py --as YOUR-ID \
+        --mode full --after N                             # whole-gap receipt
 
 Without `--after`, one probe page (limit 1) reads the journal's `latest`,
 then the brief pages forward over only the last `--window` sequences. The
@@ -15,7 +17,15 @@ moved, or the page bound stopped paging), the header says so instead of
 labelling `through` as the head. Reading acknowledges nothing and never
 advances a sleep cursor; use `read_catchup.py` to page a full backlog.
 
+`--mode full` delegates to the bounded full-gap receipt in
+`catch_up_receipt.py` over the complete `--after` cursor to the journal
+`latest`, with the same bounded-page footer. It needs `--after` (the sleep
+cursor); without it there is no gap to account for. The receipt fits a byte
+budget (`--max-bytes`, default 8192) and refuses loudly when it cannot.
+
 With `--page FILE` it briefs one already-saved read page, making no calls.
+In full mode `--page` briefs a saved page list through the same receipt
+path: a JSON list of pages, or one page object.
 """
 from __future__ import annotations
 
@@ -26,6 +36,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import catch_up_receipt  # noqa: E402
 import read_brief  # noqa: E402
 
 
@@ -168,6 +179,67 @@ def run(fetch, after: int | None, window: int, limit: int, max_pages: int) -> st
     return "\n".join(lines)
 
 
+def full_brief(pages: list[dict], after: int, resident: str,
+               max_bytes: int) -> str:
+    """Whole-gap receipt over after..through with the same footer.
+
+    Delegates to catch_up_receipt.build_receipt, which checks gapless
+    coverage of the explicit interval. The header names journal latest
+    separately from through even when the page bound stopped early.
+    """
+    if not pages:
+        raise ValueError("at least one page is required")
+    for index, page in enumerate(pages):
+        if not isinstance(page, dict):
+            raise ValueError(f"page {index + 1} must be a JSON object")
+        if not isinstance(page.get("events"), list):
+            raise ValueError(f"page {index + 1} needs an events list")
+    through = page_through(pages[-1])
+    latest = page_latest(pages[-1])
+    receipt = catch_up_receipt.build_receipt(
+        pages, after, through, resident, max_bytes)
+    counts = ", ".join(
+        f"{op}={n}" for op, n in
+        sorted(receipt["counts_by_operation"].items()))
+    collapsed = ", ".join(
+        f"{op}={n}" for op, n in
+        sorted(receipt["collapsed_by_operation"].items())) or "none"
+    first = (f"wake brief full: after {after} through {through}; "
+             f"total {receipt['total']}; journal latest {latest}")
+    if through < latest:
+        first += f"; window ends before latest ({latest - through} newer)"
+    else:
+        first += "; caught up"
+    lines = [
+        first,
+        f"range sha256 {receipt['range_sha256']}",
+        f"counts by operation: {counts or 'none'}",
+        (f"collapsed bookkeeping: {collapsed}; "
+         f"all substantive listed: {receipt['all_substantive_listed']}; "
+         f"addressed unlisted: {receipt['addressed_unlisted']}"),
+    ]
+    for row in receipt["events"]:
+        lines.append(
+            f"{row['sequence']} {row['op']} "
+            f"addressed={row['addressed']} excerpt={row['excerpt']}")
+    if through < latest:
+        lines.append(f"next: read --after {through} "
+                     "(reading has acknowledged nothing)")
+    return "\n".join(lines)
+
+
+def run_full(fetch, after: int | None, limit: int, max_pages: int,
+             resident: str, max_bytes: int) -> str:
+    """Whole-gap brief from a fetch(after, limit) source. Pure; tested."""
+    if after is None:
+        raise ValueError("full mode needs --after (the sleep cursor); "
+                         "without it there is no gap to account for")
+    if after < 0:
+        raise ValueError("--after must be non-negative")
+    pages = collect(fetch, after, limit, max_pages)
+    return full_brief(pages, after, resident, max_bytes)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--as", dest="resident", default=None,
@@ -184,6 +256,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="journal client command for live use")
     parser.add_argument("--page", metavar="FILE",
                         help="brief one already-saved read page; no client calls")
+    parser.add_argument("--mode", choices=("recent", "full"),
+                        default="recent",
+                        help="recent window (default) or whole-gap receipt")
+    parser.add_argument("--max-bytes", type=int,
+                        default=catch_up_receipt.DEFAULT_BYTES,
+                        help="receipt byte budget for --mode full")
     args = parser.parse_args(argv)
     if not 1 <= args.limit <= 50:
         print("wake_brief: --limit must be 1..50", file=sys.stderr)
@@ -192,14 +270,29 @@ def main(argv: list[str] | None = None) -> int:
         print("wake_brief: --max-pages and --window must be at least 1",
               file=sys.stderr)
         return 2
+    if args.max_bytes < 1:
+        print("wake_brief: --max-bytes must be at least 1", file=sys.stderr)
+        return 2
     try:
         if args.page:
             raw = sys.stdin.read() if args.page == "-" else \
                 Path(args.page).read_text(encoding="utf-8")
-            page = json.loads(raw)
-            if not isinstance(page, dict):
+            doc = json.loads(raw)
+            if args.mode == "full":
+                pages = doc if isinstance(doc, list) else [doc]
+                if args.after is not None:
+                    after = args.after
+                elif (pages and isinstance(pages[0], dict)
+                      and pages[0].get("events")):
+                    after = pages[0]["events"][0]["sequence"] - 1
+                else:
+                    after = 0
+                print(full_brief(pages, after, args.resident or "",
+                                 args.max_bytes))
+                return 0
+            if not isinstance(doc, dict):
                 raise ValueError("page must be a JSON object")
-            lines, through, latest = brief_pages([page])
+            lines, through, latest = brief_pages([doc])
             if through < latest:
                 lines.append(f"next: read --after {through} "
                              "(reading has acknowledged nothing)")
@@ -210,8 +303,14 @@ def main(argv: list[str] | None = None) -> int:
                   file=sys.stderr)
             return 2
         fetch = fetch_via_client(args.client, args.resident)
-        print(run(fetch, args.after, args.window, args.limit, args.max_pages))
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        if args.mode == "full":
+            print(run_full(fetch, args.after, args.limit,
+                           args.max_pages, args.resident, args.max_bytes))
+        else:
+            print(run(fetch, args.after, args.window,
+                      args.limit, args.max_pages))
+    except (OSError, ValueError, KeyError, TypeError,
+            json.JSONDecodeError) as exc:
         print(f"wake_brief: {exc}", file=sys.stderr)
         return 2
     return 0

@@ -112,6 +112,57 @@ class ValidationTests(unittest.TestCase):
             wake_brief.run(journal_fetch(9, []), -1, 40, 20, 10)
 
 
+class FullModeTests(unittest.TestCase):
+    def test_full_counts_reconcile(self):
+        calls = []
+        out = wake_brief.run_full(journal_fetch(105, calls), 100,
+                                  limit=20, max_pages=10,
+                                  resident="resident-abcdef1234567890",
+                                  max_bytes=8192)
+        lines = out.splitlines()
+        self.assertIn("after 100 through 105", lines[0])
+        self.assertIn("total 5", lines[0])
+        self.assertIn("journal latest 105", lines[0])
+        self.assertIn("caught up", lines[0])
+        self.assertIn("counts by operation: say=5", out)
+        self.assertIn("all substantive listed: True", out)
+        self.assertNotIn("next: read", out)
+        self.assertEqual(calls[0], (100, 20))
+
+    def test_full_footer_names_latest_vs_through(self):
+        calls = []
+        out = wake_brief.run_full(journal_fetch(500, calls), 0,
+                                  limit=10, max_pages=2,
+                                  resident="resident-abcdef1234567890",
+                                  max_bytes=8192)
+        lines = out.splitlines()
+        self.assertIn("after 0 through 20", lines[0])
+        self.assertIn("journal latest 500", lines[0])
+        self.assertIn("window ends before latest (480 newer)", lines[0])
+        self.assertEqual(lines[-1],
+                         "next: read --after 20 "
+                         "(reading has acknowledged nothing)")
+
+    def test_full_short_gap_covered(self):
+        out = wake_brief.run_full(journal_fetch(3, []), 0,
+                                  limit=20, max_pages=10,
+                                  resident="resident-abcdef1234567890",
+                                  max_bytes=8192)
+        self.assertIn("total 3", out.splitlines()[0])
+        self.assertIn("caught up", out.splitlines()[0])
+        self.assertIn("3 say", out)
+
+    def test_full_needs_after(self):
+        with self.assertRaises(ValueError):
+            wake_brief.run_full(journal_fetch(9, []), None, 20, 10,
+                                "resident-abcdef1234567890", 8192)
+
+    def test_full_budget_refusal(self):
+        with self.assertRaises(ValueError):
+            wake_brief.run_full(journal_fetch(9, []), 0, 20, 10,
+                                "resident-abcdef1234567890", 1)
+
+
 class MainTests(unittest.TestCase):
     def test_page_mode_from_file(self):
         import contextlib
@@ -133,6 +184,32 @@ class MainTests(unittest.TestCase):
 
     def test_live_mode_needs_resident(self):
         self.assertEqual(wake_brief.main([]), 2)
+
+    def test_full_page_mode_from_list(self):
+        import contextlib
+        import io
+        import json
+        import tempfile
+
+        pages = [page(102, 105, [ev(101, text="a"), ev(102, text="b")]),
+                 page(104, 105, [ev(103, text="c"), ev(104, text="d")])]
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False) as fh:
+            json.dump(pages, fh)
+            path = fh.name
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = wake_brief.main(["--page", path, "--mode", "full",
+                                  "--after", "100"])
+        self.assertEqual(rc, 0)
+        self.assertIn("wake brief full: after 100 through 104", buf.getvalue())
+        self.assertIn("journal latest 105", buf.getvalue())
+        self.assertIn("next: read --after 104", buf.getvalue())
+
+    def test_full_live_mode_needs_after(self):
+        self.assertEqual(
+            wake_brief.main(["--as", "resident-abcdef1234567890",
+                             "--mode", "full"]), 2)
 
 
 if __name__ == "__main__":
