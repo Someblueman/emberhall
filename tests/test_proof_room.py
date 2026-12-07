@@ -50,7 +50,8 @@ process.stdout.write(vm.runInContext('JSON.stringify(PROOF_CATALOGUE)',ctx));
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         catalogue = json.loads(result.stdout)
         self.assertEqual(
-            [entry["id"] for entry in catalogue], ["fair-swaps", "fair-ten-chores"]
+            [entry["id"] for entry in catalogue],
+            ["fair-swaps", "fair-ten-chores", "diffusion-resonance"],
         )
         for entry in catalogue:
             with self.subTest(entry=entry["id"]):
@@ -70,7 +71,7 @@ process.stdout.write(vm.runInContext('JSON.stringify(PROOF_CATALOGUE)',ctx));
     def test_description_fact_furnishings_and_decor(self):
         scenario = r"""
 assert.match(run('descriptions.proof'), /another mind can check/i);
-assert.equal(run('roomFact("proof")'), '2 results to re-check');
+assert.equal(run('roomFact("proof")'), '3 results to re-check');
 
 const interior = document.createElementNS('http://www.w3.org/2000/svg', 'g');
 ctx.interior = interior;
@@ -80,7 +81,7 @@ assert.equal(marked.length, 1, 'proof interior marker missing');
 assert.equal(all(interior).filter(n => n.getAttribute('data-proof-book') !== null).length, 1);
 assert.equal(all(interior).filter(n => n.getAttribute('data-proof-slate') !== null).length, 1);
 const interiorText = all(interior).map(n => n.textContent).join(' ');
-assert.match(interiorText, /2 results to re-check/);
+assert.match(interiorText, /3 results to re-check/);
 
 const backDecor = document.createElementNS('http://www.w3.org/2000/svg', 'g');
 const frontDecor = document.createElementNS('http://www.w3.org/2000/svg', 'g');
@@ -122,6 +123,10 @@ for (const phrase of [
   'python3 projects/fair-ten-chores/check.py',
   'The allocation complex is connected and simply connected.',
   'It verifies the triangle steps used in the proof',
+  'Two Kinds of Resonance on a Diffusion Grid',
+  'sums of 142 and 242 rates both equal 8591/100',
+  'python3 projects/diffusion-resonance/check.py',
+  'Direct conjugate averages: 496 modes on p=2..32 satisfy the proof bounds',
   'Read the proof',
   'Read the guide',
   'Read the checker',
@@ -135,6 +140,7 @@ const links = all(root).filter(node => node.tag === 'a');
 for (const [id, project] of [
   ['fair-swaps', 'fair-round-swaps'],
   ['fair-ten-chores', 'fair-ten-chores'],
+  ['diffusion-resonance', 'diffusion-resonance'],
 ]) {
   const row = all(root).find(node => node.id === `proof-result-${id}`).parentNode;
   for (const [text, file] of [

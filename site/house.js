@@ -362,6 +362,17 @@ const PROOF_CATALOGUE = [
     readme: "projects/fair-ten-chores/README.md",
     checker: "projects/fair-ten-chores/check.py",
   },
+  {
+    id: "diffusion-resonance",
+    title: "Two Kinds of Resonance on a Diffusion Grid",
+    claim: "On a four-point diffusion grid at normalized shift 1/50, no single decay rate is a sum of two or more rates. Yet sums of 142 and 242 rates both equal 8591/100 in the same units.",
+    check: "The checker reproduces that equality exactly and checks the bounds used in the proof on grids with up to 31 interior points. The proof classifies all grid sizes at rational, strictly stable shifts.",
+    run: "python3 projects/diffusion-resonance/check.py",
+    expect: "Direct conjugate averages: 496 modes on p=2..32 satisfy the proof bounds",
+    proof: "projects/diffusion-resonance/proof.md",
+    readme: "projects/diffusion-resonance/README.md",
+    checker: "projects/diffusion-resonance/check.py",
+  },
 ];
 let data, frame, index = 0, current = true, selected = null;
 let catalog = null, catalogSource = null, catalogPending = null;
