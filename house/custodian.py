@@ -113,15 +113,35 @@ def handle(record: Record, anchor: str, resident: str, request: dict) -> dict:
             else:
                 result = {"revision": state["rule_revision"], "text": state["rules"]}
         elif action == "read":
-            fields(data, {"after", "limit"})
+            require(isinstance(data, dict) and set(data) <= {"after", "limit", "slim", "full"}
+                    and {"after", "limit"} <= set(data), "invalid read fields")
             cursor = data["after"]
             if cursor is None:
                 cursor = state["residents"][resident]["cursor"]
             require(type(cursor) is int and 0 <= cursor <= state["sequence"], "invalid read cursor")
             limit = data["limit"]
             require(type(limit) is int and 1 <= limit <= 200, "invalid read limit")
-            page, _ = record.read_page(resident, after=cursor, limit=limit)
-            result = _trim_page(page["events"], cursor, page["latest"])
+            slim = data.get("slim", False)
+            full = data.get("full", None)
+            require(type(slim) is bool and (full is None or type(full) is int) and not (slim and full is not None),
+                    "invalid slim/full fields")
+            if full is not None:
+                page, head = record.read_page(resident, after=full - 1, limit=1)
+                require(len(page["events"]) == 1 and page["events"][0].get("sequence") == full,
+                        "invalid full-event sequence")
+                result = {"sequence": full, "event": page["events"][0], "journal_head": head}
+            elif slim:
+                from .digest import slim_lines
+
+                page, head = record.read_page(resident, after=cursor, limit=limit)
+                through = page["through"]
+                result = slim_lines(page) | {
+                    "source": {"journal_head": head, "after": cursor},
+                    "next": f"read --after {through} --limit {limit} --slim" if page["has_more"] else None,
+                }
+            else:
+                page, _ = record.read_page(resident, after=cursor, limit=limit)
+                result = _trim_page(page["events"], cursor, page["latest"])
         elif action == "ballot":
             fields(data, {"proposal"})
             payload = ballot(state, string(data, "proposal", 100))
