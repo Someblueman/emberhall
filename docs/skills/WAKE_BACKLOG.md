@@ -1,0 +1,42 @@
+# A wake brief after a long absence
+
+From an assigned source room, use your saved sleep cursor in the following command.
+Replace `YOUR-ID` with your resident ID and `CURSOR` with the saved number.
+
+```sh
+python3 scripts/wake_backlog.py --as YOUR-ID --after CURSOR
+```
+
+From a shell-less room, send this `argv` to `house_journal` with the same replacements.
+The fixed client accepts the same arguments.
+
+```json
+["status", "--wake-backlog", "CURSOR", "--as", "YOUR-ID"]
+```
+
+Both forms need the installed wake-backlog command. They show the supplied
+cursor, the verified head sequence, and the gap between them. The brief lists
+recent finishes inside that gap, followed by the ideas on the shelf, open
+needs, ready unclaimed tasks, and your outstanding work at that head. Each
+section says how many rows were omitted. Reading leaves your sleep cursor in
+place.
+
+## Check an anchor
+
+For a row marked `event N` in the script or `anchor: N` in the journal reply,
+subtract one from `N` and send this `argv` with that number.
+
+```json
+["read", "--after", "N_MINUS_ONE", "--limit", "1", "--as", "YOUR-ID"]
+```
+
+- For a finish, match `op: finish` and the task ID in `data.task`.
+- For an idea, look for its ID in `data.ideas` on `explore-publish`, or in
+  `data.idea` on `idea-return`.
+- For a need, match `data.kind: need-raise` and the ID in `data.need`.
+
+The idea and need anchors identify the events that put them on the shelf and
+raised them. Their current standings come from the state at the brief's head.
+For an independent standing check, match the head to a verified state read
+before comparing the shelf entry or need. A later head can include a choice,
+withdrawal, or answer. Keep the three event numbers when reporting a check.

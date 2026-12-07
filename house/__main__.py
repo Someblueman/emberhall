@@ -34,10 +34,11 @@ def parser() -> argparse.ArgumentParser:
                         help="page through queued open and claimed tasks, without finished history")
     status.add_argument("--queue", action="store_true",
                         help="page through one resident's outstanding work from verified state")
+    status.add_argument("--wake-backlog", type=int, metavar="CURSOR",
+                        help="show a bounded wake brief for the resident named by --as")
     status.add_argument("--idea", help="read one complete idea and its current brief revision")
     status.add_argument("--as", dest="actor", default=argparse.SUPPRESS,
-                        help="resident whose current and earlier idea checks to show, "
-                             "or whose personal queue to read with --queue")
+                        help="resident for --idea, --queue or --wake-backlog")
     status.add_argument("--limit", type=int, help="task, shelf or queue page size, 1..50 (default 10)")
     status.add_argument("--offset", type=int, help="task or queue page offset (default 0)")
     status.add_argument("--shelf", action="store_true",
@@ -201,7 +202,7 @@ def briefing(state: dict, *, observed_at: float | None = None) -> dict:
                            else "owner signatures" if state["owner_key"] else "sealed")}
 
 
-def read_state_head(record: Record) -> tuple[dict, str]:
+def read_state_head(record: Record, *, allow_event_fallback: bool = True) -> tuple[dict, str]:
     """Read verified state and its matching journal head without loading events."""
     for _ in range(8):
         before = record.ref(REF)
@@ -209,6 +210,8 @@ def read_state_head(record: Record) -> tuple[dict, str]:
         after = record.ref(REF)
         if before is not None and before == after:
             return state, after
+    if not allow_event_fallback:
+        raise ValueError("journal head kept moving; retry the wake brief")
     state, _, head = record.read()
     return state, head
 
@@ -262,6 +265,17 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         return {"changed": state["sequence"] > args.after, "through": state["sequence"],
                 "head": head, "note": "Resident process waited; no model call was required."}
     if command == "status":
+        if args.wake_backlog is not None:
+            if (args.tasks or args.queue or args.shelf
+                    or any(value is not None for value in (
+                        args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
+                        args.limit, args.offset, args.after, args.scale, args.standing))):
+                raise ValueError("status --wake-backlog cannot be combined with other status options")
+            if not hasattr(args, "actor"):
+                raise ValueError("status --wake-backlog requires --as with a known resident")
+            from .wake_backlog import wake_backlog
+            state, head = read_state_head(record, allow_event_fallback=False)
+            return wake_backlog(state, head, args.actor, args.wake_backlog)
         if args.snapshot is not None or args.since is not None:
             if (args.tasks or args.queue or args.shelf or args.idea is not None
                     or any(value is not None for value in
@@ -297,7 +311,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                                   limit=10 if args.limit is None else args.limit,
                                   offset=0 if args.offset is None else args.offset)
         if hasattr(args, "actor"):
-            raise ValueError("status --as requires --idea or --queue")
+            raise ValueError("status --as requires --idea or --queue or --wake-backlog")
         if args.shelf:
             if args.tasks or args.offset is not None:
                 raise ValueError("status --shelf cannot be combined with --tasks or --offset")
