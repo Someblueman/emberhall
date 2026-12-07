@@ -209,11 +209,13 @@ class CustodianTests(HouseCase):
                 self.exchange(raw=json.dumps(self.request()).encode(encoding), success=False)
 
     def test_closed_response_pipe_exits_cleanly(self):
+        # The server deadline is 15s; the parent wait must outlast it with
+        # margin under parallel suite load.
         process = self.server()
         process.stdout.close()
         process.stdout = None
         request = self.append_request("say", {"text": "Accepted without receipt"}, "lost-response")
-        _, err = process.communicate(json.dumps(request).encode(), timeout=5)
+        _, err = process.communicate(json.dumps(request).encode(), timeout=20)
         self.assertEqual(process.returncode, 2, err.decode())
         self.assertNotIn(b"Exception ignored", err)
         receipt = self.exchange(self.request("receipt", {"id": "lost-response"}))["result"]
@@ -253,7 +255,9 @@ class CustodianTests(HouseCase):
         fake_git = hostile / "git"
         fake_git.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 42\n")
         fake_git.chmod(0o755)
-        self.exchange(env={"HOME": str(hostile), "PATH": str(hostile)})
+        # An ordinary exchange, not a deadline test: give the server a
+        # generous bound so parallel suite load cannot fire its deadline.
+        self.exchange(env={"HOME": str(hostile), "PATH": str(hostile)}, timeout="60")
         self.assertFalse(marker.exists())
 
     def test_read_boundaries_and_unknown_receipts_are_structured_errors(self):
