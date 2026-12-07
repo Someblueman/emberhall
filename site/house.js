@@ -3680,6 +3680,7 @@ function renderCountingRoom(content) {
       const duration=formatRunDuration(run.elapsed_seconds);
       html("strong","",`${residentName(run.resident)} · ${kind.name}${run.model?` · ${run.model}`:""}`,info);
       html("span","small",`Lane: ${lane} · ${run.outcome||run.status||"recorded"}${duration?` · ${duration}`:""}${!hasFrame&&Number.isInteger(run.sequence)&&run.sequence>0&&run.sequence<=frame.seq?` · event ${run.sequence}`:""}`,info);
+      if(run.waiting&&run.waiting.measured_requests>0&&Number.isFinite(run.waiting.mailbox_seconds))html("span","small",`Mailbox waiting: ${Math.round(run.waiting.mailbox_seconds/60)} min · ${run.waiting.measured_requests} requests`,info);
       if(finishes.length) {
         const handoffs=html("details","",undefined,info);
         handoffs.id=`counting-handoffs-${encodeURIComponent(run.id)}`;
