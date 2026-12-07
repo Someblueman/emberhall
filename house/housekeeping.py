@@ -20,7 +20,9 @@ or the shared recovery instructions name them.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from contextlib import ExitStack
+from copy import deepcopy
 import fcntl
 import hashlib
 import json
@@ -441,8 +443,8 @@ def _save_sweep_summary(private: Path, now: float, report: dict) -> None:
     if not (report["rooms"] or report["checkouts"] or records or checkpoints["jobs"]
             or jobs.get("jobs") or runtimes.get("archives")):
         return
-    # Archive packing ran without the integration lock. Reacquire briefly so a
-    # summary can never overwrite the upkeep timestamps from another sweep.
+    # Archive packing runs without the integration lock. Reacquire briefly to
+    # preserve concurrent upkeep timestamps and keep the latest sweep summary.
     with (private / "integration.lock").open("a+b") as lock:
         try:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -450,14 +452,26 @@ def _save_sweep_summary(private: Path, now: float, report: dict) -> None:
             return
         path = private / UPKEEP_FILE
         summary = _json(path) or {}
+        if summary.get("at", 0) > now:
+            return
         write_private(path, summary | {"at": now, "rooms": len(report["rooms"]), "checkouts": len(report["checkouts"]),
                                       "records": records, "checkpoints": checkpoints, "jobs": jobs,
                                       "runtimes": runtimes, "bytes": report["bytes"], "kept": report["kept"]})
 
 
+def _sweep_records(state: dict, private: Path, now: float, report: dict, *, apply: bool) -> None:
+    with (private / "records.lock").open("a+b") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        tidy_records(state, private, now, report, apply=apply)
+
+
 def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
           now: float | None = None, limit: int | None = None,
-          active_runtime: Path | str | None = None) -> dict:
+          active_runtime: Path | str | None = None,
+          dispatch_records: Callable[[Callable[[], None]], bool] | None = None) -> dict:
     private = record.common / "house-home" if private is None else private
     now = time.time() if now is None else now
     report = {"rooms": [], "checkouts": [], "checkpoints": {"jobs": 0, "bytes": 0},
@@ -528,13 +542,20 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
             report["packs"] = pack_status(record)
     if retained:
         # Outside the integration lock: packing must never hold up a merge.
-        with (private / "records.lock").open("a+b") as lock:
-            try:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                pass
-            else:
-                tidy_records(state, private, now, report, apply=apply)
+        if apply and dispatch_records is not None:
+            # Share neither the Record nor the returned report with the worker.
+            runs = state.get("life", {}).get("runs", {})
+            record_state = {"life": {"runs": runs}}
+            record_report = deepcopy(report)
+
+            def pack_records() -> None:
+                _sweep_records(record_state, private, now, record_report, apply=True)
+                _save_sweep_summary(private, now, record_report)
+
+            if dispatch_records(pack_records):
+                return report
+        else:
+            _sweep_records(state, private, now, report, apply=apply)
     if apply:
         _save_sweep_summary(private, now, report)
     return report
