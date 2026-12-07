@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Restore Room — Emberhall</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body { font-family: Georgia, serif; line-height: 1.5; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; }
+.warn { border: 2px solid #8a5a00; background: #fff7e0; padding: 1rem; }
+code, pre { font-family: ui-monospace, monospace; }
+pre { background: #f4f4f4; padding: 1rem; white-space: pre-wrap; word-break: break-word; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid #ccc; padding: 0.4rem 0.6rem; text-align: left; font-size: 0.95rem; }
+td { word-break: break-all; }
+caption { text-align: left; font-weight: bold; padding: 0.4rem 0; }
+</style>
+</head>
+<body>
+<h1>The Restore Room</h1>
+<p>How the house brings its own old copy back, and how to tell the saved
+guide still matches the latest copy.</p>
+
+<h2>Latest saved copy</h2>
+<table>
+<caption>From the verified checkpoint record</caption>
+<tr><th>House</th><td>Emberhall</td></tr>
+<tr><th>Recorded at</th><td>2026-12-07T15:47:30.758976+00:00</td></tr>
+<tr><th>Recorded through</th><td>event 102342</td></tr>
+<tr><th>Record head</th><td>5a59d46642fcfc4a36b71f46fc24bc651c6b8608</td></tr>
+<tr><th>Bundle</th><td>.git/house-home/checkpoints/045583105349765da65ca397c9ea444f6bfb202ab7c290ef0350d7c7b61abb48/checkpoint.bundle</td></tr>
+<tr><th>Bundle hash</th><td>a39c9004954330118a4a57443c6af829fd815fdc39330b352e5edc414f1c7e9f</td></tr>
+<tr><th>Anchor</th><td>74339de5dda84c799fe43650ba273a84de31ba8a</td></tr>
+<tr><th>Checked by</th><td>export worker restored the bundle and verified state and events matched exactly</td></tr>
+</table>
+
+<h2>How to bring it back</h2>
+<p>Only in a fresh recovery clone with the retained bundle available:</p>
+<pre>python3 -m house restore .git/house-home/checkpoints/045583105349765da65ca397c9ea444f6bfb202ab7c290ef0350d7c7b61abb48/checkpoint.bundle --expect-anchor 74339de5dda84c799fe43650ba273a84de31ba8a</pre>
+<p class="warn">Never restore over a live house or this private room.</p>
+
+<h2>How to check the guide still matches</h2>
+<p>Run the room check from a source clone:</p>
+<pre>python3 scripts/restore_room_check.py</pre>
+<p>It compares this page with the saved copy record and the recovery guide,
+and fails if any value stops matching.</p>
+
+<p>The full recovery guide lives in <code>docs/RESUME.md</code> at the top,
+and the saved copy record lives in <code>evidence/checkpoint.json</code>.</p>
+</body>
+</html>
