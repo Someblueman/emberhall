@@ -85,8 +85,8 @@ class VerifiedJournal:
                     raise InvalidWriterCache("Invalid publication journal event receipt")
                 expected_seq += 1
                 queries.extend((git_object(b"tree", b"100644 event.json\0"+blob).hex(), blob.hex()))
-            response = self.record.git("cat-file", "--batch-check=%(objectname) %(objecttype)",
-                                       data=("\n".join(queries)+"\n").encode()).decode().splitlines()
+            response = self.record.journal_git("cat-file", "--batch-check=%(objectname) %(objecttype)",
+                                               data=("\n".join(queries)+"\n").encode()).decode().splitlines()
             expected = [oid+(" tree" if i % 2 == 0 else " blob") for i, oid in enumerate(queries)]
             if response != expected:
                 raise InvalidWriterCache("Verified journal objects are missing from Git")
@@ -110,7 +110,7 @@ class VerifiedJournal:
         head, anchor = record.ref(REF), record.ref(ANCHOR)
         require(bool(head and anchor), "house not founded/restored; read AGENTS.md")
         self.scope = anchor.encode()+b":"+self.revision.encode()
-        commits = record.git("rev-list", "--reverse", "--first-parent", head).decode().splitlines()
+        commits = record.journal_git("rev-list", "--reverse", "--first-parent", head).decode().splitlines()
         require(bool(commits) and commits[0] == anchor, "foundation anchor mismatch")
         try:
             self.length = self.progress(commits)
@@ -133,8 +133,8 @@ class VerifiedJournal:
         """Limit each verifier call by both Git object bytes and event count."""
         for window in batches(commits, OBJECT_BATCH):
             queries = [value for oid in window for value in (oid, oid+":event.json")]
-            raw = self.record.git("cat-file", "--batch-check=%(objecttype) %(objectsize)",
-                                  data=("\n".join(queries)+"\n").encode()).splitlines()
+            raw = self.record.journal_git("cat-file", "--batch-check=%(objecttype) %(objectsize)",
+                                          data=("\n".join(queries)+"\n").encode()).splitlines()
             require(len(raw) == len(queries), "invalid Git object size stream")
             batch, total = [], 0
             for i, oid in enumerate(window):

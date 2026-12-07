@@ -395,13 +395,15 @@ def new_cache(identity: str) -> dict:
 
 
 def matching_cache(record, cache, events, head):
-    if (cache and cache.get("format") == CACHE_FORMAT and isinstance(cache.get("code"), str)
-            and 0 < cache["context"]["replayed"] <= events
-            and (cache["head"] == head or subprocess.run(
-                ["git", "-C", str(record.root), "merge-base", "--is-ancestor", cache["head"], head],
-                capture_output=True).returncode == 0)):
-        return cache
-    return None
+    if (not cache or cache.get("format") != CACHE_FORMAT or not isinstance(cache.get("code"), str)
+            or not 0 < cache["context"]["replayed"] <= events):
+        return None
+    if cache["head"] != head:
+        try:
+            record.journal_git("merge-base", "--is-ancestor", cache["head"], head)
+        except ValueError:
+            return None
+    return cache
 
 
 def update_lesson_sequences(events, sequences, first, stop):
