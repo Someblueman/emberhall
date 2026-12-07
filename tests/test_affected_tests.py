@@ -88,6 +88,23 @@ class SelectionRules(unittest.TestCase):
         self.assertFalse(result["full"], result["full_reasons"])
         self.assertEqual(["tests.test_tool"], result["tests"])
 
+    def test_prose_mention_does_not_expand_transitive_importers(self):
+        # A house module that only names the path inside a sentence is
+        # documentation, not a reader: its transitive importers stay out.
+        synthetic = dict(SYNTHETIC)
+        synthetic["house/coordinator.py"] = "from . import reader\n"
+        synthetic["house/reader.py"] = "NOTE = 'see staff/names.txt for the list'\n"
+        synthetic["tests/test_coordinator.py"] = "from house import coordinator\nimport unittest\n"
+        graph = MODULE.Graph(synthetic)
+        result = MODULE.select(graph, [("staff/names.txt", "M")])
+        self.assertTrue(result["full"], result)
+
+    def test_direct_importer_of_defining_module_is_selected(self):
+        # A house module that defines the path as a standalone literal is a
+        # reader: its direct importers are selected, transitive ones are not.
+        result = self.picked([("data/names.txt", "M")])
+        self.assertEqual(["tests.test_reader"], result["tests"])
+
     def test_no_changes_selects_nothing(self):
         result = self.picked([])
         self.assertFalse(result["full"])
@@ -113,6 +130,16 @@ class RealRepository(unittest.TestCase):
         result = MODULE.select(self.graph, [("scripts/affected_tests.py", "M")])
         self.assertFalse(result["full"], result["full_reasons"])
         self.assertIn("tests.test_affected_tests", result["tests"])
+
+    def test_skills_readme_narrowing_is_small(self):
+        result = MODULE.select(self.graph, [("docs/skills/README.md", "M")])
+        self.assertFalse(result["full"], result["full_reasons"])
+        self.assertLessEqual(len(result["tests"]), 5, result["tests"])
+
+    def test_house_css_narrowing_is_small(self):
+        result = MODULE.select(self.graph, [("site/house.css", "M")])
+        self.assertFalse(result["full"], result["full_reasons"])
+        self.assertLessEqual(len(result["tests"]), 60, result["tests"])
 
 
 if __name__ == "__main__":
