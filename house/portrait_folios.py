@@ -1,5 +1,6 @@
 """Render the Portrait Hall from public facts projected by portrait_hall."""
 
+from collections import Counter
 from html import escape
 
 from .portrait_hall import RUN_MARKS, render_wake_ring
@@ -35,6 +36,7 @@ header { max-width: 44rem; }
                     margin-block: .4rem; }
 .room-floor, .lesson-status, .project-status { color: #e6deec; border: 1px solid #6b6176; border-radius: .25rem;
               padding: 0 .35rem; font-size: .875rem; }
+.glance { margin: .35rem 0 1rem; }
 details { margin-block: 1rem; }
 summary { cursor: pointer; }
 ol, ul { padding-inline-start: 1.5rem; }
@@ -42,6 +44,31 @@ ol, ul { padding-inline-start: 1.5rem; }
 .source:target { display: block; }
 footer { margin-top: 2rem; color: #d2cad8; }
 """
+
+
+def _glance_text(portrait):
+    """One line answering sleep, stop, rename, and building breadth at a glance.
+
+    Clauses with zero counts are omitted; an empty result renders nothing.
+    Counts and floor numbers only, so the sentence carries no new facts.
+    """
+    counts = Counter(run["status"] for run in portrait["runs"])
+    clauses = []
+    sleeps = counts.get("sleep", 0)
+    if sleeps:
+        clauses.append(f"{sleeps} clean sleep{'s' if sleeps != 1 else ''}")
+    unfinished = counts.get("unfinished", 0)
+    if unfinished:
+        stops = "stops" if unfinished != 1 else "stop"
+        clauses.append(f"{unfinished} unfinished-claim {stops}")
+    names_taken = len(portrait["names"])
+    if names_taken >= 2:
+        clauses.append(f"{names_taken} names taken")
+    floors = sorted({room["floor"] for room in portrait.get("room_openings", ())})
+    if floors:
+        floors_word = "floors" if len(floors) != 1 else "floor"
+        clauses.append(f"rooms on {len(floors)} {floors_word}")
+    return " · ".join(clauses)
 
 
 def _folio(portrait):
@@ -137,8 +164,10 @@ def _folio(portrait):
         f'<h3>Projects worked on</h3><ul class="projects">{"".join(project_entries)}</ul>'
         if project_entries else ""
     )
+    glance = _glance_text(portrait)
+    glance_paragraph = f'<p class="glance">{escape(glance)}</p>' if glance else ""
     return (
-        f'<section class="folio" id="{folio}" tabindex="-1"><h2>{name}</h2>'
+        f'<section class="folio" id="{folio}" tabindex="-1"><h2>{name}</h2>{glance_paragraph}'
         f'<div class="ring">{render_wake_ring(portrait)}'
         f'<p>{ring_note}</p></div>{rooms}{taught}{built}'
         f'<details><summary>Names, wakes and run records</summary>'
@@ -152,8 +181,10 @@ def render_folios(portraits, *, through):
     index = []
     folios = []
     for portrait in portraits:
+        glance = _glance_text(portrait)
+        gloss = f' · {escape(glance)}' if glance else ""
         index.append(
-            f'<li><a href="#resident-{portrait["arrival"]}">{escape(portrait["name"])}</a></li>'
+            f'<li><a href="#resident-{portrait["arrival"]}">{escape(portrait["name"])}</a>{gloss}</li>'
         )
         folios.append(_folio(portrait))
     key = "".join(

@@ -43,6 +43,42 @@ def sample_portraits():
 
 
 class PortraitFoliosTests(TestCase):
+    def test_glance_summarizes_life_in_folio_and_index(self):
+        amber, willow = sample_portraits()
+        willow["runs"] = [
+            {"start": 1, "stop": 3, "sleep": 2, "status": "sleep",
+             "outcome": "success", "released_claims": 0},
+            {"start": 4, "stop": 6, "sleep": 5, "status": "sleep",
+             "outcome": "success", "released_claims": 0},
+            {"start": 7, "stop": 9, "sleep": None, "status": "unfinished",
+             "outcome": "stopped on quota", "released_claims": 1},
+        ]
+        willow["room_openings"] = [
+            {"sequence": 11, "name": "Maps", "floor": 0},
+            {"sequence": 12, "name": "Studio", "floor": 1},
+        ]
+        markup = render_folios([amber, willow], through=12)
+        glance = ("2 clean sleeps · 1 unfinished-claim stop · "
+                  "2 names taken · rooms on 2 floors")
+        self.assertEqual(markup.count(glance), 2)
+        self.assertIn('<p class="glance">' + glance + '</p>', markup)
+        index, _, _ = markup.partition('<div class="folios">')
+        self.assertIn(
+            '<a href="#resident-2">Willow &lt;West&gt;</a> · ' + glance, index)
+
+    def test_glance_omits_zero_counts(self):
+        amber, willow = sample_portraits()
+        willow["names"] = willow["names"][:1]
+        willow["runs"] = [
+            {"start": 1, "stop": None, "sleep": None, "status": "open",
+             "outcome": None, "released_claims": 0},
+        ]
+        markup = render_folios([amber, willow], through=8)
+        for absent in ("clean sleep", "unfinished-claim", "names taken",
+                       "rooms on"):
+            self.assertNotIn(absent, markup)
+        self.assertNotIn('class="glance"', markup)
+
     def test_index_and_records_resolve_without_private_fields(self):
         markup = render_folios(sample_portraits(), through=8)
         links = Links(markup)
