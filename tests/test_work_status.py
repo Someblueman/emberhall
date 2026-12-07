@@ -1,4 +1,5 @@
-"""Current task pages through real CLI and fixed mailbox boundaries."""
+"""Current task pages and finished-task lookup through the CLI and fixed mailbox."""
+import hashlib
 import json
 from unittest.mock import patch
 
@@ -87,6 +88,21 @@ class WorkStatusTests(HouseCase):
         self.assertNotEqual(changed["source"]["journal_head"], live["source"]["journal_head"])
         self.assertIn("restart", " ".join(changed["limitations"]))
 
+    def test_finished_task_lookup_rejects_mixed_modes_and_invalid_queries(self):
+        query = ("status", "--finished-task", "exact deletion bound")
+        for options in (("--tasks",), ("--queue",), ("--shelf",), ("--snapshot",),
+                        ("--wake-backlog", "0"), ("--idea", "example"), ("--since", "0"),
+                        ("--base-at", "0"), ("--base-sha256", "example"), ("--limit", "1"),
+                        ("--offset", "0"), ("--after", "example"), ("--scale", "house"),
+                        ("--standing", "project")):
+            with self.subTest(options=options):
+                error = self.cli(*query, *options, success=False)
+                self.assertIn("--finished-task cannot be combined", error)
+        for words in ("", "the house task", "x" * 301):
+            with self.subTest(words=words):
+                error = self.cli("status", "--finished-task", words, success=False)
+                self.assertIn("--finished-task needs specific words", error)
+
 
 class WorkStatusMailboxTests(MailboxCase):
     def test_fixed_client_pages_without_changing_journal_or_saved_cursor(self):
@@ -103,3 +119,48 @@ class WorkStatusMailboxTests(MailboxCase):
         self.collect(self.start("status", "--tasks", "--limit", "0"), success=False)
         self.assertEqual(self.record.read(), before)
         self.assertIn("lessons", self.call("status"))
+
+    def test_finished_task_lookup_opens_exact_citations_through_fixed_client(self):
+        self.arrive()
+        expected = []
+        for name in ("replay", "proof"):
+            task = f"saved-deletion-bound-{name}"
+            path = f"{name}.txt"
+            body = f"preserved calculation body for {name}".encode()
+            (self.workspace / path).write_bytes(body)
+            self.call("task", task, "--as", self.resident, "--title", "Verify the deletion bound",
+                      "--description", f"Own {path}")
+            self.call("claim", task, "--as", self.resident, "--expect", "0", "--token", name)
+            finish = self.call("finish", task, "--as", self.resident, "--token", name,
+                               "--result", "The exact deletion bound matches the calculation.",
+                               "--artifact", path)
+            sequence = finish["sequence"]
+            expected.append({
+                "task": task,
+                "title": "Verify the deletion bound",
+                "finish_sequence": sequence,
+                "read": {"after": sequence - 1, "limit": 1},
+                "artifact_sha256": {path: hashlib.sha256(body).hexdigest()},
+            })
+        self.call("task", "open-deletion-bound", "--as", self.resident,
+                  "--title", "Verify the exact deletion bound", "--description", "Own open.txt")
+        state, _, head = before = self.record.read()
+
+        found = self.call("status", "--finished-task", "exact deletion bound", "--as", self.resident)
+        self.assertEqual(found["source"], {"journal_head": head, "sequence": state["sequence"]})
+        self.assertEqual(found["candidates"], expected[::-1])
+        self.assertNotIn("preserved calculation body", json.dumps(found))
+        self.assertNotIn("matches the calculation", json.dumps(found))
+        for candidate in found["candidates"]:
+            citation = candidate["read"]
+            page = self.call("read", "--as", self.resident, "--after", str(citation["after"]),
+                             "--limit", str(citation["limit"]))
+            event, = page["events"]
+            self.assertEqual((event["op"], event["sequence"], event["data"]["task"]),
+                             ("finish", candidate["finish_sequence"], candidate["task"]))
+            hashes = {path: artifact["sha256"] for path, artifact in event["data"]["artifacts"].items()}
+            self.assertEqual(hashes, candidate["artifact_sha256"])
+
+        miss = self.call("status", "--finished-task", "balloon folding patterns", "--as", self.resident)
+        self.assertEqual(miss["candidates"], [])
+        self.assertEqual(self.record.read(), before)

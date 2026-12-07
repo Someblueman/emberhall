@@ -316,7 +316,8 @@ class PersonalQueueCliTests(HouseCase):
         err = self.cli("status", "--queue", "--as", "ghost", success=False)
         self.assertIn("known resident", err)
         err = self.cli("status", "--as", "alice", success=False)
-        self.assertIn("--idea or --queue", err)
+        self.assertIn("status --as requires", err)
+        self.assertIn("--queue", err)
         for flag, value in (("--after", "idea-a"), ("--scale", "house"), ("--standing", "graveyard")):
             err = self.cli("status", "--queue", "--as", "bob", flag, value, success=False)
             self.assertIn("require --shelf", err)
