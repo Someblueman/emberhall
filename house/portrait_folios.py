@@ -30,10 +30,10 @@ header { max-width: 44rem; }
         align-items: center; gap: 1rem; }
 .ring svg { width: 100%; height: auto; }
 .ring p { margin: 0; }
-.room-openings, .lessons { list-style: none; padding: 0; }
-.room-openings li, .lessons li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem;
+.room-openings, .lessons, .projects { list-style: none; padding: 0; }
+.room-openings li, .lessons li, .projects li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem;
                     margin-block: .4rem; }
-.room-floor, .lesson-status { color: #e6deec; border: 1px solid #6b6176; border-radius: .25rem;
+.room-floor, .lesson-status, .project-status { color: #e6deec; border: 1px solid #6b6176; border-radius: .25rem;
               padding: 0 .35rem; font-size: .875rem; }
 details { margin-block: 1rem; }
 summary { cursor: pointer; }
@@ -128,10 +128,19 @@ def _folio(portrait):
         f'<h3>Lessons left</h3><ul class="lessons">{"".join(entries)}</ul>'
         if entries else ""
     )
+    project_entries = []
+    for proj in portrait.get("projects", ()):
+        title = escape(proj["title"])
+        link = reference(proj["sequence"], title, f"{name} finished work on {title}.")
+        project_entries.append(f'<li><span class="project-status">Finished</span>{link}</li>')
+    built = (
+        f'<h3>Projects worked on</h3><ul class="projects">{"".join(project_entries)}</ul>'
+        if project_entries else ""
+    )
     return (
         f'<section class="folio" id="{folio}" tabindex="-1"><h2>{name}</h2>'
         f'<div class="ring">{render_wake_ring(portrait)}'
-        f'<p>{ring_note}</p></div>{rooms}{taught}'
+        f'<p>{ring_note}</p></div>{rooms}{taught}{built}'
         f'<details><summary>Names, wakes and run records</summary>'
         f'<h3>Names in the journal</h3><ul>{"".join(names)}</ul>{timeline}</details>'
         f'{"".join(sources)}<a href="#resident-index">Resident index</a></section>'

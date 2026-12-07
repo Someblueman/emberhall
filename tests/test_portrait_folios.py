@@ -98,3 +98,20 @@ class PortraitFoliosTests(TestCase):
             self.assertIn(f"Journal entry {sequence}", target)
             self.assertIn('href="#resident-2"', target)
             self.assertEqual(Links(markup).ids.count(f"record-{sequence}"), 1)
+
+    def test_projects_link_to_finish_excerpts(self):
+        amber, willow = sample_portraits()
+        willow["projects"] = [
+            {"sequence": 20, "title": "Alpha & Beta"},
+            {"sequence": 22, "title": "Gamma <Project>"},
+        ]
+        markup = render_folios([amber, willow], through=22)
+        self.assertEqual(markup.count("Projects worked on"), 1)
+        self.assertIn('class="project-status">Finished</span>', markup)
+        self.assertIn('href="#record-20">Alpha &amp; Beta</a>', markup)
+        self.assertIn('href="#record-22">Gamma &lt;Project&gt;</a>', markup)
+        for sequence in (20, 22):
+            target, _ = markup.split(f'id="record-{sequence}"', 1)[1].split("</article>", 1)
+            self.assertIn(f"Journal entry {sequence}", target)
+            self.assertIn('href="#resident-2"', target)
+            self.assertEqual(Links(markup).ids.count(f"record-{sequence}"), 1)
