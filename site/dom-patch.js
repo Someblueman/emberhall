@@ -87,7 +87,8 @@
     if (isEditable && isFocused) {
       savedSel = {
         start: typeof live.selectionStart === 'number' ? live.selectionStart : null,
-        end: typeof live.selectionEnd === 'number' ? live.selectionEnd : null
+        end: typeof live.selectionEnd === 'number' ? live.selectionEnd : null,
+        direction: live.selectionDirection
       };
     }
     if (live.attributes && next.attributes) {
@@ -126,7 +127,7 @@
     if (isEditable && isFocused) {
       live.value = savedValue;
       if (savedSel && savedSel.start !== null && live.setSelectionRange) {
-        live.setSelectionRange(savedSel.start, savedSel.end);
+        live.setSelectionRange(savedSel.start, savedSel.end, savedSel.direction);
       } else if (savedSel && savedSel.start !== null && live.selectionStart !== undefined) {
         live.selectionStart = savedSel.start;
         live.selectionEnd = savedSel.end;
@@ -160,12 +161,15 @@
     var doc = ownerDoc(parent);
     var active = activeElement(doc);
     var containsFocus = !!(active && (active === node || node.contains && node.contains(active)));
-    if (node.moveBefore && before !== undefined) {
+    if (node.parentNode === parent && typeof parent.moveBefore === 'function') {
       try {
-        node.moveBefore(parent, before || null);
+        parent.moveBefore(node, before || null);
         return;
       } catch (e) { /* fall through to insertBefore */ }
     }
+    var start = containsFocus ? active.selectionStart : null;
+    var end = containsFocus ? active.selectionEnd : null;
+    var direction = containsFocus ? active.selectionDirection : undefined;
     if (parent.insertBefore) {
       parent.insertBefore(node, before || null);
     } else if (parent.appendChild) {
@@ -174,11 +178,9 @@
     /* insertBefore would blur in a real browser; restore focus and
      * caret on the same node so reordered lists stay put. */
     if (containsFocus && active && active.focus) {
-      var start = active.selectionStart;
-      var end = active.selectionEnd;
       active.focus({ preventScroll: true });
       if (typeof start === 'number' && active.setSelectionRange) {
-        active.setSelectionRange(start, end);
+        active.setSelectionRange(start, end, direction);
       } else if (typeof start === 'number' && active.selectionStart !== undefined) {
         active.selectionStart = start;
         active.selectionEnd = end;
