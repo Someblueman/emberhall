@@ -1,12 +1,13 @@
 """Real mailbox reads in controlled coordinator phases, not live latency claims."""
 import json
 import subprocess
+from threading import Event
 import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from house import home, mailbox_jobs
+from house import home, housekeeping, mailbox, mailbox_archive, mailbox_jobs, providers
 from house.record import REF
 from tests import test_mailbox as fixtures
 
@@ -223,6 +224,73 @@ class MailboxFairnessTests(fixtures.MailboxCase):
         self.reply(key)
         inbox.assert_not_called()
         cleanup.assert_not_called()
+
+    def test_closed_record_packing_does_not_block_mailbox_replies(self):
+        private = self.coordinator.private
+        run, key = "a" * 32, "a" * 64
+        folder = private / run
+        (folder / "mailbox").mkdir(parents=True)
+        receipt_path = folder / "mailbox" / (key + ".json")
+        receipt_path.write_text(json.dumps({"queued_at": 1.0, "response_ready_at": 2.0,
+            "request": {"argv": ["read"]}, "response": {"ok": True}}))
+        log = folder / "stdout.jsonl"
+        log.write_text('{"type":"fixture"}\n')
+        original_receipt = mailbox.lookup_receipt(private, run, key)
+        original_files = {f"mailbox/{receipt_path.name}": receipt_path.read_bytes(),
+                          "logs/stdout.jsonl": log.read_bytes()}
+
+        state = self.record.read_state()
+        state["life"]["runs"][run] = {"status": "completed", "ended_at": 1.0}
+        state["maintenance"] = {"migrations": {providers.HOUSEKEEPING: {}}}
+        sweep = housekeeping.sweep
+        migrate = mailbox_archive.migrate_closed_run
+        packing, release = Event(), Event()
+
+        def sweep_with_old_run(record, *args, **kwargs):
+            with patch.object(record, "read_state", return_value=state):
+                return sweep(record, *args, **kwargs)
+
+        def pause_packing(*args, **kwargs):
+            packing.set()
+            if not release.wait(10):
+                raise TimeoutError("test never released archive packing")
+            return migrate(*args, **kwargs)
+
+        with patch.object(self.coordinator, 'reap', return_value=[]), \
+             patch.object(self.coordinator, 'resolve_completed_help'), \
+             patch('house.publication_worker.tick'), \
+             patch('house.housekeeping._git_upkeep', return_value={}), \
+             patch('house.housekeeping.sweep', side_effect=sweep_with_old_run), \
+             patch('house.mailbox_archive.migrate_closed_run', side_effect=pause_packing) as archive:
+            self.coordinator.next_poll = float("inf")
+            try:
+                self.coordinator.tick(start=False)
+                self.assertTrue(packing.wait(5), "archive worker did not start")
+                worker = self.coordinator.record_sweep_worker
+                self.assertTrue(worker.is_alive())
+                read = self.pending_read()
+                write = self.raw(["say", "--as", self.resident, "Fixture reply during packing"])
+                self.coordinator.next_housekeeping = 0
+                self.coordinator.tick(start=False)
+                self.reply(read)
+                self.reply(write)
+                self.assertIs(self.coordinator.record_sweep_worker, worker)
+                self.assertTrue(worker.is_alive())
+                self.assertTrue(receipt_path.exists())
+            finally:
+                release.set()
+                if self.coordinator.record_sweep_worker is not None:
+                    self.coordinator.record_sweep_worker.join(10)
+
+        self.assertFalse(worker.is_alive())
+        archive.assert_called_once_with(folder)
+        self.assertFalse(receipt_path.exists())
+        self.assertEqual(mailbox.lookup_receipt(private, run, key), original_receipt)
+        restored = private / "restored"
+        mailbox_archive.restore(mailbox_archive.archive_dir_for(folder), restored)
+        self.assertEqual({name: (restored / name).read_bytes() for name in original_files}, original_files)
+        summary = json.loads((private / housekeeping.UPKEEP_FILE).read_text())
+        self.assertEqual(summary["records"], 1)
 
     def test_removed_runs_are_not_serviced_by_interphase_pass(self):
         self.coordinator.running.clear()

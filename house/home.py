@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -16,6 +17,7 @@ import shutil
 import signal
 import subprocess
 import sys
+from threading import Thread
 import time
 import uuid
 
@@ -1619,6 +1621,7 @@ class Coordinator:
         self.next_poll = 0.0
         self.next_publish_check = 0.0
         self.next_housekeeping = 0.0
+        self.record_sweep_worker: Thread | None = None
         self.next_action_poll = 0.0
         self.action_polls_left = ACTION_POLLS_PER_PASS
         self.focus = None
@@ -2905,6 +2908,22 @@ class Coordinator:
             except OSError:
                 pass
 
+    def start_record_sweep(self, pack_records: Callable[[], None]) -> bool:
+        if self.record_sweep_worker is not None and self.record_sweep_worker.is_alive():
+            return False
+
+        def run() -> None:
+            try:
+                pack_records()
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                write_private(self.private / "housekeeping-records-error.json",
+                              {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
+
+        worker = Thread(target=run, name="closed-record-sweep", daemon=True)
+        worker.start()
+        self.record_sweep_worker = worker
+        return True
+
     @service_trace.traced("tick", batch=True)
     def tick(self, *, start: bool = True, poll: bool = True) -> dict:
         ended = service_trace.call(self, "reap", self.reap)
@@ -3131,8 +3150,9 @@ class Coordinator:
             from . import housekeeping
             try:
                 service_trace.call(self, "housekeeping", housekeeping.sweep, self.record, self.private,
-                                   apply=True, limit=40, active_runtime=self.runtime)
-            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                                   apply=True, limit=40, active_runtime=self.runtime,
+                                   dispatch_records=self.start_record_sweep)
+            except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
                 write_private(self.private / "housekeeping-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
         self.service_mailboxes()
@@ -3142,6 +3162,8 @@ class Coordinator:
         self.stopping = True
         if getattr(self, "restarting", False):
             return
+        if self.record_sweep_worker is not None:
+            self.record_sweep_worker.join()
         try:
             self.reap()
         finally:
