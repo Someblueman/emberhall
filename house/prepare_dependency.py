@@ -37,7 +37,7 @@ def path_parts(name: str) -> tuple[str, ...]:
 
 
 def prepare(workspace: Path, parent: Path, run: str, expected: str,
-            actor: str, request: str, owned: list[str]) -> dict:
+            actor: str, request: str, owned: list[str], *, record_for_run: str | None = None) -> dict:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", run) or not re.fullmatch(r"[0-9a-f]{40}", expected):
         raise ValueError("give one stopped run and its full expected contribution hash")
     workspace = workspace.resolve()
@@ -79,6 +79,7 @@ def prepare(workspace: Path, parent: Path, run: str, expected: str,
     if relative not in (name, f".git/{name}"):
         raise ValueError("unexpected fixed-channel export path")
     patch_path = workspace / relative
+    declaration = {}
     with os.fdopen(os.open(patch_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as patch:
         info = os.fstat(patch.fileno())
         if (not stat.S_ISREG(info.st_mode) or info.st_size != receipt.get("patch_bytes")
@@ -92,12 +93,33 @@ def prepare(workspace: Path, parent: Path, run: str, expected: str,
                 "--single-branch", "--", str(workspace), str(copy))
             git(copy, "checkout", "--detach", base)
             git(copy, "apply", "--index", "--binary", "--whitespace=nowarn", "-", patch=patch)
+            if record_for_run is not None:
+                declaration = record_prerequisite(workspace, actor, request, record_for_run,
+                                                  run, expected)
         except BaseException:
             shutil.rmtree(scratch)
             raise
     return {"checkout": str(copy), "starting_source": base, "prerequisite_run": run,
             "prerequisite_source": expected, "patch_sha256": digest,
-            "prerequisite_paths": paths, "owned_paths": owned}
+            "prerequisite_paths": paths, "owned_paths": owned, **declaration}
+
+
+def record_prerequisite(workspace: Path, actor: str, request: str, dependent_run: str,
+                        prerequisite_run: str, source: str) -> dict:
+    data = {"kind": "source-prerequisite", "run": dependent_run,
+            "prerequisite_run": prerequisite_run, "prerequisite_source": source}
+    result = subprocess.run(
+        [str(workspace / ".house-client"), "life", "--as", actor,
+         "--request", request + "-record", "--data", json.dumps(data)],
+        cwd=workspace, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1830,
+    )
+    if result.returncode:
+        raise ValueError(f"fixed-channel prerequisite declaration failed: {result.stderr.strip()[:500]}")
+    receipt = json.loads(result.stdout)
+    sequence = receipt.get("sequence") if isinstance(receipt, dict) else None
+    if type(sequence) is not int or sequence < 1:
+        raise ValueError("fixed-channel prerequisite declaration did not return a journal sequence")
+    return {"recorded_for_run": dependent_run, "declaration_sequence": sequence}
 
 
 def main() -> int:
@@ -107,12 +129,14 @@ def main() -> int:
     parser.add_argument("--as", dest="actor", required=True)
     parser.add_argument("--request", required=True, help="request alias for the fixed channel")
     parser.add_argument("--own", action="append", required=True, help="follow-up path or directory")
+    parser.add_argument("--record-for-run", metavar="RUN",
+                        help="record the verified prerequisite for your active run after preparation")
     parser.add_argument("--parent", type=Path, default=Path(tempfile.gettempdir()),
                         help="existing scratch directory outside the source room")
     args = parser.parse_args()
     try:
         result = prepare(Path.cwd(), args.parent, args.run, args.expect_source,
-                         args.actor, args.request, args.own)
+                         args.actor, args.request, args.own, record_for_run=args.record_for_run)
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         parser.exit(2, f"prepare dependency: {error}\n")
     print(json.dumps(result, indent=2, sort_keys=True))
