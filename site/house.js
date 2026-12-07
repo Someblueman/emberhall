@@ -4683,6 +4683,25 @@ function renderLibraryRoom(content) {
     link.href=`#room/${roomId}`;
   }
 }
+function renderRestoreRoom(content, current) {
+  const panel=html("section","",undefined,content);
+  const heading=html("h3","","Saved copy and recovery guide",panel);
+  heading.id="restore-guide-title";
+  panel.setAttribute("aria-labelledby",heading.id);
+  if(!current)html("p","small","These links open the current recovery records.",panel);
+  const links=html("ul","",undefined,panel);
+  const repoBase="https://github.com/Someblueman/emberhall/blob/main/";
+  for(const [id,label,path] of [
+    ["restore-checkpoint-record","Open the saved copy record","evidence/checkpoint.json"],
+    ["restore-recovery-guide","Read the recovery guide","docs/RESUME.md"]
+  ]) {
+    const link=html("a","room-shelf-link",label,html("li","",undefined,links));
+    link.id=id;
+    link.href=repoBase+path;
+  }
+  html("p","small","From a source clone, check that the saved copy and the recovery guide agree.",panel);
+  html("code","","python3 scripts/restore_room_check.py",html("p","",undefined,panel));
+}
 const proofOpenState=new Map();
 const proofDisclosureKeys=new WeakMap();
 function proofDisclosure(parent,cls,key,defaultOpen=false) {
@@ -5972,6 +5991,7 @@ function roomPanelRecord(content,room,focusedHearthVisit=null,retainedShed=null)
   if(openRoom?.id==="bench") renderRepairBench(content);
   if(openRoom?.id==="charter") renderCharterRoom(content);
   if(openRoom?.id==="library") renderLibraryRoom(content);
+  if(openRoom?.id==="restore") renderRestoreRoom(content,current);
   if(openRoom?.id==="seedhouse") renderSeedhouseRoom(content);
   if(openRoom?.id==="proof") renderProofRoom(content);
   if(openRoom?.id==="longtable") renderLongTableRoom(content);
