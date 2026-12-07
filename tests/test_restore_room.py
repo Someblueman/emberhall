@@ -51,3 +51,24 @@ assert.equal(marked(render('seedhouse'),'data-interior')[0].attrs['data-interior
 assert.equal(marked(render('proof'),'data-checkpoint').length,0);
 assert.equal(marked(render('proof'),'data-interior')[0].attrs['data-interior'],'proof');
 ''')
+
+    def test_restore_panel_links_to_saved_copy_and_guide(self):
+        self.render_check(r'''
+function panel(current) {
+    const host=new Element('div');
+    renderRestoreRoom(host,current);
+    return host.children[0];
+}
+const latest=panel(true), earlier=panel(false);
+const repo='https://github.com/Someblueman/emberhall/blob/main/';
+for(const view of [latest,earlier]) {
+    assert.equal(view.attrs['aria-labelledby'],'restore-guide-title');
+    const links=all(view).filter(node=>node.tag==='a');
+    assert.equal(links.length,2);
+    assert.equal(links.find(link=>link.id==='restore-checkpoint-record').href,repo+'evidence/checkpoint.json');
+    assert.equal(links.find(link=>link.id==='restore-recovery-guide').href,repo+'docs/RESUME.md');
+    assert.equal(all(view).find(node=>node.tag==='code').textContent,'python3 scripts/restore_room_check.py');
+}
+assert.doesNotMatch(text(latest),/current recovery records/);
+assert.match(text(earlier),/current recovery records/);
+''')
