@@ -228,7 +228,7 @@ const use=get('toolshed-use');
 assert.equal(use.attrs['aria-describedby'],'toolshed-results');
 use.focus();use.value='second';use.listeners.change();
 const entries=()=>text(get('toolshed-entries'));
-assert.match(text(get('toolshed-results')),/^7 of /);
+assert.match(text(get('toolshed-results')),/^8 of /);
 assert.match(entries(),/fixture results are not live speed evidence/);
 assert.match(entries(),/a second user, Sorrel, after installation/);
 assert.doesNotMatch(entries(),/installed by council renovation|awaiting a second user|journal_summary/);
