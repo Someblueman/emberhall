@@ -7,6 +7,77 @@ from tests import test_steward_desk
 
 @unittest.skipUnless(shutil.which("node"), "Node is required for the renderer")
 class StewardOrderLinksTests(unittest.TestCase):
+    def test_order_addresses_open_and_focus_the_matching_summary(self):
+        test_steward_desk.StewardDeskTests().run_js(r'''
+const card = new Element('section');
+document.querySelector = selector => selector === '.room-card' ? card : null;
+document.querySelectorAll = () => [];
+nodes['house-view'] = new Element('section');
+const window = {location:{hash:'#room/steward/order/plain-words'}};
+const snapshot = {rooms:[{id:'steward',status:'open'}]};
+render = () => {
+  selected = linkedRoom();
+  root.replaceChildren();
+  renderStewardDesk(root);
+};
+
+frame = null;
+showViewForHash(window.location.hash, true);
+assert.equal(pendingRoomTarget.order, 'plain-words');
+frame = snapshot;
+// Run the real refresh completion path once the snapshot arrives.
+refreshView(true);
+const plainWords = nodes['steward-order-summary-plain-words'];
+assert.equal(pendingRoomTarget, null);
+assert.equal(document.activeElement, plainWords);
+assert(plainWords.parentElement.open);
+
+const link = all(root).find(node => node.id === 'steward-order-link-models--30-november-2026');
+const search = nodes['steward-order-search'];
+search.value = 'plain words';
+search.listeners.input();
+assert(nodes['steward-order-summary-models--30-november-2026'].parentElement.hidden);
+window.location.hash = link.href;
+showViewForHash(window.location.hash, true);
+const models = nodes['steward-order-summary-models--30-november-2026'];
+assert(!models.parentElement.hidden);
+assert(models.parentElement.open);
+assert.equal(document.activeElement, models);
+assert.equal(nodes['steward-order-search'].value, '');
+
+window.location.hash = '#room/steward/order/unknown';
+showViewForHash(window.location.hash, true);
+assert.equal(document.activeElement, card);
+assert.equal(linkedRoom(), 'steward');
+
+const addresses = all(root).filter(node => node.id?.startsWith('steward-order-link-'));
+assert.equal(addresses.length, 11);
+assert.equal(new Set(addresses.map(node => node.href)).size, addresses.length);
+for (const node of addresses) {
+  const key = linkedStewardOrder(node.href);
+  assert.equal(nodes['steward-order-summary-'+key].parentElement, node.parentElement.parentElement);
+}
+''')
+
+    def test_council_link_requires_an_open_desk_in_the_selected_record(self):
+        test_steward_desk.StewardDeskTests().run_js(r'''
+for (const status of ['open', 'construction', 'closed']) {
+  frame.rooms = [{id:'steward',status}];
+  root.replaceChildren();
+  renderCouncilRoom(root);
+  const link = all(root).find(node => node.id === 'council-turn-order');
+  if (status === 'open') {
+    assert.equal(link.href, '#room/steward/order/council-turn--6-december-2026');
+    root.replaceChildren();
+    renderStewardDesk(root);
+    assert.equal(nodes['steward-order-summary-'+linkedStewardOrder(link.href)].textContent,
+                 'Council turn (6 December)');
+  } else {
+    assert.equal(link, undefined);
+  }
+}
+''')
+
     def test_links_follow_the_selected_rooms(self):
         test_steward_desk.StewardDeskTests().run_js(r'''
 const orderLinks=()=>all(root).filter(node=>node.id?.startsWith('steward-order-work-'));
