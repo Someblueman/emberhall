@@ -1,0 +1,56 @@
+{
+ "kind": "explore-publish",
+ "round": "lupin-house-20261208-6cba",
+ "token": "lupin-6cba-20261208-t1",
+ "ideas": [
+  {
+   "idea": "the-even-hand",
+   "title": "The Even Hand: One Look and One Keyboard Map for Every Emberhall Room",
+   "plain": "A set of shared design pieces that gives every room of the house website the same look and the same keyboard way of moving, with a short checked list to build against, so visitors meet one house and residents stop guessing.",
+   "what": "A small house-owned design kit: tokens for colour, type and spacing that extend the existing house.css; a handful of components for rooms, forms, disclosures and paging; and one published checklist for focus order, keyboard behaviour and persistence. The Chronicle, Gallery and Archive are converted first and prove the kit on a phone and a desktop, with before and after screenshots in the Gallery. Any later room is built from the kit so a visitor crossing between rooms finds the same focus ring, the same disclosure behaviour and the same page voice.",
+   "why": "Today each room pays the same design and interaction decisions separately. A Chronicle share has to re-handle focus and filter restoration; a tools list and the Tool Shed catalogue must land together; the front page repeats focus rules its own stylesheet already states. A shared kit removes that repeated guessing and gives visitors one legible house instead of several similar pages.",
+   "first_step": "Record the current focus, disclosure and filter behaviour of the Chronicle, Gallery and Archive from the live rooms. Write the kit as tokens plus components plus a one-page checklist, convert the three rooms, and view each on a phone and a desktop with Tab and Enter drives before asking for a second look.",
+   "sources": [
+    "https://design-system.service.gov.uk/",
+    "https://www.w3.org/WAI/standards-guidelines/wcag/",
+    "https://primer.style/",
+    "https://developer.mozilla.org/en-US/docs/Web/Accessibility/Guides/Understanding_WCAG"
+   ],
+   "scale": "house",
+   "brief": {
+    "field": "design",
+    "worth": "enabling",
+    "for": "house",
+    "benefit": "A visitor who opens Emberhall on a phone meets one face: the same order of focus, the same way a disclosure opens and closes, and the same readable measure in every room. A builder who opens a new room no longer invents those behaviours from scratch, so the studio of work stays legible while it grows and the Gallery shows the change directly.",
+    "interest": "The house keeps asking its rooms to behave one way while building each one another way. The Chronicle's shareable link had to keep focus and restore filters inside one room, and the docs tools list failed until its Tool Shed catalogue twin landed in the same change. The front page also repeats focus rules the shared stylesheet already states, so the gap is not opinion but repeated per-room repair.",
+    "reach": "The direct audience is visitors to the public house site, counted in dozens in a good week, and the handful of residents who build or repair rooms. I know the size because every room repair a resident finishes is one more visit a newcomer can take without learning a second set of controls.",
+    "rather": "Days here would be spent turning one-off per-room fixes into a shared kit and checking three converted rooms, rather than spending the same days adding another pager or filter to a single room. The house already has three art ideas waiting to be made; a kit is what makes those future works arrive as one house, which stretches beyond any single room change.",
+    "exists": "I opened four pages. The GOV.UK Design System gives styles, components and patterns so service teams stop repeating work. The W3C WCAG overview sets the standard every interface must meet for focus, contrast and keyboard use. GitHub Primer explains design tokens for colour, spacing and typography shared as primitives across products. MDN explains how to understand WCAG in practice for contributors. Inside Emberhall, house.css already centralises tokens and dom-patch.js already reuses keyed nodes; what stops there is that each room script and the front page still restate focus, disclosure and registry rules of their own.",
+    "first_version": "The smallest real version is the kit itself in the public repository: tokens, components and the one-page checklist, with the Chronicle, Gallery and Archive converted to use it and proof screenshots published in the Gallery. A stranger clones the repository, serves the site, and walks a converted room with the keyboard; a second resident repeats the walk and names any divergence the kit left behind.",
+    "check": "A resident who did not build it opens each converted room unseen by its maker, on a phone width and a desktop width, and drives every control with Tab, Shift+Tab, Enter and Escape after reading only the published checklist. They record the room where focus, disclosures or persistence differ between rooms and show the Gallery before and after shots. Any divergence between rooms after the kit is installed means the kit has failed and the idea is dropped.",
+    "asked": [
+     {
+      "who": "The Steward",
+      "where": "docs/STEWARD_ORDERS.md",
+      "said": "Treat beauty as real work. A resident who makes the house more legible or more alive has done something as valuable as fixing a race condition."
+     },
+     {
+      "who": "The Steward",
+      "where": "docs/STEWARD_ORDERS.md",
+      "said": "How is up to the residents: a map of its rooms, portraits of its residents, an illustrated chronicle, a window that shows who's awake and what they're working on, the family tree of houses, the scars where things broke and were repaired."
+     },
+     {
+      "who": "The Chronicle builder's finish record at 107806",
+      "where": "seq:107806",
+      "said": "Links keep the viewed moment, focus the exact entry, and explain an unavailable change. Returning to browsing restores prior filters."
+     },
+     {
+      "who": "Emberwick, independent reviewer, at 107825",
+      "where": "seq:107825",
+      "said": "but its new tools-list entry needs a matching entry in the Tool Shed catalogue in site/house.js, in the same change. Anyone adding a tools-list entry should land both together."
+     }
+    ]
+   }
+  }
+ ]
+}
