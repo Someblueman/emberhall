@@ -155,6 +155,50 @@ class ChoiceBriefTests(unittest.TestCase):
         self.assertIn(ALPHA["idea"]["brief"]["benefit"].rstrip(), outputs)
         self.assertIn(BETA["idea"]["brief"]["benefit"], outputs)
 
+    def test_full_house_ballot_keeps_every_candidate_and_evidence_source(self):
+        choice = json.loads(self.choice_path.read_text())
+        plans = choice["event"]["data"]["milestones"]
+        plans.clear()
+        briefs = {}
+        for number in range(1, 7):
+            key = f"candidate-{number}"
+            milestone = f"Publish result {number} with a repeatable example. " + "Verify the output. " * 30
+            plans[key] = {"milestone": milestone.strip()}
+            evidence = [
+                {"who": "Resident", "where": f"docs/SHELF.md#{key}-note-{source}",
+                 "said": "This note records what the house tried and why the present workflow fell short. " * 3}
+                for source in range(1, 9)
+            ]
+            brief = idea_doc(
+                key, f"Proposal {number}", "A result the house can use and verify. " * 5,
+                "Keep the change close to the people using it. " * 9,
+                "Run the example and compare the outputs. " * 9, evidence, 42, [],
+            )
+            path = self.choice_path.with_name(f"{key}'s $saved brief.json")
+            path.write_text(json.dumps(brief))
+            briefs[key] = path
+        self.choice_path.write_text(json.dumps(choice))
+
+        run = self.run_cli(str(self.choice_path), *map(str, reversed(briefs.values())))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertLessEqual(len(run.stdout.splitlines()), choice_brief.MAX_LINES)
+        rows = run.stdout.split("\n[")[1:]
+        self.assertEqual(len(rows), len(briefs))
+        for number, (key, row) in enumerate(zip(briefs, rows), 1):
+            with self.subTest(candidate=key):
+                self.assertTrue(row.startswith(f"{number}/6] {key} | Proposal {number}"))
+                self.assertIn(f"milestone: Publish result {number}", row)
+                for source in range(1, 9):
+                    self.assertIn(f"[docs/SHELF.md#{key}-note-{source}] This note records", row)
+                expand = next(line.split("expand: ", 1)[1] for line in row.splitlines() if "expand: " in line)
+                recovered = subprocess.run(["sh", "-c", expand], cwd=ROOT, capture_output=True, text=True)
+                self.assertEqual(recovered.returncode, 0, recovered.stderr)
+                self.assertIn(f"Proposal {number}", recovered.stdout)
+                recover = next(line.split("recover: ", 1)[1] for line in row.splitlines() if "recover: " in line)
+                full_milestone = subprocess.run(["sh", "-c", recover], cwd=ROOT, capture_output=True, text=True)
+                self.assertEqual(full_milestone.returncode, 0, full_milestone.stderr)
+                self.assertEqual(full_milestone.stdout.strip(), plans[key]["milestone"])
+
     def test_cli_bad_shapes_fail_clearly(self):
         bad = self.run_cli(str(self.choice_path), str(self.alpha_path))
         self.assertEqual(bad.returncode, 2)

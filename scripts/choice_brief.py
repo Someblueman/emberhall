@@ -35,10 +35,14 @@ def shorten(text: str, limit: int = FIELD_LIMIT) -> tuple[str, bool]:
     return (text, False) if len(text) <= limit else (text[: limit - 1] + "…", True)
 
 
-def wrap(label: str, value: object, recover: str | None = None) -> list[str]:
-    text, cut = shorten(clean(value))
+def wrap(label: str, value: object, recover: str | None = None, *, compact: bool = False) -> list[str]:
+    limit = WIDTH - len(label) - 2 if compact else FIELD_LIMIT
+    text, cut = shorten(clean(value), limit)
     if not text:
         return []
+    if compact:
+        suffix = f"  recover: {recover}" if cut and recover else ""
+        return [f"{label}: {text}{suffix}"]
     lines = textwrap.wrap(f"{label}: {text}", width=WIDTH, subsequent_indent="  ")
     if cut and recover:
         lines.append(f"  recover: {recover}")
@@ -120,12 +124,52 @@ def idea_of(doc: dict, path: str) -> tuple[str, dict]:
     return idea_id, idea
 
 
+def candidate_lines(doc: dict, path: str, position: str, milestone: str, choice_path: str,
+                    *, compact: bool) -> list[str]:
+    key, idea = idea_of(doc, path)
+    brief = idea.get("brief") if isinstance(idea.get("brief"), dict) else {}
+    title = clean(idea.get("title", "?"))
+    lines = [f"[{position}] {key} | {title}"]
+    milestone_command = shlex.join([
+        "python3", "scripts/choice_brief.py", "--milestone", key, "--", choice_path,
+    ])
+    lines += wrap("milestone", milestone, milestone_command, compact=compact)
+    for field, value in (("plain", idea.get("plain", "")), ("benefit", brief.get("benefit", "")),
+                         ("first_version", brief.get("first_version", ""))):
+        recover = None if compact else idea_command(path, field)
+        lines += wrap(field, value, recover, compact=compact)
+    asked = brief.get("asked")
+    if isinstance(asked, list) and asked:
+        if not compact:
+            lines.append(f"evidence ({len(asked)}):")
+        for number, item in enumerate(asked, 1):
+            if not isinstance(item, dict):
+                continue
+            who = clean(item.get("who", "?"))
+            where = clean(item.get("where", "?"))
+            said, cut = shorten(clean(item.get("said", "")), 80 if compact else 140)
+            label = f"evidence {number}/{len(asked)}:" if compact else f"  {number}."
+            lines.append(f"{label} {who} [{where}] {said}")
+            if cut and not compact:
+                lines.append(f"  recover: {idea_command(path, 'asked')}")
+    else:
+        lines.append("evidence (0): none recorded")
+    checks = checks_of(idea)
+    revision = doc.get("brief_revision")
+    current = [c for c in checks if c.get("brief") == revision]
+    lines.append(f"checks: {len(current)} on current brief {revision} "
+                 f"({len(checks)} total) | expand: {idea_command(path)}")
+    if not compact:
+        lines.append(f"full benefit: {idea_command(path, 'benefit')}")
+    return lines
+
+
 def comparison(choice_doc: dict, choice_path: str, idea_docs: list[tuple[dict, str]],
                replay: bool = False) -> str:
     choice, roster, milestones, sequence, slot = choice_of(choice_doc)
     by_id: dict[str, tuple[dict, str]] = {}
     for doc, path in idea_docs:
-        idea_id, idea = idea_of(doc, path)
+        idea_id, _ = idea_of(doc, path)
         if idea_id in by_id:
             raise ValueError(f"duplicate reply for {idea_id!r}: {by_id[idea_id][1]} and {path}")
         by_id[idea_id] = (doc, path)
@@ -139,47 +183,23 @@ def comparison(choice_doc: dict, choice_path: str, idea_docs: list[tuple[dict, s
             parts.append(f"extra reply for {', '.join(extra)}")
         raise ValueError("; ".join(parts))
     mode = "replay" if replay else "live"
-    head = [f"{choice} | {len(roster)} candidate(s) | {mode}"
-            + (f" | seq {sequence}" if sequence is not None else "")
-            + (f" | slot {slot}" if slot else "")]
-    lines = list(head)
-    for index, key in enumerate(roster, 1):
-        doc, path = by_id[key]
-        idea = doc["idea"]
-        brief = idea.get("brief") if isinstance(idea.get("brief"), dict) else {}
-        title = clean(idea.get("title", "?"))
-        lines.append(f"[{index}/{len(roster)}] {key} | {title}")
-        milestone_command = shlex.join([
-            "python3", "scripts/choice_brief.py", "--milestone", key, "--", choice_path,
-        ])
-        lines += wrap("milestone", milestones.get(key, ""), milestone_command)
-        lines += wrap("plain", idea.get("plain", ""), idea_command(path, "plain"))
-        lines += wrap("benefit", brief.get("benefit", ""), idea_command(path, "benefit"))
-        lines += wrap("first_version", brief.get("first_version", ""), idea_command(path, "first_version"))
-        asked = brief.get("asked")
-        if isinstance(asked, list) and asked:
-            lines.append(f"evidence ({len(asked)}):")
-            for number, item in enumerate(asked, 1):
-                if not isinstance(item, dict):
-                    continue
-                who = clean(item.get("who", "?"))
-                where = clean(item.get("where", "?"))
-                said, cut = shorten(clean(item.get("said", "")), 140)
-                lines.append(f"  {number}. {who} [{where}] {said}")
-                if cut:
-                    lines.append(f"  recover: {idea_command(path, 'asked')}")
-        else:
-            lines.append("evidence (0): none recorded")
-        checks = checks_of(idea)
-        revision = doc.get("brief_revision")
-        current = [c for c in checks if c.get("brief") == revision]
-        lines.append(f"checks: {len(current)} on current brief {revision} "
-                     f"({len(checks)} total) | expand: {idea_command(path)}")
-        lines.append(f"full benefit: {idea_command(path, 'benefit')}")
-    output = "\n".join(lines)
-    line_count = len(output.splitlines())
-    if line_count > MAX_LINES:
-        raise ValueError(f"comparison would exceed {MAX_LINES} lines ({line_count}); "
+    heading = (f"{choice} | {len(roster)} candidate(s) | {mode}"
+               + (f" | seq {sequence}" if sequence is not None else "")
+               + (f" | slot {slot}" if slot else ""))
+
+    def render(*, compact: bool) -> str:
+        lines = [heading + (" | compact" if compact else "")]
+        for index, key in enumerate(roster, 1):
+            doc, path = by_id[key]
+            lines.extend(candidate_lines(doc, path, f"{index}/{len(roster)}", milestones.get(key, ""),
+                                         choice_path, compact=compact))
+        return "\n".join(lines)
+
+    output = render(compact=False)
+    if len(output.splitlines()) > MAX_LINES:
+        output = render(compact=True)
+    if len(output.splitlines()) > MAX_LINES:
+        raise ValueError(f"comparison would exceed {MAX_LINES} lines even in compact form; "
                          "read the saved briefs directly")
     return output
 
