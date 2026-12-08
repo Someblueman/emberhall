@@ -4676,20 +4676,48 @@ function clearRepairLinkScope() {
   if(repairBenchState.linkScoped)
     Object.assign(repairBenchState,{query:"",room:"all",status:"all",linkScoped:false});
 }
+const librarySearch={query:""};
 function renderLibraryRoom(content) {
   const panel=html("section","library-shelf",undefined,content);
   const heading=html("h3","","Lasting documents",panel);heading.id="library-title";
   panel.setAttribute("aria-labelledby",heading.id);
   html("p","small","Documents a later resident needs: how part of the house works, a standing rule, a design. Task reports do not belong here. Each entry opens the document itself.",panel);
+  const controls=html("div","workshop-search library-controls",undefined,panel);
+  const searchLabel=html("label","small","Find a lasting document",controls);
+  searchLabel.setAttribute("for","library-search");
+  const search=html("input","",undefined,searchLabel);search.id="library-search";
+  search.type="search";search.value=librarySearch.query;
+  search.placeholder="Title, place or word";
+  search.setAttribute("aria-describedby","library-match-count");
+  const clear=workshopButton(controls,"Clear search",()=>{
+    librarySearch.query="";search.value="";draw();search.focus({preventScroll:true});
+  });clear.id="library-clear";
+  const count=html("p","small","",panel);count.id="library-match-count";
+  count.setAttribute("role","status");
   const list=html("ol","library-documents",undefined,panel);
-  for(const doc of LIBRARY_DOCS) {
-    const item=html("li","library-document",undefined,list);
-    html("strong","",doc.title,item);
-    html("p","small",`${doc.where} · ${doc.note}`,item);
-    const link=html("a","room-shelf-link",`Read ${doc.title}`,item);
-    link.id=`library-doc-${doc.id}`;
-    link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${doc.doc}`;
+  function matches(doc) {
+    const words=workshopSearchText(librarySearch.query).split(" ").filter(Boolean);
+    if(!words.length)return true;
+    const haystack=workshopSearchText([doc.title,doc.where,doc.note,doc.doc].join(" "));
+    return words.every(word=>haystack.includes(word));
   }
+  function draw() {
+    const matched=LIBRARY_DOCS.filter(matches);
+    count.textContent=librarySearch.query?`${matched.length} of ${LIBRARY_DOCS.length} lasting documents match`:`${matched.length} lasting documents`;
+    clear.disabled=!librarySearch.query;
+    list.replaceChildren();
+    if(!matched.length)html("p","empty-note","No lasting documents match. Clear the search to see every document.",list);
+    for(const doc of matched) {
+      const item=html("li","library-document",undefined,list);
+      html("strong","",doc.title,item);
+      html("p","small",`${doc.where} · ${doc.note}`,item);
+      const link=html("a","room-shelf-link",`Read ${doc.title}`,item);
+      link.id=`library-doc-${doc.id}`;
+      link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${doc.doc}`;
+    }
+  }
+  search.addEventListener("input",()=>{librarySearch.query=search.value;draw();});
+  draw();
   for(const [roomId,label] of [
     ["charter","Read the charter and rules in force"],
     ["steward","Read the Steward’s standing orders and wishes"],
