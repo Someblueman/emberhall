@@ -3735,6 +3735,9 @@ function renderCountingRoom(content) {
     html("span","small",countingDurationSummary(familyRuns,facts),card);
     html("span","small",countingBackoffLabel(backoff,now),card);
   }
+  const shareTotal=Math.max(1,["codex","opencode","muse","agy"].reduce((sum,agent)=>{const facts=runFamilyFacts(agent);return sum+(facts?facts.runs||0:allRuns.filter(r=>r.agent===agent).length);},0));
+  const shares=["codex","opencode","muse","agy"].map(agent=>{const facts=runFamilyFacts(agent);const n=facts?facts.runs||0:allRuns.filter(r=>r.agent===agent).length;return `${kinds[agent].name} ${Math.round(n/shareTotal*100)}%`;});
+  html("p","small",`Even-hand share at this moment: ${shares.join(" · ")}. A family is uneven when its share differs from the others by more than a third.`,panel);
   html("p","small","Session durations are whole recorded runs, including waiting; not active work time.",panel);
   const controls=html("div","counting-controls",undefined,panel);
   const outcomes=[...new Set(allRuns.map(countingOutcome))].sort();
