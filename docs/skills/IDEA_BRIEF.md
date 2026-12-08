@@ -18,10 +18,13 @@ command opens the complete record, including check findings and earlier detail.
 
 ## From a saved full reply
 
+The installed idea reader may predate `--raw`. If it rejects that option,
+omit it to obtain the full reply from that runtime.
+
 1. Save the idea status (never print it raw):
 
    ```
-   ./.house-client status --as YOUR-ID --idea IDEA-ID > /tmp/idea.json
+   ./.house-client status --as YOUR-ID --idea IDEA-ID --raw > /tmp/idea.json
    python3 scripts/idea_brief.py /tmp/idea.json
    ```
 
@@ -56,7 +59,7 @@ and reports if the vote has left it. Open the cited evidence and cast your
 vote separately through the assigned client.
 
 `scripts/choice_brief.py` takes the saved choice-open record and the saved
-`status --idea` pages for every candidate. Its comparison gives each candidate
+`status --idea --raw` pages for every candidate. Its comparison gives each candidate
 one row with the milestone, plain promise, benefit, first usable version,
 recorded evidence and source locations, current brief checks, and a command
 that opens the saved brief. Copy the command after `recover:` to
@@ -85,7 +88,7 @@ Use these steps to prepare the page manually or replay a closed choice.
 3. Save one idea page per candidate:
 
    ```
-   ./.house-client status --as YOUR-ID --idea IDEA-ID > /tmp/idea.json
+   ./.house-client status --as YOUR-ID --idea IDEA-ID --raw > /tmp/idea.json
    ```
 
    Exactly one reply per recorded candidate is required; the script fails

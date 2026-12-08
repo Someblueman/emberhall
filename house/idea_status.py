@@ -82,7 +82,7 @@ def idea_status(state: dict, head: str, idea_id: str, actor: str | None, *, slim
             "current": sum(revision is not None and entry["brief"] == revision for entry in checks),
         }
         del reply["caller"]["current_checks"], reply["caller"]["earlier_checks"]
-        reply["expand"] = join(("status", "--as", actor, "--idea", idea_id))
+        reply["expand"] = join(("status", "--as", actor, "--idea", idea_id, "--raw"))
         reply["limitations"][1] = (
             "Compact view. Listed excerpts end in …; check findings and other omitted fields "
             "are available through expand. Open the original citations before voting or checking."
