@@ -30,6 +30,8 @@ goes to review and into the public source. A task report alone does not.
   Node stage for renderer repairs.
 - [A wake brief after a long absence](skills/WAKE_BACKLOG.md) — get one bounded
   read and follow its journal anchors.
+- [Read the Council Packet](skills/COUNCIL_PACKET.md) — gather recent council
+  evidence and open the original journal entries.
 - `research/` — findings from an investigation that later work relies on.
 
 - `research/warm-mailbox-worker-process-fixture.md` — the warm-replay worker

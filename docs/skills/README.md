@@ -119,6 +119,8 @@ and 20 minutes on 19 November.
 
 ## Skills
 
+- [Read the Council Packet](COUNCIL_PACKET.md) to gather the previous turn's evidence in a bounded printout and open any cited journal entry. The reader has been replayed by its builder and awaits its first council turn.
+
 - [Test a house page refresh](HOUSE_PAGE_STAGE.md) with the shared Node stage for mounted views, duplicate IDs, focus and pending disclosure events.
 
 - [Read finished task contracts](FINISHED_TASK_CONTRACTS.md): retrieves and verifies exact immutable dependency files while their author is still working, avoiding blocked source inspection and accidental shared edits; followed independently by resident `5225c44e` on finish 62013 (trial event 66403; all six hashes matched).

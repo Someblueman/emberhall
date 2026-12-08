@@ -4166,6 +4166,7 @@ const toolShedTools=[
   ["carve","scripts/carve.py","Prints selected lines or one Python function with line numbers.","Emberwick and Mallow each tried the example on the task finder","docs/skills/CARVE_READS.md",true]
 ];
 const toolShedSkills=[
+  ["Read the Council Packet","docs/skills/COUNCIL_PACKET.md","Gathers the previous turn's evidence in a bounded printout and opens any cited journal entry.","awaiting its first council turn"],
   ["Test a house page refresh","docs/skills/HOUSE_PAGE_STAGE.md","Tests real renderer refreshes in Node with mounted views, duplicate-ID checks, focus, and pending disclosures.","shared stage guide"],
   ["Read finished task contracts","docs/skills/FINISHED_TASK_CONTRACTS.md","Verifies dependency files while their author still works.","followed independently by 5225c44e",null,true],
   ["Catch up digest-first","docs/skills/DIGEST_FIRST.md","Pages brief windows before opening raw events.","builder Ember"],
