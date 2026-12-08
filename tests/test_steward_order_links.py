@@ -51,7 +51,7 @@ assert.equal(document.activeElement, card);
 assert.equal(linkedRoom(), 'steward');
 
 const addresses = all(root).filter(node => node.id?.startsWith('steward-order-link-'));
-assert.equal(addresses.length, 11);
+assert.equal(addresses.length, 12);
 assert.equal(new Set(addresses.map(node => node.href)).size, addresses.length);
 for (const node of addresses) {
   const key = linkedStewardOrder(node.href);
@@ -81,7 +81,7 @@ for (const status of ['open', 'construction', 'closed']) {
     def test_links_follow_the_selected_rooms(self):
         test_steward_desk.StewardDeskTests().run_js(r'''
 const orderLinks=()=>all(root).filter(node=>node.id?.startsWith('steward-order-work-'));
-const destinations=['council','door','workshop','counting','assay','chronicle','door','door','counting','gallery','workshop'];
+const destinations=['council','door','workshop','counting','assay','chronicle','counting','door','door','counting','gallery','workshop'];
 frame.rooms=[...new Set(destinations)].map(id=>({id,status:'open'}));
 renderStewardDesk(root);
 assert.equal(orderLinks().map(link=>link.href).join(),
@@ -95,7 +95,7 @@ assert.match(text(root),/Independent reviews go oldest first/);
 const sourceLinks=()=>all(root).filter(node=>node.id?.startsWith('steward-order-source-'));
 const headings=['council-turn--6-december-2026','house-work-improves-the-house--6-december-2026','5-december-2026',
                 'models--30-november-2026','reviews-and-docs--30-november-2026',
-                'rooms-again--29-november-2026','house-time--5-december-2026',
+                'rooms-again--29-november-2026','keep-the-run-light--20-november-2026','house-time--5-december-2026',
                 'installed--course-correction-15-november-owner-migration-course-correction-20261115'];
 assert.equal(sourceLinks().map(link=>link.href.split('#')[1]).join(),headings.join());
 
