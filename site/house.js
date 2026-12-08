@@ -2357,7 +2357,11 @@ function linkedProofResult(fragment) {
 function linkedStewardOrder(fragment) {
   return /^#room\/steward\/order\/([a-z0-9-]+)$/.exec(fragment||"")?.[1]||null;
 }
-function focusRoomLink(wish,repair,rule,proof,order) {
+function linkedChronicleEvent(fragment) {
+  const sequence=Number(/^#room\/chronicle\/event\/([1-9][0-9]*)$/.exec(fragment||"")?.[1]);
+  return Number.isSafeInteger(sequence)?sequence:null;
+}
+function focusRoomLink(wish,repair,rule,proof,order,chronicleEvent) {
   const summary=wish?$(wish):null;
   if(summary?.parentElement?.tagName==="DETAILS") {
     summary.parentElement.open=true;
@@ -2375,7 +2379,9 @@ function focusRoomLink(wish,repair,rule,proof,order) {
     orderSummary.parentElement.open=true;
     rememberStewardLetter(orderSummary.parentElement);
   }
-  const target=summary||repairTitle||ruleHeading||result||orderSummary||document.querySelector(".room-card");
+  const roomChange=chronicleEvent&&selected==="chronicle"
+    ?$(`chronicle-event-${chronicleEvent}`)||$("chronicle-entries"):null;
+  const target=summary||repairTitle||ruleHeading||result||orderSummary||roomChange||document.querySelector(".room-card");
   target?.focus?.({preventScroll:true});
   target?.scrollIntoView?.({block:repairTitle?"center":"start"});
 }
@@ -2386,6 +2392,7 @@ function linkedRoom() {
   if(linkedCharterRule(fragment))return "charter";
   if(linkedProofResult(fragment))return "proof";
   if(linkedStewardOrder(fragment))return "steward";
+  if(linkedChronicleEvent(fragment))return "chronicle";
   if(linkedRepairArea(fragment)||linkedRepairEntry(fragment))return "bench";
   try{return decodeURIComponent(fragment.slice(6));}catch{return "";}
 }
@@ -2473,11 +2480,12 @@ function showViewForHash(hash, focusTarget=false) {
   const rule=linkedCharterRule(hash);
   const proof=linkedProofResult(hash);
   const order=linkedStewardOrder(hash);
+  const chronicleEvent=linkedChronicleEvent(hash);
   if(order)stewardOrderQuery="";
   if(repairArea)Object.assign(repairBenchState,{query:"",room:repairArea,status:"open",linkScoped:true});
   if(repairEntry)Object.assign(repairBenchState,{query:repairEntry,room:"all",status:"all",linkScoped:true});
   if(targetId==="room/bench")clearRepairLinkScope();
-  pendingRoomTarget=focusTarget&&!frame&&roomRoute?{wish,repair:repairEntry,rule,proof,order}:null;
+  pendingRoomTarget=focusTarget&&!frame&&roomRoute?{wish,repair:repairEntry,rule,proof,order,chronicleEvent}:null;
   const routes={"house-view":"house-view","hall-in-words":"house-view","projects-view":"projects-view","shelf-card":"projects-view",
     "gallery-view":"gallery-view","creations-card":"gallery-view","finished-card":"gallery-view",
     "council-view":"council-view","voting-card":"council-view","accounts-view":"accounts-view"};
@@ -2498,7 +2506,7 @@ function showViewForHash(hash, focusTarget=false) {
   if(focusTarget) {
     if(councilTarget&&(!frame||$(councilTarget)===document.activeElement))return;
     if(roomRoute) {
-      if(!pendingRoomTarget)focusRoomLink(wish,repairEntry,rule,proof,order);
+      if(!pendingRoomTarget)focusRoomLink(wish,repairEntry,rule,proof,order,chronicleEvent);
       return;
     }
     const target=councilRoute?view:($(targetId)||view);
@@ -5420,6 +5428,7 @@ function renderChronicleReturn(detail) {
 }
 function renderChronicleRoom(content) {
   const panel=html("section","chronicle-reader",undefined,content);
+  const linkedEvent=linkedChronicleEvent(typeof window==="undefined"?null:window.location?.hash);
   html("h3","","How the house grew",panel);
   html("p","small",`Follow the rooms being built, opened and changed. Recorded through event ${frame.seq}; earlier opening dates stay unknown. Page delivery is recorded separately.`,panel);
   {
@@ -5450,7 +5459,13 @@ function renderChronicleRoom(content) {
   }
   const tasks=workshopTasks(data.frames,frame,observationTime());
   const workshop=frame.rooms.find(room=>room.id==="workshop"&&roomStatus(room)==="open");
-  const searchRow=html("div","workshop-search",undefined,panel);
+  if(linkedEvent) {
+    const browse=html("a","room-shelf-link","See all room changes",html("p","small",undefined,panel));
+    browse.href="#room/chronicle";
+  }
+  const filters=html("div","",undefined,panel);
+  filters.hidden=Boolean(linkedEvent);
+  const searchRow=html("div","workshop-search",undefined,filters);
   const searchLabel=html("label","small","Find a room change",searchRow);
   const search=html("input","",undefined,searchLabel);search.id="chronicle-search";search.type="search";
   searchLabel.setAttribute("for",search.id);search.placeholder="Event number, room, or words from the record";
@@ -5459,7 +5474,7 @@ function renderChronicleRoom(content) {
   const clear=workshopButton(searchRow,"Clear search",()=>{
     chronicleState.query="";search.value="";chronicleState.page=0;draw();search.focus({preventScroll:true});
   });clear.id="chronicle-clear";
-  const controls=html("div","counting-controls",undefined,panel);
+  const controls=html("div","counting-controls",undefined,filters);
   const roomLabel=html("label","small","Room",controls);
   const filter=html("select","",undefined,roomLabel);filter.id="chronicle-room";
   roomLabel.htmlFor=filter.id;
@@ -5512,6 +5527,7 @@ function renderChronicleRoom(content) {
     clear.disabled=!chronicleState.query;
     reset.disabled=!chronicleState.query&&chronicleState.room==="all"&&chronicleState.kind==="all";
     const matches=entries.filter(event=>{
+      if(linkedEvent)return event.sequence===linkedEvent;
       if(chronicleState.room!=="all"&&event.roomId!==chronicleState.room)return false;
       if(chronicleState.kind!=="all"&&event.kind!==chronicleState.kind)return false;
       if(reference)return event.sequence===Number(reference[1]);
@@ -5522,14 +5538,18 @@ function renderChronicleRoom(content) {
       return queryWords.every(word=>searchable.includes(word));
     });
     if(chronicleState.order==="newest")matches.reverse();
-    chronicleState.page=Math.max(0,Math.min(chronicleState.page,Math.ceil(matches.length/CHRONICLE_PAGE_SIZE)-1));
-    const start=chronicleState.page*CHRONICLE_PAGE_SIZE;
-    results.textContent=`${matches.length} of ${entries.length} recorded changes · ${matches.length?`${start+1}–${Math.min(start+CHRONICLE_PAGE_SIZE,matches.length)}`:"0"} shown · ${chronicleState.order==="newest"?"latest":"first"} change first`;
+    if(!linkedEvent)chronicleState.page=Math.max(0,Math.min(chronicleState.page,Math.ceil(matches.length/CHRONICLE_PAGE_SIZE)-1));
+    const start=linkedEvent?0:chronicleState.page*CHRONICLE_PAGE_SIZE;
+    results.textContent=linkedEvent?`Room change at event ${linkedEvent}`:
+      `${matches.length} of ${entries.length} recorded changes · ${matches.length?`${start+1}–${Math.min(start+CHRONICLE_PAGE_SIZE,matches.length)}`:"0"} shown · ${chronicleState.order==="newest"?"latest":"first"} change first`;
     list.replaceChildren();
-    if(!matches.length)html("p","empty-note","No room changes match this selection at this moment. Clear search or choose All rooms; choose All changes to look again. No opening date is guessed.",list);
+    if(!matches.length)html("p","empty-note",linkedEvent?"This room change is not recorded at the selected moment.":
+      "No room changes match this selection at this moment. Clear search or choose All rooms; choose All changes to look again. No opening date is guessed.",list);
     matches.slice(start,start+CHRONICLE_PAGE_SIZE).forEach(event=>{
       const entry=html("article","room-history-entry",undefined,list);
-      html("h4","",`${chronicleVerbs[event.kind]} · ${event.roomName}`,entry);
+      const heading=html("h4","",`${chronicleVerbs[event.kind]} · ${event.roomName}`,entry);
+      heading.id=`chronicle-event-${event.sequence}`;
+      heading.tabIndex=-1;
       html("p","small",`Event ${event.sequence}${Number.isFinite(event.at)&&event.at>0?` · ${clock(event.at,{year:"numeric"})}`:" · date unrecorded"}${event.actor?` · ${residentName(event.actor)}`:""}`,entry);
       if(event.constructionMinutes!==undefined) {
         const minutes=event.constructionMinutes;
@@ -5570,7 +5590,13 @@ function renderChronicleRoom(content) {
       const targetRoom=frame.rooms.find(room=>room.id===event.roomId);
       const canOpenRoom=Boolean(targetRoom&&targetRoom.id!=="chronicle");
       const canVisitMoment=hasPublishedSequence(event.sequence);
-      const actions=canOpenRoom||canVisitMoment?html("div","shelf-project-actions",undefined,entry):null;
+      const actions=!linkedEvent||canOpenRoom||canVisitMoment?html("div","shelf-project-actions",undefined,entry):null;
+      if(!linkedEvent) {
+        const address=html("a","room-shelf-link","Link to this change",actions);
+        address.id=`chronicle-link-${event.sequence}`;
+        address.href=`#room/chronicle/event/${event.sequence}`;
+        address.setAttribute("aria-label",`Link to this change: ${heading.textContent}, event ${event.sequence}`);
+      }
       if(canOpenRoom) {
         const status=roomStatus(targetRoom);
         const label=status==="open"?`Open ${targetRoom.name} →`
@@ -5595,7 +5621,7 @@ function renderChronicleRoom(content) {
         });
       } else html("p","small","This event has no visitable frame in this publication; its recorded change is kept here.",entry);
     });
-    previous.disabled=chronicleState.page===0;next.disabled=start+CHRONICLE_PAGE_SIZE>=matches.length;
+    previous.disabled=start===0;next.disabled=start+CHRONICLE_PAGE_SIZE>=matches.length;
     pages.hidden=matches.length<=CHRONICLE_PAGE_SIZE;pages.setAttribute("style",pages.hidden?"display:none":"");
   }
   filter.addEventListener("change",()=>{chronicleState.room=filter.value;chronicleState.page=0;draw();});
@@ -8644,9 +8670,9 @@ function refreshView(changed=false,liveRefresh=current) {
     }
   },focusedHearthVisit);
   if(pendingRoomTarget&&frame) {
-    const {wish,repair,rule,proof,order}=pendingRoomTarget;
+    const {wish,repair,rule,proof,order,chronicleEvent}=pendingRoomTarget;
     pendingRoomTarget=null;
-    focusRoomLink(wish,repair,rule,proof,order);
+    focusRoomLink(wish,repair,rule,proof,order,chronicleEvent);
   }
 }
 function refresh(useHistory=historyOpened) {
