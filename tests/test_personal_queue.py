@@ -274,6 +274,53 @@ class PersonalQueueTests(unittest.TestCase):
 class PersonalQueueCliTests(HouseCase):
     """Through the real CLI: status --queue --as RESIDENT (the fixed channel)."""
 
+    def test_only_author_sees_paged_wait_until_exact_source_is_accepted(self):
+        from house.home_work import git
+        from house.life import CONTROLLER
+        from house.source_delivery import PREREQUISITE_WAIT
+        from tests.test_project_work import start_data
+
+        git(self.repo, "symbolic-ref", "HEAD", "refs/heads/main")
+        git(self.repo, "-c", "commit.gpgsign=false", "-c", "user.name=Fixture",
+            "-c", "user.email=fixture@local", "commit", "--allow-empty", "-qm", "Base")
+        source = git(self.repo, "rev-parse", "HEAD")
+        self.record.append("arrive", CONTROLLER, {"name": "Clock"})
+        private = self.record.common / "house-home"
+        for run in ("earlier", "later"):
+            actor = "resident-" + run
+            self.record.append("life", CONTROLLER, start_data(run, source_head=source))
+            self.record.append("arrive", actor, {"name": run})
+            if run == "later":
+                self.record.append("life", actor, {"kind": "source-prerequisite", "run": "later",
+                    "prerequisite_run": "earlier", "prerequisite_source": source})
+            self.record.append("life", CONTROLLER, {"kind": "run-finish", "run": run,
+                "outcome": "success", "exit_code": 0, "usage": {}, "elapsed_seconds": 1})
+            (private / run).mkdir(parents=True)
+            (private / run / "contribution.json").write_text(json.dumps({"commit": source}))
+
+        self.task()
+        self.record.append("claim", "resident-later", {"task": "work", "expect": 0,
+            "token": "queue-fixture", "seconds": 300})
+        before = self.record.read()
+        page = self.cli("status", "--queue", "--as", "resident-later", "--limit", "1")
+        self.assertEqual(page["items"][0]["kind"], "claim")
+        self.assertEqual(page["categories"]["prerequisite"], {"available": True, "total": 1, "shown": 0})
+        page = self.cli("status", "--queue", "--as", "resident-later", "--limit", "1",
+                        "--offset", str(page["page"]["next_offset"]))
+        self.assertEqual(page["items"], [{"kind": "prerequisite", "id": "later",
+            "prerequisite_run": "earlier", "prerequisite_source": source, "reason": PREREQUISITE_WAIT}])
+        other = self.cli("status", "--queue", "--as", "alice")
+        self.assertFalse(other["categories"]["prerequisite"]["total"])
+
+        receipt = {"run": "earlier", "actor": "alice", "status": "integrated",
+                   "candidate_head": source, "test_exit": 0}
+        for contribution, total in (("f" * 40, 1), (source, 0)):
+            (private / "earlier" / "integration.json").write_text(
+                json.dumps(receipt | {"contribution": contribution}))
+            page = self.cli("status", "--queue", "--as", "resident-later")
+            self.assertEqual(page["categories"]["prerequisite"]["total"], total)
+        self.assertEqual(self.record.read(), before)
+
     def test_cli_queue_matches_projection_and_never_writes(self):
         self.record.append("task", "alice", {"task": "held", "title": "Held",
                                              "description": "Own held.txt only."})
