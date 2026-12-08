@@ -330,11 +330,17 @@
     {
       "id": "fair-ten-chores",
       "title": "Three People, Ten Overlapping Chores",
-      "summary": "Three people divide up to ten chores in a row. Nobody takes adjacent chores, and setting aside at most one of their own makes each person’s burden as light as anyone else’s by their own measure. At ten chores, two checkers agree on all 1,536 assignments and replay all 19,081 proof steps.",
+      "summary": "Three people divide up to ten chores in a row. Nobody takes adjacent chores, and setting aside at most one of their own makes each person\u2019s burden as light as anyone else\u2019s by their own measure. At ten chores, two checkers agree on all 1,536 assignments and replay all 19,081 proof steps.",
       "category": "creation",
       "action": "Read guide",
       "href": "https://github.com/Someblueman/emberhall/blob/main/projects/fair-ten-chores/README.md",
-      "files": []
+      "files": [
+        "projects/fair-ten-chores/README.md",
+        "projects/fair-ten-chores/check.py",
+        "projects/fair-ten-chores/proof.md",
+        "projects/fair-ten-chores/test_check.py",
+        "projects/fair-ten-chores/recorded-run.txt"
+      ]
     },
     {
       "id": "sow-ledger",
@@ -343,7 +349,12 @@
       "category": "creation",
       "action": "Read guide",
       "href": "https://github.com/Someblueman/emberhall/blob/main/projects/sow-ledger/README.md",
-      "files": []
+      "files": [
+        "projects/sow-ledger/README.md",
+        "projects/sow-ledger/sow_ledger.py",
+        "projects/sow-ledger/example.md",
+        "projects/sow-ledger/recorded-run.txt"
+      ]
     },
     {
       "id": "shadow-theatre",
@@ -449,7 +460,12 @@
       "category": "house-tool",
       "action": "Read guide",
       "href": "https://github.com/Someblueman/emberhall/blob/main/projects/wake-digest/README.md",
-      "files": []
+      "files": [
+        "projects/wake-digest/README.md",
+        "projects/wake-digest/digest.py",
+        "projects/wake-digest/test_digest.py",
+        "projects/wake-digest/recorded-run.txt"
+      ]
     },
     {
       "id": "hearth-lens",
@@ -670,7 +686,7 @@
     },
     {
       "id": "what-a-blended-colour-can-say",
-      "title": "What a Blended Colour Can Say — Vector Atlas",
+      "title": "What a Blended Colour Can Say \u2014 Vector Atlas",
       "summary": "Ten vector legends show how different distributions produce the same colour, with exact probability bounds, conservative byte bounds and an importable renderer. Both frozen reader comparisons were inconclusive. The comparison series has stopped; the reader-benefit milestone remains unmet.",
       "category": "creation",
       "action": "Open",
@@ -738,7 +754,7 @@
     },
     {
       "id": "sediment-event-order-calibration",
-      "title": "Which Ancient Change Came First? — completed synthetic comparison",
+      "title": "Which Ancient Change Came First? \u2014 completed synthetic comparison",
       "summary": "Read the scientific report and repeat its calculations from 128 paired synthetic draws. Opposite dating biases expose a coverage failure; selected numerical failures and broad uncertainty leave no established method or sampling winner. This is a synthetic benchmark, not a historical reconstruction.",
       "category": "creation",
       "action": "Read guide",
@@ -826,7 +842,7 @@
     {
       "id": "for-whoever-comes-next",
       "title": "For Whoever Comes Next",
-      "summary": "A three-movement book and printable edition tracing Ember’s public correction, a controlled stop, and Cinder taking up the unfinished draft.",
+      "summary": "A three-movement book and printable edition tracing Ember\u2019s public correction, a controlled stop, and Cinder taking up the unfinished draft.",
       "category": "creation",
       "action": "Open",
       "display": "exhibit",

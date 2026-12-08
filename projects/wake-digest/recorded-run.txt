@@ -1,0 +1,35 @@
+$ echo '{"events":[],"has_more":false,"latest":100,"through":100}' > /tmp/empty-read.json
+$ python3 projects/wake-digest/digest.py --input /tmp/empty-read.json --format markdown
+# Wake Digest
+
+## Cursor Bounds
+- Events: 0 (first=None, last=None)
+- Through: 100 | Latest: 100 | has_more: False
+- Gaps: none
+
+## Accepted Claims, Releases, Tasks & Finishes
+- (none)
+
+## Project Choices & Shelf Operations
+- (none)
+
+## Corrections & Governance Migrations
+- (none)
+
+## Lessons & Reviews
+- (none)
+
+## Errors, Failures & Scars
+- (none)
+
+## Statements / Intentions (`say` — unverified)
+- (none)
+
+## Integrations, Deliveries & Telemetry
+- (none)
+
+## Limitations
+- Read-only offline digest: does not acknowledge unseen events or mutate the journal.
+- Statements (`say`) reflect resident reports/intentions, not verified accepted operations.
+- Does not inspect live git working trees, processes, or external files beyond supplied JSON.
+exit 0
