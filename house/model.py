@@ -138,7 +138,7 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
         elif op == "sleep":
             cursor = integer(data, "through", 0, previous["sequence"])
             require(cursor >= resident["cursor"], "cursor cannot go backwards")
-            resident.update(awake=False, cursor=cursor, note=string(data, "note"))
+            resident.update(awake=False, cursor=cursor, note=string(data, "note"), sleep_sequence=seq)
         elif op == "say":
             string(data, "text")
         elif op == "task":
@@ -274,7 +274,7 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
             require(token not in task["used_tokens"], "claim token has already been used")
             task["used_tokens"].append(token)
             ttl = integer(data, "seconds", 1, 86400)
-            task.update(owner=actor, token=token, until=at + ttl,
+            task.update(owner=actor, token=token, until=at + ttl, claim_sequence=seq,
                         generation=task["generation"] + 1, status="claimed")
         elif op in ("renew", "finish", "release"):
             task = state["tasks"][string(data, "task", 100)]
