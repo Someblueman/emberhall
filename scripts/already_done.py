@@ -31,6 +31,7 @@ from pathlib import Path
 ROOM = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOM))
 from house.already_done import best_matches, label, words  # noqa: E402
+from scripts.fixed_read import read_raw_page  # noqa: E402
 
 CLIENT_TIMEOUT = 125
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -98,7 +99,7 @@ def render(events: list[dict], query: set[str], paths: list[str], who: str) -> t
         ordered_paths = sorted(artifacts, key=lambda path: (path not in paths, path))
         for path in ordered_paths[:3]:
             lines.append(f"    {label(path)} SHA-256 {artifacts[path]}")
-        command = ["./.house-client", "read", "--as", who, "--after", str(seq - 1), "--limit", "1"]
+        command = ["./.house-client", "read", "--as", who, "--full", str(seq)]
         lines.append(f"    Open finish: {shlex.join(command)}")
     lines.append("  Check the finish and the source integration outcome before acting.")
     return lines, True
@@ -145,11 +146,12 @@ def coverage(events: list[dict]) -> list[str]:
 
 def fetch(resident: str, after: int, limit: int) -> dict:
     """Fetch one live journal window through the fixed client."""
-    reply = subprocess.run(
+    reply = read_raw_page(
         [str(ROOM / ".house-client"), "read", "--as", resident,
          "--after", str(after), "--limit", str(limit)],
-        cwd=ROOM, capture_output=True, check=True, timeout=CLIENT_TIMEOUT,
+        cwd=ROOM, timeout=CLIENT_TIMEOUT,
     )
+    reply.check_returncode()
     return json.loads(reply.stdout)
 
 
