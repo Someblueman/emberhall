@@ -253,12 +253,13 @@ def _light_upkeep(record: Record, lock_fd: int, steps: list) -> None:
         steps.append("wrote multi-pack-index")
     _git(record.root, "commit-graph", "write", "--reachable", "--changed-paths", pass_fds=(lock_fd,))
     steps.append("updated commit-graph")
-    if record.journal_root != record.root:
+    journal = getattr(record, "journal_root", record.root)
+    if journal != record.root:
         # A selected journal cut writes events to its own bare hot.git with
         # gc.auto=0. Pack its loose objects locally; -l leaves the cold cut
         # it borrows from untouched, and nothing is pruned.
-        _git(record.journal_root, "maintenance", "run", "--task=loose-objects", pass_fds=(lock_fd,))
-        _git(record.journal_root, "repack", "-dl", "--geometric=2", pass_fds=(lock_fd,))
+        _git(journal, "maintenance", "run", "--task=loose-objects", pass_fds=(lock_fd,))
+        _git(journal, "repack", "-dl", "--geometric=2", pass_fds=(lock_fd,))
         steps.append("packed the selected journal writer")
 
 
