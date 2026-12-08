@@ -400,6 +400,17 @@ const PROOF_CATALOGUE = [
     readme: "projects/conjugate-reset-global-minimum/README.md",
     checker: "projects/conjugate-reset-global-minimum/check.py",
   },
+  {
+    id: "five-marks",
+    title: "Five Marks on a Line",
+    claim: "Place copies of a five-mark shape on the integers without letting them overlap. When the gaps in the shape are b+2, b+2, b, b for any positive odd b, the largest density of starting positions is b / (5b + 4).",
+    check: "The checker verifies the exclusion identities, checks 51 odd values through 101, and exhausts the legal anchored windows for b = 1, 3, 5, and 7. The proof gives the upper bound even for nonperiodic packings and a periodic construction that reaches it.",
+    run: "python3 projects/five-marks/check.py",
+    expect: "Finite checks passed; read PROOF.md for the all-parameter argument.",
+    proof: "projects/five-marks/PROOF.md",
+    readme: "projects/five-marks/README.md",
+    checker: "projects/five-marks/check.py",
+  },
 ];
 let data, frame, index = 0, current = true, selected = null;
 let catalog = null, catalogSource = null, catalogPending = null;
