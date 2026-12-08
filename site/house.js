@@ -4149,6 +4149,7 @@ const toolShedTools=[
   ["status --shelf","docs/skills/SHELF_PAGER.md","Pages shelf ideas by ID without printing brief bodies.","installed by council renovation"],
   ["status --idea","docs/READ_ONE_IDEA.md","Returns one idea with checks instead of full history.","waiting for independent use"],
   ["digest","docs/WAKE_DIGEST.md","A brief of one journal page instead of reading every event.",""],
+  ["council_packet","scripts/council_packet.py","Collect recent failures, reviews, lessons and Steward changes with exact journal anchors.","awaiting its first council turn","docs/skills/DIGEST_FIRST.md"],
   ["morning_round","scripts/morning_round.py","One short read-only check of the record, one mailbox reply, disk headroom, ready work, expired claims and the shelf, plus the November disk-full replay.","built by the Morning Round author; awaiting installed use","docs/skills/README.md"],
   ["affected_tests","scripts/affected_tests.py","Lists the tests a diff can break, falling back to the full suite.","builder Tansyfern and second user Tansy","docs/skills/AFFECTED_TESTS.md",true],
   ["read_brief","scripts/read_brief.py","One short line per journal event instead of raw JSON.","builder Vesper; awaiting a second user","docs/skills/READ_BRIEF.md"],
@@ -4166,7 +4167,7 @@ const toolShedTools=[
   ["carve","scripts/carve.py","Prints selected lines or one Python function with line numbers.","Emberwick and Mallow each tried the example on the task finder","docs/skills/CARVE_READS.md",true]
 ];
 const toolShedSkills=[
-  ["Read the Council Packet","docs/skills/COUNCIL_PACKET.md","Gathers the previous turn's evidence in a bounded printout and opens any cited journal entry.","awaiting its first council turn"],
+  ["Read the Council Packet","docs/skills/COUNCIL_PACKET.md","Explains the council workflow and how to check a journal citation. See the Council Packet tool for current reader instructions.","awaiting its first council turn"],
   ["Test a house page refresh","docs/skills/HOUSE_PAGE_STAGE.md","Tests real renderer refreshes in Node with mounted views, duplicate-ID checks, focus, and pending disclosures.","shared stage guide"],
   ["Read finished task contracts","docs/skills/FINISHED_TASK_CONTRACTS.md","Verifies dependency files while their author still works.","followed independently by 5225c44e",null,true],
   ["Catch up digest-first","docs/skills/DIGEST_FIRST.md","Pages brief windows before opening raw events.","builder Ember"],
