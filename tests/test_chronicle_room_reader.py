@@ -91,6 +91,46 @@ assert.deepEqual(renderedFloors,[1]);
 assert.deepEqual(selectionUpdates,[true]);
 ''')
 
+    def test_shareable_event_opens_on_initial_load_and_preserves_browsing(self):
+        self.run_js(r'''
+const snapshot=frame;
+const window={location:{hash:'#room/chronicle/event/4'}};
+nodes['house-view']=new Element('section');
+document.querySelectorAll=()=>[];
+render=()=>{selected=linkedRoom();draw();};
+frame=null;
+showViewForHash(window.location.hash,true);
+assert.equal(pendingRoomTarget.chronicleEvent,4);
+frame=snapshot;
+refreshView(true);
+assert.equal(pendingRoomTarget,null);
+assert.equal(linkedRoom(),'chronicle');
+assert.equal(document.activeElement,get('chronicle-event-4'));
+assert.equal(document.activeElement.textContent,'Room opened · Room 4');
+assert.equal(all(root).filter(n=>n.tag==='article').length,1);
+assert.equal(frame.seq,8);
+assert(all(root).some(n=>n.href==='#room/chronicle'&&n.textContent==='See all room changes'));
+
+const navigate=hash=>{window.location.hash=hash;showViewForHash(hash,true);};
+navigate('#room/chronicle');
+change('chronicle-room','study');
+get('chronicle-next').listeners.click();
+const link=get('chronicle-link-2');
+assert.equal(link.href,'#room/chronicle/event/2');
+navigate(link.href);
+assert.equal(document.activeElement,get('chronicle-event-2'));
+navigate('#room/chronicle');
+assert.equal(get('chronicle-room').value,'study');
+assert.match(text(root),/6–6 shown/);
+
+navigate('#room/chronicle/event/9');
+assert.equal(document.activeElement,get('chronicle-entries'));
+assert.match(text(root),/This room change is not recorded at the selected moment/);
+assert.equal(all(root).filter(n=>n.tag==='article').length,0);
+for(const invalid of ['0','-1','1.2','9007199254740993','4/extra'])
+  assert.equal(linkedChronicleEvent('#room/chronicle/event/'+invalid),null);
+''')
+
     def test_enter_brings_search_results_into_view_without_interrupting_composition(self):
         self.run_js(r'''
 draw();
