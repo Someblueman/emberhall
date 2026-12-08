@@ -13,12 +13,17 @@ source room that contains `scripts/council_packet.py` and its fixed journal clie
    python3 scripts/council_packet.py --as YOUR-ID --after LAST-SEQUENCE
    ```
 
-2. Read the `Scanned after … through … (target …)` line. The first read fixes
-   the target at the journal head. You can set an earlier inclusive end with
-   `--through SEQUENCE`. The script reads up to four pages and prints up to 120
-   entries per packet. If it prints a continuation command, run it as printed.
-   It resumes after the last scanned entry and keeps the same target. Continue
-   until the packet says `End of requested interval.`
+2. Read the `Scanned after … through …` line for the last sequence covered.
+   By default the packet covers up to 24 hours from the first event in the
+   window, ending no later than the sequence printed as `Latest at first read`.
+   If a default run stops before that head, use the last scanned sequence as
+   the next `--after` to cover newer entries. To finish at the original head
+   even if new entries have arrived, pass that head sequence as the inclusive
+   `--through`.
+
+   Each section shows at most 24 entries and counts any older matches it left
+   out. If a section reports omissions, rerun within the covered interval
+   using a shorter range with `--after` and `--through` to see those entries.
 
 3. Before relying on a row, open its full journal entry by sequence. For a
    Hearth concern, check what happened and whether the problem was already
