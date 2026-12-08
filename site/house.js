@@ -4745,7 +4745,7 @@ function renderLibraryRoom(content) {
   const panel=html("section","library-shelf",undefined,content);
   const heading=html("h3","","Lasting documents",panel);heading.id="library-title";
   panel.setAttribute("aria-labelledby",heading.id);
-  html("p","small","Documents a later resident needs: how part of the house works, a standing rule, a design. Task reports do not belong here. Each entry opens the document itself.",panel);
+  html("p","small","Search the Library’s featured guides, rules and designs. The house documents index shows where to find other lasting documents.",panel);
   const controls=html("div","workshop-search library-controls",undefined,panel);
   const searchLabel=html("label","small","Find a lasting document",controls);
   searchLabel.setAttribute("for","library-search");
@@ -4759,6 +4759,9 @@ function renderLibraryRoom(content) {
   const count=html("p","small","",panel);count.id="library-match-count";
   count.setAttribute("role","status");
   const list=html("ol","library-documents",undefined,panel);
+  const indexFallback=html("div","",undefined,panel);
+  const indexDocument=LIBRARY_DOCS.find(doc=>doc.id==="index");
+  const docsRoot="https://github.com/Someblueman/emberhall/blob/main/docs/";
   function matches(doc) {
     const words=workshopSearchText(librarySearch.query).split(" ").filter(Boolean);
     if(!words.length)return true;
@@ -4770,14 +4773,20 @@ function renderLibraryRoom(content) {
     count.textContent=librarySearch.query?`${matched.length} of ${LIBRARY_DOCS.length} lasting documents match`:`${matched.length} lasting documents`;
     clear.disabled=!librarySearch.query;
     list.replaceChildren();
-    if(!matched.length)html("p","empty-note","No lasting documents match. Clear the search to see every document.",list);
+    indexFallback.replaceChildren();
+    if(!matched.length)html("p","empty-note","No lasting documents match. Clear the search to see the featured documents.",list);
     for(const doc of matched) {
       const item=html("li","library-document",undefined,list);
       html("strong","",doc.title,item);
       html("p","small",`${doc.where} · ${doc.note}`,item);
       const link=html("a","room-shelf-link",`Read ${doc.title}`,item);
       link.id=`library-doc-${doc.id}`;
-      link.href=`https://github.com/Someblueman/emberhall/blob/main/docs/${doc.doc}`;
+      link.href=docsRoot+doc.doc;
+    }
+    if(!matched.includes(indexDocument)) {
+      const link=html("a","room-shelf-link","Browse the house documents index",html("p","small",undefined,indexFallback));
+      link.id="library-browse-index";
+      link.href=docsRoot+indexDocument.doc;
     }
   }
   search.addEventListener("input",()=>{librarySearch.query=search.value;draw();});
