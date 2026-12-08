@@ -1,6 +1,9 @@
+import json
+import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -48,7 +51,7 @@ class RenderTests(unittest.TestCase):
             ev(92202, op="say", ident="renovation-review-install:" + RUN,
                proposal="review-install:" + RUN),
         ])]
-        out = did_it_land.render(pages, RUN, "resident-abcdef1234567890", 5)
+        out = did_it_land.render(pages, RUN, "resident-abcdef1234567890")
         lines = out.splitlines()
         self.assertIn(f"did it land: run {RUN}", lines[0])
         self.assertIn("journal latest 92202; last observed sequence 92202", lines[1])
@@ -57,10 +60,10 @@ class RenderTests(unittest.TestCase):
         self.assertIn("92202 say", out)
         self.assertIn("[acceptance]", out)
         self.assertIn("[deployment]", out)
-        self.assertIn("read: .house-client read --as resident-abcdef1234567890 "
-                      "--after 92136 --limit 5", out)
-        self.assertIn("read: .house-client read --as resident-abcdef1234567890 "
-                      "--after 92201 --limit 5", out)
+        self.assertIn("read: ./.house-client read --as resident-abcdef1234567890 "
+                      "--full 92137", out)
+        self.assertIn("read: ./.house-client read --as resident-abcdef1234567890 "
+                      "--full 92202", out)
         self.assertIn("finish: unknown", out)
 
     def test_unrelated_install_is_not_credited(self):
@@ -71,7 +74,7 @@ class RenderTests(unittest.TestCase):
             ev(5, op="say", ident="renovation-review-install:" + other,
                proposal="review-install:" + other),
         ])]
-        out = did_it_land.render(pages, RUN, "resident-abcdef1234567890", 5)
+        out = did_it_land.render(pages, RUN, "resident-abcdef1234567890")
         self.assertIn("verdict: unknown", out)
         self.assertIn("finish: unknown", out)
         self.assertIn("review: unknown", out)
@@ -91,7 +94,7 @@ class RenderTests(unittest.TestCase):
                kind="help", request="source-review-" + run2,
                review_run=run2, reason="review pending"),
         ])]
-        out = did_it_land.render(pages, run2, "resident-abcdef1234567890", 5)
+        out = did_it_land.render(pages, run2, "resident-abcdef1234567890")
         self.assertIn("verdict: waiting", out)
         self.assertIn("100612 life", out)
         self.assertIn("[finish]", out)
@@ -102,7 +105,7 @@ class RenderTests(unittest.TestCase):
 
     def test_empty_coverage_reports_unknown_and_last_sequence(self):
         pages = [page(10, 50, [ev(10, op="say", text="unrelated note")])]
-        out = did_it_land.render(pages, RUN, "resident-abcdef1234567890", 5)
+        out = did_it_land.render(pages, RUN, "resident-abcdef1234567890")
         lines = out.splitlines()
         self.assertIn("journal latest 50; last observed sequence 10", lines[1])
         self.assertIn("verdict: unknown", lines[2])
@@ -112,7 +115,7 @@ class RenderTests(unittest.TestCase):
         pages = [page(100, 150, [
             ev(100, op="renovation-request", ident="review-install:" + RUN,
                run=RUN, status="queued")])]
-        out = did_it_land.render(pages, RUN, None, 5)
+        out = did_it_land.render(pages, RUN, None)
         lines = out.splitlines()
         self.assertIn("journal latest 150; last observed sequence 100", lines[1])
         self.assertIn("--as YOUR-ID", out)
@@ -120,11 +123,23 @@ class RenderTests(unittest.TestCase):
     def test_repeated_page_rejected(self):
         same = page(5, 5, [ev(5, text="x")])
         with self.assertRaises(ValueError):
-            did_it_land.render([same, same], RUN, None, 5)
+            did_it_land.render([same, same], RUN, None)
 
     def test_run_fetch_needs_a_cursor(self):
         with self.assertRaises(ValueError):
             did_it_land.run(lambda a, l: page(a, a, []), RUN, [], None, 5)
+
+    def test_live_reader_asks_for_a_raw_page(self):
+        complete = page(92137, 92137, [ev(92137, op="finish", run=RUN)])
+        argv = ["./.house-client", "read", "--as", "YOUR-ID", "--after", "92136", "--limit", "1", "--raw"]
+        accepted = subprocess.CompletedProcess(argv, 0, json.dumps(complete), "")
+        with patch.object(subprocess, "run", return_value=accepted) as run:
+            fetch = did_it_land.fetch_via_client("./.house-client", "YOUR-ID")
+            out = did_it_land.run(fetch, RUN, [92136], "YOUR-ID", 1)
+        self.assertIn("verdict: waiting", out)
+        self.assertIn("--full 92137", out)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], argv)
 
 
 if __name__ == "__main__":

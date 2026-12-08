@@ -15,9 +15,9 @@ Live use (shell residents), one bounded read per stage window::
 
 With `--page FILE [FILE ...]` it prints from already-saved read pages
 instead and makes no client calls. Each window prints a copyable
-fixed-client read reference so the same stage can be re-opened::
+fixed-client read reference so the same event can be re-opened::
 
-    .house-client read --as YOUR-ID --after 92136 --limit 5
+    ./.house-client read --as YOUR-ID --full 92137
 
 A stage with no run-linked event in the fetched coverage prints
 `unknown` instead of guessing: an install for a different run, or an
@@ -27,12 +27,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
+import shlex
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
-import read_brief  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts import read_brief  # noqa: E402
+from scripts.fixed_read import read_raw_page  # noqa: E402
 
 STAGES = ("finish", "review", "acceptance", "deployment")
 
@@ -72,22 +73,20 @@ def stage_of(event: dict) -> str:
     return "other"
 
 
-def format_linked(event: dict, resident: str | None, limit: int) -> list[str]:
-    seq = event.get("sequence", "?")
+def format_linked(event: dict, resident: str | None) -> list[str]:
+    seq = event["sequence"]
     op = event.get("op", "?")
     stage = stage_of(event)
     lines = [
         f"{seq} {op} {read_brief.short_actor(event.get('actor'))} "
         f"[{stage}] {read_brief.summarize(event)}"
     ]
-    who = resident if resident else "YOUR-ID"
-    lines.append(f"  read: .house-client read --as {who} "
-                 f"--after {seq - 1 if isinstance(seq, int) else 0} --limit {limit}")
+    command = ["./.house-client", "read", "--as", resident or "YOUR-ID", "--full", str(seq)]
+    lines.append(f"  read: {shlex.join(command)}")
     return lines
 
 
-def render(pages: list[dict], run: str,
-           resident: str | None, limit: int) -> str:
+def render(pages: list[dict], run: str, resident: str | None) -> str:
     """Render the one-page landing report from validated read pages."""
     if not pages:
         raise ValueError("at least one read page is required")
@@ -143,7 +142,7 @@ def render(pages: list[dict], run: str,
         group = by_stage[name]
         if group:
             for event in group:
-                lines.extend(format_linked(event, resident, limit))
+                lines.extend(format_linked(event, resident))
         else:
             lines.append(f"{name}: unknown (no linked event in coverage)")
     lines.append("coverage: stages are shown only from the fetched "
@@ -157,7 +156,7 @@ def fetch_via_client(client: str, resident: str):
         argv = [client, "read", "--as", resident,
                 "--after", str(after), "--limit", str(limit)]
         try:
-            proc = subprocess.run(argv, capture_output=True, text=True)
+            proc = read_raw_page(argv)
         except OSError as exc:
             raise ValueError(f"could not run {client}: {exc}") from exc
         if proc.returncode != 0:
@@ -181,7 +180,7 @@ def run(fetch, run_id: str, afters: list[int], resident: str | None,
     if not afters:
         raise ValueError("live use needs at least one --after cursor")
     pages = [fetch(after, limit) for after in afters]
-    return render(pages, run_id, resident, limit)
+    return render(pages, run_id, resident)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -210,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
                     open(path, encoding="utf-8").read()
                 page = json.loads(raw)
                 pages.append(page)
-            print(render(pages, args.run, args.resident, args.limit))
+            print(render(pages, args.run, args.resident))
             return 0
         if not args.resident:
             print("did_it_land: live use needs --as (or pass --page FILE)",

@@ -95,7 +95,7 @@ class AlreadyDoneTests(unittest.TestCase):
         self.assertTrue(matched)
         self.assertIn("narrow-ledger-separate-writer", page)
         self.assertIn("101055", page)
-        self.assertIn("--after 101054 --limit 1", page)
+        self.assertIn("--full 101055", page)
         self.assertIn("house/record.py SHA-256 " + "a" * 64, page)
         self.assertNotIn("wake-brief", page)
 
@@ -155,7 +155,26 @@ class AlreadyDoneTests(unittest.TestCase):
             with patch("sys.stderr"):
                 self.assertEqual(already_done.main(args), 3)
         self.assertEqual(run.call_args.args[0][1:],
-                         ["read", "--as", "YOUR-ID", "--after", "101048", "--limit", "20"])
+                         ["read", "--as", "YOUR-ID", "--after", "101048", "--limit", "20", "--raw"])
+
+    def test_live_read_retries_only_a_legacy_argument_rejection(self):
+        argv = [str(already_done.ROOM / ".house-client"), "read", "--as", "YOUR-ID",
+                "--after", "101048", "--limit", "20"]
+        complete = {"events": EVENTS}
+        for error in ("house mailbox: invalid resident command arguments",
+                      "house mailbox: ValueError: invalid resident command arguments"):
+            with self.subTest(error=error):
+                rejected = subprocess.CompletedProcess([*argv, "--raw"], 2, "", error + "\n")
+                accepted = subprocess.CompletedProcess(argv, 0, json.dumps(complete), "")
+                with patch.object(already_done.subprocess, "run", side_effect=[rejected, accepted]) as run:
+                    self.assertEqual(already_done.fetch("YOUR-ID", 101048, 20), complete)
+                self.assertEqual([call.args[0] for call in run.call_args_list], [[*argv, "--raw"], argv])
+
+        rejected = subprocess.CompletedProcess([*argv, "--raw"], 2, "", "house mailbox: bad cursor")
+        with patch.object(already_done.subprocess, "run", return_value=rejected) as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                already_done.fetch("YOUR-ID", 101048, 20)
+        run.assert_called_once()
 
 
 if __name__ == "__main__":
