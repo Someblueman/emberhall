@@ -1,9 +1,45 @@
-"""One complete canonical idea, without the rest of the historical briefing."""
+"""One verified idea, with a compact view for voters and checkers."""
 from __future__ import annotations
 
+from shlex import join
 
-def idea_status(state: dict, head: str, idea_id: str, actor: str | None) -> dict:
-    if actor not in state["residents"]:
+
+def _compact_idea(idea: dict, brief: dict) -> tuple[dict, list[str]]:
+    shortened: list[str] = []
+
+    def excerpt(value: str, field: str, limit: int = 240) -> str:
+        if len(value) <= limit:
+            return value
+        shortened.append(field)
+        return value[:limit - 1] + "…"
+
+    compact = {field: idea[field] for field in
+               ("author", "status", "scale", "losses", "shelved_sequence", "sources") if field in idea}
+    for field in ("title", "plain", "what", "why", "first_step"):
+        if field in idea:
+            compact[field] = excerpt(idea[field], f"idea.{field}")
+
+    if brief:
+        case = {field: brief[field] for field in ("for", "field", "worth", "author") if field in brief}
+        for field in ("benefit", "interest", "reach", "rather", "exists", "first_version", "check",
+                      "audience", "risks"):
+            if field in brief:
+                case[field] = excerpt(brief[field], f"idea.brief.{field}")
+        if "asked" in brief:
+            case["asked"] = []
+            for index, entry in enumerate(brief["asked"]):
+                path = f"idea.brief.asked[{index}]"
+                case["asked"].append({
+                    "who": excerpt(entry["who"], f"{path}.who", 80),
+                    "where": entry["where"],
+                    "said": excerpt(entry["said"], f"{path}.said", 160),
+                })
+        compact["brief"] = case
+    return compact, shortened
+
+
+def idea_status(state: dict, head: str, idea_id: str, actor: str | None, *, slim: bool = False) -> dict:
+    if actor is None or actor not in state["residents"]:
         raise ValueError("status --idea requires --as with a known resident")
     idea = state.get("shelf", {}).get("ideas", {}).get(idea_id)
     if idea is None:
@@ -18,7 +54,7 @@ def idea_status(state: dict, head: str, idea_id: str, actor: str | None) -> dict
     own = [entry for entry in checks if entry["author"] == actor]
     current = [entry for entry in own if revision is not None and entry["brief"] == revision]
     earlier = [entry for entry in own if entry not in current]
-    return {
+    reply = {
         "house_id": state["house_id"],
         "name": state["name"],
         "source": {"journal_head": head, "sequence": state["sequence"]},
@@ -39,3 +75,16 @@ def idea_status(state: dict, head: str, idea_id: str, actor: str | None) -> dict
             "this reply neither checks sources nor decides eligibility under the charter.",
         ],
     }
+    if slim:
+        reply["idea"], reply["truncated_fields"] = _compact_idea(idea, brief)
+        reply["checks"] = {
+            "total": len(checks),
+            "current": sum(revision is not None and entry["brief"] == revision for entry in checks),
+        }
+        del reply["caller"]["current_checks"], reply["caller"]["earlier_checks"]
+        reply["expand"] = join(("status", "--as", actor, "--idea", idea_id))
+        reply["limitations"][1] = (
+            "Compact view. Listed excerpts end in …; check findings and other omitted fields "
+            "are available through expand. Open the original citations before voting or checking."
+        )
+    return reply

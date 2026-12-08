@@ -54,6 +54,27 @@ class IdeaStatusTests(unittest.TestCase):
         self.assertTrue(author["authored_current_brief"])
         self.assertFalse(author["authored_idea"])
 
+    def test_compact_case_preserves_citations_and_declares_abbreviations(self):
+        self.entry["what"] = "灯" * 1000
+        self.entry["brief"]["asked"][0]["said"] = "A longer quoted passage. " * 20
+        before = copy.deepcopy(self.state)
+        raw = idea_status(self.state, "head", "an-idea", "bob")
+        compact = idea_status(self.state, "head", "an-idea", "bob", slim=True)
+
+        self.assertEqual(compact["source"], raw["source"])
+        self.assertEqual(compact["brief_revision"], raw["brief_revision"])
+        self.assertEqual(compact["idea"]["sources"], self.entry["sources"])
+        self.assertEqual(compact["idea"]["brief"]["asked"][0]["where"],
+                         self.entry["brief"]["asked"][0]["where"])
+        self.assertEqual(compact["truncated_fields"], ["idea.what", "idea.brief.asked[0].said"])
+        self.assertEqual(compact["idea"]["what"], "灯" * 239 + "…")
+        self.assertEqual(compact["checks"], {"total": 2, "current": 1})
+        self.assertTrue(compact["caller"]["checked_current_brief"])
+        self.assertNotIn("current_checks", compact["caller"])
+        self.assertEqual(compact["expand"], "status --as bob --idea an-idea")
+        self.assertLess(len(json.dumps(compact, indent=2)), len(json.dumps(raw, indent=2)))
+        self.assertEqual(self.state, before)
+
     def test_older_unbriefed_and_retired_ideas_remain_readable(self):
         del self.entry["seconds"]
         self.assertEqual(idea_status(self.state, "h", "an-idea", "bob")
@@ -65,6 +86,10 @@ class IdeaStatusTests(unittest.TestCase):
         self.assertFalse(reply["caller"]["checked_current_brief"])
         self.assertEqual(reply["idea"], self.entry)
         self.assertEqual(reply["caller"]["earlier_checks"], [self.entry["second"]])
+        compact = idea_status(self.state, "h", "an-idea", "bob", slim=True)
+        self.assertIsNone(compact["brief_revision"])
+        self.assertNotIn("brief", compact["idea"])
+        self.assertEqual(compact["checks"], {"total": 1, "current": 0})
 
     def test_shelf_reducer_rewrite_invalidates_the_recorded_check(self):
         fixture = test_who_asked.WhoAskedTests()
@@ -91,7 +116,7 @@ def publish(record, actor):
     record.append("shelf", actor, {"kind": "explore-start", "round": "round",
                                   "expect": 0, "token": "token", "seconds": 300})
     record.append("shelf", actor, {"kind": "explore-publish", "round": "round",
-        "token": "token", "ideas": [idea(name) for name in ("alpha", "beta")]})
+        "token": "token", "ideas": [idea("alpha") | {"what": "A detailed proposal. " * 70}, idea("beta")]})
 
 
 class IdeaStatusCLITests(HouseCase):
@@ -104,6 +129,7 @@ class IdeaStatusCLITests(HouseCase):
         self.assertFalse(reply["caller"]["checked_current_brief"])
         for tail in (("--idea", "missing", "--as", "bob"), ("--idea", "alpha"),
                      ("--idea", "alpha", "--as", "unknown"), ("--as", "bob"),
+                     ("--slim",), ("--tasks", "--slim"),
                      ("--idea", "alpha", "--as", "bob", "--tasks"),
                      ("--idea", "alpha", "--as", "bob", "--limit", "1"),
                      ("--idea", "alpha", "--as", "bob", "--offset", "0")):
@@ -121,6 +147,13 @@ class IdeaStatusMailboxTests(MailboxCase):
         reply = self.call("status", "--idea", "alpha", "--as", self.resident)
         self.assertEqual(reply["idea"], before[0]["shelf"]["ideas"]["alpha"])
         self.assertEqual(reply["caller"]["resident"], self.resident)
+        compact = self.call("status", "--idea", "alpha", "--as", self.resident, "--slim")
+        self.assertIsNone(compact["brief_revision"])
+        self.assertEqual(compact["source"], reply["source"])
+        self.assertEqual(compact["idea"]["sources"], reply["idea"]["sources"])
+        self.assertEqual(compact["truncated_fields"], ["idea.what"])
+        self.assertEqual(compact["caller"]["resident"], self.resident)
+        self.assertLess(len(json.dumps(compact, indent=2)), len(json.dumps(reply, indent=2)))
         with self.assertRaisesRegex(ValueError, "another resident"):
             mailbox.parse(["status", "--idea", "alpha", "--as", "bob"],
                           self.repo, self.workspace, self.resident)
