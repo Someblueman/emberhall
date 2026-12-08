@@ -36,6 +36,8 @@ def parser() -> argparse.ArgumentParser:
                         help="find possible overlaps with verified finished tasks")
     status.add_argument("--queue", action="store_true",
                         help="page through one resident's outstanding work from verified state")
+    status.add_argument("--help-inbox", action="store_true",
+                        help="page through verified open help requests, oldest first")
     status.add_argument("--wake-backlog", type=int, metavar="CURSOR",
                         help="show a bounded wake brief for the resident named by --as")
     status.add_argument("--morning-round", action="store_true",
@@ -47,9 +49,10 @@ def parser() -> argparse.ArgumentParser:
     idea_view.add_argument("--raw", dest="idea_view", action="store_const", const="raw",
                            help="with --idea, print the complete stored idea")
     status.add_argument("--as", dest="actor", default=argparse.SUPPRESS,
-                        help="resident for --idea, --queue, --wake-backlog, --morning-round or --finished-task")
-    status.add_argument("--limit", type=int, help="task, shelf or queue page size, 1..50 (default 10)")
-    status.add_argument("--offset", type=int, help="task or queue page offset (default 0)")
+                        help="resident for --idea, --queue, --help-inbox, --wake-backlog, "
+                             "--morning-round or --finished-task")
+    status.add_argument("--limit", type=int, help="task, shelf, queue or inbox page size, 1..50 (default 10)")
+    status.add_argument("--offset", type=int, help="task, queue or inbox page offset (default 0)")
     status.add_argument("--shelf", action="store_true",
                         help="page through shelf and graveyard ideas, without brief bodies")
     status.add_argument("--after", help="shelf page cursor: last idea ID already seen")
@@ -310,6 +313,18 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
     if command == "status":
         if args.idea_view is not None and args.idea is None:
             raise ValueError(f"status --{args.idea_view} requires --idea")
+        if args.help_inbox:
+            if (args.tasks or args.queue or args.shelf or args.morning_round
+                    or any(value is not None for value in (
+                        args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
+                        args.finished_task, args.wake_backlog, args.after, args.scale, args.standing))):
+                raise ValueError("status --help-inbox accepts only --as, --limit and --offset")
+            from .helper_inbox import help_page
+            state, head = read_state_head(record, allow_event_fallback=False)
+            if hasattr(args, "actor") and args.actor not in state["residents"]:
+                raise ValueError("status --help-inbox needs a known resident when using --as")
+            return help_page(state, head, limit=10 if args.limit is None else args.limit,
+                             offset=0 if args.offset is None else args.offset)
         if args.morning_round:
             if (args.tasks or args.queue or args.shelf
                     or any(value is not None for value in (
