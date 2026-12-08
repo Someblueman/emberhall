@@ -34,6 +34,50 @@ class TestParseRange(unittest.TestCase):
                 carve.parse_range(bad)
 
 
+class TestPhysicalBoundariesAndDecorators(unittest.TestCase):
+    def _write(self, tmp, text):
+        target = Path(tmp) / "f.py"
+        target.write_text(text, encoding="utf-8")
+        return target
+
+    def test_line_separator_inside_string_keeps_physical_lines(self):
+        import tempfile
+        from io import StringIO
+        from contextlib import redirect_stdout
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._write(tmp, 'X = """a\u2028b"""\n\ndef chosen():\n    return 1\n')
+            buf = StringIO()
+            with redirect_stdout(buf):
+                code = carve.main([str(target), "--lines", "2"])
+            self.assertEqual(code, 0)
+            out = buf.getvalue()
+            self.assertIn("(4 lines, carved)", out)
+            self.assertNotIn("b\"\"\"", out)
+            buf = StringIO()
+            with redirect_stdout(buf):
+                code = carve.main([str(target), "--func", "chosen"])
+            self.assertEqual(code, 0)
+            out = buf.getvalue()
+            self.assertIn("## lines 3-4", out)
+            self.assertIn("     4|     return 1", out)
+
+    def test_parenthesized_decorator_keeps_opening_at(self):
+        import tempfile
+        from io import StringIO
+        from contextlib import redirect_stdout
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._write(tmp, "@(\n    deco\n)\ndef chosen():\n    return 2\n")
+            buf = StringIO()
+            with redirect_stdout(buf):
+                code = carve.main([str(target), "--func", "chosen"])
+            self.assertEqual(code, 0)
+            out = buf.getvalue()
+            self.assertIn("## lines 1-5", out)
+            self.assertIn("     1| @(", out)
+
+
 class TestFindFunction(unittest.TestCase):
     def test_plain_def(self):
         lines = SOURCE.splitlines(keepends=True)

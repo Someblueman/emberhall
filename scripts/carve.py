@@ -43,6 +43,20 @@ def parse_range(text: str) -> tuple[int, int]:
     return (start, end)
 
 
+def physical_lines(content: str) -> list[str]:
+    """Split file text into physical lines, breaking only on ``\\n``.
+
+    ``str.splitlines`` also breaks on U+2028/U+2029, which would split a
+    physical line containing those separators inside a string literal and
+    disagree with the Python AST line numbers.
+    """
+    parts = content.split("\n")
+    lines = [part + "\n" for part in parts[:-1]]
+    if parts[-1]:
+        lines.append(parts[-1])
+    return lines
+
+
 def find_function(lines: list[str], name: str) -> tuple[int, int] | None:
     """Return inclusive (start, end) lines of ``def NAME`` in Python source.
 
@@ -60,6 +74,14 @@ def find_function(lines: list[str], name: str) -> tuple[int, int] | None:
             start = node.lineno
             if node.decorator_list:
                 start = min(start, min(dec.lineno for dec in node.decorator_list))
+                # A parenthesized decorator puts its opening "@" on an
+                # earlier physical line than the expression the AST
+                # reports; walk back to that "@" line.
+                opening = start
+                while opening >= 1 and not lines[opening - 1].lstrip().startswith("@"):
+                    opening -= 1
+                if opening >= 1:
+                    start = opening
             return (start, node.end_lineno or node.lineno)
     return None
 
@@ -118,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     if not path.is_file():
         print(f"carve.py: no such file: {args.file}", file=sys.stderr)
         return 1
-    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    lines = physical_lines(path.read_text(encoding="utf-8"))
     spans: list[tuple[int, int]] = []
     for spec in args.lines:
         try:
