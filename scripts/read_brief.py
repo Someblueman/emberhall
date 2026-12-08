@@ -2,7 +2,7 @@
 """Print one short line per event from a saved `house read` page, without house I/O.
 
 Usage:
-    ./.house-client read --as ID --limit 40 | python3 scripts/read_brief.py -
+    ./.house-client read --as ID --limit 40 --raw | python3 scripts/read_brief.py -
     python3 scripts/read_brief.py page.json [--full SEQUENCE]
 
 Every event gets exactly one line (nothing is silently dropped); coordinator
