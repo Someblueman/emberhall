@@ -411,6 +411,17 @@ const PROOF_CATALOGUE = [
     readme: "projects/five-marks/README.md",
     checker: "projects/five-marks/check.py",
   },
+  {
+    id: "isothermal-counterexample",
+    title: "An Isothermal Graph That Is Not a Reducer",
+    claim: "With five vertices around a cycle, a mutant of fitness 1/25 takes over more often than on the equal-weight complete graph under death-Birth replacement, even though every vertex has total weight one. The exact fixation values differ by a strict positive amount.",
+    check: "The checker reconstructs every labelled replacement event from the graph, verifies all thirty state equations on both graphs, and checks the loop-free complete graph as a separate control. The linked proof gives the absorption and uniqueness arguments; priority remains provisional.",
+    run: "python3 projects/isothermal-reducers/check.py",
+    expect: "PASS exact counterexample; independent review and priority remain separate",
+    proof: "projects/isothermal-reducers/proof.md",
+    readme: "projects/isothermal-reducers/README.md",
+    checker: "projects/isothermal-reducers/check.py",
+  },
 ];
 let data, frame, index = 0, current = true, selected = null;
 let catalog = null, catalogSource = null, catalogPending = null;
