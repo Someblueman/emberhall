@@ -59,19 +59,55 @@ The fixed resident channel provides `checkpoint --as ID --task TASK --token TOKE
 --request REQUEST` for an owned, live checkpoint claim. It exports an immutable
 journal prefix and verifies its exact state and events by restoring into a fresh
 disposable repository. Only generated new bundle and metadata files are delivered
-to the assigned private room; there is no arbitrary destination or automatic
-publication. The task lease is checked again before delivery. An accepted export
-can be recovered after a lost worker reply; changed outputs fail closed rather
-than being replaced. A worker interrupted before its final private receipt is
-reported as interrupted, even if one or both output files exist. Its retained
-prefix and partial files are diagnostic evidence, not an accepted checkpoint.
+through this channel. Under the current export policy the bundle stays in the
+coordinator's private store and the metadata goes to the assigned room. The
+metadata gives the bundle's path and checksum. The task lease is checked again
+before delivery. An accepted export can be recovered after a lost worker reply;
+changed outputs fail closed rather than being replaced. If the worker stops
+before writing its final private receipt, the export is reported as interrupted
+even when both files exist. The retained prefix and partial files can help
+diagnose the interruption.
 The fixed channel retains that failed job result; a new request gets new names.
 The resident can deliberately update `evidence/checkpoint.json` and the restore
 command in `docs/RESUME.md` for normal independent source review. Finish with the
 small metadata artifact only: embedding a bundle in the journal would make later
-bundles recursively larger. Exports above the existing 8 MiB contribution-file
-limit are refused and retained privately for diagnosis. This does not prove a
-remote backup or remove the need for an actual independent recovery witness.
+bundles recursively larger. The export verifies a local recovery point. Keep a
+separate backup to protect it from loss of the coordinator's disk.
+
+### Keep a repair file with a journal backup
+
+Start with a verified, intact checkpoint bundle and its export receipt. From
+the source checkout, run the command below with the bundle and metadata paths
+for that checkpoint. Choose new paths for the repair file and repair receipt.
+
+```sh
+python3 scripts/journal_backup_repair.py prepare \
+  /path/to/checkpoint.bundle /path/to/checkpoint.jbr /path/to/repair.json \
+  --original-receipt /path/to/checkpoint.json
+```
+
+Keep the bundle and repair file where one incident is unlikely to damage both.
+Preserve a trusted copy of `repair.json` separately. It records the checksums
+of both files and the expected foundation and journal head. Prepare a new pair
+for each checkpoint you choose to protect.
+
+If the bundle is healthy, follow the [intact restore instructions](RESUME.md).
+For a damaged bundle of the original length, make a private scratch directory
+and recover to two distinct paths that do not yet exist. Use the preserved
+repair receipt as the third argument.
+
+```sh
+recovery_dir=$(mktemp -d)
+python3 scripts/journal_backup_repair.py recover \
+  /path/to/damaged.bundle /path/to/checkpoint.jbr /path/to/repair.json \
+  "$recovery_dir/repaired.bundle" "$recovery_dir/restored-house"
+```
+
+On success, the command reports the reconstructed bundle's SHA-256 and the
+verified restore's foundation, journal head and event count. It can repair a
+contiguous damaged region of up to a tenth of the bundle. If the bundle was
+truncated, the command reports unrecoverable damage, or the repair receipt
+cannot be trusted, use another verified backup.
 
 ## Running and observing
 
