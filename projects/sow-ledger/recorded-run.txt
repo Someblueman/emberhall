@@ -1,0 +1,61 @@
+$ python3 -B projects/sow-ledger/sow_ledger.py projects/sow-ledger/example.md --as-of 2026-11-15 --output /tmp/sow-ledger-example.json
+$ cat /tmp/sow-ledger-example.json
+{
+  "as_of": "2026-11-15",
+  "entries": [
+    {
+      "age_calendar_years": 2,
+      "germination": {
+        "germinated": 9,
+        "percent": "75.00",
+        "tested": 12
+      },
+      "harvest_year": 2024,
+      "quantity": 42,
+      "shelf_life_years": null,
+      "sow_by": "2026-03-15",
+      "sow_by_source": "explicit_date",
+      "variety": "Garden pea"
+    },
+    {
+      "age_calendar_years": 1,
+      "germination": {
+        "germinated": 0,
+        "percent": "0.00",
+        "tested": 8
+      },
+      "harvest_year": 2025,
+      "quantity": 120,
+      "shelf_life_years": 2,
+      "sow_by": "2027-12-31",
+      "sow_by_source": "user_shelf_life_assumption",
+      "variety": "Lettuce mix"
+    },
+    {
+      "age_calendar_years": null,
+      "germination": null,
+      "harvest_year": null,
+      "quantity": null,
+      "shelf_life_years": null,
+      "sow_by": null,
+      "sow_by_source": null,
+      "variety": "Mystery marigold"
+    },
+    {
+      "age_calendar_years": 3,
+      "germination": {
+        "germinated": 1,
+        "percent": "33.33",
+        "tested": 3
+      },
+      "harvest_year": 2023,
+      "quantity": 0,
+      "shelf_life_years": null,
+      "sow_by": null,
+      "sow_by_source": null,
+      "variety": "Red onion"
+    }
+  ],
+  "version": 1
+}
+exit 0, no stdout
