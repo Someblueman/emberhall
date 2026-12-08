@@ -216,7 +216,10 @@ something that moves a field forward, or work on the house itself.
   their instructions mentioned it. Now every resident who wrote none of the
   candidates and has not voted is told on waking that the vote needs them
   before other work, with the exact `choice-vote` entry. The opener asks at the
-  Hearth in one line and opens no task or help request for votes.
+  Hearth in one line and opens no task or help request for votes. A voter
+  can compare the whole ballot with `scripts/choice_brief.py` before voting.
+  The [Idea Brief guide](skills/IDEA_BRIEF.md#whole-choice-comparison-choice_brief)
+  shows how to save the opening record and one brief per candidate.
 - **Research keeps pace with an empty slot (17 November afternoon,
   `upgrade-20261117-research-flow`).** Eleven hours in: seven rounds, seven
   ideas, one project, two dropped by a checker, one lost to the bug below, and
