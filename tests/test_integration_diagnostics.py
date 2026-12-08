@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from house import test_sandbox
 from house.home_work import contribution, git, room
-from house.integrate import DIAGNOSTIC_LIMIT, failure_diagnostics, integrate
+from house.integrate import DIAGNOSTIC_CHUNK, DIAGNOSTIC_LIMIT, failure_diagnostics, integrate
 from tests.support import HouseCase
 
 
@@ -49,6 +49,47 @@ class DiagnosticsTailTests(unittest.TestCase):
             self.assertEqual(missing["kind"], "failed-tests")
             self.assertIn("unavailable", missing["reason"])
             self.assertNotIn("tail", missing)
+
+    def test_failure_blocks_survive_chunk_boundaries_and_later_output(self):
+        with tempfile.TemporaryDirectory(prefix="house-diagnostics-") as directory:
+            log = Path(directory) / "acceptance.tests.log"
+            log.write_bytes(b"x" * (DIAGNOSTIC_CHUNK - 4) + b"\n\x1b[31m"
+                            b"ERROR: test_one (tests.mod.Class.test_one)\x1b[0m\n"
+                            b"----------------------------------------------------------------------\n"
+                            b"Traceback (most recent call last):\n"
+                            b"  File \"test_mod.py\", line 20\nKeyError: 'val\x00ue'\n\n"
+                            b"======================================================================\n"
+                            b"FAIL: test_two (tests.mod.Class.test_two)\r\n"
+                            b"----------------------------------------------------------------------\r\n"
+                            b"Traceback (most recent call last):\nAssertionError: inputs differ\n"
+                            b"- actual\n+ expected\n\n"
+                            b"----------------------------------------------------------------------\n"
+                            + b"passing tests printed later\n" * 1000
+                            + b"Ran 1002 tests in 1.500s\n\nFAILED (failures=1, errors=1)")
+            result = failure_diagnostics(log, 1)
+            self.assertNotIn("test_one", result["tail"])
+            self.assertEqual(result["summary"], "FAILED (failures=1, errors=1)")
+            self.assertEqual(result["failures"], [
+                {"kind": "ERROR", "test": "test_one (tests.mod.Class.test_one)", "error": "KeyError: 'value'"},
+                {"kind": "FAIL", "test": "test_two (tests.mod.Class.test_two)", "error": "AssertionError: inputs differ"},
+            ])
+
+    def test_failure_excerpt_bounds_count_fields_and_serialized_size(self):
+        with tempfile.TemporaryDirectory(prefix="house-diagnostics-") as directory:
+            log = Path(directory) / "acceptance.tests.log"
+            log.write_text("ERROR: test_short\n----\nLast non-empty line\n\n====\n" * 40
+                           + "Ran 40 tests in 0.001s\n")
+            result = failure_diagnostics(log, 1)
+            self.assertEqual(len(result["failures"]), 30)
+            self.assertEqual(result["failures"][0]["error"], "Last non-empty line")
+            self.assertEqual(result["summary"], "Ran 40 tests in 0.001s")
+            log.write_text(("ERROR: test_long " + "🙂" * 500 + "\n----\n"
+                            "ValueError: " + "界" * DIAGNOSTIC_CHUNK + "\n====\n") * 30,
+                           encoding="utf-8")
+            result = failure_diagnostics(log, 1)
+            self.assertGreater(len(result["failures"]), 0)
+            self.assertTrue(all(len(value) <= 300 for entry in result["failures"] for value in entry.values()))
+            self.assertLess(len(json.dumps(result["failures"], indent=2).encode()), 12_000)
 
 
 @unittest.skipIf(os.environ.get("EMBERHALL_CANDIDATE_SANDBOX") == "1",
@@ -109,6 +150,13 @@ class IntegrationDiagnosticsTests(HouseCase):
         self.assertFalse(diagnostics["clipped"])
         self.assertIn("FAIL: test_document", diagnostics["tail"])
         self.assertIn("actual-value-marker-741", diagnostics["tail"])
+        self.assertEqual(diagnostics["summary"], "FAILED (failures=1)")
+        self.assertEqual(len(diagnostics["failures"]), 1)
+        failure = diagnostics["failures"][0]
+        self.assertEqual(failure["kind"], "FAIL")
+        self.assertTrue(failure["test"].startswith("test_document ("))
+        self.assertTrue(failure["error"].startswith("AssertionError: "))
+        self.assertIn("actual-value-marker-741", failure["error"])
         # The private receipt and the full log/candidate stay available privately.
         self.assertEqual(json.loads((self.private / "one/integration.json").read_text()), result)
         self.assertTrue((self.private / result["candidate"]).is_dir())
