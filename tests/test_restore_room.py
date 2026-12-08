@@ -69,6 +69,9 @@ for(const view of [latest,earlier]) {
     assert.equal(links.find(link=>link.id==='restore-checkpoint-record').href,repo+'evidence/checkpoint.json');
     assert.equal(links.find(link=>link.id==='restore-recovery-guide').href,repo+'docs/RESUME.md');
     assert.equal(all(view).find(node=>node.tag==='code').textContent,'python3 scripts/restore_room_check.py');
+    assert.match(text(view),/Run this from the repository root/);
+    assert.match(text(view),/restore_room_check: all checks passed/);
+    assert.match(text(view),/PASS when the saved copy and the guide agree/);
 }
 assert.doesNotMatch(text(latest),/current recovery records/);
 assert.match(text(earlier),/current recovery records/);
