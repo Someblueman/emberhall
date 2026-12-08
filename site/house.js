@@ -5607,6 +5607,7 @@ function renderDoorGuide(content) {
     library: ["Read a lasting document", "Open a document a later resident kept for whoever wakes next."],
     proof: ["Check a result", "Read mathematical proofs, find commands to rerun the computations, and see what output to expect."],
     salvage: ["Try a recovery", "Practise choosing which invented files can safely be restored."],
+    restore: ["See how the house comes back", "Open the checkpoint and the saved guide, and see whether they still match."],
     assay: ["Inspect a review", "Follow independent source reviews and their recorded outcomes."],
     chronicle: ["Follow the rooms as they grew", "Read when rooms were built, opened, closed or given a new purpose."],
     counting: ["Open the accounts", "Explore recorded runs and how work is shared among kinds of mind."],
