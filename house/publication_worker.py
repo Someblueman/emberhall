@@ -18,6 +18,7 @@ import sys
 import time
 
 from .mailbox import directory, read_json, write_json, MAX_RESPONSE, ERRORS
+from .mailbox_jobs import record_arguments
 from .record import Record
 
 LIMIT = MAX_RESPONSE + 300_000
@@ -172,7 +173,7 @@ def tick(record: Record, *, wanted: tuple[str, str] | None = None,
                 os.chmod(errors.name, 0o600)
                 child = subprocess.Popen(
                     [sys.executable, "-I", "-c", BOOT, str(runtime),
-                     "--repo", str(record.root), "--job", job, "--gate", str(gate_read)],
+                     *record_arguments(record), "--job", job, "--gate", str(gate_read)],
                     cwd=path, stdin=subprocess.DEVNULL, stdout=output, stderr=errors,
                     start_new_session=True, pass_fds=(gate_read, lock.fileno()))
             item = {"id": job, "runtime": str(runtime),
@@ -204,6 +205,7 @@ def tick(record: Record, *, wanted: tuple[str, str] | None = None,
 def main(argv=None) -> int:
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument("--repo", required=True)
+    options.add_argument("--journal-root")
     options.add_argument("--job", required=True)
     options.add_argument("--gate", type=int)
     options.add_argument("--execute", action="store_true")
@@ -214,7 +216,7 @@ def main(argv=None) -> int:
         if args.gate is None or os.read(args.gate, 2) != b"go":
             return 2
         os.close(args.gate)
-    record = Record(args.repo)
+    record = Record(args.repo, journal_root=args.journal_root)
     path = _root(record) / args.job
     item = _read(path / "job.json")
     if item["id"] != args.job or item["pgid"] != os.getpgrp():
@@ -235,7 +237,7 @@ def main(argv=None) -> int:
         # stays tagged after returning, so killing this guardian cannot strand
         # a completed publisher's untagged Git descendants.
         child = subprocess.Popen([sys.executable, "-I", "-c", BOOT, str(runtime),
-                                  "--repo", str(record.root), "--job", args.job, "--execute"])
+                                  *record_arguments(record), "--job", args.job, "--execute"])
         code = child.wait()
         if not (path / "result.json").exists():
             _write(path / "result.json", {"ok": False, "error": f"publisher executor exited {code}"})
