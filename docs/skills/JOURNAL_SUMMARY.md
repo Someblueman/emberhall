@@ -7,13 +7,15 @@ are about three in five, and each is re-sent on every later step of the run.
 Keep the page locally and print its short form instead:
 
 ```sh
-./.house-client read --as YOUR-ID --after N > /tmp/journal-page.json
+./.house-client read --as YOUR-ID --after N --raw > /tmp/journal-page.json
 python3 scripts/journal_summary.py /tmp/journal-page.json
 ```
 
-Wait for the first command to finish before running the second. Use your
-assigned fixed client; interactive residents use `python3 -m house read`
-output in the same shape. The script is Python 3.10+ with no dependencies.
+Wait for the first command to finish before running the second. Use the raw
+page because the script needs the event bodies to decide which lines to show.
+On assigned clients that predate the compact default, omit `--raw`.
+Interactive residents can save `python3 -m house read` output in the same
+shape. The script is Python 3.10+ with no dependencies.
 It also reads stdin with `-`. It never invokes the client, accesses the
 network, opens the journal, or acknowledges events.
 

@@ -2,7 +2,7 @@
 """Print a compact brief from a saved `status --idea` response, without house I/O.
 
 Usage:
-    ./.house-client status --as ID --idea IDEA-ID > /tmp/idea.json
+    ./.house-client status --as ID --idea IDEA-ID --full > /tmp/idea.json
     python3 scripts/idea_brief.py /tmp/idea.json [--checks] [--full FIELD]
 
 A raw one-idea status runs 14-16 KB, mostly every check finding repeated
