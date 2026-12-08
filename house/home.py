@@ -15,7 +15,6 @@ from pathlib import Path
 import re
 import shutil
 import signal
-import stat
 import subprocess
 import sys
 from threading import Thread
@@ -3197,22 +3196,9 @@ def execute(record: Record, gate: int, run: str) -> int:
     return 1
 
 
-def coordinator_record(source: Record, explicit_writer: Path | None) -> Record:
+def coordinator_record(root: str | Path, explicit_writer: Path | None) -> Record:
     """Open the writer selected in the coordinator's private cut store."""
-    from .record_cut import SELECTION, selected_writer
-
-    cuts = source.common / "house-home" / "journal-cuts"
-    try:
-        mode = cuts.lstat().st_mode
-    except FileNotFoundError:
-        writer = explicit_writer
-    else:
-        if not stat.S_ISDIR(mode) or (cuts / SELECTION).is_symlink():
-            raise ValueError("coordinator cut store must be a real directory with an unlinked selection")
-        writer = selected_writer(cuts)
-        if explicit_writer is not None and explicit_writer.resolve(strict=True) != writer:
-            raise ValueError("explicit writer differs from the selected coordinator cut")
-    return source if writer is None else Record(source.root, journal_root=writer)
+    return Record(root, journal_root=explicit_writer)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -3229,17 +3215,14 @@ def main(argv: list[str] | None = None) -> int:
     native.add_argument("--run", required=True)
     args = parser.parse_args(argv)
     try:
+        record = coordinator_record(args.repo, args.journal_root)
         if args.command == "_exec":
-            record = Record(args.repo, journal_root=args.journal_root)
             return execute(record, args.gate, args.run)
-        source = Record(args.repo)
         if args.command == "inspect":
-            record = coordinator_record(source, args.journal_root)
             print(json.dumps(inspect(record), indent=2)); return 0
         if args.runtime is None:
             raise ValueError("--runtime must select a pinned runtime")
-        with single_coordinator(source.common / "house-home"):
-            record = coordinator_record(source, args.journal_root)
+        with single_coordinator(record.common / "house-home"):
             record.append("arrive", CONTROLLER, {"name": "Watch keeper"}, "watch-keeper-arrival-v1")
             coordinator = Coordinator(record, args.runtime, publish=args.publish)
             coordinator.recover()

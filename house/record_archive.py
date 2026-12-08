@@ -129,7 +129,7 @@ def advance_archive(
     if not previous_head or previous_head == expected_head:
         raise ValueError("next cut requires later journal entries")
     try:
-        hot.git("merge-base", "--is-ancestor", previous_head, expected_head)
+        hot.journal_git("merge-base", "--is-ancestor", previous_head, expected_head)
     except ValueError as error:
         raise ValueError("prepared writer does not extend its cold cut") from error
 

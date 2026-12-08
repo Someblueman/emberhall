@@ -153,7 +153,7 @@ def admit(record: Record, run: str, seconds: float, prompt: Path, codex: str,
                  "at": now, "data": message(kind, run, **fields)}
         apply_event(state, event)
         oid = record.commit(event, head)
-        record.git("update-ref", REF, oid, head)
+        record.journal_git("update-ref", REF, oid, head)
         return {"kind": kind, "run": run, **fields}
 
 
