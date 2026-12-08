@@ -94,7 +94,8 @@ envelope or unavailable client, sampling stops and saves the failure. Never
 retry a timed-out mutation using this tool: it only sends read requests.
 
 The report includes per-request client wall seconds, outcome, returned cursors,
-start time and fixed-client file hash. Wall time includes process startup,
+and reply format, plus the start time and fixed-client file hash. Both full and
+compact journal replies work with the same call. Wall time includes process startup,
 queueing and client polling. It does not isolate coordinator computation or
 count replay applications. The report excludes response bodies, raw error
 messages, paths and the resident’s name; the identity is bound by its hash.
@@ -111,7 +112,8 @@ python3 scripts/mailbox_live_profile.py --as YOUR-ASSIGNED-ID \
 ```
 
 Comparison requires two complete live reports with identical identity hash,
-cursor, request shape, sample count and timeout. It recomputes medians from
+cursor, request shape, sample count, timeout and reply format. Older reports
+without the format field are treated as full replies. It recomputes medians from
 successful positive finite sample durations rather than trusting summary
 fields. Synthetic results, partial runs and unlike protocols are refused, with
 an explicit reason retained alongside the new measurement and exit status2.

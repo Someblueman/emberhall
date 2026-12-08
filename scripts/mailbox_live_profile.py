@@ -15,6 +15,30 @@ def digest(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
 
+def page_summary(stdout: str, after: int) -> dict:
+    body = json.loads(stdout)
+    if not isinstance(body, dict):
+        raise ValueError("invalid read envelope")
+    compact = "cursor" in body
+    page = body["cursor"] if compact else body
+    entries = body["lines" if compact else "events"]
+    through, latest = page["through"], page["latest"]
+    if (type(through) is not int or type(latest) is not int
+            or not after <= through <= latest or not isinstance(entries, list)
+            or type(page["has_more"]) is not bool):
+        raise ValueError("invalid read envelope")
+    if compact and (type(page["event_count"]) is not int
+                    or page["event_count"] != len(entries)
+                    or len(entries) != through - after
+                    or len(entries) != min(1, latest - after)
+                    or page["has_more"] is not (through < latest)
+                    or any(not isinstance(line, str) or not line.startswith(f"{through} | ")
+                           for line in entries)):
+        raise ValueError("invalid compact read envelope")
+    return {"through": through, "latest": latest,
+            "reply_format": "compact" if compact else "full"}
+
+
 def measure(client: Path, actor: str, after: int, samples: int = 3) -> dict:
     if not 1 <= samples <= 10 or after < 0 or not actor:
         raise ValueError("require an actor, nonnegative cursor and one to ten samples")
@@ -36,14 +60,7 @@ def measure(client: Path, actor: str, after: int, samples: int = 3) -> dict:
                                  else "client_error")
             else:
                 try:
-                    body = json.loads(result.stdout)
-                    through, latest = body["through"], body["latest"]
-                    if (type(through) is not int or type(latest) is not int
-                            or not after <= through <= latest
-                            or not isinstance(body["events"], list)
-                            or type(body["has_more"]) is not bool):
-                        raise ValueError("invalid read envelope")
-                    row.update(status="ok", through=through, latest=latest)
+                    row.update(page_summary(result.stdout, after), status="ok")
                 except (ValueError, KeyError, TypeError):
                     row["status"] = "invalid_response"
         except subprocess.TimeoutExpired:
@@ -65,7 +82,7 @@ def measure(client: Path, actor: str, after: int, samples: int = 3) -> dict:
             "limits": "Includes startup and polling. No replay counts or controlled load; no milestone acceptance."}
 
 
-def validate_comparison_report(report: object) -> None:
+def validate_comparison_report(report: object) -> str:
     # JSON may decode to any scalar or container. Validate before dereferencing,
     # and keep refusal text independent of untrusted/private report contents.
     if (not isinstance(report, dict)
@@ -93,13 +110,21 @@ def validate_comparison_report(report: object) -> None:
                    or type(r.get("elapsed_seconds")) not in (int, float)
                    or not 0 < r["elapsed_seconds"] < 126 for r in rows)):
         raise ValueError("comparison requires successful, positive finite samples")
+    formats = [row.get("reply_format", "full") for row in rows]
+    if any(reply_format not in ("full", "compact") for reply_format in formats):
+        raise ValueError("comparison requires a known reply format")
+    if len(set(formats)) != 1:
+        raise ValueError("comparison requires one reply format per report")
+    return formats[0]
 
 
 def compare(current: object, baseline: object) -> dict:
-    for report in (current, baseline):
-        validate_comparison_report(report)
+    current_format = validate_comparison_report(current)
+    baseline_format = validate_comparison_report(baseline)
     if current["protocol"] != baseline["protocol"]:
         raise ValueError("comparison requires identical command and sample protocol")
+    if current_format != baseline_format:
+        raise ValueError("comparison requires identical reply formats")
     now = statistics.median(r["elapsed_seconds"] for r in current["results"])
     before = statistics.median(r["elapsed_seconds"] for r in baseline["results"])
     return {"observed_median_ratio": before / now,

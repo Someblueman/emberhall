@@ -7,7 +7,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from house.digest import slim_lines
 from scripts.mailbox_live_profile import compare, main, measure
+
+
+FULL_PAGE = {'events': [{'sequence': 11, 'op': 'say', 'actor': 'resident-fixture',
+                         'data': {'text': 'do not retain'}}],
+             'through': 11, 'latest': 20, 'has_more': True}
 
 
 class LiveProfileTests(unittest.TestCase):
@@ -17,9 +23,7 @@ class LiveProfileTests(unittest.TestCase):
         self.client = Path(self.temporary.name) / '.house-client'
         self.client.write_text('fixed client fixture')
 
-    def report(self):
-        body = {'events': [{'secret': 'do not retain'}], 'through': 11,
-                'latest': 20, 'has_more': True}
+    def report(self, body=FULL_PAGE):
         result = subprocess.CompletedProcess([], 0, json.dumps(body), '')
         with patch('scripts.mailbox_live_profile.subprocess.run', return_value=result) as run, \
                 patch('scripts.mailbox_live_profile.time.monotonic', side_effect=[0, 2, 3, 7]):
@@ -38,6 +42,47 @@ class LiveProfileTests(unittest.TestCase):
         self.assertEqual(report['median_seconds'], 3)
         self.assertEqual(report['max_seconds'], 4)
         self.assertEqual(report['results'][0]['through'], 11)
+        self.assertEqual(report['results'][0]['reply_format'], 'full')
+
+    def test_compact_read_preserves_bounds_and_discards_event_lines(self):
+        for page in (FULL_PAGE, {'events': [], 'through': 10, 'latest': 10, 'has_more': False}):
+            with self.subTest(through=page['through']):
+                report = self.report(slim_lines(page))
+                self.assertTrue(report['completed'])
+                self.assertEqual(report['results'][0]['through'], page['through'])
+                self.assertEqual(report['results'][0]['latest'], page['latest'])
+                self.assertEqual(report['results'][0]['reply_format'], 'compact')
+
+    def test_malformed_compact_read_stops_after_one_request(self):
+        compact = slim_lines(FULL_PAGE)
+        for body in (dict(compact, cursor=None), dict(compact, lines=[]),
+                     dict(compact, lines=['12 | say | private line']),
+                     dict(compact, cursor=dict(compact['cursor'], event_count=True)),
+                     dict(compact, cursor=dict(compact['cursor'], has_more=False))):
+            with self.subTest(body=body):
+                result = subprocess.CompletedProcess([], 0, json.dumps(body), '')
+                with patch('scripts.mailbox_live_profile.subprocess.run', return_value=result) as run:
+                    report = measure(self.client, 'resident-fixture', 10, 3)
+                run.assert_called_once()
+                self.assertFalse(report['completed'])
+                self.assertEqual(report['results'][0]['status'], 'invalid_response')
+                self.assertNotIn('private line', json.dumps(report))
+
+    def test_comparison_keeps_legacy_full_baselines_and_refuses_mixed_formats(self):
+        full = self.report()
+        legacy = copy.deepcopy(full)
+        for row in legacy['results']:
+            del row['reply_format']
+        self.assertEqual(compare(full, legacy)['observed_median_ratio'], 1)
+
+        compact = self.report(slim_lines(FULL_PAGE))
+        self.assertEqual(compare(compact, compact)['observed_median_ratio'], 1)
+        with self.assertRaisesRegex(ValueError, 'identical reply formats'):
+            compare(compact, legacy)
+
+        compact['results'][0]['reply_format'] = 'full'
+        with self.assertRaisesRegex(ValueError, 'one reply format per report'):
+            compare(compact, compact)
 
     def test_timeout_stops_without_repeating_queued_work(self):
         cases = [subprocess.TimeoutExpired(['client'], 125),
