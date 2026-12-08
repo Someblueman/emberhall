@@ -242,5 +242,91 @@ class SlimCatchUpTests(unittest.TestCase):
         self.assertIn("through 100 has_more False latest 100 pages 1 events 0", out)
 
 
+class BatchCatchUpTests(unittest.TestCase):
+    def run_batch(self, latest, *flags, change_slot=None):
+        out, err = io.StringIO(), io.StringIO()
+        batches = []
+
+        def reply(argv, **kwargs):
+            self.assertEqual(argv[:5], ["./.house-client", "batch", "--as", "alice", "--request"])
+            self.assertEqual(argv[6], "--data")
+            calls = json.loads(argv[7])
+            batches.append(calls)
+            slots = []
+            for call in calls:
+                read = call["argv"]
+                after, limit = int(read[4]), int(read[6])
+                through = max(after, min(after + limit, latest))
+                page = {
+                    "cursor": {"through": through, "latest": latest, "has_more": through < latest,
+                               "event_count": through - after},
+                    "lines": [f"{seq} | say | alice" for seq in range(after + 1, through + 1)],
+                }
+                slot = {"label": call["label"], "status": "ok",
+                        "response": {"ok": True, "result": page}}
+                if change_slot:
+                    change_slot(after, slot)
+                slots.append(slot)
+            body = json.dumps({"slots": slots, "results_omitted": False})
+            return read_catchup.subprocess.CompletedProcess(argv, 0, body)
+
+        with patch.object(read_catchup.subprocess, "run", side_effect=reply):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = read_catchup.main(["--as", "alice", "--after", "100", "--batch", *flags])
+        return rc, out.getvalue(), err.getvalue(), batches
+
+    def test_default_uses_one_trip_for_eight_hundred_events(self):
+        rc, out, err, batches = self.run_batch(1000)
+        self.assertEqual((rc, err, len(batches)), (0, "", 1))
+        self.assertEqual([call["argv"] for call in batches[0]], [
+            ["read", "--as", "alice", "--after", str(after), "--limit", "50", "--slim"]
+            for after in range(100, 900, 50)
+        ])
+        self.assertEqual(len(out.splitlines()), 802)
+        self.assertIn("through 900 has_more True latest 1000 pages 16 events 800", out)
+        self.assertIn("next: read --slim --after 900", out)
+
+    def test_continues_in_a_second_batch_with_remaining_page_budget(self):
+        rc, out, err, batches = self.run_batch(200, "--limit", "2", "--max-pages", "17")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual([len(batch) for batch in batches], [16, 1])
+        self.assertEqual(batches[1][0]["label"], "page-132")
+        self.assertIn("through 134 has_more True latest 200 pages 17 events 34", out)
+
+    def test_stops_at_partial_terminal_page_even_if_later_slot_rejects(self):
+        def change_slot(after, slot):
+            if after == 104:
+                slot.update(status="rejected", response={"ok": False, "error": "past the head"})
+
+        rc, out, err, batches = self.run_batch(103, "--limit", "2", change_slot=change_slot)
+        self.assertEqual((rc, err, len(batches)), (0, "", 1))
+        self.assertEqual(out.splitlines()[:3], [f"{seq} | say | alice" for seq in range(101, 104)])
+        self.assertIn("through 103 has_more False latest 103 pages 2 events 3", out)
+
+    def test_rejected_page_reports_last_verified_cursor(self):
+        def change_slot(after, slot):
+            if after == 102:
+                slot.update(status="rejected", response={"ok": False, "error": "cannot read page"})
+
+        rc, out, err, batches = self.run_batch(200, "--limit", "2", change_slot=change_slot)
+        self.assertEqual((rc, len(batches)), (2, 1))
+        self.assertEqual(out.splitlines(), ["101 | say | alice", "102 | say | alice"])
+        self.assertIn("cannot read page", err)
+        self.assertIn("stopped at through 102", err)
+
+    def test_refuses_short_nonterminal_window_before_printing_it(self):
+        def change_slot(after, slot):
+            if after == 102:
+                page = slot["response"]["result"]
+                page["lines"].pop()
+                page["cursor"].update(through=103, event_count=1)
+
+        rc, out, err, _ = self.run_batch(200, "--limit", "2", change_slot=change_slot)
+        self.assertEqual(rc, 2)
+        self.assertEqual(out.splitlines(), ["101 | say | alice", "102 | say | alice"])
+        self.assertIn("does not fit its batch window", err)
+        self.assertIn("stopped at through 102", err)
+
+
 if __name__ == "__main__":
     unittest.main()
