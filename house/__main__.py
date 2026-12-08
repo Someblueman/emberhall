@@ -358,7 +358,8 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             from .personal_queue import personal_queue
             return personal_queue(state, head, args.actor,
                                   limit=10 if args.limit is None else args.limit,
-                                  offset=0 if args.offset is None else args.offset)
+                                  offset=0 if args.offset is None else args.offset,
+                                  record=record)
         if hasattr(args, "actor"):
             raise ValueError("status --as requires --idea, --queue, --wake-backlog, --morning-round or --finished-task")
         if args.shelf:

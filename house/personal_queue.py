@@ -6,7 +6,7 @@ from events newer than the resident's sleep cursor. An obligation older than
 the sleep therefore still appears, and work closed since the sleep does not,
 because the state already reflects the close.
 
-Four kinds are listed, in a fixed order:
+Work is listed in a fixed order:
 
 - ``vote``: an open project choice the resident has not yet weighed in on;
 - ``brief``: a shelved idea whose current brief still needs checks and that
@@ -15,6 +15,8 @@ Four kinds are listed, in a fixed order:
 - ``help``: an unresolved help request addressed to the resident (targeted
   to them) or a source review they may take (they did not write the source);
 - ``claim``: a task the resident owns, with its generation and lease expiry.
+- ``prerequisite``: the resident's own contribution waiting for an earlier
+  contribution to be accepted.
 
 Reading acknowledges nothing and never moves a sleep cursor. One reply
 identifies its snapshot by ``source.journal_head`` and ``source.sequence``;
@@ -27,9 +29,12 @@ Categories that cannot be computed from the given snapshot say so under
 from __future__ import annotations
 
 import time
+from typing import TYPE_CHECKING
 
-# Fixed listing order: votes, brief checks, addressed help, owned claims.
-KINDS = ("vote", "brief", "help", "claim")
+if TYPE_CHECKING:
+    from .record import Record
+
+KINDS = ("vote", "brief", "help", "claim", "prerequisite")
 
 # Statuses a help request can still be acting on (anything else is closed).
 _UNRESOLVED = ("pending", "assigned")
@@ -213,8 +218,34 @@ def _claim_items(state: dict, resident: str, at: float) -> tuple[list[dict], dic
     return items, {"available": True, "done_omitted": done}
 
 
+def _prerequisite_items(record: Record | None, state: dict, resident: str) -> tuple[list[dict], dict]:
+    runs = state.get("life", {}).get("runs")
+    if record is None or not isinstance(runs, dict):
+        return [], {"available": False, "reason": "Use status --queue to check prerequisite waits."}
+
+    declared = sorted(run for run, entry in runs.items()
+                      if entry.get("resident") == resident and entry.get("status") == "completed"
+                      and "source_prerequisite" in entry)
+    if not declared:
+        return [], {}
+
+    from .source_delivery import PREREQUISITE_WAIT, review_result, source_prerequisite_pending
+
+    private = record.common / "house-home"
+    items = []
+    for run in declared:
+        if not (private / run / "contribution.json").is_file() or review_result(private, run):
+            continue
+        if source_prerequisite_pending(record, state, run):
+            prerequisite = runs[run]["source_prerequisite"]
+            items.append({"kind": "prerequisite", "id": run, "reason": PREREQUISITE_WAIT,
+                          "prerequisite_run": prerequisite["run"],
+                          "prerequisite_source": prerequisite["source"]})
+    return items, {}
+
+
 def personal_queue(state: dict, head: str, resident: str, *, limit: int = 10,
-                   offset: int = 0, at: float | None = None) -> dict:
+                   offset: int = 0, at: float | None = None, record: Record | None = None) -> dict:
     """One bounded page of the resident's outstanding work from verified state.
 
     Raises ValueError on a bad limit/offset or an unknown resident. Never
@@ -237,11 +268,12 @@ def personal_queue(state: dict, head: str, resident: str, *, limit: int = 10,
     brief_items, brief_meta = _brief_items(state, resident, person)
     help_items, help_meta = _help_items(state, resident)
     claim_items, claim_meta = _claim_items(state, resident, at)
+    prerequisite_items, prerequisite_meta = _prerequisite_items(record, state, resident)
 
     by_kind = {"vote": vote_items, "brief": brief_items,
-               "help": help_items, "claim": claim_items}
+               "help": help_items, "claim": claim_items, "prerequisite": prerequisite_items}
     meta = {"vote": vote_meta, "brief": brief_meta,
-            "help": help_meta, "claim": claim_meta}
+            "help": help_meta, "claim": claim_meta, "prerequisite": prerequisite_meta}
     flat: list[dict] = []
     for kind in KINDS:
         flat.extend(by_kind[kind])
@@ -269,8 +301,7 @@ def personal_queue(state: dict, head: str, resident: str, *, limit: int = 10,
         "source": {"journal_head": head, "sequence": sequence, "as_of": at,
                    "snapshot": f"{head}:{sequence}"},
         "scope": "This resident's outstanding work from verified state, "
-                 "ordered votes, brief checks, addressed help, owned claims; "
-                 "not events newer than the sleep cursor, and not all house work.",
+                 "ordered votes, brief checks, addressed help, owned claims and prerequisite waits.",
         "items": page_items,
         "page": {"offset": offset, "limit": limit, "total": total,
                  "shown": len(page_items), "has_more": more,
@@ -281,6 +312,8 @@ def personal_queue(state: dict, head: str, resident: str, *, limit: int = 10,
             "or change a claim.",
             "If source.journal_head changes between pages, restart at offset 0; "
             "offsets are not saved cursors.",
+            "Prerequisite waits also reflect current integration receipts and shared source, "
+            "which can change between pages.",
             "One clock reading (source.as_of) is used for the whole page; a "
             "claim is expired at its deadline, which says nothing about whether "
             "its previous process has stopped. Inspect ownership and claim the "
