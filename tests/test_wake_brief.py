@@ -1,6 +1,9 @@
+import json
+import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -27,6 +30,19 @@ def journal_fetch(latest, calls):
                     [ev(s, text=f"event {s}") for s in seqs])
 
     return fetch
+
+
+class LiveWakeBriefTests(unittest.TestCase):
+    def test_requests_a_complete_page_from_a_compact_default_client(self):
+        argv = ["./.house-client", "read", "--as", "alice", "--after", "100", "--limit", "2", "--raw"]
+        complete = page(101, 101, [ev(101, text="first wake entry")])
+        accepted = subprocess.CompletedProcess(argv, 0, json.dumps(complete), "")
+        with patch.object(subprocess, "run", return_value=accepted) as run:
+            fetch = wake_brief.fetch_via_client("./.house-client", "alice")
+            output = wake_brief.run(fetch, 100, 40, 2, 1)
+        self.assertIn("first wake entry", output)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], argv)
 
 
 class RecentWindowTests(unittest.TestCase):
