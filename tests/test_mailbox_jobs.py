@@ -575,6 +575,80 @@ class InspectionPagingJobTests(MailboxCase):
                 resident_actions.execute(self.record, self.workspace, self.resident, self.run,
                                          base + bad, "bad-req")
 
+    def test_failed_acceptance_details_reach_mailbox_review_and_inspection(self):
+        from house.integrate import inspect_contribution
+
+        acceptance = ("ERROR: test_gate (tests.test_gate.Gate.test_gate)\n"
+                      "----------------------------------------------------------------------\n"
+                      "Traceback (most recent call last):\n  File \"test_gate.py\", line 5\n"
+                      "KeyError: 'fixture'\n\n"
+                      "----------------------------------------------------------------------\n"
+                      + "private passing output\n" * 500 + "FAILED (errors=1)\n")
+        # Run the real mailbox worker and integration code with a pinned fixture
+        # for candidate test output, independent of host sandbox availability.
+        runtime = self.private / "failed-tests-fixture.pyz"
+        with zipfile.ZipFile(runtime, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for file in (SOURCE / "house").glob("*.py"):
+                content = file.read_bytes()
+                if file.name == "test_sandbox.py":
+                    content += ("\ndef run(command, *, cwd, stdout, timeout, terminals):\n"
+                                f"    stdout.write({acceptance!r})\n"
+                                "    return subprocess.CompletedProcess(command, 1)\n").encode()
+                archive.writestr("house/" + file.name, content)
+        self.record._mailbox_runtime = runtime
+        base = ["integrate", self.author, "--as", self.resident]
+
+        def call(*options):
+            key = self.raw(base + list(options))
+            with patch("house.mailbox_jobs.group_members", return_value=[]), \
+                    patch("house.mailbox_jobs.group_stopped", return_value=True):
+                mailbox.service(self.record, self.private, self.run)
+                mailbox_jobs.tick(self.record)
+                child, = self.record._mailbox_processes.values()
+                self.assertEqual(child.wait(timeout=10), 0)
+                mailbox_jobs.tick(self.record)
+                mailbox.service(self.record, self.private, self.run)
+            response = json.loads((self.responses / (key + ".json")).read_text())
+            self.assertTrue(response["ok"], response)
+            return response["result"]
+
+        reviewed = call("--publish")
+        self.assertEqual(reviewed["status"], "tests-failed")
+        details = {"source": "untrusted candidate output", "summary": "FAILED (errors=1)",
+                   "failures": [{"kind": "ERROR", "test": "test_gate (tests.test_gate.Gate.test_gate)",
+                                 "error": "KeyError: 'fixture'"}]}
+        self.assertEqual({key: reviewed["diagnostics"][key] for key in details}, details)
+        self.assertNotIn("test_gate", reviewed["diagnostics"]["tail"])
+        self.assertEqual(call("--inspect")["outcome"]["diagnostics"], details)
+        self.record.append("wake", "author", {})
+        own = inspect_contribution(self.record, self.author, "author")
+        self.assertEqual(own["status"], "decided")
+        self.assertEqual(own["outcome"]["diagnostics"], details)
+        self.assertNotIn("diagnostics", inspect_contribution(self.record, self.author, "unknown")["outcome"])
+
+        path = self.private / self.author / "integration.json"
+        legacy = json.loads(path.read_text())
+        log = self.private / legacy["diagnostics"]["log_file"]
+        for key in ("failures", "summary"):
+            del legacy["diagnostics"][key]
+        path.write_text(json.dumps(legacy))
+        original = path.read_bytes()
+        before = self.record.read()[2]
+        self.assertEqual(call()["diagnostics"], reviewed["diagnostics"])
+        self.assertEqual(call("--inspect")["outcome"]["diagnostics"], details)
+        log.write_text(acceptance.replace("fixture", "modified"))
+        for options in ((), ("--inspect",)):
+            reply = call(*options)
+            diagnostics = reply.get("outcome", reply)["diagnostics"]
+            self.assertEqual(diagnostics["reason"], "retained test log sha256 mismatch")
+            self.assertNotIn("failures", diagnostics)
+        log.unlink()
+        missing = call("--inspect")["outcome"]["diagnostics"]
+        self.assertEqual(missing["reason"], "retained test log is unavailable")
+        self.assertNotIn("tail", missing)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(self.record.read()[2], before)
+
 
 class CheckpointLaneTests(MailboxCase):
     def setUp(self):

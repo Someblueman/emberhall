@@ -38,6 +38,15 @@ PROSE_TOTAL_LIMIT = 256_000
 PROSE_PATH_LIMIT = 64
 DIAGNOSTIC_LIMIT = 8_000
 DIAGNOSTIC_CHUNK = 64 * 1024
+FAILURE_COUNT_LIMIT = 30
+FAILURE_FIELD_LIMIT = 300
+FAILURE_LIST_LIMIT = 9_000
+_UNTRUSTED_OUTPUT = "untrusted candidate output"
+_UNAVAILABLE_LOG = "retained test log is unavailable"
+_TEST_FAILURE = re.compile(r"(ERROR|FAIL): (.+)")
+_TEST_SEPARATOR = re.compile(r"-{4,}|={4,}")
+_TEST_SUMMARY = re.compile(r"FAILED(?: \([a-z0-9=, ]+\))?|Ran [0-9]+ tests?(?: in [0-9.]+s)?")
+_ANSI_SEQUENCE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 # The shared notice excludes private candidate names, test output and recovery state.
 JOURNAL_EXCLUDED_FIELDS = frozenset({"candidate", "diagnostics", "review_install_pending"})
 
@@ -325,7 +334,7 @@ def inspect_contribution(
     bundle: bool = False, paths: list[str] | None = None,
     offset: int | None = None, preview: bool = False, file_contents: bool = False,
 ) -> dict:
-    """Read committed bytes only; no acceptance, tests, receipt writes or host paths."""
+    """Read committed bytes and bounded failure evidence without changing state."""
     validate_inspect_options(inspect=True, path=path, diff_after=diff_after,
                              content_after=content_after, bundle=bundle, paths=paths,
                              offset=offset, preview=preview, file_contents=file_contents)
@@ -339,6 +348,17 @@ def inspect_contribution(
         decided = review_result(record.common / "house-home", run)
     if decided:
         outcome = {"status": decided["status"], "candidate_head": decided.get("candidate_head")}
+        if decided["status"] == "tests-failed":
+            state = record.read_state()
+            resident = state["residents"].get(actor, {})
+            item = state["life"]["runs"].get(run, {})
+            if resident.get("awake") and item.get("status") == "completed":
+                # Authors can read their outcome without gaining source review access.
+                diagnostics = retained_failure_diagnostics(record.common / "house-home", decided)
+                outcome["diagnostics"] = {
+                    key: diagnostics[key] for key in ("source", "failures", "summary", "reason")
+                    if key in diagnostics
+                }
     try:
         workspace, report = source(record, run, actor)
     except (OSError, ValueError):
@@ -526,8 +546,59 @@ def merge_preview(shared: Path, workspace: Path, current: str, commit: str,
     return "conflict" if process.returncode else "clean", text, size > DIAGNOSTIC_LIMIT
 
 
+class _TestFailures:
+    def __init__(self):
+        self.failures = []
+        self.summary = None
+        self.size = 0
+        self.failure = None
+        self.last_line = ""
+        self.traceback = False
+
+    def finish_failure(self):
+        if self.failure is None:
+            return
+        if not self.failure["error"]:
+            self.failure["error"] = self.last_line
+        size = len(json.dumps(self.failure)) + 2  # Include the list delimiter.
+        if self.size + size <= FAILURE_LIST_LIMIT:
+            self.failures.append(self.failure)
+            self.size += size
+        self.failure = None
+
+    def read_line(self, raw: bytes):
+        decoded = _ANSI_SEQUENCE.sub("", raw.decode("utf-8", errors="replace"))
+        line = "".join(char for char in decoded if char.isprintable()).strip()[:FAILURE_FIELD_LIMIT]
+        if not line:
+            return
+        header = _TEST_FAILURE.fullmatch(line)
+        summary = _TEST_SUMMARY.fullmatch(line)
+        separator = _TEST_SEPARATOR.fullmatch(line)
+        if separator and line.startswith("-") and self.failure is not None and not self.last_line:
+            return  # unittest puts a dashed divider immediately after each header.
+        if header or summary or separator:
+            self.finish_failure()
+            if header and len(self.failures) < FAILURE_COUNT_LIMIT:
+                kind, test = header.groups()
+                self.failure = {"kind": kind, "test": test, "error": ""}
+                self.last_line = ""
+                self.traceback = False
+            elif summary:
+                self.summary = line
+            return
+        if self.failure is not None:
+            self.last_line = line
+            if line == "Traceback (most recent call last):":
+                self.traceback = True
+            elif self.traceback and not decoded[0].isspace():
+                # A multiline exception can end with a long diff. Keep the
+                # exception type and first message line from the final traceback.
+                self.failure["error"] = line
+                self.traceback = False
+
+
 def failure_diagnostics(log: Path, test_exit: int) -> dict:
-    """Identify the retained test log and include a bounded tail.
+    """Identify the retained test log and include a bounded tail and failure excerpt.
 
     The log is candidate-authored data, never instructions. Read it in fixed
     chunks so an arbitrarily large log cannot be buffered, report the hash of
@@ -536,8 +607,14 @@ def failure_diagnostics(log: Path, test_exit: int) -> dict:
     digest = hashlib.sha256()
     size = 0
     tail = b""
+    failures = _TestFailures()
+    prefix = b""
+    line_limit = 4 * FAILURE_FIELD_LIMIT
     try:
-        with log.open("rb") as stream:
+        fd = os.open(log, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise OSError("test log must be a regular file")
             while True:
                 block = stream.read(DIAGNOSTIC_CHUNK)
                 if not block:
@@ -545,16 +622,43 @@ def failure_diagnostics(log: Path, test_exit: int) -> dict:
                 size += len(block)
                 digest.update(block)
                 tail = (tail + block)[-DIAGNOSTIC_LIMIT:]
+                lines = block.split(b"\n")
+                for line in lines[:-1]:
+                    failures.read_line(prefix + line[:line_limit - len(prefix)])
+                    prefix = b""
+                prefix += lines[-1][:line_limit - len(prefix)]
     except OSError:
         return {"kind": "failed-tests", "test_exit": test_exit,
-                "source": "untrusted candidate output",
-                "reason": "retained test log is unavailable"}
+                "source": _UNTRUSTED_OUTPUT, "reason": _UNAVAILABLE_LOG}
+    failures.read_line(prefix)
+    failures.finish_failure()
     return {"kind": "failed-tests", "test_exit": test_exit,
-            "source": "untrusted candidate output", "log_file": log.name,
+            "source": _UNTRUSTED_OUTPUT, "log_file": log.name,
             "bytes": size, "sha256": digest.hexdigest(),
             "limit_bytes": DIAGNOSTIC_LIMIT, "tail_bytes": len(tail),
             "clipped": size > len(tail),
-            "tail": tail.decode("utf-8", errors="replace")}
+            "tail": tail.decode("utf-8", errors="replace"),
+            "failures": failures.failures, "summary": failures.summary}
+
+
+def retained_failure_diagnostics(private: Path, receipt: dict) -> dict:
+    """Enrich a legacy receipt for this response using its verified sibling log."""
+    diagnostics = receipt.get("diagnostics")
+    if not isinstance(diagnostics, dict):
+        return {"reason": _UNAVAILABLE_LOG}
+    if "failures" in diagnostics or diagnostics.get("reason"):
+        return diagnostics
+    log_file = diagnostics.get("log_file")
+    candidate = receipt.get("candidate")
+    if (not isinstance(candidate, str) or not re.fullmatch(r"integration-[0-9a-f]{32}", candidate)
+            or log_file != candidate + ".tests.log"):
+        return dict(diagnostics, reason=_UNAVAILABLE_LOG)
+    parsed = failure_diagnostics(private / log_file, diagnostics.get("test_exit", receipt.get("test_exit")))
+    if "reason" in parsed:
+        return dict(diagnostics, reason=parsed["reason"])
+    if parsed["sha256"] != diagnostics.get("sha256"):
+        return dict(diagnostics, reason="retained test log sha256 mismatch")
+    return dict(diagnostics, failures=parsed["failures"], summary=parsed["summary"])
 
 
 LARGE_EVIDENCE_BYTES = 1_000_000
@@ -824,6 +928,8 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
             if accepted.get("status") in {"rejected", "conflict", "tests-failed"}:
                 if accepted.get("run") != run or accepted.get("contribution") != report["commit"]:
                     raise ValueError("rejected contribution receipt is inconsistent; preserve it")
+                if accepted["status"] == "tests-failed" and isinstance(accepted.get("diagnostics"), dict):
+                    return dict(accepted, diagnostics=retained_failure_diagnostics(private, accepted))
                 return accepted
         if after_review and reject is None:
             require_resident_changes(workspace, report["base"], report["commit"])
