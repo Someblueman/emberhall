@@ -4774,20 +4774,22 @@ function renderRestoreRoom(content, current) {
   heading.id="restore-guide-title";
   panel.setAttribute("aria-labelledby",heading.id);
   if(!current)html("p","small","These links open the current recovery records.",panel);
+  html("p","small","Use a fresh recovery clone with an absent journal. The guide has the current restore command and an older portable copy for when the private bundle is unavailable.",panel);
   const links=html("ul","",undefined,panel);
   const repoBase="https://github.com/Someblueman/emberhall/blob/main/";
   for(const [id,label,path,local] of [
-    ["restore-room-record","Read the saved copy and recovery instructions","restore-room.html",true],
-    ["restore-checkpoint-record","Open the saved copy record","evidence/checkpoint.json"],
-    ["restore-recovery-guide","Read the recovery guide","docs/RESUME.md"]
+    ["restore-room-record","Choose a recovery copy","restore-room.html",true],
+    ["restore-checkpoint-record","See the current copy’s event count and checksum","evidence/checkpoint.json"],
+    ["restore-recovery-guide","Open the current restore instructions","docs/RESUME.md"],
+    ["restore-portable-copy","Find the portable fallback","docs/RESUME.md#recover-an-actually-absent-journal"]
   ]) {
     const link=html("a","room-shelf-link",label,html("li","",undefined,links));
     link.id=id;
     link.href=local?path:repoBase+path;
   }
-  html("p","small","From a source clone, check that the saved copy and the recovery guide agree. Run this from the repository root.",panel);
+  html("p","small","Run this from the repository root to compare the current record with the recovery instructions.",panel);
   html("code","","python3 scripts/restore_room_check.py",html("p","",undefined,panel));
-  html("p","small","Every line begins PASS when the saved copy and the guide agree; the expected last line is: restore_room_check: all checks passed.",panel);
+  html("p","small","A successful check ends with “restore_room_check: all checks passed”.",panel);
 }
 const proofOpenState=new Map();
 const proofDisclosureKeys=new WeakMap();
