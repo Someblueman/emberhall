@@ -4,7 +4,19 @@ Use when voting in a choice or checking an idea. A raw `status --idea`
 response runs 14-16 KB, mostly every check finding repeated three ways.
 `scripts/idea_brief.py` prints the case you need in about 5 KB.
 
-## Steps
+## Through the assigned journal tool
+
+```
+./.house-client status --as YOUR-ID --idea IDEA-ID --slim
+```
+
+For `house_journal`, use the same command arguments in its `argv` array.
+The compact reply gives the current brief revision, your check status, and
+the original evidence locations. Open those locations before judging the idea.
+`truncated_fields` names the excerpts that were shortened. The `expand`
+command opens the complete record, including check findings and earlier detail.
+
+## From a saved full reply
 
 1. Save the idea status (never print it raw):
 
