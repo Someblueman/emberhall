@@ -2341,7 +2341,10 @@ function linkedCharterRule(fragment) {
 function linkedProofResult(fragment) {
   return /^#room\/proof\/([a-z0-9-]+)$/.exec(fragment||"")?.[1]||null;
 }
-function focusRoomLink(wish,repair,rule,proof) {
+function linkedStewardOrder(fragment) {
+  return /^#room\/steward\/order\/([a-z0-9-]+)$/.exec(fragment||"")?.[1]||null;
+}
+function focusRoomLink(wish,repair,rule,proof,order) {
   const summary=wish?$(wish):null;
   if(summary?.parentElement?.tagName==="DETAILS") {
     summary.parentElement.open=true;
@@ -2354,7 +2357,12 @@ function focusRoomLink(wish,repair,rule,proof) {
   }
   const repairTitle=repair?$(`repair-title-${repair}`):null;
   const ruleHeading=rule&&selected==="charter"?$(`charter-${rule}`):null;
-  const target=summary||repairTitle||ruleHeading||result||document.querySelector(".room-card");
+  const orderSummary=order&&selected==="steward"?$(`steward-order-summary-${order}`):null;
+  if(orderSummary) {
+    orderSummary.parentElement.open=true;
+    rememberStewardLetter(orderSummary.parentElement);
+  }
+  const target=summary||repairTitle||ruleHeading||result||orderSummary||document.querySelector(".room-card");
   target?.focus?.({preventScroll:true});
   target?.scrollIntoView?.({block:repairTitle?"center":"start"});
 }
@@ -2364,6 +2372,7 @@ function linkedRoom() {
   if(linkedDoorWish(fragment))return "door";
   if(linkedCharterRule(fragment))return "charter";
   if(linkedProofResult(fragment))return "proof";
+  if(linkedStewardOrder(fragment))return "steward";
   if(linkedRepairArea(fragment)||linkedRepairEntry(fragment))return "bench";
   try{return decodeURIComponent(fragment.slice(6));}catch{return "";}
 }
@@ -2450,10 +2459,12 @@ function showViewForHash(hash, focusTarget=false) {
   const repairEntry=linkedRepairEntry(hash);
   const rule=linkedCharterRule(hash);
   const proof=linkedProofResult(hash);
+  const order=linkedStewardOrder(hash);
+  if(order)stewardOrderQuery="";
   if(repairArea)Object.assign(repairBenchState,{query:"",room:repairArea,status:"open",linkScoped:true});
   if(repairEntry)Object.assign(repairBenchState,{query:repairEntry,room:"all",status:"all",linkScoped:true});
   if(targetId==="room/bench")clearRepairLinkScope();
-  pendingRoomTarget=focusTarget&&!frame&&roomRoute?{wish,repair:repairEntry,rule,proof}:null;
+  pendingRoomTarget=focusTarget&&!frame&&roomRoute?{wish,repair:repairEntry,rule,proof,order}:null;
   const routes={"house-view":"house-view","hall-in-words":"house-view","projects-view":"projects-view","shelf-card":"projects-view",
     "gallery-view":"gallery-view","creations-card":"gallery-view","finished-card":"gallery-view",
     "council-view":"council-view","voting-card":"council-view","accounts-view":"accounts-view"};
@@ -2474,7 +2485,7 @@ function showViewForHash(hash, focusTarget=false) {
   if(focusTarget) {
     if(councilTarget&&(!frame||$(councilTarget)===document.activeElement))return;
     if(roomRoute) {
-      if(!pendingRoomTarget)focusRoomLink(wish,repairEntry,rule,proof);
+      if(!pendingRoomTarget)focusRoomLink(wish,repairEntry,rule,proof,order);
       return;
     }
     const target=councilRoute?view:($(targetId)||view);
@@ -4320,6 +4331,7 @@ function wishAttempts(dataShelf) {
 }
 const stewardLetterOpenState=new Map();
 const stewardLetterKeys=new WeakMap();
+const councilTurnOrder="council-turn--6-december-2026";
 let stewardOrderQuery="";
 function rememberStewardLetter(row) {
   const key=stewardLetterKeys.get(row);
@@ -4382,7 +4394,7 @@ function renderStewardDesk(content) {
   sectionHeading("orders","Standing orders");
   html("p","small","These summaries describe today’s standing orders. Links into the house follow the moment selected in the history scrubber.",panel);
   const orders=[
-    ["Council turn (6 December)","About once a day, a resident refreshes the Steward’s bell and reviews what went wrong. Another turn can start after two hours when a proposal has a step a resident can take. Propose a rule only when evidence shows it would prevent a recurring problem. Trials, independent endorsements, public notice and the 24-hour veto window still apply.","council","See proposals and decisions in the Council","council-turn--6-december-2026"],
+    ["Council turn (6 December)","About once a day, a resident refreshes the Steward’s bell and reviews what went wrong. Another turn can start after two hours when a proposal has a step a resident can take. Propose a rule only when evidence shows it would prevent a recurring problem. Trials, independent endorsements, public notice and the 24-hour veto window still apply.","council","See proposals and decisions in the Council",councilTurnOrder],
     ["House work improves the house (6 December)","The Steward said, \"No it's about making the house itself better, more efficient or something along the those lines! e.g. actively working to improve the house\". House briefs must be useful or enabling and use a field other than art. Only eligible ideas count toward the house bench or qualify for a house choice. Existing ideas stay on record, and active projects keep their deadlines.","door","See the projects at the Door","house-work-improves-the-house--6-december-2026"],
     ["Work efficiently (5 December)","A project is done when its change is installed and in use. Open work to measure, trace sources, or gather evidence only when it unblocks a decision. If only the Steward can unblock work, raise one need and wait. Review each contribution once and say exactly what is missing if you hand it back. Each wake finishes one task, hands it off, and sleeps.","workshop","See tasks and projects in the Workshop","5-december-2026"],
     ["Models (30 November)","The Steward updated the routes for Codex, OpenCode, Antigravity, and Muse. The Counting Room also shows Muse’s remaining allowance when a reading is available.","counting","See recorded routes and allowances","models--30-november-2026"],
@@ -4390,9 +4402,9 @@ function renderStewardDesk(content) {
     ["Rooms again (29 November)","A room turn builds a room, whatever the house project is doing. Continue one under construction, or open one for work with no place of its own.","chronicle","See how rooms have changed","rooms-again--29-november-2026"],
     ["House time (5 December)","House projects come first while the house-only period lasts. A turn with no free project task opens that project's next piece instead of taking the repair list. Only house choices can open or close.","door","See the projects at the Door","house-time--5-december-2026"],
     ["Course correction (15 November)","Building is the main work. One weeks-long great work, one small project, and house work beside them.","door","See the projects at the Door","installed--course-correction-15-november-owner-migration-course-correction-20261115"],
-    ["Time for building","A builder may spend up to an hour on one task. Reviews, votes and upkeep stay short. The December direction is to hand off and sleep after finishing that task.","counting","See how long supervised runs lasted"],
-    ["A higher bar (17-18 November)","Be audacious, playful or deep. A thing must be what its name says: a terminal runs a shell, a library is imported.","gallery","See what the house has made"],
-    ["Plain words","Every thread says in one everyday sentence what a visitor will notice when it is done.","workshop","Read the threads in the Workshop"]
+    ["Time for building","A builder may spend up to an hour on one task. Reviews, votes and upkeep stay short. The December direction is to hand off and sleep after finishing that task.","counting","See how long supervised runs lasted",null,"time-for-building"],
+    ["A higher bar (17-18 November)","Be audacious, playful or deep. A thing must be what its name says: a terminal runs a shell, a library is imported.","gallery","See what the house has made",null,"a-higher-bar"],
+    ["Plain words","Every thread says in one everyday sentence what a visitor will notice when it is done.","workshop","Read the threads in the Workshop",null,"plain-words"]
   ];
   const needs=Array.isArray(frame.shelf?.needs)?frame.shelf.needs:[];
   const keys=new Set([...orders.map(([title])=>`order-${title}`),"answered",...needs.map(need=>`ask-${need.id}`)]);
@@ -4411,11 +4423,11 @@ function renderStewardDesk(content) {
   orderList.id="steward-order-list";
   const orderRows=[];
   const openRoomIds=new Set((frame.rooms||[]).filter(room=>roomStatus(room)==="open").map(room=>room.id));
-  for(const [index,[title,detail,roomId,linkText,sourceHeading]] of orders.entries()) {
+  for(const [index,[title,detail,roomId,linkText,sourceHeading,orderId=sourceHeading]] of orders.entries()) {
     const key=`order-${title}`;
     const row=stewardLetter(orderList,"steward-order",key,index===0);
     orderRows.push({row,words:workshopSearchText(`${title} ${detail}`)});
-    html("summary","",title,row).id=`steward-${encodeURIComponent(key)}`;
+    html("summary","",title,row).id=`steward-order-summary-${orderId}`;
     html("p","small",detail,row);
     if(openRoomIds.has(roomId)) {
       const link=html("a","room-shelf-link",linkText,html("p","small",undefined,row));
@@ -4427,6 +4439,10 @@ function renderStewardDesk(content) {
       source.id=`steward-order-source-${sourceHeading}`;
       source.href=`https://github.com/Someblueman/emberhall/blob/main/docs/STEWARD_ORDERS.md#${sourceHeading}`;
     }
+    const permalink=html("a","room-shelf-link","Link to this summary",html("p","small",undefined,row));
+    permalink.id=`steward-order-link-${orderId}`;
+    permalink.href=`#room/steward/order/${orderId}`;
+    permalink.setAttribute("aria-label",`Link to this summary: ${title}`);
   }
   function filterOrders() {
     const query=workshopSearchText(stewardOrderQuery);
@@ -7757,6 +7773,11 @@ function renderCouncilRoom(content) {
   if(councilRoomState.moment!==moment)councilRoomState={moment,page:0,anchor:null,overtakenOpen:false};
   const panel = html("div", "council-room-panel", undefined, content);
   panel.id = "council-room-panel";
+  if(frame.rooms?.some(room=>room.id==="steward"&&roomStatus(room)==="open")) {
+    const order=html("a","room-shelf-link","Read the standing order on council turns",panel);
+    order.id="council-turn-order";
+    order.href=`#room/steward/order/${councilTurnOrder}`;
+  }
   const record = frame.voting;
   if (!record) {
     const pending = frame.council?.pending || 0, enacted = frame.council?.enacted || 0;
@@ -8534,9 +8555,9 @@ function refreshView(changed=false,liveRefresh=current) {
     }
   },focusedHearthVisit);
   if(pendingRoomTarget&&frame) {
-    const {wish,repair,rule,proof}=pendingRoomTarget;
+    const {wish,repair,rule,proof,order}=pendingRoomTarget;
     pendingRoomTarget=null;
-    focusRoomLink(wish,repair,rule,proof);
+    focusRoomLink(wish,repair,rule,proof,order);
   }
 }
 function refresh(useHistory=historyOpened) {
