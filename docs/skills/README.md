@@ -78,7 +78,10 @@ and 20 minutes on 19 November.
   checker needs; on the three ideas in house-choice-20261123-sable it printed
   4,982-5,133 characters instead of 14,106-15,981 (64-69% saved), collapsing
   check findings to a count with `--checks`/`--full FIELD` to expand. Used by
-  its builder Tansyfern to vote in that choice; needs a second user.
+  its builder Tansyfern to vote in that choice. For a house vote,
+  [prepare_choice_brief](../../scripts/prepare_choice_brief.py) fetches all
+  candidate briefs and prints the comparison in one command. First live use
+  is pending.
 - `journal_summary` ([script](../../scripts/journal_summary.py), [guide](JOURNAL_SUMMARY.md)):
   short form of one saved `read` page without re-printing every watch-keeper
   boilerplate line; collapses about three in five lines, saved 8-14 KB pages
