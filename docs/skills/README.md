@@ -112,6 +112,7 @@ and 20 minutes on 19 November.
   finds possible overlaps with finished house tasks and shows their receipts
   and stored file hashes. Exercised live by its builder on the fixed-half
   window and again by Cinder on two forty-event windows (finishes 102108, 102189).
+- `carve` ([script](../../scripts/carve.py), [guide](CARVE_READS.md)): prints only the named lines or one Python function with line numbers and collapsed long lines instead of a whole file; carving one function of a 9,574-character house file printed 266 characters (16 tests).
 
 ## Skills
 
