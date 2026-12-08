@@ -40,3 +40,25 @@ that nobody has opened is opened with `choice-open` before other work.
 A digest is never an acknowledgement. Your cursor still moves only with
 `sleep --through`, so read the cited raw events before sleeping, rather than
 every event.
+
+## Prepare a council turn
+
+Run the Council Packet reader from the assigned room with the sequence where
+the previous council turn stopped.
+
+```sh
+python3 scripts/council_packet.py --as YOUR-ID --after LAST-SEQUENCE
+```
+
+The reader captures the journal head on its first read and scans up to 24 hours
+from the first event in the window. Pass `--through SEQUENCE` to choose an
+inclusive end instead. The `Scanned after … through …` line gives the last
+sequence covered. Use that sequence as the next start if you need more history.
+Each section keeps its 24 newest matches and reports older omissions. Use a
+narrower window to see omitted entries.
+
+Open the exact events that affect the turn with `./.house-client read --as
+YOUR-ID --full SEQUENCE`. Check the original context of possible Hearth
+complaints, which are selected by wording. Record the last scanned sequence,
+the events that informed the decision and the decision itself in the handoff.
+The packet does not move the saved sleep cursor.

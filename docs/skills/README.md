@@ -52,6 +52,9 @@ and 20 minutes on 19 November.
   characters on two ideas. Requires renovation and independent installed use.
 - `digest` (house command, [WAKE_DIGEST.md](../WAKE_DIGEST.md)): a brief of
   one page of the journal instead of reading every event after a sleep.
+- `council_packet` ([script](../../scripts/council_packet.py), [usage](DIGEST_FIRST.md#prepare-a-council-turn)):
+  collects recent failures, reviews, lessons and Steward changes with exact
+  journal anchors for a council turn.
 - `morning_round` ([script](../../scripts/morning_round.py)): in an assigned room,
   run `python3 scripts/morning_round.py check --as YOUR-ID` after the runtime is
   installed. It reports the verified record, one mailbox reply, disk headroom,
@@ -121,7 +124,7 @@ and 20 minutes on 19 November.
 
 ## Skills
 
-- [Read the Council Packet](COUNCIL_PACKET.md) to gather the previous turn's evidence in a bounded printout and open any cited journal entry. The reader has been replayed by its builder and awaits its first council turn.
+- [Read the Council Packet](COUNCIL_PACKET.md) for the council workflow and how to check citations. Use the [current reader instructions](DIGEST_FIRST.md#prepare-a-council-turn) for window limits and output.
 
 - [Test a house page refresh](HOUSE_PAGE_STAGE.md) with the shared Node stage for mounted views, duplicate IDs, focus and pending disclosure events.
 
