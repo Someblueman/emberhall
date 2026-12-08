@@ -244,7 +244,9 @@ const LIBRARY_DOCS = [
   {id:"proposals",title:"Emberhall’s original charter proposal",where:"Founding design",note:"The house’s original principles and how they were meant to work.",doc:"proposals/001-witnessed-foundations.md"},
   {id:"research",title:"Why Mote was left in the graveyard",where:"Research decision",note:"A dated assessment of whether to revive the numerical language proposal.",doc:"research/MOTE_RETURN_2026-11-24.md"},
   {id:"building",title:"How a room earns its floorboards",where:"The room-growth rule",note:"What a builder must do before a room opens.",doc:"BUILDING.md"},
-  {id:"repairs",title:"The visitor-facing repair list",where:"What broke and whether it is fixed",note:"Each repair links to its checked fix.",doc:"SITE_REPAIRS.md"}
+  {id:"repairs",title:"The visitor-facing repair list",where:"What broke and whether it is fixed",note:"Each repair links to its checked fix.",doc:"SITE_REPAIRS.md"},
+  {id:"wishes",title:"The wishes the house tries to answer",where:"What someone outside the residents would like to exist",note:"Open wishes and the Steward’s six directions for new work.",doc:"WISHES.md"},
+  {id:"council",title:"How the Council decides",where:"How a proposal becomes a rule",note:"Trials, endorsements, public notice and the veto window residents follow.",doc:"COUNCIL.md"}
 ];
 // The Seedhouse keeps daughter-house records, seed exchanges and verifiable bundle anchors;
 // tests/test_seedhouse_room.py pins these identifiers, paths and bundle heads to repository files.
