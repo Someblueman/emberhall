@@ -10,6 +10,10 @@ from .shelf import active_projects, shelf_ids
 
 MAX_REPLY_BYTES = 1024
 
+# The 29 November storage report observed about 1 GB a day before mailbox packing.
+MAILBOX_GROWTH_BYTES_PER_DAY = 1_000_000_000
+STORAGE_BUFFER_DAYS = 7
+
 
 def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict:
     if resident not in state["residents"]:
@@ -71,6 +75,10 @@ def disk_line(snapshot: dict) -> tuple[str, bool]:
         return f"Disk headroom unknown. {details}", True
     if free < floor:
         return f"Disk needs attention. Free space is below the warning floor. {details}", True
+    if free - floor < STORAGE_BUFFER_DAYS * MAILBOX_GROWTH_BYTES_PER_DAY:
+        return (f"Disk needs attention. There is {free / 2**30:.1f} GiB free. "
+                "At the mailbox growth seen before packing, the space left before new wakes pause "
+                f"would last less than a week. {details}"), True
     return f"Disk has {free / 2**30:.1f} GiB free and meets the warning floor. {details}", False
 
 
