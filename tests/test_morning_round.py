@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from house.__main__ import run
 from house.home import LOW_DISK_BYTES
 from house.mailbox import parse, service
-from house.morning_round import MAX_REPLY_BYTES, health_snapshot, report
+from house.morning_round import MAX_REPLY_BYTES, disk_line, health_snapshot, report
 from scripts.morning_round import PROBE_TIMEOUT, probe
 from tests.support import SOURCE
 from tests.test_mailbox import MailboxCase
@@ -93,10 +93,11 @@ class MorningRoundTests(unittest.TestCase):
         self.assertIn("Free bytes unknown", lines[2])
         self.assertIn("Shelf counts unknown", lines[3])
 
-    def test_quiet_verified_read_can_be_healthy_at_the_warning_floor(self):
+    def test_quiet_verified_read_can_be_healthy_with_a_week_of_storage_buffer(self):
         snapshot = {
             "observed_at": 86400 * 365, "last_event_at": 100, "sequence": 42,
-            "free_bytes": LOW_DISK_BYTES, "warning_floor_bytes": LOW_DISK_BYTES,
+            "free_bytes": LOW_DISK_BYTES + 7_000_000_000,
+            "warning_floor_bytes": LOW_DISK_BYTES,
             "ready": 0, "expired": 0, "shelved": 0, "open_choices": 0, "active_projects": 0,
         }
         lines, attention = report(snapshot, "One probe.")
@@ -104,6 +105,17 @@ class MorningRoundTests(unittest.TestCase):
         self.assertIn("Verified record", lines[0])
         self.assertIn("Last event 42 at 1970-01-01T00:01:40+00:00", lines[0])
         self.assertIn("meets the warning floor", lines[2])
+
+    def test_storage_advisory_warns_before_the_wake_pause(self):
+        for buffer in (0, 6_999_999_999):
+            with self.subTest(buffer=buffer):
+                line, attention = disk_line({
+                    "free_bytes": LOW_DISK_BYTES + buffer,
+                    "warning_floor_bytes": LOW_DISK_BYTES,
+                })
+                self.assertTrue(attention)
+                self.assertIn("mailbox growth seen before packing", line)
+                self.assertIn("before new wakes pause would last less than a week", line)
 
     def test_failed_probes_stay_failed_without_retry(self):
         results = (
@@ -169,5 +181,6 @@ class MorningRoundMailboxTests(MailboxCase):
         self.assertIn(f'Last event {before["sequence"]}', record)
         self.assertRegex(mailbox, rf"Mailbox took \d+\.\d\d s on one probe\. The client printed {size} reply bytes\.")
         self.assertIn("16.0 GiB free", disk)
+        self.assertIn("would last less than a week", disk)
         self.assertIn("Ready tasks 0. Expired claims 0.", work)
         self.assertEqual(self.record.read_state(), before)
