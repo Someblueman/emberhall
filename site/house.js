@@ -2204,6 +2204,11 @@ function renderWorkshopTasks(content) {
   if(chosen) {
     html("h3","",chosen.title||"Untitled task",detail);
     html("p","small",workshopStatus(chosen),detail);
+    const owner=frame.residents.find(resident=>resident.id===chosen.owner);
+    if(owner&&frame.rooms.some(room=>room.id==="bedroom"&&roomStatus(room)==="open")) {
+      const visit=workshopButton(detail,`See ${owner.name} in the Beds`,()=>visitBedsResident(owner.id),"quiet-button");
+      visit.id="workshop-owner-in-beds";
+    }
     if(chosen.state==="done") {
       html("p","small",chosen.reviewers?.length
         ?"A review run pointed at the work that finished this task ended normally. Whether the review accepted it, and whether it reached the public house, is not in what this page receives."
@@ -2523,7 +2528,7 @@ function bedsPresence(resident) {
   if(resident.presence==="recorded awake")return "awake";
   return "unknown";
 }
-function bedsDirectory(moment, state) {
+function bedsDirectory(moment, state, residentId=null) {
   const needle=state.query.trim().toLocaleLowerCase();
   const roomIds=new Set(moment.rooms.map(room=>room.id));
   const residents=moment.residents.filter(r=>
@@ -2534,9 +2539,17 @@ function bedsDirectory(moment, state) {
       .some(name=>String(name||"").toLocaleLowerCase().includes(needle)))
     .sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
   const pages=Math.max(1,Math.ceil(residents.length/DISPLAY_BUNKS));
-  const page=Math.max(0,Math.min(state.page,pages-1));
+  const position=residentId===null?-1:residents.findIndex(resident=>resident.id===residentId);
+  const requestedPage=position<0?state.page:Math.floor(position/DISPLAY_BUNKS);
+  const page=Math.max(0,Math.min(requestedPage,pages-1));
   return {total:moment.residents.length,matches:residents.length,page,pages,
     visible:residents.slice(page*DISPLAY_BUNKS,(page+1)*DISPLAY_BUNKS)};
+}
+function visitBedsResident(id) {
+  bedsState={query:"",agent:"all",presence:"all",room:"all",page:0,open:id};
+  bedsState.page=bedsDirectory(frame,bedsState,id).page;
+  choose("bedroom");
+  workshopFocus(`beds-name-${id}`,true);
 }
 const BEDS_RUN_PAGE_SIZE=6;
 const bedsRunPages=new Map();
