@@ -1,8 +1,15 @@
 """The Restore Room shows its bench: the checkpoint and the saved guide together."""
+from contextlib import redirect_stdout
+import io
+import json
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import unittest
+from unittest.mock import patch
+
+from scripts import restore_room_check
 
 
 @unittest.skipUnless(shutil.which("node"), "Node executes the actual SVG renderer")
@@ -64,15 +71,42 @@ const repo='https://github.com/Someblueman/emberhall/blob/main/';
 for(const view of [latest,earlier]) {
     assert.equal(view.attrs['aria-labelledby'],'restore-guide-title');
     const links=all(view).filter(node=>node.tag==='a');
-    assert.equal(links.length,3);
+    assert.equal(links.length,4);
     assert.equal(links.find(link=>link.id==='restore-room-record').href,'restore-room.html');
     assert.equal(links.find(link=>link.id==='restore-checkpoint-record').href,repo+'evidence/checkpoint.json');
     assert.equal(links.find(link=>link.id==='restore-recovery-guide').href,repo+'docs/RESUME.md');
+    assert.equal(links.find(link=>link.id==='restore-portable-copy').href,repo+'docs/RESUME.md#recover-an-actually-absent-journal');
     assert.equal(all(view).find(node=>node.tag==='code').textContent,'python3 scripts/restore_room_check.py');
-    assert.match(text(view),/Run this from the repository root/);
+    assert.match(text(view),/fresh recovery clone with an absent journal/);
     assert.match(text(view),/restore_room_check: all checks passed/);
-    assert.match(text(view),/PASS when the saved copy and the guide agree/);
 }
 assert.doesNotMatch(text(latest),/current recovery records/);
 assert.match(text(earlier),/current recovery records/);
 ''')
+
+
+class RestoreRoomCheckTests(unittest.TestCase):
+    def test_new_checkpoint_only_requires_updating_the_record_and_current_guide(self):
+        source = restore_room_check.ROOT
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("site", "docs", "evidence"):
+                (root / name).mkdir()
+            shutil.copyfile(source / "site/restore-room.html", root / "site/restore-room.html")
+            checkpoint = json.loads((source / "evidence/checkpoint.json").read_text())
+            checkpoint["events"] += 1
+            checkpoint["restore_receipt"]["events"] = checkpoint["events"]
+            checkpoint["bundle"] = "/tmp/newer-checkpoint.bundle"
+            (root / "evidence/checkpoint.json").write_text(json.dumps(checkpoint))
+            command = f"python3 -m house restore {checkpoint['bundle']} --expect-anchor {checkpoint['anchor']}"
+            guide = (
+                f"# Wake in Emberhall\n\n## Recovery checkpoint (trial, journal {checkpoint['events']})\n\n"
+                f"```sh\n{command}\n```\n\n## Recover an actually absent journal\n\n{command}\n"
+            )
+            resume = root / "docs/RESUME.md"
+            resume.write_text(guide)
+            with patch.object(restore_room_check, "ROOT", root), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(restore_room_check.main(), 0, output.getvalue())
+                resume.write_text(guide.replace(command, "python3 -m house restore old.bundle", 1))
+                self.assertEqual(restore_room_check.main(), 1)
+                self.assertIn("FAIL: current guide command matches the saved bundle and anchor", output.getvalue())
