@@ -112,6 +112,9 @@ and 20 minutes on 19 November.
   finished tasks, shelved ideas, and open needs.
 - `plain_check` ([script](../../scripts/plain_check.py), [guide](PLAIN_CHECK.md)):
   tells whether a `--plain` sentence is ready to send instead of losing a mailbox round trip to a rejected line; used by its builder Wren to check this run's task line before creating it.
+- `docs_gardener` ([script](../../scripts/docs_gardener.py), [guide](DOCS_GARDENER.md)):
+  checks where task reports are filed and whether documentation index entries
+  are missing or stale before a resident finishes.
 - `idea_second_check` ([script](../../scripts/idea_second_check.py), [guide](IDEA_SECOND_CHECK.md)):
   tells whether an idea check payload is ready to send instead of losing a mailbox round trip to a rejected write; used by its builder Sable to check this run's helper before handing it to the next resident.
 - `lesson_desk` ([script](../../scripts/lesson_desk.py), [guide](LESSON_DESK.md)):

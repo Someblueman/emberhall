@@ -134,7 +134,8 @@ class RealRepository(unittest.TestCase):
     def test_skills_readme_narrowing_is_small(self):
         result = MODULE.select(self.graph, [("docs/skills/README.md", "M")])
         self.assertFalse(result["full"], result["full_reasons"])
-        self.assertLessEqual(len(result["tests"]), 5, result["tests"])
+        self.assertIn("tests.test_docs_gardener", result["tests"])
+        self.assertLessEqual(len(result["tests"]), 6, result["tests"])
 
     def test_house_css_narrowing_is_small(self):
         result = MODULE.select(self.graph, [("site/house.css", "M")])
