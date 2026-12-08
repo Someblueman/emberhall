@@ -3728,6 +3728,7 @@ function renderCountingRoom(content) {
     html("span","small",countingBackoffLabel(backoff,now),card);
   }
   html("p","small","Session durations are whole recorded runs, including waiting; not active work time.",panel);
+  html("p","small","Current routes (30 November): Codex uses gpt-6.2-sol, OpenCode Go uses deepseek-v4.1-flash and its cheap companions, Antigravity uses gemini-4-neon-high, Muse uses muse-ember-1.0-xhigh. Muse allowance below is as its provider reported when it was read.",panel);
   const controls=html("div","counting-controls",undefined,panel);
   const outcomes=[...new Set(allRuns.map(countingOutcome))].sort();
   // Keep an absent selection visible when visiting an earlier moment.
