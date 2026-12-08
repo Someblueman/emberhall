@@ -1,4 +1,6 @@
 """Exercise coordinator writer selection with disposable archives and workers."""
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -11,7 +13,8 @@ from unittest.mock import patch
 from house import home, mailbox_jobs, publication_worker
 from house.record import REF, Record
 from house.record_archive import prepare_archive
-from tests.support import SOURCE
+from house.record_cut import select_cut
+from tests.support import HouseCase, SOURCE
 from tests.test_mailbox import MailboxCase
 from tests.test_publication_worker import _make_test_runtime
 
@@ -111,3 +114,75 @@ def publish(record, *, push=False):
             if child.poll() is None:
                 os.killpg(child.pid, signal.SIGKILL)
             child.wait(timeout=5)
+
+
+class CoordinatorRestartTests(HouseCase):
+    def setUp(self):
+        super().setUp()
+        self.cuts = self.record.common / "house-home" / "journal-cuts"
+        self.runtime = _make_test_runtime(self.root, "")
+
+    def prepare_and_select(self, source, name):
+        self.cuts.mkdir(parents=True, exist_ok=True)
+        bundle = self.root / f"{name}.bundle"
+        receipt = source.bundle(str(bundle))
+        identity = {"expected_anchor": receipt["anchor"], "expected_head": receipt["head"]}
+        prepare_archive(bundle, self.cuts / name, **identity)
+        return Record(select_cut(self.cuts, name, **identity))
+
+    def start_coordinator(self, *arguments):
+        def tick(coordinator, *, start):
+            self.assertFalse(start)
+            return coordinator.record.append("say", "alice", {"text": "The coordinator wrote here."})
+
+        stdout, stderr = StringIO(), StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr), \
+                patch.object(home.signal, "signal"), \
+                patch.object(home.Coordinator, "recover"), \
+                patch.object(home.Coordinator, "tick", autospec=True, side_effect=tick), \
+                patch.object(home.Coordinator, "close"):
+            status = home.main(["--repo", str(self.repo), "--runtime", str(self.runtime),
+                                *arguments, "tick"])
+        return status, json.loads(stdout.getvalue() or stderr.getvalue())
+
+    def test_normal_startup_writes_to_each_selected_cut(self):
+        source_head = self.record.ref(REF)
+        first = self.prepare_and_select(self.record, "first")
+        status, result = self.start_coordinator()
+        self.assertEqual(status, 0, result)
+        first_head = result["head"]
+        self.assertNotEqual(first_head, source_head)
+        self.assertEqual(first.ref(REF), first_head)
+
+        second = self.prepare_and_select(first, "second")
+        status, result = self.start_coordinator()
+        self.assertEqual(status, 0, result)
+        self.assertNotEqual(result["head"], first_head)
+        self.assertEqual(second.ref(REF), result["head"])
+        self.assertEqual(first.ref(REF), first_head)
+        self.assertEqual(self.record.ref(REF), source_head)
+
+        inspection = StringIO()
+        with redirect_stdout(inspection):
+            self.assertEqual(home.main(["--repo", str(self.repo), "inspect"]), 0)
+        self.assertEqual(json.loads(inspection.getvalue())["head"], second.ref(REF))
+
+        status, result = self.start_coordinator("--journal-root", str(first.root))
+        self.assertEqual(status, 2, result)
+        self.assertIn("explicit writer differs", result["message"])
+        self.assertEqual(first.ref(REF), first_head)
+
+    def test_unconfigured_startup_keeps_using_source_journal(self):
+        source_head = self.record.ref(REF)
+        status, result = self.start_coordinator()
+        self.assertEqual(status, 0, result)
+        self.assertEqual(self.record.ref(REF), result["head"])
+        self.assertNotEqual(result["head"], source_head)
+
+    def test_missing_selection_stops_startup_before_stock_write(self):
+        self.cuts.mkdir(parents=True)
+        source_head = self.record.ref(REF)
+        status, result = self.start_coordinator()
+        self.assertEqual(status, 2, result)
+        self.assertIn("no cut has been selected", result["message"])
+        self.assertEqual(self.record.ref(REF), source_head)
