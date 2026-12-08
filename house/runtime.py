@@ -128,7 +128,7 @@ def activate(record: Record, actor: str, task: str | None = None, run: str | Non
             "source_head": receipt["source_head"], "runtime_sha256": receipt["runtime_sha256"],
             "attestation": attestation}, sort_keys=True)}}
         apply_event(state, event)
-        record.git("update-ref", REF, record.commit(event, head), head)
+        record.journal_git("update-ref", REF, record.commit(event, head), head)
         if install_after_review(state):
             receipt["activation_sequence"] = state["sequence"]
         temporary = private / ("active-runtime-" + uuid.uuid4().hex + ".tmp")

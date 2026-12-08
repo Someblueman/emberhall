@@ -4,6 +4,9 @@ from unittest.mock import patch
 
 from house import council, runtime, wake_policy
 from house.home_work import git
+from house.record import REF, Record
+from house.record_archive import prepare_archive
+from house.record_cut import select_cut
 from tests.support import HouseCase, SOURCE
 from tests.test_council import approval
 
@@ -38,6 +41,23 @@ class RuntimeTests(HouseCase):
             output.write(b"changed bytes")
         with self.assertRaisesRegex(ValueError, "bytes changed"):
             runtime.selected(self.record)
+
+    def test_activation_appends_to_the_selected_writer(self):
+        bundle = self.root / "runtime.bundle"
+        seed = self.record.bundle(str(bundle))
+        cuts = self.record.common / "house-home" / "journal-cuts"
+        cuts.mkdir(parents=True)
+        identity = {"expected_anchor": seed["anchor"], "expected_head": seed["head"]}
+        prepare_archive(bundle, cuts / "first", **identity)
+        hot = select_cut(cuts, "first", **identity)
+
+        attached = Record(self.repo)
+        receipt = runtime.activate(attached, "alice")
+        self.assertEqual(runtime.selected(attached), receipt)
+        _, events, head = Record(hot).read()
+        self.assertNotEqual(head, seed["head"])
+        self.assertTrue(events[-1]["id"].startswith("runtime-activation-"))
+        self.assertEqual(attached.git("rev-parse", "--verify", REF).decode().strip(), seed["head"])
 
     def test_interruption_before_pointer_leaves_verified_archive_and_retries(self):
         with patch("house.runtime.os.replace", side_effect=OSError("power loss")):

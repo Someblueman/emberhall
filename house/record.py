@@ -59,11 +59,11 @@ class Record:
     def __init__(self, root: str | Path = ".", *,
                  checkpoint_dir: str | Path | None | object = _AUTO_CHECKPOINT,
                  journal_root: str | Path | None = None) -> None:
-        """Open the source checkout and optionally attach a prepared bare writer.
+        """Open the source checkout and follow its selected journal cut, if any.
 
-        The caller supplies a selected writer and owns cutover coordination. The
-        source retains its foundation and last journal head as the minimum prefix
-        the attached writer must contain.
+        The source retains its foundation and last journal head as the minimum
+        prefix an attached writer must contain. An explicit writer must match
+        the selection if a cut store exists.
         """
         record_work.initialize(self)
         self.root = Path(root).resolve()
@@ -83,6 +83,20 @@ class Record:
                 "this journal version requires Git SHA-1 object format")
         self.journal_root = self.root
         self.journal_common = self.common
+        cuts = self.common / "house-home" / "journal-cuts"
+        try:
+            mode = cuts.lstat().st_mode
+        except FileNotFoundError:
+            pass
+        else:
+            from .record_cut import SELECTION, selected_writer
+
+            if not stat.S_ISDIR(mode) or (cuts / SELECTION).is_symlink():
+                raise ValueError("journal cut store must be a real directory with an unlinked selection")
+            writer = selected_writer(cuts)
+            if journal_root is not None and Path(journal_root).resolve(strict=True) != writer:
+                raise ValueError("explicit writer differs from the selected journal cut")
+            journal_root = writer
         if journal_root is not None:
             self._attach_journal(Path(journal_root).resolve(strict=True))
 
