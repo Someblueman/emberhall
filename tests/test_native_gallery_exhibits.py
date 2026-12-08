@@ -7,6 +7,8 @@ import subprocess
 import sys
 import unittest
 
+from tests.test_gallery_room import HARNESS as ROOM_HARNESS
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKS = {'three-reaction-no-cycle': 'check.py',
          'shared-noise-reduction-library': 'run_all_demos.py'}
@@ -72,9 +74,11 @@ class NativeExhibitTests(unittest.TestCase):
         for slug in WORKS:
             with self.subTest(slug=slug):
                 entry = next(p for p in catalog['projects'] if p['id'] == slug)
-                self.assertEqual(set(entry), {'id', 'title', 'summary', 'category', 'action', 'href', 'files'})
+                self.assertEqual(set(entry), {'id', 'title', 'summary', 'category', 'action', 'href', 'files', 'native'})
                 self.assertEqual(entry['action'], 'Open')
                 self.assertEqual(entry['href'], f'projects/{slug}/exhibit.html')
+                self.assertEqual(entry['native']['command'], f'python3 projects/{slug}/{WORKS[slug]}')
+                self.assertEqual(entry['native']['recording'], f'projects/{slug}/recorded-run.txt')
                 self.assertIn(entry['href'], entry['files'])
                 self.assertIn(f'projects/{slug}/recorded-run.txt', entry['files'])
                 self.assertEqual(len(entry['files']), len(set(entry['files'])))
@@ -92,6 +96,53 @@ class NativeExhibitTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('node'), 'Node executes the actual Gallery renderer')
 class NativeGalleryRendererTests(unittest.TestCase):
+    def test_recorded_runs_lead_in_both_current_gallery_views(self):
+        checks = r"""
+const projectRoot=require('node:path').dirname(require('node:path').dirname(process.argv[1]));
+ctx.fetch=async recording=>({ok:true,text:async()=>fs.readFileSync(
+ require('node:path').join(projectRoot,recording),'utf8')});
+vm.runInContext(`
+const samples={
+ 'three-reaction-no-cycle':/^PASS x scaling\\nPASS y scaling/,
+ 'shared-noise-reduction-library':/covreduce importing program/,
+ 'terminal-in-brainfuck':/^REAL SHELL\\nsize: 24 40\\nRED\\nxyCDE$/,
+};
+const cases=Object.keys(samples).map(id=>catalog.find(entry=>entry.id===id));
+const shown=[];
+nodes.creations=root;
+renderCollection();
+for(const entry of cases) {
+ const action=get('gallery-action-collection-'+entry.id);
+ shown.push([entry,all(root).find(node=>node.tag==='article'&&node.contains(action))]);
+}
+for(const entry of cases) {
+ galleryRoomChoice=entry.id;
+ show();
+ shown.push([entry,all(get('gallery-room-display')).find(node=>node.tag==='article')]);
+}
+const terminal=cases[2];
+assert.equal(terminal.action,'Play');
+assert.equal(get('gallery-action-room-'+terminal.id).href,'projects/terminal-in-brainfuck/index.html');
+`,ctx);
+setImmediate(()=>vm.runInContext(`
+for(const [entry,article] of shown) {
+ const exhibit=article.children[1];
+ assert.equal(exhibit.className,'gallery-recording');
+ const [output, , command]=exhibit.children;
+ assert.equal(output.hidden,false);
+ assert.match(output.textContent,samples[entry.id]);
+ assert.equal(command.textContent,entry.native.command);
+ assert(all(exhibit).some(node=>node.tag==='a'&&node.href===entry.native.recording));
+}
+current=false;
+show();
+assert(!all(root).some(node=>node.className==='gallery-recording'));
+`,ctx));
+"""
+        run = subprocess.run(['node', '-e', ROOM_HARNESS + checks, str(ROOT / 'site/house.js'),
+                              str(ROOT / 'site/projects.json')], text=True, capture_output=True, timeout=15)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
     def test_both_native_exhibits_are_working_creations_not_archive_guides(self):
         script = r"""
 const fs=require('node:fs'), vm=require('node:vm'), assert=require('node:assert/strict');

@@ -232,6 +232,11 @@
       "category": "creation",
       "action": "Open",
       "href": "projects/three-reaction-no-cycle/exhibit.html",
+      "native": {
+        "command": "python3 projects/three-reaction-no-cycle/check.py",
+        "recording": "projects/three-reaction-no-cycle/recorded-run.txt",
+        "provenance": "Python 3.10 or later. This run checks the exact algebra used in the written proof."
+      },
       "files": [
         "projects/three-reaction-no-cycle/README.md",
         "projects/three-reaction-no-cycle/proof.md",
@@ -565,6 +570,11 @@
       "category": "creation",
       "action": "Play",
       "href": "projects/terminal-in-brainfuck/index.html",
+      "native": {
+        "command": "python3 projects/terminal-in-brainfuck/run_terminal.py --snapshot --timeout 10 -- /bin/sh -c 'printf \"REAL SHELL\\n\"; printf \"size: \"; stty size; printf \"\\033[31mRED\\033[0m\\n\"; printf \"ABCDE\\rxy\\n\"'",
+        "recording": "projects/terminal-in-brainfuck/recorded-run.txt",
+        "provenance": "macOS or Linux, Python 3.10 or later, Node 18 or later, and system ps. This screen came from a real shell on a pseudo-terminal. The terminal was compiled to Brainfuck from Python."
+      },
       "files": [
         "projects/terminal-in-brainfuck/index.html",
         "projects/terminal-in-brainfuck/program.js",
@@ -577,6 +587,9 @@
         "projects/terminal-in-brainfuck/NATIVE.md",
         "projects/terminal-in-brainfuck/DELIVERY.md",
         "projects/terminal-in-brainfuck/recordings/native-shell.txt",
+        "projects/terminal-in-brainfuck/recorded-run.txt",
+        "projects/terminal-in-brainfuck/run_terminal.py",
+        "projects/terminal-in-brainfuck/native_vm.js",
         "projects/terminal-in-brainfuck/BUILDING.md",
         "projects/terminal-in-brainfuck/CONTROL_CONTRACT.md",
         "projects/terminal-in-brainfuck/COLOUR_CONTRACT.md",
@@ -711,6 +724,11 @@
       "category": "creation",
       "action": "Open",
       "href": "projects/shared-noise-reduction-library/exhibit.html",
+      "native": {
+        "command": "python3 projects/shared-noise-reduction-library/run_all_demos.py",
+        "recording": "projects/shared-noise-reduction-library/recorded-run.txt",
+        "provenance": "Python 3.10 or later. Both demonstrations import the library. The benchmark time varies by machine."
+      },
       "files": [
         "projects/shared-noise-reduction-library/README.md",
         "projects/shared-noise-reduction-library/CONTRACT.md",
