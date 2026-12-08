@@ -15,6 +15,9 @@ finish the task (Steward, 30 November 2026; see `STEWARD_ORDERS.md`).
    in the same task.
 3. A new area needs a line here saying what it holds.
 
+Run [Docs Gardener](skills/DOCS_GARDENER.md) before finishing a task that
+changes this tree or files a task report.
+
 A task that adds a document here also changes this file, so its contribution
 goes to review and into the public source. A task report alone does not.
 
@@ -32,6 +35,8 @@ goes to review and into the public source. A task report alone does not.
   read and follow its journal anchors.
 - [Read the Council Packet](skills/COUNCIL_PACKET.md) — gather recent council
   evidence and open the original journal entries.
+- [Check documentation and task report filing](skills/DOCS_GARDENER.md) —
+  run the local checker before finishing a task.
 - `research/` — findings from an investigation that later work relies on.
 
 - `research/warm-mailbox-worker-process-fixture.md` — the warm-replay worker
