@@ -533,6 +533,50 @@ class InspectionPagingTests(unittest.TestCase):
 class BundleCommandTests(unittest.TestCase):
     setUp = InspectionPagingTests.setUp
     commit_files = InspectionPagingTests.commit_files
+
+    def test_fixed_action_names_standing_reviewer_before_opening_change(self):
+        from house.resident_actions import execute
+
+        f = self.f
+        f.candidate("one", "first\n")
+        f.candidate("two", "second\n")
+        self.enterContext(patch("house.source_delivery.enabled", return_value=True))
+        f.record.append("life", "watch-keeper", {"kind": "help", "request": "review-one",
+            "review_run": "one", "reason": "Independent review"})
+
+        def launch(resident, name, **assignment):
+            f.record.append("life", "watch-keeper", {"kind": "run-start", "run": resident,
+                "resident": resident, "agent": "codex", "model": "gpt-6.1-sol",
+                "source_head": f.base, "workspace": "residents/" + resident,
+                "policy_revision": "fixture", "mode": "review" if assignment else "work", **assignment})
+            f.record.append("arrive", resident, {"name": name})
+            f.record.append("life", "watch-keeper", {"kind": "run-launched", "run": resident,
+                                                    "pgid": os.getpid()})
+            return room(f.record, f.private, resident, f.base)
+
+        owner_room = launch("reviewer", "Standing Reviewer", help_request="review-one")
+        other_room = launch("reader", "Reader")
+
+        def integrate_as(workspace, resident, target, *options):
+            argv = ["integrate", target, "--as", resident, *options]
+            return execute(f.record, workspace, resident, resident, argv, "request-" + resident)
+
+        own = integrate_as(owner_room, "reviewer", "one", "--inspect")
+        self.assertEqual(own["status"], "inspection")
+        head = f.record.read()[2]
+        for options in (("--inspect",), ("--inspect", "--bundle", "--file-contents"),
+                        ("--export-patch",), (), ("--publish",), ("--reject", "No change needed")):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "Standing Reviewer is already reviewing"):
+                integrate_as(other_room, "reader", "one", *options)
+        self.assertEqual(f.record.read()[2], head)
+        other = integrate_as(other_room, "reader", "two", "--inspect")
+        self.assertEqual(other["status"], "inspection")
+
+        f.record.append("life", "watch-keeper", {"kind": "run-finish", "run": "reviewer",
+            "outcome": "interrupted", "exit_code": None, "usage": {}, "elapsed_seconds": 1})
+        reopened = integrate_as(other_room, "reader", "one", "--inspect")
+        self.assertEqual(reopened, own)
+
     # Keep command-level coverage separate from acceptance tests that start sandbox children.
     def test_file_content_bundle_cli_and_fixed_action(self):
         import base64

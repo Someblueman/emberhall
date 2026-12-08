@@ -122,6 +122,16 @@ def known_result(record: Record, resident: str, run: str, argv: list[str], reque
     return None
 
 
+def _standing_reviewer(state: dict, target: str) -> str | None:
+    life = state["life"]
+    assignments = (life["runs"][request["run"]] for request in life["requests"].values()
+                   if request["status"] == "assigned" and request.get("review_run") == target)
+    # If older code admitted duplicate reviews, the first active assignment stands.
+    first = min((run for run in assignments if run["status"] == "active"),
+                key=lambda run: run["started_sequence"], default=None)
+    return first["resident"] if first is not None else None
+
+
 def execute(record: Record, workspace: Path, resident: str, run: str, argv: list[str], requestid: str):
     args = parse(argv, resident)
     state = record.read_state()
@@ -151,6 +161,10 @@ def execute(record: Record, workspace: Path, resident: str, run: str, argv: list
 
         return complete(record, args.task, resident, args.token, requestid)
     if args.command == "integrate":
+        reviewer = _standing_reviewer(state, args.target)
+        if reviewer is not None and reviewer != resident:
+            name = state["residents"].get(reviewer, {}).get("name", reviewer)
+            raise ValueError(f"{name} is already reviewing this change.")
         from .integrate import integrate, inspect_contribution, validate_inspect_options, export_contribution
         if args.export_patch:
             if (args.path is not None or args.bundle or args.file_contents or args.offset is not None or args.preview
