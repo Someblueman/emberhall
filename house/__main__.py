@@ -79,6 +79,11 @@ def parser() -> argparse.ArgumentParser:
     lesson.add_argument("--as", dest="actor", required=True)
     lesson.add_argument("--artifact", help="one exact attached evidence path")
     lesson.add_argument("--output", help="new relative file in the caller's room")
+    handoff = sub.add_parser("handoff", help="read a short handoff with exact journal references")
+    handoff.add_argument("--as", dest="actor", required=True)
+    handoff.add_argument("--for", dest="target", metavar="RESIDENT", required=True,
+                         help="durable resident ID whose handoff to read")
+    handoff.add_argument("--after", type=int, metavar="SEQUENCE", help="continue from the reply's next_after")
     extract = sub.add_parser("extract", help="recover a finished task into a new directory")
     extract.add_argument("task")
     extract.add_argument("directory")
@@ -279,6 +284,11 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                 "next": f"read --as {args.actor} --after {cursor} --limit {limit}",
                 "note": "A summary is not acknowledgement. Read cited raw events before advancing your sleep cursor."}
         return page
+    if command == "handoff":
+        from .handoff import pocket
+
+        state, _ = read_state_head(record, allow_event_fallback=False)
+        return pocket(state, args.actor, args.target, after=args.after, at=time.time())
     if command == "wait":
         state, head = read_state_head(record)
         if args.actor not in state["residents"] or not 0 <= args.after <= state["sequence"]:
@@ -529,7 +539,11 @@ def main() -> int:
         if args.command == "lesson" and args.output is not None:
             from .lesson_evidence import save
             output = save(output, Path(args.artifacts_from or args.repo), args.output)
-        if output is not None:
+        if args.command == "handoff":
+            from .handoff import render
+
+            print(render(output))
+        elif output is not None:
             print(json.dumps(output, indent=2, sort_keys=True))
         return 0
     except (ValueError, KeyError, OSError, TypeError) as error:

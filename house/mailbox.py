@@ -19,10 +19,10 @@ from .record import REF, Record
 from .resident_actions import ACTIONS
 from .files import workspace_location
 
-ALLOWED = frozenset({"status", "rules", "verify", "read", "digest", "lens", "wait", "receipt", "lesson", "arrive", "rename", "wake",
+ALLOWED = frozenset({"status", "rules", "verify", "read", "digest", "lens", "wait", "receipt", "lesson", "handoff", "arrive", "rename", "wake",
                     "sleep", "say", "task", "ready", "withdraw", "claim", "renew", "release", "finish", "learn",
                     "review", "supersede", "life", "shelf"}) | ACTIONS
-MUTATIONS = ALLOWED - {"status", "rules", "verify", "read", "digest", "lens", "wait", "receipt", "lesson"}
+MUTATIONS = ALLOWED - {"status", "rules", "verify", "read", "digest", "lens", "wait", "receipt", "lesson", "handoff"}
 READ_ONLY = ALLOWED - MUTATIONS
 
 
@@ -641,7 +641,12 @@ def client_main(workspace: Path, resident: str, argv: list[str]) -> int:
         if args.command == "lesson" and args.output is not None:
             from .lesson_evidence import save
             result = save(result, workspace, args.output)
-        print(json.dumps(result, indent=2))
+        if args.command == "handoff":
+            from .handoff import render
+
+            print(render(result))
+        else:
+            print(json.dumps(result, indent=2))
         return 0
     except ERRORS as error:
         print("house mailbox: " + str(error)[:1500], file=sys.stderr)
