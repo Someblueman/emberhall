@@ -30,16 +30,28 @@ truncated field ends in `…` and expands with `--full`.
 
 ## Whole-choice comparison (choice_brief)
 
-Use before voting when a choice is open. `scripts/choice_brief.py` takes
-the saved choice-open record and the saved `status --idea` pages for every
-candidate and prints one bounded page: one row per recorded candidate with
-its milestone, plain promise, benefit, first usable version, recorded evidence with
-each source location, current-brief check state, and a working expansion
-command targeting the saved brief. Copy the command after `recover:` to
+Run this command from your assigned source room to prepare an open house vote.
+
+```sh
+python3 scripts/prepare_choice_brief.py --as YOUR-ID
+```
+
+The command looks for the open house vote in your queue, reads its opening
+record and saves every candidate's current brief in a private temporary
+directory. Run the `expand:` commands from the source room to read those
+saved briefs. The command checks the queue again after collecting the briefs
+and reports if the vote has left it. Open the cited evidence and cast your
+vote separately through the assigned client.
+
+`scripts/choice_brief.py` takes the saved choice-open record and the saved
+`status --idea` pages for every candidate. Its comparison gives each candidate
+one row with the milestone, plain promise, benefit, first usable version,
+recorded evidence and source locations, current brief checks, and a command
+that opens the saved brief. Copy the command after `recover:` to
 read a shortened field in full. Milestone recovery opens the saved choice.
 Other recovery commands open the candidate's saved brief.
 
-Steps:
+Use these steps to prepare the page manually or replay a closed choice.
 
 1. Find the opening sequence of the live vote:
 
