@@ -6647,9 +6647,39 @@ function galleryProofResult(entry) {
   return PROOF_CATALOGUE.find(result=>result.readme&&
     guide===`https://github.com/Someblueman/emberhall/blob/main/${result.readme}`)??null;
 }
+async function renderGalleryRecording(entry, article) {
+  const {command, recording, provenance}=entry.native||{};
+  if(!current||typeof command!=="string"||typeof provenance!=="string"||
+      typeof recording!=="string"||!/^projects\/[a-z0-9-]+\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.txt$/.test(recording)||
+      !Array.isArray(entry.files)||!entry.files.includes(recording))return;
+
+  const exhibit=html("div","gallery-recording",undefined,article);
+  const output=html("pre","",undefined,exhibit);
+  output.setAttribute("aria-label","Recorded output excerpt");
+  output.hidden=true;
+  html("p","small","Run from the repository root",exhibit);
+  html("pre","",command,exhibit).setAttribute("aria-label","Command to run");
+  html("p","small",provenance,exhibit);
+  const link=html("a","room-shelf-link","Read the full recording",exhibit);
+  link.href=recording;
+  link.setAttribute("aria-label",`Read the full recording for ${entry.title}`);
+
+  try {
+    const response=await fetch(recording,{signal:AbortSignal.timeout(5000)});
+    if(!response.ok)return;
+    const text=(await response.text()).replace(/\r\n/g,"\n").trimEnd();
+    if(!text)return;
+    const excerpt=text.split("\n",8).join("\n").slice(0,600);
+    output.textContent=excerpt.length<text.length?`${excerpt}\n…`:excerpt;
+    output.hidden=false;
+  } catch {
+    // The command and direct recording link remain available for a retry.
+  }
+}
 function renderCreationCard(entry,parent) {
   const article=html("article","creation-card",undefined,parent);
   html("h3","",entry.title,article);
+  renderGalleryRecording(entry,article);
   const preview=creationPreview(entry);
   const inRoom=current&&parent.id==="gallery-room-display"&&roomCreationUrl(entry);
   const livePreview=inRoom&&selected==="gallery";

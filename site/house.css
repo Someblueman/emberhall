@@ -1261,6 +1261,9 @@ footer a {
 .creation-card h3,.creation-card p { margin:0; }
 .creation-card h3 { font:normal 25px/1.2 Georgia,serif; }
 .creation-card p { color:var(--muted); font-size:14px; }
+.gallery-recording { display:grid; gap:6px; min-width:0; }
+.gallery-recording pre { margin:0; font-size:.8rem; white-space:pre-wrap; overflow-wrap:anywhere; }
+.composed-gallery .gallery-recording :is(p,a) { color:#e0d3b0; }
 .creation-preview { margin:0; }
 .creation-preview img { display:block; width:100%; height:auto; border-radius:6px; }
 .creation-preview figcaption { margin-top:8px; line-height:1.4; }
