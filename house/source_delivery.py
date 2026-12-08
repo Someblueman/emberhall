@@ -54,26 +54,56 @@ def review_evidence_wait(record, state: dict, run: str) -> str | None:
     return None
 
 
+PREREQUISITE_WAIT = "Waiting for the exact earlier change to be independently accepted into shared source."
+
+
+def source_prerequisite_pending(record, state: dict, run: str) -> bool:
+    prerequisite = state.get("life", {}).get("runs", {}).get(run, {}).get("source_prerequisite")
+    if prerequisite is None:
+        return False
+    earlier = state["life"]["runs"].get(prerequisite["run"], {})
+    result = review_result(record.common / "house-home", prerequisite["run"])
+    if not result or earlier.get("status") != "completed" or result["status"] != "integrated":
+        return True
+    reviewer = result.get("actor")
+    target = result.get("candidate_head", "")
+    source = prerequisite["source"]
+    test_exit = result.get("test_exit")
+    if (not isinstance(reviewer, str) or reviewer not in state["residents"] or reviewer == earlier["resident"]
+            or result["contribution"] != source or type(test_exit) is not int or test_exit != 0
+            or not isinstance(target, str) or not re.fullmatch(r"[0-9a-f]{40}", target)
+            or result.get("canonical_commit", target) != target):
+        return True
+    try:
+        return not (ancestor(record.root, target, "refs/heads/main") and ancestor(record.root, source, target))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return True
+
+
 def deferred_reviews(record, state: dict, at: float) -> dict:
     """Derive scheduler waits from completed attempts and current source availability."""
     from .providers import help_backoff_changed
-    if not help_backoff_changed(state):
-        return {}
-    life = state["life"]
-    pending = {key: item["review_run"] for key, item in life["requests"].items()
+    backoff = help_backoff_changed(state)
+    life = state.get("life", {})
+    pending = {key: item["review_run"] for key, item in life.get("requests", {}).items()
                if item["status"] == "pending" and "review_run" in item}
     if not pending:
         return {}
     attempts = {}
-    for run in life["runs"].values():
-        key = run.get("help_request")
-        if key in pending and run["status"] != "active":
-            count, last_end = attempts.get(key, (0, 0))
-            attempts[key] = count + 1, max(last_end, run["ended_at"])
-    private = record.common / "house-home"
+    if backoff:
+        for run in life["runs"].values():
+            key = run.get("help_request")
+            if key in pending and run["status"] != "active":
+                count, last_end = attempts.get(key, (0, 0))
+                attempts[key] = count + 1, max(last_end, run["ended_at"])
     deferred = {}
     for key, target in pending.items():
-        if review_result(private, target):
+        if source_prerequisite_pending(record, state, target):
+            deferred[key] = {"review_run": target, "status": "blocked", "reason": PREREQUISITE_WAIT}
+            continue
+        if not backoff:
+            continue
+        if review_result(record.common / "house-home", target):
             continue
         count, last_end = attempts.get(key, (0, 0))
         detail = {"review_run": target, "attempts": count}
@@ -203,7 +233,7 @@ def queue_review(record, private: Path) -> None:
     keeping_up = slots > 0
     if not keeping_up and integration_inflight(record, private):
         return
-    deferred = deferred_reviews(record, state, max(time.time(), state["at"])) if backoff else {}
+    deferred = deferred_reviews(record, state, max(time.time(), state.get("at", time.time())))
 
     def opened(requests: dict) -> int:
         # After the migration only the coordinator's own review requests fill the slots, so requests a resident
@@ -239,7 +269,9 @@ def queue_review(record, private: Path) -> None:
             # even if a review request appeared after the notice.
             if (folder / STALE_REVIEW_PENDING).exists():
                 closing[run] = candidate
-            elif item.get("ended_at", cutoff) < cutoff and not under_review(requests, run):
+            # The completion time is not the age of a review that had to wait for a prerequisite.
+            elif ("source_prerequisite" not in item and item.get("ended_at", cutoff) < cutoff
+                  and not under_review(requests, run)):
                 closing[run] = candidate
         if closing:
             expire_stale_reviews(record, private, list(closing.values()))
@@ -256,6 +288,8 @@ def queue_review(record, private: Path) -> None:
             continue
         key = "source-review-" + run
         if key in requests or ((keeping_up or backoff) and under_review(requests, run)):
+            continue
+        if source_prerequisite_pending(record, state, run):
             continue
         if backoff and review_evidence_wait(record, state, run):
             continue

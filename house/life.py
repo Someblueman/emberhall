@@ -422,6 +422,19 @@ def apply(state, event):
             string(data, name)
         life["ambitions"][key] = {**data, "generation": data["expect"] + 1,
                                   "resident": actor, "sequence": seq, "at": at}
+    elif kind == "source-prerequisite":
+        fields(data, {"kind", "run", "prerequisite_run", "prerequisite_source"})
+        run = life["runs"].get(identifier(data, "run"), {})
+        require(run.get("status") == "active" and run["resident"] == actor
+                and state["residents"][actor]["awake"],
+                "declare a prerequisite only for your own active, awake run")
+        require("source_prerequisite" not in run, "this run already has a source prerequisite")
+        prerequisite = identifier(data, "prerequisite_run")
+        require(life["runs"].get(prerequisite, {}).get("status") == "completed",
+                "a source prerequisite requires a stopped run")
+        source = string(data, "prerequisite_source", 40)
+        require(re.fullmatch(r"[0-9a-f]{40}", source), "use the exact prerequisite source hash")
+        run["source_prerequisite"] = {"run": prerequisite, "source": source}
     elif kind == "help":
         fields(data, {"kind", "request", "reason"},
                {"task", "agent", "model", "review_run", "target_resident", "candidate_wake"})

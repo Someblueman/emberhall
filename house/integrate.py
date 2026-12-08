@@ -884,6 +884,10 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
         after_review = install_after_review(state)
         if after_review:
             recover_review_installs(record, private, state)
+        if reject is None:
+            from .source_delivery import PREREQUISITE_WAIT, source_prerequisite_pending
+            if source_prerequisite_pending(record, state, run):
+                raise ValueError(PREREQUISITE_WAIT)
         path = private / run / "integration.json"
         accepted = {}
         if path.exists():

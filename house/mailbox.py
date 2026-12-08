@@ -229,7 +229,7 @@ def parse(argv: list[str], repo: Path, workspace: Path, resident: str):
     if args.command == "life":
         data = json.loads(args.data)
         if not isinstance(data, dict) or data.get("kind") not in {
-                "identity", "activity", "room", "ambition", "help",
+                "identity", "activity", "room", "ambition", "help", "source-prerequisite",
                 "room-plan", "room-open", "room-repurpose", "room-close"}:
             raise ValueError("not a resident life command")
     if args.command == "shelf":
@@ -336,6 +336,19 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
                     raise ValueError("mailbox receipt does not match its assigned command")
                 result = {"request": args.request, "sequence": sequence, "replayed": True}
             else:
+                if args.command == "life":
+                    data = json.loads(args.data)
+                    if data["kind"] == "source-prerequisite":
+                        from .integrate import contribution_source
+                        from .life import identifier
+                        if data.get("run") != run:
+                            raise ValueError("declare a prerequisite only for this mailbox's run")
+                        prerequisite = identifier(data, "prerequisite_run")
+                        if state["life"]["runs"].get(prerequisite, {}).get("status") != "completed":
+                            raise ValueError("a source prerequisite requires a stopped run")
+                        _, contribution = contribution_source(record, prerequisite, state)
+                        if contribution["commit"] != data.get("prerequisite_source"):
+                            raise ValueError("prerequisite source differs from the stopped contribution")
                 if args.command == "sleep":
                     from . import stay
                     if stay.needs_events(state, run):
