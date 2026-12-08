@@ -90,8 +90,10 @@ class SlimMailboxTests(MailboxCase):
     def test_fixed_client_reads_a_short_page_and_expands_one_event(self):
         self.arrive()
         actor = ('--as', self.resident)
-        raw = self.call('read', *actor, '--after', '0', '--limit', '2')
-        slim = self.call('read', *actor, '--after', '0', '--limit', '2', '--slim')
+        page = ('read', *actor, '--after', '0', '--limit', '2')
+        raw = self.call(*page, '--raw')
+        slim = self.call(*page)
+        self.assertEqual(slim, self.call(*page, '--slim'))
         self.assertEqual(slim['cursor']['through'], raw['through'])
         self.assertEqual(slim['cursor']['latest'], raw['latest'])
         self.assertEqual(len(slim['lines']), len(raw['events']))
@@ -99,6 +101,37 @@ class SlimMailboxTests(MailboxCase):
         full = self.call('read', *actor, '--full', str(sequence))
         self.assertEqual(full['event'], raw['events'][1])
         self.assertEqual(self.record.read_state()['residents'][self.resident]['cursor'], 0)
+
+    def test_raw_cannot_be_combined_with_another_read_mode(self):
+        from house import mailbox
+
+        for mode in (('--slim',), ('--full', '1')):
+            with self.subTest(mode=mode):
+                with self.assertRaisesRegex(ValueError, 'read --raw cannot be combined'):
+                    mailbox.parse(['read', '--as', self.resident, '--raw', *mode],
+                                  self.repo, self.workspace, self.resident)
+
+    def test_batch_keeps_complete_pages_without_explicit_mode(self):
+        self.arrive()
+        actor = ('--as', self.resident)
+        page = ['read', *actor, '--after', '0', '--limit', '2']
+        raw = self.call(*page, '--raw')
+        calls = [{'label': 'existing-read', 'argv': page}]
+        batch = ('batch', *actor, '--request', 'read-existing-batch', '--data', json.dumps(calls))
+        reply = self.call(*batch)
+        self.assertEqual(reply['slots'][0]['response']['result'], raw)
+        self.assertEqual(self.call(*batch), reply)
+
+    def test_requests_from_already_pinned_clients_keep_their_format(self):
+        from house import mailbox
+
+        self.arrive()
+        page = ['read', '--as', self.resident, '--after', '0', '--limit', '2']
+        raw = self.call(*page, '--raw')
+        key = self.raw(page)
+        self.assertEqual(mailbox.service(self.record, self.private, self.run), 1)
+        reply = json.loads((self.responses / (key + '.json')).read_text())
+        self.assertEqual(reply['result'], raw)
 
 
 if __name__ == '__main__':

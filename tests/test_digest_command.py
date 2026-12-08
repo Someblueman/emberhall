@@ -67,7 +67,7 @@ class DigestMailboxTests(MailboxCase):
     def test_fixed_native_channel_uses_verified_record_and_does_not_acknowledge(self):
         self.arrive()
         before = self.record.read()
-        raw = self.call('read', '--as', self.resident, '--after', '0', '--limit', '3')
+        raw = self.call('read', '--as', self.resident, '--after', '0', '--limit', '3', '--raw')
         answer = self.call('digest', '--as', self.resident, '--after', '0', '--limit', '3')
         for key, value in build_digest([raw]).items():
             self.assertEqual(answer[key], value)

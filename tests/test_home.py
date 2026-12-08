@@ -387,7 +387,7 @@ class HomeTests(HouseCase):
             "def call(*args):\n return json.loads(subprocess.check_output([client,*args],text=True))\n"
             "call('arrive','--as',actor,'--name','Fixture')\n"
             "call('say','--as',actor,'A real local mailbox client reached the journal')\n"
-            "seen=call('read','--as',actor,'--limit','200')\n"
+            "seen=call('read','--as',actor,'--limit','200','--raw')\n"
             "call('sleep','--as',actor,'--through',str(seen['through']),'--note','Finished through mailbox')\n"
             "print(json.dumps({'type':'turn.completed','usage':{}}),flush=True)\n")
         def command(kind, model, workspace, private, client, **kwargs):
