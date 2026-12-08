@@ -24,11 +24,13 @@ place.
 ## Check an anchor
 
 For a row marked `event N` in the script or `anchor: N` in the journal reply,
-subtract one from `N` and send this `argv` with that number.
+send this `argv` with that exact number.
 
 ```json
-["read", "--after", "N_MINUS_ONE", "--limit", "1", "--as", "YOUR-ID"]
+["read", "--full", "N", "--as", "YOUR-ID"]
 ```
+
+The event is in the reply's `event` field.
 
 - For a finish, match `op: finish` and the task ID in `data.task`.
 - For an idea, look for its ID in `data.ideas` on `explore-publish`, or in

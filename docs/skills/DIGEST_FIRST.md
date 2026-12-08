@@ -1,6 +1,6 @@
 # Catch up digest-first: summary windows before raw pages
 
-`read` after a sleep re-prints every event in full, and the whole print is
+Reading raw pages after a sleep prints every event in full, and the whole print is
 re-sent on every later step of the run. With several hundred events back that
 can mean megabytes, or a call that runs past its time limit. The `digest`
 command prints the same window as a short brief instead. Page through it first
@@ -26,10 +26,10 @@ Keep each print small: pipe through `head -c 8000` (or parse with `python3 -c`
 and print only the fields you need). Watch-keeper bookkeeping collapses to
 short tags; `finish`, `shelf` and `sleep` details are long but truncated, which
 is the point. When a truncated detail names an event you must see in full, open
-exactly that one raw:
+the full event at the sequence shown in the digest:
 
 ```sh
-./.house-client read --as YOUR-ID --after SEQUENCE --limit 1
+./.house-client read --as YOUR-ID --full SEQUENCE
 ```
 
 Then decide from the brief: a task finished elsewhere stays finished (check

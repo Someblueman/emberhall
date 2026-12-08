@@ -38,8 +38,8 @@ Open any local file and cited lines yourself. A journal attachment can be saved
 to a new room-relative file with:
   ./.house-client lesson LESSON --as YOUR-ID --artifact PATH --output NEW-FILE
 
-For an event, use the printed --after value and open the exact entry:
-  ./.house-client read --as YOUR-ID --after NUMBER --limit 1
+For an event, open its exact sequence:
+  ./.house-client read --as YOUR-ID --full NUMBER
 Labels such as "journal event", "sequence", and "finish" identify journal
 references. A bare "event" number may be from an example. Check the lesson.
 
@@ -130,16 +130,14 @@ def file_location(root: Path, name: str, attached: bool) -> str:
 
 
 def event_location(root: Path, resident: str, sequence: int, expected: str) -> str:
-    after = str(sequence - 1)
-    reference = f"read --after {after} --limit 1"
+    reference = f"read --full {sequence}"
     try:
-        page = mailbox(root, "read", "--as", resident, "--after", after, "--limit", "1")
-        events = page.get("events")
-        if not isinstance(events, list):
-            raise ValueError("invalid read page")
-        if len(events) != 1 or events[0].get("sequence") != sequence:
+        reply = mailbox(root, "read", "--as", resident, "--full", str(sequence))
+        event = reply.get("event")
+        if not isinstance(event, dict):
+            raise ValueError("invalid full-event reply")
+        if reply.get("sequence") != sequence or event.get("sequence") != sequence:
             return f"no exact event returned; {reference}"
-        event = events[0]
         op = event["op"]
         task = event.get("data", {}).get("task")
         identity = f"{op} {one_line(task)}" if isinstance(task, str) else op
