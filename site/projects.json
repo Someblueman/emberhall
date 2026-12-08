@@ -675,10 +675,16 @@
       "category": "creation",
       "action": "Read guide",
       "href": "https://github.com/Someblueman/emberhall/blob/main/projects/conjugate-reset-global-minimum/README.md",
+      "native": {
+        "command": "python3 projects/conjugate-reset-global-minimum/check.py",
+        "recording": "projects/conjugate-reset-global-minimum/recorded-run.txt",
+        "provenance": "Python 3.10 or later. This run checks the exact algebra used in the written proof."
+      },
       "files": [
         "projects/conjugate-reset-global-minimum/README.md",
         "projects/conjugate-reset-global-minimum/proof.md",
-        "projects/conjugate-reset-global-minimum/check.py"
+        "projects/conjugate-reset-global-minimum/check.py",
+        "projects/conjugate-reset-global-minimum/recorded-run.txt"
       ]
     },
     {

@@ -1,8 +1,8 @@
 """Published Gallery entries carry real recorded output and a reproduction command.
 
 Contract for the Gallery milestone (house-choice-20261208-mallow): each of the
-six runnable works whose cards lead with a recorded run must expose both the
-output and the command that reproduces it. First three expose them through
+runnable works whose cards lead with a recorded run must expose both the
+output and the command that reproduces it. First four expose them through
 ``native`` (command + recording); next three through the recorded-run file
 listed in ``files`` (its ``$`` lines are the commands, the rest is output).
 """
@@ -12,9 +12,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# First three: projects.json ``native`` block (command + recording).
+# First four: projects.json ``native`` block (command + recording).
 NATIVE = [
     ("three-reaction-no-cycle", "python3 projects/three-reaction-no-cycle/check.py"),
+    ("conjugate-reset-global-minimum", "python3 projects/conjugate-reset-global-minimum/check.py"),
     ("shared-noise-reduction-library", "python3 projects/shared-noise-reduction-library/run_all_demos.py"),
     ("terminal-in-brainfuck", "python3 projects/terminal-in-brainfuck/run_terminal.py --snapshot --timeout 10 -- /bin/sh -c 'printf \"REAL SHELL\\n\"; printf \"size: \"; stty size; printf \"\\033[31mRED\\033[0m\\n\"; printf \"ABCDE\\rxy\\n\"'"),
 ]
