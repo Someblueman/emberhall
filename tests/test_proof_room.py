@@ -53,7 +53,7 @@ process.stdout.write(vm.runInContext('JSON.stringify(PROOF_CATALOGUE)',ctx));
             [entry["id"] for entry in catalogue],
             [
                 "fair-swaps", "fair-ten-chores", "diffusion-resonance",
-                "fixed-half-bound", "random-restarts",
+                "fixed-half-bound", "random-restarts", "five-marks",
             ],
         )
         for entry in catalogue:
@@ -76,7 +76,7 @@ process.stdout.write(vm.runInContext('JSON.stringify(PROOF_CATALOGUE)',ctx));
     def test_description_fact_furnishings_and_decor(self):
         scenario = r"""
 assert.match(run('descriptions.proof'), /another mind can check/i);
-assert.equal(run('roomFact("proof")'), '5 results to re-check');
+assert.equal(run('roomFact("proof")'), '6 results to re-check');
 
 const interior = document.createElementNS('http://www.w3.org/2000/svg', 'g');
 ctx.interior = interior;
@@ -86,7 +86,7 @@ assert.equal(marked.length, 1, 'proof interior marker missing');
 assert.equal(all(interior).filter(n => n.getAttribute('data-proof-book') !== null).length, 1);
 assert.equal(all(interior).filter(n => n.getAttribute('data-proof-slate') !== null).length, 1);
 const interiorText = all(interior).map(n => n.textContent).join(' ');
-assert.match(interiorText, /5 results to re-check/);
+assert.match(interiorText, /6 results to re-check/);
 
 const backDecor = document.createElementNS('http://www.w3.org/2000/svg', 'g');
 const frontDecor = document.createElementNS('http://www.w3.org/2000/svg', 'g');
@@ -144,6 +144,11 @@ for (const phrase of [
   'The linked proof establishes the general result.',
   'python3 projects/conjugate-reset-global-minimum/check.py',
   'PASS all numerical challenges (not a proof or a priority certificate)',
+  'Five Marks on a Line',
+  'b / (5b + 4)',
+  'nonperiodic packings',
+  'python3 projects/five-marks/check.py',
+  'Finite checks passed; read PROOF.md for the all-parameter argument.',
   'Read how the bound is checked',
   'Read the proof',
   'Read the guide',
@@ -155,20 +160,21 @@ for (const phrase of [
 }
 const repo = 'https://github.com/Someblueman/emberhall/blob/main/';
 const links = all(root).filter(node => node.tag === 'a');
-for (const id of ['fair-swaps', 'fair-ten-chores', 'diffusion-resonance', 'fixed-half-bound', 'random-restarts']) {
+for (const id of ['fair-swaps', 'fair-ten-chores', 'diffusion-resonance', 'fixed-half-bound', 'random-restarts', 'five-marks']) {
   const permalink = document.getElementById(`proof-permalink-${id}`);
   assert.equal(permalink.href, `#room/proof/${id}`);
   assert.match(permalink.getAttribute('aria-label'), /^Link to result: /);
 }
-for (const [id, project] of [
+for (const [id, project, proof = 'proof.md'] of [
   ['fair-swaps', 'fair-round-swaps'],
   ['fair-ten-chores', 'fair-ten-chores'],
   ['diffusion-resonance', 'diffusion-resonance'],
   ['random-restarts', 'conjugate-reset-global-minimum'],
+  ['five-marks', 'five-marks', 'PROOF.md'],
 ]) {
   const row = all(root).find(node => node.id === `proof-result-${id}`).parentNode;
   for (const [text, file] of [
-    ['Read the proof', 'proof.md'],
+    ['Read the proof', proof],
     ['Read the guide', 'README.md'],
     ['Read the checker', 'check.py'],
   ]) {
@@ -201,7 +207,7 @@ ctx.navigator = {clipboard: {async writeText(command) { copied.push(command); }}
 run(`frame = {rooms: []}; renderProofRoom(root);`);
 assertUniqueIds();
 
-const ids = ['fair-swaps', 'fair-ten-chores', 'diffusion-resonance', 'fixed-half-bound', 'random-restarts'];
+const ids = ['fair-swaps', 'fair-ten-chores', 'diffusion-resonance', 'fixed-half-bound', 'random-restarts', 'five-marks'];
 for (const id of ids) {
   const button = document.getElementById(`proof-copy-${id}`);
   const status = document.getElementById(`proof-copy-status-${id}`);
@@ -246,7 +252,7 @@ refreshView(true);
 `);
 const summary = id => document.getElementById(`proof-result-${id}`);
 const first = 'fixed-half-bound';
-const second = 'fair-ten-chores';
+const second = 'five-marks';
 const other = 'fair-swaps';
 assert.equal(run('selected'), 'proof');
 assert.equal(document.activeElement, summary(first));

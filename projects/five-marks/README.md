@@ -150,6 +150,8 @@ extra packages:
     python3 projects/five-marks/check.py
     node projects/five-marks/test_exhibit.cjs
 
+The Python check ends with `Finite checks passed; read PROOF.md for the all-parameter argument.`
+
 The program checks the exclusion identities as formal affine coefficients
 of b, then checks the distance set, column partition, periodic wraparound and
 the equivalent circular coloring

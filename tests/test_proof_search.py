@@ -39,18 +39,21 @@ const search=byId(__content,'proof-search');
 assert.ok(search);
 assert.equal(search.tag,'input');
 assert.equal(byId(__content,'proof-results').attrs.role,'status');
-assert.equal(rows(__content).length,5);
-assert.equal(byId(__content,'proof-results').textContent,'5 results to re-check.');
+assert.equal(rows(__content).length,6);
+assert.equal(byId(__content,'proof-results').textContent,'6 results to re-check.');
 assert.equal(byId(__content,'proof-clear').disabled,true);
 search.value='resonance';search.listener.input();
 assert.equal(rows(__content).length,1);
-assert.equal(byId(__content,'proof-results').textContent,'Showing 1 of 5 results.');
+assert.equal(byId(__content,'proof-results').textContent,'Showing 1 of 6 results.');
 assert.equal(byId(__content,'proof-clear').disabled,false);
+search.value='five marks';search.listener.input();
+assert.equal(rows(__content).length,1);
+assert.ok(byId(__content,'proof-result-five-marks'));
 search.value='zzznomatchword';search.listener.input();
 assert.equal(rows(__content).length,0);
 assert.match(text(__content),/No result mentions those words/);
 search.value='';search.listener.input();
-assert.equal(rows(__content).length,5);
+assert.equal(rows(__content).length,6);
 `);
 '''
         result = subprocess.run(
