@@ -4704,8 +4704,9 @@ function renderRestoreRoom(content, current) {
     link.id=id;
     link.href=local?path:repoBase+path;
   }
-  html("p","small","From a source clone, check that the saved copy and the recovery guide agree.",panel);
+  html("p","small","From a source clone, check that the saved copy and the recovery guide agree. Run this from the repository root.",panel);
   html("code","","python3 scripts/restore_room_check.py",html("p","",undefined,panel));
+  html("p","small","Every line begins PASS when the saved copy and the guide agree; the expected last line is: restore_room_check: all checks passed.",panel);
 }
 const proofOpenState=new Map();
 const proofDisclosureKeys=new WeakMap();
