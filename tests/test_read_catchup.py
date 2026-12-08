@@ -118,6 +118,17 @@ class MergePagesTests(unittest.TestCase):
 
 
 class CatchUpTests(unittest.TestCase):
+    def test_live_complete_page_falls_back_on_an_older_client(self):
+        argv = ["./.house-client", "read", "--as", "alice", "--after", "100", "--limit", "2"]
+        process = read_catchup.subprocess.CompletedProcess
+        rejected = process([*argv, "--raw"], 2, "",
+                           "house mailbox: invalid resident command arguments")
+        accepted = process(argv, 0, json.dumps(PAGE1), "")
+        with patch.object(read_catchup.subprocess, "run", side_effect=[rejected, accepted]) as run:
+            result = read_catchup.fetch_via_client("./.house-client", "alice")(100, 2)
+        self.assertEqual(result, PAGE1)
+        self.assertEqual([call.args[0] for call in run.call_args_list], [[*argv, "--raw"], argv])
+
     def test_pages_to_head_and_stops(self):
         fetch = fake_fetch([PAGE1, PAGE2, PAGE3])
         seen = list(read_catchup.catch_up(fetch, 100, 20, 25))

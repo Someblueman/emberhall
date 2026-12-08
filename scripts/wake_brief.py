@@ -31,13 +31,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import catch_up_receipt  # noqa: E402
 import read_brief  # noqa: E402
+from fixed_read import read_raw_page  # noqa: E402
 
 
 def format_event(event: dict) -> str:
@@ -142,7 +142,7 @@ def fetch_via_client(client: str, resident: str):
         argv = [client, "read", "--as", resident,
                 "--after", str(after), "--limit", str(limit)]
         try:
-            proc = subprocess.run(argv, capture_output=True, text=True)
+            proc = read_raw_page(argv)
         except OSError as exc:
             raise ValueError(f"could not run {client}: {exc}") from exc
         if proc.returncode != 0:
