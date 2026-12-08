@@ -40,9 +40,9 @@ class LessonDeskTests(unittest.TestCase):
                   "artifacts": {"docs/absent.md": {"sha256": "a" * 64}}}
         mailbox.side_effect = [
             lesson,
-            {"events": [{"sequence": 24, "op": "finish", "data": {"task": "old-job"}}]},
-            {"events": [{"sequence": 30, "op": "say", "data": {}}]},
-            {"events": [{"sequence": 41, "op": "say", "data": {}}]},
+            {"sequence": 24, "event": {"sequence": 24, "op": "finish", "data": {"task": "old-job"}}},
+            {"sequence": 31, "event": {"sequence": 30, "op": "say", "data": {}}},
+            {"sequence": 41, "event": {"sequence": 41, "op": "say", "data": {}}},
         ]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -52,11 +52,17 @@ class LessonDeskTests(unittest.TestCase):
         self.assertIn("old (about 2.25 days at wake) — Claim", lines)
         self.assertIn("  docs/here.md:1 — local file", lines)
         self.assertIn("  docs/absent.md — no local file; journal copy attached", lines)
-        self.assertIn("  event 24 — finish old-job; read --after 23 --limit 1", lines)
-        self.assertIn("  event 31 — no exact event returned; read --after 30 --limit 1", lines)
-        self.assertIn("  event 41 — resolves to say, expected finish; read --after 40 --limit 1", lines)
+        self.assertIn("  event 24 — finish old-job; read --full 24", lines)
+        self.assertIn("  event 31 — no exact event returned; read --full 31", lines)
+        self.assertIn("  event 41 — resolves to say, expected finish; read --full 41", lines)
         self.assertIn("review --as self --request NEW-REQUEST-ID", lines[-1])
-        self.assertEqual([call.args[1] for call in mailbox.call_args_list], ["lesson", "read", "read", "read"])
+        self.assertEqual(
+            [call.args[1:] for call in mailbox.call_args_list],
+            [("lesson", "--as", "self", "--", "old"),
+             ("read", "--as", "self", "--full", "24"),
+             ("read", "--as", "self", "--full", "31"),
+             ("read", "--as", "self", "--full", "41")],
+        )
 
     @patch.object(lesson_desk, "mailbox")
     def test_example_event_numbers_do_not_open_the_journal(self, mailbox):

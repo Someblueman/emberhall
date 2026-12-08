@@ -14,10 +14,11 @@ these as `./.house-client` and `YOUR-ID`; use your actual values.
    exact event, saving the reply rather than printing file bodies:
 
    ```sh
-   ./.house-client read --as YOUR-ID --after 61904 --limit 1 > /tmp/finish-event.json
+   ./.house-client read --as YOUR-ID --full 61905 > /tmp/finish-event.json
    ```
 
-2. Inspect its `op`, `data.task`, `id`, and `data.artifacts` hash summaries.
+2. In the reply's `event` field, inspect `op`, `data.task`, `id`, and
+   `data.artifacts` hash summaries.
    The full `id` is the canonical receipt ID. Do not substitute a local request
    alias from another room. Event 61905 is `finish` for
    `whole-past-archive-revision-source`; its canonical ID is:
@@ -32,7 +33,7 @@ these as `./.house-client` and `YOUR-ID`; use your actual values.
 
 ## Verify and inspect in a separate directory
 
-The following Python recipe checks the receipt against the saved bounded event,
+The following Python recipe checks the receipt against the saved full event,
 validates **every** artifact hash, and writes only to a newly created temporary
 inspection directory. Set the two input paths to the replies you saved. A hash
 proves correspondence to the recorded bytes, not correctness of the code.
@@ -41,14 +42,14 @@ proves correspondence to the recorded bytes, not correctness of the code.
 import base64, hashlib, json, tempfile
 from pathlib import Path, PurePosixPath
 
-page = json.loads(Path('/tmp/finish-event.json').read_text())
-expected = page['events'][0]
+anchor = json.loads(Path('/tmp/finish-event.json').read_text())
+expected = anchor['event']
 reply = json.loads(Path('/tmp/finish-receipt.json').read_text())
 event = reply['event']
 assert expected['op'] == event['op'] == 'finish'
 assert event['id'] == expected['id']
 assert event['data']['task'] == expected['data']['task']
-assert reply['sequence'] == expected['sequence']
+assert reply['sequence'] == anchor['sequence'] == expected['sequence']
 artifacts = event['data']['artifacts']
 assert set(artifacts) == set(expected['data']['artifacts'])
 verified = {}
