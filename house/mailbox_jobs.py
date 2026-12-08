@@ -36,6 +36,14 @@ INSPECTION_READERS = READER_SLOTS
 BOOT = "import sys;sys.path.insert(0,sys.argv[1]);from house.mailbox_jobs import main;raise SystemExit(main(sys.argv[2:]))"
 
 
+def record_arguments(record: Record) -> list[str]:
+    """Carry the coordinator's source and optional journal to a trusted child."""
+    args = ["--repo", str(record.root)]
+    if record.journal_root != record.root:
+        args.extend(["--journal-root", str(record.journal_root)])
+    return args
+
+
 @dataclass(frozen=True)
 class ReadWorker:
     process: subprocess.Popen
@@ -667,7 +675,7 @@ def start_reader(record: Record, root: Path, item: dict, slot: str = READER_SLOT
                     return False
                 marker = RETAINED_MARKER + "=" + os.urandom(16).hex()
                 child = subprocess.Popen(
-                    [sys.executable, "-I", "-c", BOOT, runtime, "--repo", str(record.root), marker,
+                    [sys.executable, "-I", "-c", BOOT, runtime, *record_arguments(record), marker,
                      "--reader-runtime", runtime, "--reader-digest", digest],
                     cwd=root, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL, bufsize=0, start_new_session=True,
@@ -718,7 +726,7 @@ def launch(record: Record, item: dict, lock_path: Path, processes: dict) -> bool
             with (path / "stdout.log").open("ab") as output, (path / "stderr.log").open("ab") as errors:
                 os.chmod(output.name, 0o600); os.chmod(errors.name, 0o600)
                 child = subprocess.Popen([sys.executable, "-I", "-c", BOOT, item["runtime"],
-                    "--repo", str(record.root), "--job", item["id"], "--gate", str(gate_read)],
+                    *record_arguments(record), "--job", item["id"], "--gate", str(gate_read)],
                     cwd=path, stdin=subprocess.DEVNULL, stdout=output, stderr=errors,
                     start_new_session=True, pass_fds=(gate_read, lock.fileno()))
             item.update(status="running", pgid=child.pid, started_at=time.time(), slot=lock_path.name)
@@ -833,6 +841,7 @@ def worker_work(record: Record, job: str, run: str | None = None,
 def main(argv=None):
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument("--repo", required=True)
+    options.add_argument("--journal-root")
     mode = options.add_mutually_exclusive_group(required=True)
     mode.add_argument("--job")
     mode.add_argument(RETAINED_MARKER, dest="reader")
@@ -845,7 +854,10 @@ def main(argv=None):
     if not ID.fullmatch(args.job) or args.gate is None or os.read(args.gate, 2) != b"go":
         return 2
     os.close(args.gate)
-    record = Record(args.repo)
+    if args.journal_root is None:
+        record = Record(args.repo)
+    else:
+        record = Record(args.repo, journal_root=args.journal_root)
     return run_job(record, args.job)
 
 
@@ -853,7 +865,7 @@ def reader_main(args) -> int:
     if (args.gate is not None or not args.reader_runtime or
             not ID.fullmatch(args.reader_digest or "")):
         return 2
-    record = ReaderRecord(args.repo)
+    record = ReaderRecord(args.repo, journal_root=args.journal_root)
     marker = RETAINED_MARKER + "=" + args.reader
     for line in iter(lambda: sys.stdin.buffer.readline(66), b""):
         if len(line) != 65 or not line.endswith(b"\n"):

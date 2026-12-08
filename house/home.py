@@ -2441,8 +2441,9 @@ class Coordinator:
             with (path / "prompt.txt").open("rb") as source, (path / "stdout.jsonl").open("xb") as output, \
                     (path / "stderr.log").open("xb") as errors:
                 os.chmod(output.name, 0o600); os.chmod(errors.name, 0o600)
-                child = subprocess.Popen([sys.executable, "-I", str(self.runtime), "home", "--repo", str(self.record.root),
-                    "--runtime", str(self.runtime), "_exec", "--gate", str(gate_read), "--run", run],
+                child = subprocess.Popen([sys.executable, "-I", str(self.runtime), "home",
+                    *mailbox_jobs.record_arguments(self.record), "--runtime", str(self.runtime),
+                    "_exec", "--gate", str(gate_read), "--run", run],
                     cwd=workspace, stdin=source, stdout=output, stderr=errors,
                     start_new_session=True, pass_fds=(gate_read,), env=env)
             os.close(gate_read); gate_read = -1
@@ -3198,6 +3199,7 @@ def execute(record: Record, gate: int, run: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", default=".")
+    parser.add_argument("--journal-root", type=Path, help="Select a prepared bare journal writer")
     parser.add_argument("--runtime", type=Path)
     parser.add_argument("--publish", action="store_true", help="Publish Pages and, when activated, independently accepted source")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -3208,7 +3210,7 @@ def main(argv: list[str] | None = None) -> int:
     native.add_argument("--run", required=True)
     args = parser.parse_args(argv)
     try:
-        record = Record(args.repo)
+        record = Record(args.repo, journal_root=args.journal_root)
         if args.command == "inspect":
             print(json.dumps(inspect(record), indent=2)); return 0
         if args.command == "_exec":
