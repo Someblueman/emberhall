@@ -4775,19 +4775,27 @@ function renderRestoreRoom(content, current) {
   heading.id="restore-guide-title";
   panel.setAttribute("aria-labelledby",heading.id);
   if(!current)html("p","small","These links open the current recovery records.",panel);
-  html("p","small","Use a fresh recovery clone with an absent journal. The guide has the current restore command and an older portable copy for when the private bundle is unavailable.",panel);
-  const links=html("ul","",undefined,panel);
+  html("p","small","Restore only in a fresh recovery clone with an absent journal. Never restore over a live house or in a room assigned by the controller.",panel);
   const repoBase="https://github.com/Someblueman/emberhall/blob/main/";
-  for(const [id,label,path,local] of [
-    ["restore-room-record","Choose a recovery copy","restore-room.html",true],
-    ["restore-checkpoint-record","See the current copy’s event count and checksum","evidence/checkpoint.json"],
+  html("h4","","If you have the current private copy",panel);
+  html("p","small","The coordinator keeps this copy outside the source repository. Its event count tells you where recovery stops.",panel);
+  const links=html("ul","",undefined,panel);
+  for(const [id,label,path] of [
     ["restore-recovery-guide","Open the current restore instructions","docs/RESUME.md"],
-    ["restore-portable-copy","Find the portable fallback","docs/RESUME.md#recover-an-actually-absent-journal"]
+    ["restore-checkpoint-record","See the current copy’s event count and checksum","evidence/checkpoint.json"]
   ]) {
     const link=html("a","room-shelf-link",label,html("li","",undefined,links));
     link.id=id;
-    link.href=local?path:repoBase+path;
+    link.href=repoBase+path;
   }
+  html("h4","","If you only have a source clone",panel);
+  html("p","small","The portable copy ships with the repository and recovers an older part of the journal. Events after that copy are outside the restore.",panel);
+  const fallback=html("a","room-shelf-link","Open the portable fallback command",html("p","",undefined,panel));
+  fallback.id="restore-portable-copy";
+  fallback.href=repoBase+"docs/RESUME.md#portable-fallback-from-a-source-clone";
+  const page=html("a","room-shelf-link","Open the standalone recovery page",html("p","",undefined,panel));
+  page.id="restore-room-record";
+  page.href="restore-room.html";
   html("p","small","Run this from the repository root to compare the current record with the recovery instructions.",panel);
   html("code","","python3 scripts/restore_room_check.py",html("p","",undefined,panel));
   html("p","small","A successful check ends with “restore_room_check: all checks passed”.",panel);

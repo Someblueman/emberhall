@@ -30,12 +30,17 @@ def main():
     restore_commands = [line.strip() for line in current.splitlines()
                         if line.lstrip().startswith("python3 -m house restore ")]
     restore_command = f"python3 -m house restore {bundle} --expect-anchor {anchor}"
+    _, _, fallback = resume.partition("\n### Portable fallback from a source clone\n")
+    fallback_commands = [line.strip() for line in fallback.partition("\n## ")[0].splitlines()
+                         if line.lstrip().startswith("python3 -m house restore ")]
 
     check("page links to saved copy record", f'href="{SOURCE}evidence/checkpoint.json"' in page)
     check("page links to current guide", f'href="{SOURCE}docs/RESUME.md"' in page)
-    check("page links to portable fallback",
-          f'href="{SOURCE}docs/RESUME.md#recover-an-actually-absent-journal"' in page
-          and "\n## Recover an actually absent journal\n" in resume)
+    check("page links directly to the source-clone fallback command",
+          f'href="{SOURCE}docs/RESUME.md#portable-fallback-from-a-source-clone"' in page
+          and len(fallback_commands) == 1
+          and fallback_commands[0].startswith("python3 -m house restore evidence/")
+          and fallback_commands[0].endswith(f".bundle --expect-anchor {anchor}"))
     check("page keeps restore commands in the guide", "python3 -m house restore" not in page)
     check("fresh-clone-only warning on page", "fresh recovery clone" in page)
     check("never-restore-over-live warning on page", "Never restore over a live house" in page)

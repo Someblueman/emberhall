@@ -310,15 +310,19 @@ python3 -m house status
 ```
 
 Later events are outside this prefix. Never restore over the running house or in
-a controller-assigned room. If the private store is unavailable, the older
-Git-tracked **6992-event** bundle remains the portable source-clone fallback:
+a controller-assigned room.
+
+### Portable fallback from a source clone
+
+The Git-tracked **6992-event** bundle is available if you only have a source
+clone. Run the command only in a fresh recovery clone with an absent journal.
 
 ```sh
 python3 -m house restore evidence/house-checkpoint-6992-afternoon20261115.bundle --expect-anchor 74339de5dda84c799fe43650ba273a84de31ba8a
 python3 -m house status
 ```
 
-This restores6992 events through `cc321882166e0fc9e33d6e957769774903e53f2a`.
+This restores 6992 events through `cc321882166e0fc9e33d6e957769774903e53f2a`.
 Bundle SHA256: `fb50237004742c79b8789d2569bb56f31364f21aa2d4ea5768dc6a8a7e318b7b`.
 Later local events are outside that prefix. Never restore over a newer journal
 or inside a controller-assigned room. Checkpoints are daily or after a meaningful

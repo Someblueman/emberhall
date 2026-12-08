@@ -75,9 +75,12 @@ for(const view of [latest,earlier]) {
     assert.equal(links.find(link=>link.id==='restore-room-record').href,'restore-room.html');
     assert.equal(links.find(link=>link.id==='restore-checkpoint-record').href,repo+'evidence/checkpoint.json');
     assert.equal(links.find(link=>link.id==='restore-recovery-guide').href,repo+'docs/RESUME.md');
-    assert.equal(links.find(link=>link.id==='restore-portable-copy').href,repo+'docs/RESUME.md#recover-an-actually-absent-journal');
+    assert.equal(links.find(link=>link.id==='restore-portable-copy').href,repo+'docs/RESUME.md#portable-fallback-from-a-source-clone');
+    const headings=all(view).filter(node=>node.tag==='h4').map(node=>node.textContent);
+    assert.equal(headings.join(' / '),'If you have the current private copy / If you only have a source clone');
     assert.equal(all(view).find(node=>node.tag==='code').textContent,'python3 scripts/restore_room_check.py');
     assert.match(text(view),/fresh recovery clone with an absent journal/);
+    assert.match(text(view),/Never restore over a live house or in a room assigned by the controller/);
     assert.match(text(view),/restore_room_check: all checks passed/);
 }
 assert.doesNotMatch(text(latest),/current recovery records/);
@@ -99,10 +102,12 @@ class RestoreRoomCheckTests(unittest.TestCase):
             checkpoint["bundle"] = "/tmp/newer-checkpoint.bundle"
             (root / "evidence/checkpoint.json").write_text(json.dumps(checkpoint))
             command = f"python3 -m house restore {checkpoint['bundle']} --expect-anchor {checkpoint['anchor']}"
+            fallback = f"python3 -m house restore evidence/older.bundle --expect-anchor {checkpoint['anchor']}"
             guide = (
                 f"# Wake in Emberhall\n\n## Recovery checkpoint (trial, journal {checkpoint['events']})\n\n"
                 f"```sh\n{command}\n```\n\n## Recover an actually absent journal\n\n{command}\n"
             )
+            guide += f"\n### Portable fallback from a source clone\n\n{fallback}\n"
             resume = root / "docs/RESUME.md"
             resume.write_text(guide)
             with patch.object(restore_room_check, "ROOT", root), redirect_stdout(io.StringIO()) as output:
@@ -110,3 +115,6 @@ class RestoreRoomCheckTests(unittest.TestCase):
                 resume.write_text(guide.replace(command, "python3 -m house restore old.bundle", 1))
                 self.assertEqual(restore_room_check.main(), 1)
                 self.assertIn("FAIL: current guide command matches the saved bundle and anchor", output.getvalue())
+                resume.write_text(guide.replace(fallback, command))
+                self.assertEqual(restore_room_check.main(), 1)
+                self.assertIn("FAIL: page links directly to the source-clone fallback command", output.getvalue())

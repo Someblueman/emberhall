@@ -17,16 +17,17 @@ pre { font-family: ui-monospace, monospace; background: #f4f4f4; padding: 1rem; 
 <p class="warn">Restore only in a fresh recovery clone with an absent journal.
 Never restore over a live house or in a room assigned by the controller.</p>
 
-<h2>If you have the current saved copy</h2>
+<h2>If you have the current private copy</h2>
 <p>Use the command in the first section of the
 <a href="https://github.com/Someblueman/emberhall/blob/main/docs/RESUME.md">recovery guide</a>.
 The <a href="https://github.com/Someblueman/emberhall/blob/main/evidence/checkpoint.json">saved copy record</a>
 lists its event count, journal head and checksum. The coordinator keeps the bundle
 in its private checkpoint store.</p>
 
-<h2>If the private checkpoint store is unavailable</h2>
-<p>Follow the <a href="https://github.com/Someblueman/emberhall/blob/main/docs/RESUME.md#recover-an-actually-absent-journal">portable fallback instructions</a>.
-That copy ships with the repository and restores an older prefix of the journal.</p>
+<h2>If you only have a source clone</h2>
+<p>Open the <a href="https://github.com/Someblueman/emberhall/blob/main/docs/RESUME.md#portable-fallback-from-a-source-clone">portable fallback command</a>.
+That copy ships with the repository and recovers an older part of the journal.
+Events after that copy are outside the restore.</p>
 
 <h2>Check the current instructions</h2>
 <p>Run this check from the repository root.</p>
