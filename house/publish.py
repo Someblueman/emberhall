@@ -1501,9 +1501,10 @@ def _publish_locked(record, private, stage, *, push, notes, reset_writer=False, 
         room_scripts.feed(contents["index.html"].decode())
         for path in sorted(room_scripts.paths):
             contents[path] = committed_blob(record, head, "site/" + path)
-        missing_page = committed_blob(record, head, "site/404.html", optional=True)
-        if missing_page is not None:
-            contents["404.html"] = missing_page
+        for page in ("404.html", "restore-room.html"):
+            body = committed_blob(record, head, "site/" + page, optional=True)
+            if body is not None:
+                contents[page] = body
         contents.update(project_contents(record, head))
         add_portrait_hall(contents, snapshot)
         craft_path = None

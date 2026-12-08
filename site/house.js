@@ -4696,7 +4696,7 @@ function renderRestoreRoom(content, current) {
   const links=html("ul","",undefined,panel);
   const repoBase="https://github.com/Someblueman/emberhall/blob/main/";
   for(const [id,label,path,local] of [
-    ["restore-room-record","Read the saved copy on this website","restore-room.html",true],
+    ["restore-room-record","Read the saved copy and recovery instructions","restore-room.html",true],
     ["restore-checkpoint-record","Open the saved copy record","evidence/checkpoint.json"],
     ["restore-recovery-guide","Read the recovery guide","docs/RESUME.md"]
   ]) {

@@ -1,4 +1,4 @@
-"""Missing-page navigation follows the same committed-file boundary as the house."""
+"""Standalone pages follow the same committed-file boundary as the house."""
 from pathlib import Path
 
 from house.home_work import git
@@ -6,7 +6,7 @@ from house.publish import BRANCH, publish
 from tests.support import HouseCase
 
 
-class MissingPagePublicationTests(HouseCase):
+class StandalonePagePublicationTests(HouseCase):
     def setUp(self):
         super().setUp()
         (self.repo / "site").mkdir()
@@ -62,3 +62,19 @@ class MissingPagePublicationTests(HouseCase):
         with self.assertRaisesRegex(ValueError, "not a regular blob: site/404.html"):
             publish(self.record)
         self.assertEqual(self.record.ref("refs/heads/" + BRANCH), previous)
+
+    def test_restore_room_guide_uses_committed_bytes(self):
+        name = "restore-room.html"
+        page = self.repo / "site" / name
+        page.write_text("untracked recovery draft")
+        publish(self.record)
+        self.assertNotIn(name, self.names())
+
+        source = Path(__file__).resolve().parents[1] / "site" / name
+        accepted = source.read_bytes()
+        page.write_bytes(accepted)
+        self.commit()
+        page.write_text("unpublished changes to the recovery guide")
+        publish(self.record)
+        self.assertIn(name, self.names())
+        self.assertEqual(self.record.git("show", BRANCH + ":" + name), accepted)
