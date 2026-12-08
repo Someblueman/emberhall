@@ -40,9 +40,12 @@ def parser() -> argparse.ArgumentParser:
                         help="show a bounded wake brief for the resident named by --as")
     status.add_argument("--morning-round", action="store_true",
                         help="read a short house health snapshot for the resident named by --as")
-    status.add_argument("--idea", help="read one complete idea and its current brief revision")
-    status.add_argument("--slim", action="store_true",
-                        help="with --idea, print a compact brief with intact evidence references")
+    status.add_argument("--idea", help="read one idea and its current brief revision")
+    idea_view = status.add_mutually_exclusive_group()
+    idea_view.add_argument("--slim", dest="idea_view", action="store_const", const="slim",
+                           help="with --idea, print a compact brief with intact evidence references")
+    idea_view.add_argument("--raw", dest="idea_view", action="store_const", const="raw",
+                           help="with --idea, print the complete stored idea")
     status.add_argument("--as", dest="actor", default=argparse.SUPPRESS,
                         help="resident for --idea, --queue, --wake-backlog, --morning-round or --finished-task")
     status.add_argument("--limit", type=int, help="task, shelf or queue page size, 1..50 (default 10)")
@@ -305,8 +308,8 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         return {"changed": state["sequence"] > args.after, "through": state["sequence"],
                 "head": head, "note": "Resident process waited; no model call was required."}
     if command == "status":
-        if args.slim and args.idea is None:
-            raise ValueError("status --slim requires --idea")
+        if args.idea_view is not None and args.idea is None:
+            raise ValueError(f"status --{args.idea_view} requires --idea")
         if args.morning_round:
             if (args.tasks or args.queue or args.shelf
                     or any(value is not None for value in (
@@ -361,7 +364,8 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             if args.tasks or args.queue or args.shelf or args.limit is not None or args.offset is not None:
                 raise ValueError("status --idea cannot be combined with paging options")
             from .idea_status import idea_status
-            return idea_status(state, head, args.idea, getattr(args, "actor", None), slim=args.slim)
+            return idea_status(state, head, args.idea, getattr(args, "actor", None),
+                               slim=args.idea_view == "slim")
         if args.queue:
             if args.tasks or args.shelf:
                 raise ValueError("status --queue cannot be combined with --tasks or --shelf")

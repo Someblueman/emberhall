@@ -30,8 +30,8 @@ class PrepareChoiceBriefTests(unittest.TestCase):
             self.assertEqual(mailbox.call_args_list, [
                 call(ACTOR, "status", "--queue", "--limit", "50"),
                 call(ACTOR, "read", "--full", "7"),
-                call(ACTOR, "status", "--idea", "alpha"),
-                call(ACTOR, "status", "--idea", "beta"),
+                call(ACTOR, "status", "--idea", "alpha", "--raw"),
+                call(ACTOR, "status", "--idea", "beta", "--raw"),
                 call(ACTOR, "status", "--queue", "--limit", "50"),
             ])
             self.assertEqual(json.loads((saved / "choice.json").read_text()), CHOICE)
@@ -47,6 +47,28 @@ class PrepareChoiceBriefTests(unittest.TestCase):
                 self.assertEqual(json.loads(Path(argv[-1]).read_text()), brief)
                 result = subprocess.run(argv, cwd=ROOT, check=True, capture_output=True, text=True)
                 self.assertIn(brief["idea"]["title"], result.stdout)
+
+    def test_older_mailbox_retries_only_an_argument_refusal(self):
+        unsupported = ValueError("house mailbox: invalid resident command arguments")
+        with patch.object(prepare_choice_brief, "read_mailbox",
+                          side_effect=[unsupported, ALPHA]) as mailbox:
+            self.assertEqual(prepare_choice_brief.read_full_idea(ACTOR, "alpha"), ALPHA)
+        self.assertEqual(mailbox.call_args_list, [
+            call(ACTOR, "status", "--idea", "alpha", "--raw"),
+            call(ACTOR, "status", "--idea", "alpha"),
+        ])
+        with patch.object(prepare_choice_brief, "read_mailbox",
+                          side_effect=ValueError("unknown idea: alpha")) as mailbox:
+            with self.assertRaisesRegex(ValueError, "unknown idea: alpha"):
+                prepare_choice_brief.read_full_idea(ACTOR, "alpha")
+        self.assertEqual(mailbox.call_count, 1)
+
+    def test_full_idea_never_accepts_a_compact_fallback(self):
+        unsupported = ValueError("house mailbox: invalid resident command arguments")
+        with patch.object(prepare_choice_brief, "read_mailbox",
+                          side_effect=[unsupported, ALPHA | {"expand": "status --idea alpha --raw"}]):
+            with self.assertRaisesRegex(ValueError, "expected a complete idea"):
+                prepare_choice_brief.read_full_idea(ACTOR, "alpha")
 
     def test_absent_and_closed_vote_stop_before_saving(self):
         cases = [([NO_VOTE], "no open house vote"),

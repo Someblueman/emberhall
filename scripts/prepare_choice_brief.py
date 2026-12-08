@@ -32,6 +32,19 @@ def current_house_vote(actor: str) -> dict | None:
                  if item["kind"] == "vote" and item.get("slot") == "house"), None)
 
 
+def read_full_idea(actor: str, candidate: str) -> dict:
+    try:
+        reply = read_mailbox(actor, "status", "--idea", candidate, "--raw")
+    except ValueError as error:
+        if str(error) != "house mailbox: invalid resident command arguments":
+            raise
+        # Source updates can reach rooms before the coordinator installs --raw.
+        reply = read_mailbox(actor, "status", "--idea", candidate)
+    if "expand" in reply:
+        raise ValueError("expected a complete idea from the mailbox")
+    return reply
+
+
 def prepare(actor: str) -> str:
     vote = current_house_vote(actor)
     if vote is None:
@@ -44,7 +57,7 @@ def prepare(actor: str) -> str:
             or set(roster) != set(vote["candidates"])):
         raise ValueError("the opening record does not match the queued house vote")
 
-    briefs = [read_mailbox(actor, "status", "--idea", candidate) for candidate in roster]
+    briefs = [read_full_idea(actor, candidate) for candidate in roster]
     current = current_house_vote(actor)
     if current is None or current["id"] != choice:
         raise ValueError("the house vote left your queue while its briefs were being read")

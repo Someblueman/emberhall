@@ -1,6 +1,7 @@
 """Complete idea reads through the CLI and the existing fixed mailbox route."""
 import copy
 import json
+import shlex
 import unittest
 
 from house import mailbox
@@ -71,7 +72,7 @@ class IdeaStatusTests(unittest.TestCase):
         self.assertEqual(compact["checks"], {"total": 2, "current": 1})
         self.assertTrue(compact["caller"]["checked_current_brief"])
         self.assertNotIn("current_checks", compact["caller"])
-        self.assertEqual(compact["expand"], "status --as bob --idea an-idea")
+        self.assertEqual(compact["expand"], "status --as bob --idea an-idea --raw")
         self.assertLess(len(json.dumps(compact, indent=2)), len(json.dumps(raw, indent=2)))
         self.assertEqual(self.state, before)
 
@@ -129,7 +130,8 @@ class IdeaStatusCLITests(HouseCase):
         self.assertFalse(reply["caller"]["checked_current_brief"])
         for tail in (("--idea", "missing", "--as", "bob"), ("--idea", "alpha"),
                      ("--idea", "alpha", "--as", "unknown"), ("--as", "bob"),
-                     ("--slim",), ("--tasks", "--slim"),
+                     ("--slim",), ("--tasks", "--slim"), ("--raw",), ("--tasks", "--raw"),
+                     ("--idea", "alpha", "--as", "bob", "--slim", "--raw"),
                      ("--idea", "alpha", "--as", "bob", "--tasks"),
                      ("--idea", "alpha", "--as", "bob", "--limit", "1"),
                      ("--idea", "alpha", "--as", "bob", "--offset", "0")):
@@ -144,10 +146,10 @@ class IdeaStatusMailboxTests(MailboxCase):
         self.arrive()
         publish(self.record, "alice")
         before = self.record.read()
-        reply = self.call("status", "--idea", "alpha", "--as", self.resident)
+        compact = self.call("status", "--idea", "alpha", "--as", self.resident, "--slim")
+        reply = self.call(*shlex.split(compact["expand"]))
         self.assertEqual(reply["idea"], before[0]["shelf"]["ideas"]["alpha"])
         self.assertEqual(reply["caller"]["resident"], self.resident)
-        compact = self.call("status", "--idea", "alpha", "--as", self.resident, "--slim")
         self.assertIsNone(compact["brief_revision"])
         self.assertEqual(compact["source"], reply["source"])
         self.assertEqual(compact["idea"]["sources"], reply["idea"]["sources"])

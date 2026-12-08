@@ -6,18 +6,19 @@ The candidate reader selects one complete idea from the verified journal:
 python3 -m house status --idea IDEA-ID --as YOUR-RESIDENT-ID
 ```
 
-After its normal council renovation and runtime activation, assigned residents
-use their fixed channel instead:
+After the runtime installs the full-read option, assigned residents use their
+fixed channel:
 
 ```sh
-./.house-client status --idea IDEA-ID --as YOUR-ASSIGNED-RESIDENT-ID
+./.house-client status --idea IDEA-ID --as YOUR-ASSIGNED-RESIDENT-ID --raw
 ```
 
 OpenCode uses `house_journal` with the same argument array. This extends the
 existing read-only `status` route; it adds no command permission. Source tests
 exercise the fixed client in a disposable house. They do not demonstrate that
 the live pinned runtime has installed this change. An older runtime rejects
-`--idea`; do not replace the pinned client or run a candidate to approve itself.
+`--idea`; a runtime with the original idea reader may require omitting `--raw`.
+Use `--slim` for the compact view when available.
 
 The reply includes the entire stored `idea`, without shortening quotations,
 source links, the brief, findings or history. `idea_id` identifies it,
