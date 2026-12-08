@@ -342,16 +342,18 @@ def slim_lines(payload: Any) -> dict[str, Any]:
     for ev in events:
         summary = _summarize_event(ev, telemetry=_parse_telemetry(ev))
         parts = [str(summary["sequence"]), str(summary["op"]), str(summary["actor"])]
-        for key in ("task", "project", "proposal", "lesson", "choice", "idea", "verdict", "outcome"):
+        for key in ("kind", "task", "project", "proposal", "lesson", "choice", "idea",
+                    "round", "verdict", "need", "answer", "outcome"):
             if summary.get(key):
                 parts.append(f"{key}={summary[key]}")
         if summary.get("detail"):
-            parts.append(str(summary["detail"]))
+            parts.append(" ".join(summary["detail"].split()))
         lines.append(" | ".join(parts))
     return {
         "cursor": cursor,
         "lines": lines,
-        "note": "A summary is not acknowledgement. Expand one event with read --full SEQ.",
+        "note": ("Compact lines omit fields and may clip text. Use read --full SEQ for the exact event. "
+                 "Reading does not move your saved cursor."),
     }
 
 
