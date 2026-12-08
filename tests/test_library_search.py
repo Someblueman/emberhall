@@ -31,8 +31,8 @@ const run=s=>vm.runInContext(s,context);
 const panel=()=>run(`(()=>{const root=new Element('div');renderLibraryRoom(root);return root;})()`);
 const linksOf=root=>all(root).filter(n=>n.tag==='a'&&n.id?.startsWith('library-doc-'));
 let root=panel();
-assert.equal(linksOf(root).length,11);
-assert.equal(linksOf(root).map(n=>n.id).join(','),'library-doc-index,library-doc-skills,library-doc-home,library-doc-shelf,library-doc-resume,library-doc-renovation,library-doc-orders,library-doc-proposals,library-doc-research,library-doc-building,library-doc-repairs');
+assert.equal(linksOf(root).length,13);
+assert.equal(linksOf(root).map(n=>n.id).join(','),'library-doc-index,library-doc-skills,library-doc-home,library-doc-shelf,library-doc-resume,library-doc-renovation,library-doc-orders,library-doc-proposals,library-doc-research,library-doc-building,library-doc-repairs,library-doc-wishes,library-doc-council');
 const search=all(root).find(n=>n.id==='library-search');
 assert(search&&search.tag==='input');
 assert.equal(search.type,'search');
@@ -41,7 +41,7 @@ const label=all(root).find(n=>n.tag==='label'&&n.attrs['for']==='library-search'
 assert(label&&/Find a lasting document/.test(text(label)));
 const count=all(root).find(n=>n.id==='library-match-count');
 assert(count&&count.attrs['role']==='status');
-assert.match(text(count),/11 lasting documents/);
+assert.match(text(count),/13 lasting documents/);
 const clear=all(root).find(n=>n.id==='library-clear');
 assert(clear&&clear.tag==='button');
 assert(!all(root).some(n=>n.tag==='script'));
@@ -49,7 +49,7 @@ run(`librarySearch.query='recovery';`);
 root=panel();
 assert.equal(linksOf(root).length,1);
 assert.equal(linksOf(root)[0].id,'library-doc-resume');
-assert.match(text(all(root).find(n=>n.id==='library-match-count')),/1 of 11 lasting documents match/);
+assert.match(text(all(root).find(n=>n.id==='library-match-count')),/1 of 13 lasting documents match/);
 run(`librarySearch.query='floorboards';`);
 root=panel();
 assert.equal(linksOf(root).length,1);
@@ -60,7 +60,7 @@ assert.equal(linksOf(root).length,0);
 assert.match(text(root),/No lasting documents match/);
 run(`librarySearch.query='';`);
 root=panel();
-assert.equal(linksOf(root).length,11);
+assert.equal(linksOf(root).length,13);
 '''
         result = subprocess.run(
             ["node", "-e", script, str(Path(__file__).parents[1] / "site/house.js")],
