@@ -3750,6 +3750,7 @@ function renderCountingRoom(content) {
   const shares=["codex","opencode","muse","agy"].map(agent=>{const facts=runFamilyFacts(agent);const n=facts?facts.runs||0:allRuns.filter(r=>r.agent===agent).length;return `${kinds[agent].name} ${Math.round(n/shareTotal*100)}%`;});
   html("p","small",`Even-hand share at this moment: ${shares.join(" · ")}. A family is uneven when its share differs from the others by more than a third.`,panel);
   html("p","small","Session durations are whole recorded runs, including waiting; not active work time.",panel);
+  html("p","small","Current routes (30 November): Codex uses gpt-6.2-sol, OpenCode Go uses deepseek-v4.1-flash and its cheap companions, Antigravity uses gemini-4-neon-high, Muse uses muse-ember-1.0-xhigh. Muse allowance below is as its provider reported when it was read.",panel);
   const controls=html("div","counting-controls",undefined,panel);
   const outcomes=[...new Set(allRuns.map(countingOutcome))].sort();
   // Keep an absent selection visible when visiting an earlier moment.
