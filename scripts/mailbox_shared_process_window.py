@@ -184,6 +184,18 @@ def trial(root, token, side, pair):
                 active = {1: SUCCESS, 2: REFUSAL}.get(index)
                 if active:
                     wait_marker(job_root / job_id(active) / "executed", children[active])
+                if active == REFUSAL:
+                    # This control entered below mailbox admission. Collect it
+                    # before returning to the coordinator, which can poll jobs
+                    # again before this tick ends and recheck their identities.
+                    path = job_root / job_id(REFUSAL)
+                    child = children[REFUSAL]
+                    (path / "publish-result").touch()
+                    worker.wait_worker(child)
+                    exited[REFUSAL] = time.monotonic_ns()
+                    completed_fixture_group(child.pid)
+                    jobs.complete(record, jobs.read(path / "job.json"), jobs.read(path / "result.json"))
+                    record._mailbox_processes.pop(path.name)
                 background_hashes.append(value.hex())
 
             background_hashes = []
@@ -204,18 +216,11 @@ def trial(root, token, side, pair):
                               replies=sorted(
                                   label for label, request in requests.items()
                                   if (mailbox_root / "responses" / (request["key"] + ".json")).exists())))
-            active = {1: SUCCESS, 2: REFUSAL}.get(index)
-            if active:
-                path = job_root / job_id(active)
+            if index == 1:
+                path = job_root / job_id(SUCCESS)
                 (path / "publish-result").touch()
-                worker.wait_worker(children[active])
-                exited[active] = time.monotonic_ns()
-                if active == REFUSAL:
-                    # This control enters below the lane's identity check and
-                    # is collected here for the same reason.
-                    completed_fixture_group(children[active].pid)
-                    jobs.complete(record, jobs.read(path / "job.json"), jobs.read(path / "result.json"))
-                    record._mailbox_processes.pop(path.name)
+                worker.wait_worker(children[SUCCESS])
+                exited[SUCCESS] = time.monotonic_ns()
 
         rows = {}
         for label, request in requests.items():
@@ -326,14 +331,17 @@ def check_trial(row, seed, rounds):
         child = workers[label]
         observed = child["all_readers"]
         primary = child["worker_record_work"] if label == SUCCESS else (observed or {}).get("work")
+        tick_start, tick_end = ticks[index]["window"]
         if (type(child["exit_code"]) is not int or child["exit_code"] != 0
                 or not valid_observation(observed, child["pid"], primary)
                 or not inside(window, observed["window"])
                 or not observed["window"][1] <= child["exited"] <= window[1]
                 or not (observed["window"][0] <= child["entered"] <= child["executed"]
                         <= observed["window"][1])
-                or not (ticks[index]["window"][0] < child["executed"] < ticks[index]["window"][1])
-                or not ticks[index]["window"][1] < observed["window"][1]):
+                or not tick_start < child["executed"] < tick_end
+                or (label == SUCCESS and not tick_end < observed["window"][1])
+                or (label == REFUSAL and not tick_start <= observed["window"][0]
+                    < child["exited"] <= tick_end)):
             return "worker observation is incomplete or did not overlap its scheduled tick"
     action = workers[SUCCESS]
     if (not ticks[0]["window"][0] < action["entered"] < ticks[0]["window"][1]
