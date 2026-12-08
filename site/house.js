@@ -4493,6 +4493,14 @@ function renderStewardDesk(content) {
       const link=html("a","room-shelf-link","See attempts at the Door",line);
       link.id=`steward-wish-door-${wishIndex}`;link.href=`#room/door/door-wish-${wishIndex}`;
     }
+    const ranked=related.slice().sort((a,b)=>{
+      const rank=a=>a.project?(a.record.status==="done"?0:1):2;
+      return rank(a)-rank(b)||titleFor(a.record,a.project?"project":"idea").localeCompare(titleFor(b.record,b.project?"project":"idea"));
+    });
+    ranked.slice(0,3).forEach(({record,project})=>{
+      const status=project?(record.status==="done"?"Finished":"In progress"):"Proposed";
+      html("p","small",`${status} · ${titleFor(record,project?"project":"idea")}`,row);
+    });
   });
   sectionHeading("requests","Asked of the Steward");
   const open=needs.filter(need=>need.status==="open");
