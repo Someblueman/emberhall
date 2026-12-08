@@ -2190,11 +2190,22 @@ class Coordinator:
         from .source_delivery import integration_inflight
         requests = None
         if providers.review_queue_changed(state):
-            requests = state["life"]["requests"]
+            requests = state.get("life", {}).get("requests", {})
         candidates = []
         if not integration_inflight(self.record, self.private):
+            assigned_elsewhere = set()
+            if requests:
+                life = state.get("life", {})
+                runs = life.get("runs", {})
+                assigned_elsewhere = {
+                    request["review_run"] for request in requests.values()
+                    if "review_run" in request and request["status"] == "assigned"
+                    and (reviewer := runs.get(request.get("run"), {})).get("status") == "active"
+                    and reviewer.get("resident") != resident
+                }
             candidates = pending_contributions(self.private, requests=requests,
                                                skip_unreadable=providers.help_backoff_changed(state))
+            candidates = [candidate for candidate in candidates if candidate["run"] not in assigned_elsewhere]
         if candidates:
             assignment += ("Earlier source contributions await an actual resident review (never automatically accepted):\n" +
                            json.dumps(candidates[:12], ensure_ascii=False) + "\n" +

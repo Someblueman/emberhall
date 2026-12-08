@@ -458,14 +458,15 @@ class CompletedHelpTests(HouseCase):
         self.record.append("life", "alice", {"kind": "help", "request": key,
             "reason": "Build work", **binding})
 
-    def start_record(self, run="worker", key="build"):
+    def start_record(self, run="worker", key="build", *, arrive=True):
         data = {"kind": "run-start", "run": run, "resident": "resident-" + run,
             "agent": "codex", "model": "gpt-6.1-sol", "source_head": "a" * 40,
             "workspace": "residents/" + run, "policy_revision": "fixture", "mode": "work"}
         if key:
             data["help_request"] = key
         self.record.append("life", CONTROLLER, data)
-        self.record.append("arrive", data["resident"], {"name": run})
+        if arrive:
+            self.record.append("arrive", data["resident"], {"name": run})
         return data["resident"]
 
     def complete(self, task="work", actor="alice"):
@@ -618,3 +619,37 @@ class CompletedHelpTests(HouseCase):
         self.assertEqual(state["life"]["runs"]["reviewer"]["outcome"], "success")
         self.assertEqual(sum(e["data"].get("kind") == "help-resolved"
                              and e["data"].get("request") == "review" for e in events), 1)
+
+    def test_wake_offers_only_reviews_available_to_that_resident(self):
+        from tests.test_explorer_dispatch_home import configure
+        from tests.test_source_review import SourceReviewTests
+        configure(self, SourceReviewTests)
+        self.coordinator = home.Coordinator(self.record, self.runtime)
+        for source in ("assigned-source", "pending-source"):
+            self.start_record(source, key=None)
+            self.record.append("life", CONTROLLER, {"kind": "run-finish", "run": source,
+                **self.result("success")})
+            self.offer(source + "-review", review_run=source)
+            saved = self.coordinator.private / source
+            saved.mkdir()
+            (saved / "contribution.json").write_text(json.dumps({"status": "pending-review",
+                "commit": "b" * 40, "paths": [source + ".py"]}))
+
+        reviewer = self.start_record("reviewer", key="assigned-source-review", arrive=False)
+        observer = self.start_record("observer", key=None, arrive=False)
+
+        def prompt(run, resident):
+            state = self.record.read_state()
+            help_id = state["life"]["runs"][run].get("help_request")
+            with patch("house.home.providers.review_queue_changed", return_value=True):
+                return self.coordinator.prompt(state, run, resident, self.repo, self.repo / ".house-client",
+                                               state["life"]["requests"].get(help_id))
+
+        self.assertIn('"run": "assigned-source"', prompt("reviewer", reviewer))
+        ordinary = prompt("observer", observer)
+        self.assertNotIn('"run": "assigned-source"', ordinary)
+        self.assertIn('"run": "pending-source"', ordinary)
+
+        self.record.append("life", CONTROLLER, {"kind": "run-finish", "run": "reviewer",
+            **self.result("success")})
+        self.assertIn('"run": "assigned-source"', prompt("observer", observer))
