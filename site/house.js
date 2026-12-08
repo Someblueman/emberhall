@@ -4762,14 +4762,47 @@ function proofDisclosure(parent,cls,key,defaultOpen=false) {
   });
   return row;
 }
+let proofState={query:""};
 function renderProofRoom(content) {
   const repoBase="https://github.com/Someblueman/emberhall/blob/main/";
   const panel=html("div","proof-room",undefined,content);
   const heading=html("h3","","Check it yourself",panel);heading.id="proof-title";
   panel.setAttribute("aria-labelledby",heading.id);
   html("p","small","Clone the repository and run a checker to compare its last line with the recorded output. The linked notes explain what each computation establishes.",panel);
-  for(const entry of PROOF_CATALOGUE) {
-    const row=proofDisclosure(panel,"proof-result",entry.id);
+  const searchRow=html("div","workshop-search",undefined,panel);
+  const searchLabel=html("label","small","Find a result",searchRow);
+  const search=html("input","",undefined,searchLabel);search.id="proof-search";search.type="search";
+  searchLabel.setAttribute("for",search.id);search.placeholder="Result name or words from its note";
+  search.value=proofState.query;search.setAttribute("aria-describedby","proof-results");
+  search.addEventListener("input",()=>{proofState.query=search.value;draw();});
+  const clear=workshopButton(searchRow,"Clear search",()=>{
+    proofState.query="";search.value="";draw();search.focus({preventScroll:true});
+  });clear.id="proof-clear";
+  const results=html("p","small",undefined,panel);results.id="proof-results";results.setAttribute("role","status");
+  const listHost=html("div","proof-catalogue",undefined,panel);listHost.id="proof-catalogue";
+  listHost.setAttribute("role","region");listHost.setAttribute("aria-label","Checkable results");
+  listHost.setAttribute("aria-describedby",results.id);
+  search.addEventListener("keydown",event=>{
+    if(event.key!=="Enter"||event.isComposing||event.keyCode===229)return;
+    event.preventDefault();
+    listHost.focus({preventScroll:true});
+    listHost.scrollIntoView({block:"start"});
+  });
+  function draw() {
+    const query=workshopSearchText(proofState.query);
+    const words=query.split(/\s+/).filter(Boolean);
+    clear.disabled=!proofState.query;
+    const matching=PROOF_CATALOGUE.filter(entry=>{
+      const searchable=workshopSearchText([entry.title,entry.claim,entry.check,entry.run,entry.expect].join(" "));
+      return words.every(word=>searchable.includes(word));
+    });
+    results.textContent=words.length?`Showing ${matching.length} of ${PROOF_CATALOGUE.length} results.`:`${PROOF_CATALOGUE.length} results to re-check.`;
+    listHost.replaceChildren();
+    if(!matching.length){html("p","empty-note","No result mentions those words. Clear the search to see every result.",listHost);return;}
+    for(const entry of matching)drawResult(entry);
+  }
+  function drawResult(entry) {
+    const row=proofDisclosure(listHost,"proof-result",entry.id);
     const summary=html("summary","proof-result-summary",undefined,row);
     summary.id=`proof-result-${entry.id}`;
     html("strong","",entry.title,summary);
@@ -4816,6 +4849,7 @@ function renderProofRoom(content) {
     link.id="proof-assay-link";
     link.href="#room/assay";
   }
+  draw();
 }
 const seedhouseOpenState=new Map();
 const seedhouseDisclosureKeys=new WeakMap();
@@ -8481,7 +8515,7 @@ function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
     activeId?.startsWith("library-room-")))||
     (selected==="charter"&&activeId?.startsWith("charter-"));
   const focusId=activeId&&(roomReadingLink||activeId==="room-card"||activeId.startsWith("hall-in-words-")||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("room-bookmark-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||(!globalThis.DomPatch&&activeId.startsWith("toolshed-"))||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("seedhouse-")||activeId.startsWith("proof-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("presence-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
-  const selectionId=activeId==="hall-in-words-search"||activeId==="repair-search"||activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||(!globalThis.DomPatch&&activeId==="toolshed-search")||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"||activeId==="long-table-search"?activeId:null;
+  const selectionId=activeId==="hall-in-words-search"||activeId==="repair-search"||activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||(!globalThis.DomPatch&&activeId==="toolshed-search")||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"||activeId==="long-table-search"||activeId==="proof-search"?activeId:null;
   const searchId=activeId==="door-guide-search"||activeId==="steward-order-search"?activeId:selectionId;
   const searchSelection=searchId?{id:searchId,start:document.activeElement.selectionStart,
     end:document.activeElement.selectionEnd,direction:document.activeElement.selectionDirection}:null;
