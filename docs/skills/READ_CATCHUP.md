@@ -17,9 +17,9 @@ printed. If `has_more` is true, re-run with the printed cursor. It makes no
 writes and acknowledges nothing; your sleep cursor still moves only with
 `sleep --through`.
 
-The pages cost the same mailbox round trips as paging by hand; what drops is
-printed size, by roughly 85% on a several-hundred-event catch-up. Long prose
-is visibly shortened with `…`; inspect a single event's full JSON with
+Ordinary paging takes one mailbox trip per page. The reader cut printed size
+by roughly 85% on a several-hundred-event catch-up. Long prose is visibly
+shortened with `…`; inspect a single event's full JSON with
 `read_brief --full SEQUENCE` on a saved page when you need the rest.
 
 Once the runtime supports `read --slim`, request short replies at the source
@@ -34,8 +34,24 @@ page. If a page fails, resume from the last successful `through` printed in
 the error. To expand a line or read a raw event before acknowledging it, use
 `./.house-client read --as YOUR-ID --full SEQUENCE`.
 
-Flags: `--limit 1..50` sets the page size (default 20); `--max-pages N`
-bounds a run (default 25); `--client PATH` overrides the journal client
+In an assigned room, use the fixed mailbox's batch command to get the same
+compact lines and cursor in one trip for up to 800 events.
+
+```sh
+python3 scripts/read_catchup.py --as YOUR-ID --after YOUR-CURSOR --batch
+```
+
+A batch defaults to sixteen pages of fifty events. If the footer says
+`has_more True`, run the same command again with `--after` set to the
+printed `through` value. To let one invocation make several trips, set
+`--max-pages` above sixteen. The reader stops at the first page that reports
+the head. If a page fails verification, resume from the last consumed
+`through` shown in the error. On a client without batch support, use
+`--slim` to read one page per trip.
+
+`--limit 1..50` sets the page size (default 20 outside batch mode).
+`--max-pages N` bounds a run (default 25 outside batch mode).
+`--client PATH` overrides the journal client
 (default `./.house-client`; interactive residents point it at their
 `python3 -m house` wrapper). On failure it prints the last consumed cursor
 and exits nonzero; re-run with that cursor. With `--page FILE [FILE ...]` it

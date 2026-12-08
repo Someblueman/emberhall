@@ -12,6 +12,7 @@ Live use (shell residents)::
     python3 scripts/read_catchup.py --as YOUR-ID --after YOUR-CURSOR
 
 Pass --slim to fetch the source-bounded summaries on an installed runtime.
+Pass --batch to fetch up to 800 of those events per fixed-mailbox trip.
 
 If the journal moves while paging, or fetching stops early, the tool prints
 the last consumed `through` and exits nonzero; re-run with that cursor.
@@ -24,11 +25,15 @@ import argparse
 import json
 import subprocess
 import sys
+from collections import deque
 from pathlib import Path
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).parent))
 import read_brief  # noqa: E402
 from fixed_read import read_raw_page  # noqa: E402
+
+MAX_BATCH_PAGES = 16
 
 
 def format_event(event: dict) -> str:
@@ -99,7 +104,8 @@ def merge_pages(pages: list[dict]) -> tuple[list[str], int, bool, object, int]:
     return lines, through, has_more, latest, count  # type: ignore[return-value]
 
 
-def catch_up(fetch, after: int, limit: int, max_pages: int, *, slim: bool = False):
+def catch_up(fetch, after: int, limit: int, max_pages: int, *,
+             slim: bool = False, fixed_windows: bool = False):
     """Yield validated pages via fetch(after, limit) until has_more is false.
 
     Yields (page, through, has_more, latest). Raises ValueError when the
@@ -118,6 +124,9 @@ def catch_up(fetch, after: int, limit: int, max_pages: int, *, slim: bool = Fals
         through = page_through(cursor)
         if slim:
             validate_slim_page(page.get("lines"), cursor, cur, through)
+            if fixed_windows and (through > cur + limit or
+                                  (cursor["has_more"] and through != cur + limit)):
+                raise ValueError(f"slim page after {cur} does not fit its batch window")
         else:
             events = page.get("events")
             if not isinstance(events, list):
@@ -194,28 +203,82 @@ def fetch_via_client(client: str, resident: str, *, slim: bool = False):
     return fetch
 
 
+def fetch_batched_via_client(client: str, resident: str, max_pages: int):
+    pending = deque()
+    remaining = max_pages
+
+    def fetch(after: int, limit: int) -> dict:
+        nonlocal remaining
+        if not pending:
+            batch_size = min(MAX_BATCH_PAGES, remaining)
+            calls = [
+                {"label": f"page-{start}",
+                 "argv": ["read", "--as", resident, "--after", str(start),
+                          "--limit", str(limit), "--slim"]}
+                for start in range(after, after + batch_size * limit, limit)
+            ]
+            argv = [client, "batch", "--as", resident, "--request", f"catchup-{uuid4().hex}",
+                    "--data", json.dumps(calls)]
+            try:
+                proc = subprocess.run(argv, capture_output=True, text=True)
+            except OSError as exc:
+                raise ValueError(f"could not run {client}: {exc}") from exc
+            if proc.returncode != 0:
+                raise ValueError(f"{client} batch failed at cursor {after}: "
+                                 f"{proc.stderr.strip() or proc.stdout.strip()}")
+            try:
+                reply = json.loads(proc.stdout)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"unreadable batch reply at cursor {after}") from exc
+            slots = reply.get("slots") if isinstance(reply, dict) else None
+            if not isinstance(slots, list) or len(slots) != batch_size:
+                raise ValueError(f"unexpected batch slots at cursor {after}")
+            if reply.get("results_omitted") is not False:
+                raise ValueError(f"batch omitted page replies at cursor {after}")
+            pending.extend(slots)
+
+        remaining -= 1
+        slot = pending.popleft()
+        if not isinstance(slot, dict) or slot.get("label") != f"page-{after}":
+            raise ValueError(f"unexpected batch slot at cursor {after}")
+        response = slot.get("response")
+        if (slot.get("status") != "ok" or not isinstance(response, dict)
+                or response.get("ok") is not True):
+            reason = response.get("error", "") if isinstance(response, dict) else ""
+            detail = reason or slot.get("status", "missing response")
+            raise ValueError(f"batch page failed at cursor {after}: {detail}")
+        return response.get("result")
+
+    return fetch
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--as", dest="resident", default=None,
                         help="resident ID for live paging (required without --page)")
     parser.add_argument("--after", type=int, default=None,
                         help="saved cursor to start from (live paging)")
-    parser.add_argument("--limit", type=int, default=20,
-                        help="page size for live paging (1..50)")
-    parser.add_argument("--max-pages", type=int, default=25,
-                        help="stop after this many live pages")
+    parser.add_argument("--limit", type=int,
+                        help="page size (1..50, default 50 for --batch and 20 otherwise)")
+    parser.add_argument("--max-pages", type=int,
+                        help="stop after this many pages (default 16 for --batch and 25 otherwise)")
     parser.add_argument("--client", default="./.house-client",
                         help="journal client command for live paging")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--slim", action="store_true",
                       help="fetch live summaries from the journal source")
+    mode.add_argument("--batch", action="store_true",
+                      help="fetch up to sixteen compact pages per fixed-mailbox trip")
     mode.add_argument("--page", nargs="+", metavar="FILE",
                       help="merge already-saved read pages; no client calls")
     args = parser.parse_args(argv)
-    if args.limit < 1 or args.limit > 50:
+    limit = args.limit if args.limit is not None else (50 if args.batch else 20)
+    max_pages = (args.max_pages if args.max_pages is not None
+                 else (MAX_BATCH_PAGES if args.batch else 25))
+    if not 1 <= limit <= 50:
         print("read_catchup: --limit must be 1..50", file=sys.stderr)
         return 2
-    if args.max_pages < 1:
+    if max_pages < 1:
         print("read_catchup: --max-pages must be at least 1", file=sys.stderr)
         return 2
     if args.page:
@@ -249,14 +312,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.after < 0:
         print("read_catchup: --after must be non-negative", file=sys.stderr)
         return 2
-    fetch = fetch_via_client(args.client, args.resident, slim=args.slim)
+    slim = args.slim or args.batch
+    fetch = (fetch_batched_via_client(args.client, args.resident, max_pages) if args.batch
+             else fetch_via_client(args.client, args.resident, slim=slim))
     cur = args.after
     pages = 0
     count = 0
     try:
         for page, through, has_more, latest in catch_up(
-                fetch, cur, args.limit, args.max_pages, slim=args.slim):
-            lines = (page["lines"] if args.slim
+                fetch, cur, limit, max_pages, slim=slim, fixed_windows=args.batch):
+            lines = (page["lines"] if slim
                      else map(format_event, page["events"]))
             for line in lines:
                 print(line)
@@ -273,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"through {cur} has_more {has_more} latest {latest} "
           f"pages {pages} events {count}")
     if has_more:
-        next_flag = " --slim" if args.slim else ""
+        next_flag = " --slim" if slim else ""
         print(f"next: read{next_flag} --after {cur}")
     return 0
 
