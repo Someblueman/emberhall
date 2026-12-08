@@ -154,7 +154,7 @@ class WorkStatusMailboxTests(MailboxCase):
         for candidate in found["candidates"]:
             citation = candidate["read"]
             page = self.call("read", "--as", self.resident, "--after", str(citation["after"]),
-                             "--limit", str(citation["limit"]))
+                             "--limit", str(citation["limit"]), "--raw")
             event, = page["events"]
             self.assertEqual((event["op"], event["sequence"], event["data"]["task"]),
                              ("finish", candidate["finish_sequence"], candidate["task"]))

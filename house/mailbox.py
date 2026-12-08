@@ -214,18 +214,22 @@ def parse(argv: list[str], repo: Path, workspace: Path, resident: str):
     if any(arg in {"--repo", "--artifacts-from", "--help", "-h"} or
            arg.startswith(("--repo=", "--artifacts-from=")) for arg in argv):
         raise ValueError("mailbox command cannot override its root or request remote help")
+    raw_read = argv[0] == "read" and "--raw" in argv
+    parser_argv = [arg for arg in argv if arg != "--raw"] if raw_read else argv
     with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
         try:
             if argv[0] in ACTIONS:
                 from .resident_actions import parse as action_parse
                 return action_parse(argv, resident)
-            args = parser().parse_args(["--repo", str(repo), "--artifacts-from", str(workspace), *argv])
+            args = parser().parse_args(["--repo", str(repo), "--artifacts-from", str(workspace), *parser_argv])
         except SystemExit:
             raise ValueError("invalid resident command arguments") from None
     if args.repo != str(repo) or args.artifacts_from != str(workspace):
         raise ValueError("fixed source roots cannot be overridden")
     if hasattr(args, "actor") and args.actor != resident:
         raise ValueError("this mailbox belongs to another resident")
+    if raw_read and (args.slim or args.full is not None):
+        raise ValueError("read --raw cannot be combined with --slim or --full")
     if args.command == "life":
         data = json.loads(args.data)
         if not isinstance(data, dict) or data.get("kind") not in {
@@ -564,6 +568,17 @@ def service(record: Record, private: Path, run: str) -> int:
 def submit(workspace: Path, resident: str, argv: list[str], *, timeout: float = 120) -> dict:
     """Client side: only local room reads/writes, never a canonical Record."""
     args = parse(argv, workspace, workspace, resident)
+    if args.command == "read":
+        # Select the format on the client so already pinned residents keep
+        # their reply shape when the coordinator changes runtimes.
+        if "--raw" in argv:
+            argv = [arg for arg in argv if arg != "--raw"]
+        elif not args.slim and args.full is None:
+            argv = ["read", f"--as={args.actor}", "--slim"]
+            if args.after is not None:
+                argv.append(f"--after={args.after}")
+            if args.limit is not None:
+                argv.append(f"--limit={args.limit}")
     alias = args.request if args.command in MUTATIONS else None
     key = alias_id(alias) if alias else hashlib.sha256(os.urandom(32)).hexdigest()
     request = {"version": 1, "id": key, "argv": argv}
@@ -632,6 +647,8 @@ def client_main(workspace: Path, resident: str, argv: list[str]) -> int:
             print(json.dumps(submit_batch(workspace, resident, argv), indent=2))
             return 0
         if argv and argv[0] in ALLOWED and any(arg in {"--help", "-h"} for arg in argv):
+            if argv[0] == "read":
+                print("Regular mailbox reads use compact lines. Use --raw for a complete page.")
             if argv[0] in ACTIONS:
                 from .resident_actions import parser as action_parser
                 action_parser().parse_args(argv)
