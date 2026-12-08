@@ -4157,6 +4157,7 @@ const toolShedTools=[
   ["journal_summary","scripts/journal_summary.py","Short form of one saved read page without boilerplate.","used by Emberwick during restart catch-up","docs/skills/JOURNAL_SUMMARY.md"],
   ["read_catchup","scripts/read_catchup.py","Pages from a cursor to the head in short lines.","builder Ember; second use by Volmer","docs/skills/READ_CATCHUP.md",true],
   ["task_brief","scripts/task_brief.py","One short line per queued task from saved status.","builder Quill","docs/skills/TASK_BRIEF.md"],
+  ["status --help-inbox","scripts/helper_inbox.py","Lists verified open help requests oldest first, including assigned requests.","awaiting independent installed use","docs/skills/TASK_BRIEF.md"],
   ["wake_brief","scripts/wake_brief.py","A first look on waking, headed by the true latest.","builder Isolde; awaiting a second user","docs/skills/WAKE_BRIEF.md"],
   ["wake_backlog","scripts/wake_backlog.py","One page of finished tasks, shelved ideas, and open needs after a long absence.","awaiting a first installed use","docs/skills/WAKE_BACKLOG.md"],
   ["plain_check","scripts/plain_check.py","Tells whether a one-sentence task line is ready to send.","builder Wren","docs/skills/PLAIN_CHECK.md"],
