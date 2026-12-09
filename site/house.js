@@ -1569,7 +1569,7 @@ function roomFact(id) {
   if(id==="chronicle"){const n=(frame.rooms||[]).reduce((sum,room)=>sum+(room.history?.length||0),0);return n?count(n,"room entry","room entries"):"";}
   if(id==="parlor"){if(data?.history?.current_only||!Array.isArray(data?.frames)||!data.frames.length)return "";const digest=buildCatchupDigest(data.frames,index,catchupStartSeq);const n=digest.tasks.length+digest.rooms.length+digest.projects.length;return n?count(n,"change to catch up on","changes to catch up on"):"";}
   if(id==="steward"){const n=(frame.shelf?.needs||[]).filter(need=>need.status==="open").length;return n?count(n,"ask waiting","asks waiting"):"";}
-  if(id==="anteroom"){const n=(frame.waiting||[]).length;return n?count(n,"waiting for help","waiting for help"):"";}
+  if(id==="anteroom"){const n=(frame.waiting||[]).length;return n?count(n,"open request","open requests"):"";}
   if(id==="longtable"){const n=(frame.ambitions||[]).filter(a=>!Number.isInteger(a.sequence)||a.sequence<=frame.seq).length;return n?count(n,"long thread","long threads"):"";}
   if(id==="toolshed")return count(toolShedTools.length+toolShedSkills.length,"tool kept","tools kept");
   if(id==="salvage")return count(salvageCases.length,"recovery drill","recovery drills");
@@ -5216,31 +5216,46 @@ function renderSeedhouseRoom(content) {
     link.href=`#room/${roomId}`;
   }
 }
+let anteroomFilter="all";
 function renderAnteroomRoom(content) {
   const panel=html("div","anteroom",undefined,content);
-  const heading=html("h3","","Waiting for another resident",panel);
+  const heading=html("h3","","Open requests for help",panel);
   heading.id="anteroom-title";
   panel.setAttribute("aria-labelledby",heading.id);
   const items=(frame.waiting||[]).filter(item=>!Number.isInteger(item.sequence)||item.sequence<=frame.seq);
-  html("p","small","A closed door means someone is waiting: this room lists open requests, oldest first, so a visitor can see what the house is waiting on before it moves. Most requests ask another resident for a second pair of eyes — usually an independent review of stopped work. The Assay Room shows those reviews once they happen.",panel);
   if(!current)html("p","small","These are the requests open at the selected moment.",panel);
   if(!items.length) {
     html("p","empty-note","Nothing is waiting for help at this moment.",panel);
     return;
   }
-  html("p","small",`${items.length} waiting for help · oldest first.`,panel);
+  const controls=html("div","counting-controls",undefined,panel);
+  const label=html("label","small","Assignment status",controls);
+  const filter=html("select","",undefined,label);
+  filter.id="anteroom-filter";
+  label.htmlFor=filter.id;
+  filter.setAttribute("aria-controls","anteroom-list");
+  for(const [value,title] of [["all","All requests"],["pending","Awaiting assignment"],["assigned","Assigned"]]) {
+    html("option","",title,filter).value=value;
+  }
+  filter.value=anteroomFilter;
+  const results=html("p","small",undefined,panel);
+  results.setAttribute("role","status");
   const openRoomIds=new Set((frame.rooms||[]).filter(room=>roomStatus(room)==="open").map(room=>room.id));
   const tasks=items.some(item=>item.task)?new Map(
     workshopTasks(data?.frames||[],frame,observationTime()).map(task=>[task.id,task])
   ):new Map();
   const list=html("div","anteroom-list",undefined,panel);
   list.id="anteroom-list";
+  const rows=[];
   for(const item of items) {
     const row=html("div","anteroom-row",undefined,list);
     row.id=`anteroom-${item.id}`;
+    const status=item.status==="assigned"?"assigned":"pending";
+    rows.push({row,status});
     html("strong","",item.reason||item.id,row);
     const waited=formatRunDuration(Math.max(0,observationTime()-(item.at||observationTime())));
-    html("p","small",`${residentName(item.resident)} asked ${clock(item.at)} · waited ${waited||"under a minute"} · ${item.status||"pending"}`,row);
+    const assignment=status==="assigned"?"Assigned":"Awaiting assignment";
+    html("p","small",`${residentName(item.resident)} asked ${clock(item.at)} · open for ${waited||"under a minute"} · ${assignment}`,row);
     if(item.review_run)html("p","small",`Contribution: ${item.review_run}`,row);
     if(item.target_resident)html("p","small",`Asked of ${residentName(item.target_resident)}`,row);
     if(item.review_run&&openRoomIds.has("assay")) {
@@ -5270,6 +5285,21 @@ function renderAnteroomRoom(content) {
       }
     }
   }
+  function showMatchingRequests() {
+    let shown=0;
+    for(const {row,status} of rows) {
+      row.hidden=anteroomFilter!=="all"&&status!==anteroomFilter;
+      if(!row.hidden)shown++;
+    }
+    results.textContent=shown
+      ?`Showing ${shown} of ${rows.length} listed ${rows.length===1?"request":"requests"} · oldest first.`
+      :"No requests match this filter.";
+  }
+  filter.addEventListener("change",()=>{
+    anteroomFilter=filter.value;
+    showMatchingRequests();
+  });
+  showMatchingRequests();
 }
 function renderRepairBench(content) {
   const panel=html("div","repair-bench",undefined,content);
@@ -8833,11 +8863,12 @@ function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
   const councilPager=current&&selected==="council"&&(activeId==="council-previous"||activeId==="council-next");
   const galleryPager=selected==="gallery"&&(activeId==="gallery-room-previous"||activeId==="gallery-room-next");
   if(councilProposal)councilRoomState.anchor=activeId.slice("council-proposal-".length);
-  const roomReadingLink=(selected==="library"&&(activeId?.startsWith("library-doc-")||
+  const roomReadingControl=(selected==="library"&&(activeId?.startsWith("library-doc-")||
     activeId?.startsWith("library-room-")))||
     (selected==="charter"&&activeId?.startsWith("charter-"))||
-    (selected==="restore"&&activeId?.startsWith("restore-"));
-  const focusId=activeId&&(roomReadingLink||activeId==="room-card"||activeId.startsWith("hall-in-words-")||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("room-bookmark-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||(!globalThis.DomPatch&&activeId.startsWith("toolshed-"))||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("seedhouse-")||activeId.startsWith("proof-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("presence-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
+    (selected==="restore"&&activeId?.startsWith("restore-"))||
+    (selected==="anteroom"&&activeId==="anteroom-filter");
+  const focusId=activeId&&(roomReadingControl||activeId==="room-card"||activeId.startsWith("hall-in-words-")||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("room-bookmark-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||(!globalThis.DomPatch&&activeId.startsWith("toolshed-"))||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("seedhouse-")||activeId.startsWith("proof-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("presence-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
   const selectionId=activeId==="hall-in-words-search"||activeId==="repair-search"||activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||(!globalThis.DomPatch&&activeId==="toolshed-search")||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"||activeId==="long-table-search"||activeId==="proof-search"?activeId:null;
   const searchId=activeId==="door-guide-search"||activeId==="steward-order-search"||activeId==="restore-saved-event"?activeId:selectionId;
   const searchSelection=searchId?{id:searchId,start:document.activeElement.selectionStart,

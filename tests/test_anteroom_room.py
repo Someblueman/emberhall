@@ -111,7 +111,7 @@ data = {timezone: 'UTC'};
 frame = {rooms: [], residents: [], waiting: [{id: 'w2', resident: 'r', status: 'assigned', at: 2000, reason: 'Check that.'},
   {id: 'w1', resident: 'r', status: 'pending', at: 1000, reason: 'Check this.'}]};
 `);
-assert.equal(run('roomFact("anteroom")'), '2 waiting for help');
+assert.equal(run('roomFact("anteroom")'), '2 open requests');
 run(`frame.waiting = [];`);
 assert.equal(run('roomFact("anteroom")'), '');
 
@@ -161,12 +161,14 @@ renderAnteroomRoom(root);
 `);
 assertUniqueIds();
 const body = all(root).map(n => n.textContent).join(' ');
-assert(body.includes('Waiting for another resident'), 'heading missing');
-assert(body.includes('2 waiting for help'), 'count missing');
+assert(body.includes('Open requests for help'), 'heading missing');
+assert(body.includes('Showing 2 of 2 listed requests · oldest first.'), 'count missing');
 const rows = all(root).filter(n => n.className === 'anteroom-row');
 assert.equal(rows.length, 2, 'two rows expected');
 assert.equal(rows[0].id, 'anteroom-source-review-old', 'oldest first: ' + rows.map(r => r.id).join(','));
 assert.equal(rows[1].id, 'anteroom-task-ask', 'oldest first: ' + rows.map(r => r.id).join(','));
+assert.match(rows[0].textContent, /Awaiting assignment/);
+assert.match(rows[1].textContent, /Assigned/);
 assert(body.includes('Alice'), 'asker name missing');
 assert(body.includes('Review my stopped contribution.'), 'reason missing');
 assert(body.includes('2h'), 'wait duration missing');
@@ -178,6 +180,32 @@ const follow = all(root).find(n => n.id === 'anteroom-task-ask-workshop');
 assert.equal(follow.tag, 'button');
 assert.equal(follow.getAttribute('aria-label'), 'Open task history for Repair the latch in the Workshop');
 assert(!all(root).some(n => n.tag === 'script'), 'script injection');
+
+const filter = document.getElementById('anteroom-filter');
+const results = all(root).find(n => n.getAttribute('role') === 'status');
+assert.equal(all(root).find(n => n.tag === 'label').htmlFor, filter.id);
+filter.focus();
+filter.value = 'assigned';
+filter.dispatchEvent('change');
+assert.deepEqual(rows.filter(row => !row.hidden).map(row => row.id), ['anteroom-task-ask']);
+assert.match(results.textContent, /Showing 1 of 2/);
+assert.equal(document.activeElement, filter);
+filter.value = 'pending';
+filter.dispatchEvent('change');
+assert.deepEqual(rows.filter(row => !row.hidden).map(row => row.id), ['anteroom-source-review-old']);
+
+run(`
+selected = 'anteroom';
+frame.waiting = [frame.waiting[1]];
+preserveRefreshPosition(() => { root.replaceChildren(); renderAnteroomRoom(root); });
+`);
+const refreshedFilter = document.getElementById('anteroom-filter');
+assert.equal(refreshedFilter.value, 'pending');
+assert.equal(document.activeElement, refreshedFilter);
+assert.match(root.textContent, /No requests match this filter/);
+refreshedFilter.value = 'all';
+refreshedFilter.dispatchEvent('change');
+assert.match(root.textContent, /Showing 1 of 1 listed request/);
 """
         run_stage(scenario)
 
