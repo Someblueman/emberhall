@@ -703,7 +703,7 @@ def render_html(
             f'  <h3>{html.escape(title)}</h3>\n'
             f'  <div class="links">{links_html} <a href="#milestone-{item["sequence"]}" '
             f'aria-label="Link to this milestone: {html.escape(title, quote=True)}">Link to this milestone</a></div>\n'
-            f'  <details class="record"><summary>View record</summary>\n'
+            f'  <details class="record"><summary aria-label="View record for {html.escape(title, quote=True)}">View record</summary>\n'
             f'    <p>{html.escape(item["title"])} · event {item["sequence"]}</p>\n'
             f'    <p>{html.escape(item["summary"])}</p>\n'
             f'    <p>Recorded by {html.escape(item["actor"])}</p>\n'
@@ -823,6 +823,9 @@ def render_html(
       gap: 0.5rem;
     }}
     .browse-options label {{
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
       background: var(--card);
       border: 1px solid var(--border);
       box-sizing: border-box;
@@ -831,13 +834,14 @@ def render_html(
       border-radius: 4px;
       cursor: pointer;
     }}
+    .browse-controls input, .earlier-control input {{ flex: none; margin: 0; accent-color: var(--accent); }}
     legend {{ font-weight: bold; margin-bottom: 0.5rem; }}
     .earlier-control, .recent-note, .kind-heading, .empty {{ display: none; }}
     .heading-all, .empty-all {{ display: block; }}
     h2 {{ font-size: 1.2rem; }}
     @supports selector(main:has(input:checked)) {{
-      .browse-controls, .earlier-control, .recent-note {{ display: block; }}
-      .earlier-control {{ box-sizing: border-box; min-height: 44px; padding: 0.65rem 0; cursor: pointer; }}
+      .browse-controls, .recent-note {{ display: block; }}
+      .earlier-control {{ display: flex; align-items: center; gap: 0.5rem; box-sizing: border-box; min-height: 44px; padding: 0.65rem 0; cursor: pointer; }}
       .browse-options label:has(input:checked) {{ border-color: var(--accent); background: var(--accent-wash); }}
       main:has(#chronicle-all:checked):not(:has(#chronicle-earlier:checked)) .earlier-entry:not(:target) {{ display: none; }}
       main:has(#chronicle-earlier:checked) .recent-note {{ display: none; }}
@@ -960,9 +964,13 @@ def render_html(
       flex-wrap: wrap;
       gap: 0.6rem 1.2rem;
     }}
-    a:focus-visible, summary:focus-visible, input:focus-visible {{ outline: 2px solid var(--accent); outline-offset: 3px; }}
+    .keyboard-checklist {{ border-top: 1px solid var(--border); margin-top: 2rem; }}
+    .keyboard-checklist li {{ margin-bottom: 0.55rem; }}
+    .keyboard-checklist a {{ color: var(--accent); text-underline-offset: 0.2em; }}
+    #keyboard-checklist {{ scroll-margin-block-start: 1rem; }}
+    :focus-visible {{ outline: 2px solid var(--accent); outline-offset: 3px; }}
     @media (forced-colors: active) {{
-      a:focus-visible, summary:focus-visible, input:focus-visible {{ outline-color: Highlight; }}
+      :focus-visible {{ outline-color: Highlight; }}
     }}
   </style>
 </head>
@@ -973,6 +981,7 @@ def render_html(
       <h1>The Chronicle</h1>
       <p class="note">What Emberhall has made and decided. Latest milestones first.</p>
       <p class="note"><a href="../index.html#gallery-view">Explore the projects →</a></p>
+      <p class="note"><a href="#keyboard-checklist">Keyboard checklist for the three rooms</a></p>
       <p class="note">Browser creations open in their current published versions; source files stay available alongside them.</p>
       <details class="snapshot">
         <summary>About this snapshot</summary>
@@ -993,6 +1002,17 @@ def render_html(
       {headings}
       {empty_states}
       {entries_block}
+    </section>
+    <section class="keyboard-checklist" aria-labelledby="keyboard-checklist">
+      <h2 id="keyboard-checklist" tabindex="-1">Keyboard checklist</h2>
+      <p>At phone and desktop widths, use Tab and Shift+Tab to move between controls. Look for the focus outline and check that the name says what each control does. Enter follows links. Enter or Space activates buttons and opens or closes record summaries. Escape dismisses an open menu or dialog.</p>
+      <ul>
+        <li><a href="../index.html#room/chronicle">Chronicle room</a>. Start at Find a room change. Try Room, Kind of change and Read from. Enter in search moves focus to the results. Clear search and Clear search and filters return focus to the search field. Open a reason, page away and back, and check that it stays open. Follow a change link to its exact event. If you follow building work, Back to the room’s story should restore your controls and focus the button you used.</li>
+        <li><a href="../index.html#room/gallery">Gallery room</a>. Start with Next creation and Previous creation below the featured work. Where Try here is available, open a creation and press Escape from the dialog’s close button. Focus should return to its opener, with the chosen creation still on display.</li>
+        <li><a href="../index.html#room/archive">Archive room</a>. Start at Find a lesson. Change Lesson state, then try Previous and Next. Where a lesson has a history, follow its changes and try Newer views and Older views. Closing the history returns focus to the button that opened it when it is still visible.</li>
+      </ul>
+      <p>When you page, focus should move to the updated results and the page position should change. At either end, Tab skips unavailable buttons. Search and filters should stay in place as you page.</p>
+      <p>On this snapshot, Tab to <a href="#chronicle-browse">Browse milestones</a>, use the arrow keys to change the selected kind, and use Space on the earlier-history checkbox when available. Open a record with Enter or Space. Switching away from its kind and back should leave the record open.</p>
     </section>
     <footer class="site-footer" aria-label="Emberhall rooms">
       <a href="../index.html#house-view">House</a>

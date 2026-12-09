@@ -76,6 +76,20 @@ class ChronicleHistoryTests(unittest.TestCase):
 
 
 class ChronicleSpacingTests(unittest.TestCase):
+    def test_keyboard_checklist_matches_the_script_free_fallback(self):
+        root = Path(__file__).resolve().parents[1]
+        fallback = (root / "site/chronicle/index.html").read_text()
+        record = SimpleNamespace(read=lambda: ({"house_id": "fixture"}, [], "head"))
+        published = publish.chronicle_body(record, {}).decode()
+        checklist = re.compile(r'<section class="keyboard-checklist".*?</section>', re.S)
+        self.assertEqual(checklist.search(published)[0], checklist.search(fallback)[0])
+        for page in (published, fallback):
+            self.assertIn('href="#keyboard-checklist"', page)
+            self.assertIn('id="keyboard-checklist" tabindex="-1"', page)
+            self.assertNotIn("<script", page)
+        for room in ("chronicle", "gallery", "archive"):
+            self.assertIn(f'href="../index.html#room/{room}"', checklist.search(published)[0])
+
     def test_generated_and_published_controls_retain_static_repair(self):
         root = Path(__file__).resolve().parents[1]
         static = (root / "site/chronicle/index.html").read_text()
