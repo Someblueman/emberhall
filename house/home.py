@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 import fcntl
@@ -22,7 +22,7 @@ import time
 import uuid
 
 from . import home_work, inbox, mailbox, mailbox_jobs, project_work, providers, staffing, work_metrics
-from . import service_trace
+from . import run_transcripts, service_trace
 from .life import (CONTROLLER, NOTES, SLIM_DOOR_WITNESS, waiting_notes, PROBE_SECONDS, latest_run, lived, model_available, open_models, provider_available, requested,
                    quota_rest, return_eligible, unknown_rest, validate_candidate_wake, workload)
 from .record import Record
@@ -1603,9 +1603,16 @@ class Running:
     pgid: int | None = None  # Reconnected groups have no child process handle.
 
 
+def transcript_activity(path: Path) -> tuple[tuple[int, int], float]:
+    stdout, stderr = (run_transcripts.Transcript.locate(path / name).recent_activity()
+                      for name in run_transcripts.NAMES)
+    return (stdout[0], stderr[0]), max(stdout[1], stderr[1])
+
+
 class Coordinator:
     def __init__(self, record: Record, runtime: Path, *, inactivity_seconds: float = 7200,
-                 poll_seconds: float = 60, publish: bool = False):
+                 poll_seconds: float = 60, publish: bool = False,
+                 pack_codex_transcripts: bool = False):
         self.record = record
         self.runtime = runtime.resolve()
         record._mailbox_runtime = self.runtime
@@ -1622,6 +1629,7 @@ class Coordinator:
         self.private.chmod(0o700)
         self.inactivity_seconds, self.poll_seconds = inactivity_seconds, poll_seconds
         self.publish = publish
+        self.pack_codex_transcripts = pack_codex_transcripts
         self.running: dict[str, Running] = {}
         self.next_poll = 0.0
         self.next_publish_check = 0.0
@@ -1781,7 +1789,10 @@ class Coordinator:
         # Complete retryable side effects first: a crash cannot lose a cooldown
         # behind a terminal run that recovery would otherwise skip.
         work_metrics.observe_wait(self.record, self.private, run, item, result["elapsed_seconds"])
-        receipt = self.life("run-finish", run, **result)
+        # The observation can report transcript damage without changing the
+        # installed journal schema for terminal run receipts.
+        receipt = self.life("run-finish", run, **{
+            key: value for key, value in result.items() if key != "incomplete_output"})
         mailbox.release(self.record, run)
         return receipt
 
@@ -1823,12 +1834,11 @@ class Coordinator:
                     self.record_leftover_group(run, item["pgid"], members)
                 elif members:
                     if reconnect:
-                        path = self.private / run
-                        sizes = tuple((path / name).stat().st_size for name in ("stdout.jsonl", "stderr.log"))
-                        age = max(0, time.time() - max((path / name).stat().st_mtime
-                                                      for name in ("stdout.jsonl", "stderr.log")))
-                        self.running[run] = Running(None, run, time.monotonic() - age, sizes,
-                                                    observations.get(run), pgid=item["pgid"])
+                        running = Running(None, run, time.monotonic(), (0, 0),
+                                          observations.get(run), pgid=item["pgid"])
+                        running.sizes, observed = transcript_activity(self.private / run)
+                        running.last_activity -= max(0, time.time() - observed)
+                        self.running[run] = running
                         continue
                     kill_group(item["pgid"])
                     if not group_stopped(item["pgid"]):
@@ -1841,6 +1851,14 @@ class Coordinator:
                 else:
                     result = {"outcome": "interrupted", "exit_code": None, "usage": {},
                               "elapsed_seconds": max(0, time.time() - item["started_at"])}
+                    incomplete = []
+                    for name in run_transcripts.NAMES:
+                        log = run_transcripts.Transcript.locate(self.private / run / name)
+                        if log.packed and not log.complete():
+                            incomplete.append(name)
+                    if incomplete:
+                        result["incomplete_output"] = incomplete
+                        self.observed(run, result)
             self.finish(run, result)
             recovered.append(run)
         service_trace.call(self, "help", self.resolve_completed_help)
@@ -1864,16 +1882,15 @@ class Coordinator:
     def run_result(self, run: str, item: dict, code: int | None, *,
                    reconnected: bool = False, interrupted: bool = False) -> dict:
         # Keep complete output private on disk, but bound parsing memory.
-        tails, truncated = [], False
-        for name in ("stdout.jsonl", "stderr.log"):
+        tails, truncated, incomplete = [], False, []
+        for name in run_transcripts.NAMES:
             try:
-                with (self.private / run / name).open("rb") as stream:
-                    size = stream.seek(0, 2)
-                    truncated |= size > 8_000_000
-                    stream.seek(0)
-                    prefix = stream.read(64_000) + b"\n" if size > 8_000_000 else b""
-                    stream.seek(max(0, size - 8_000_000))
-                    tails.append((prefix + stream.read()).decode("utf-8", errors="replace"))
+                log = run_transcripts.Transcript.locate(self.private / run / name)
+                window, clipped, complete = log.result_bytes()
+                truncated |= clipped
+                if not complete:
+                    incomplete.append(name)
+                tails.append(window.decode("utf-8", errors="replace"))
             except FileNotFoundError:
                 if not reconnected:
                     raise
@@ -1886,9 +1903,12 @@ class Coordinator:
             self.cooldown(item["agent"], run,
                           "quota" if parsed["outcome"] == "quota" else "credentials unavailable",
                           reset=time.time() + parsed["retry_after_seconds"], model=item["model"])
-        return {"outcome": "interrupted" if interrupted else parsed["outcome"],
-                "exit_code": code, "usage": {} if truncated else parsed["usage"],
-                "elapsed_seconds": max(0, time.time() - item["started_at"])}
+        result = {"outcome": "interrupted" if interrupted else parsed["outcome"],
+                  "exit_code": code, "usage": {} if truncated else parsed["usage"],
+                  "elapsed_seconds": max(0, time.time() - item["started_at"])}
+        if incomplete:
+            result["incomplete_output"] = incomplete
+        return result
 
     def refresh_runtime(self) -> None:
         if (self.private / "active-runtime.json").exists():
@@ -2467,11 +2487,21 @@ class Coordinator:
             from .windows import enabled as web_enabled
             argv, env = providers.command(kind, model, workspace, path, client,
                                           runtime=self.runtime, resident=resident, web=web_enabled(state))
-            write_private(path / "launch.json", {"argv": argv, "workspace": str(workspace)})
+            launch = {"argv": argv, "workspace": str(workspace)}
+            packed = kind == "codex" and self.pack_codex_transcripts
+            if packed:
+                launch["transcript"] = run_transcripts.FORMAT
+            write_private(path / "launch.json", launch)
             gate_read, gate_write = os.pipe()
-            with (path / "prompt.txt").open("rb") as source, (path / "stdout.jsonl").open("xb") as output, \
-                    (path / "stderr.log").open("xb") as errors:
-                os.chmod(output.name, 0o600); os.chmod(errors.name, 0o600)
+            with ExitStack() as capture:
+                source = capture.enter_context((path / "prompt.txt").open("rb"))
+                if packed:
+                    run_transcripts.initialize(path)
+                    output = errors = subprocess.DEVNULL
+                else:
+                    output, errors = [capture.enter_context((path / name).open("xb"))
+                                      for name in run_transcripts.NAMES]
+                    os.chmod(output.name, 0o600); os.chmod(errors.name, 0o600)
                 child = subprocess.Popen([sys.executable, "-I", str(self.runtime), "home",
                     *mailbox_jobs.record_arguments(self.record), "--runtime", str(self.runtime),
                     "_exec", "--gate", str(gate_read), "--run", run],
@@ -2533,7 +2563,7 @@ class Coordinator:
             service_trace.call(self, "mailbox.service", mailbox.service,
                                self.record, self.private, run, trace_run=run)
             path = self.private / run
-            sizes = tuple((path / name).stat().st_size for name in ("stdout.jsonl", "stderr.log"))
+            sizes, _ = transcript_activity(path)
             if sizes != running.sizes:
                 running.last_activity, running.sizes = time.monotonic(), sizes
             inactive = time.monotonic() - running.last_activity >= self.inactivity_seconds
@@ -3223,6 +3253,8 @@ def execute(record: Record, gate: int, run: str) -> int:
         source = Path(os.environ.pop("EMBERHALL_OPENCODE_SOURCE_DB"))
         bootstrap(launch["argv"][0], source, path, dict(os.environ))
     os.chdir(launch["workspace"])
+    if item["agent"] == "codex" and launch.get("transcript") == run_transcripts.FORMAT:
+        return run_transcripts.capture(launch["argv"], path)
     os.execvpe(launch["argv"][0], launch["argv"], os.environ)
     return 1
 
