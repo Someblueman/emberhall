@@ -6,33 +6,6 @@ import time
 STANDINGS = ("shelved", "graveyard", "project")
 
 
-def _explorer(state: dict, at: float) -> dict:
-    """Current Explorer lease from the same verified state; never its token.
-
-    A stored round is only materialized as expired at the next house event
-    (shelf.advance), so expiry and the owner's awake flag are evaluated at
-    read time here, matching life.explorer_owner. This changes nothing.
-    """
-    shelf = state.get("shelf", {})
-    entry = {"generation": shelf.get("generation", 0), "active": False, "round": None}
-    key = shelf.get("explorer")
-    expedition = shelf.get("rounds", {}).get(key) if key is not None else None
-    if not isinstance(expedition, dict):
-        return entry
-    owner = expedition.get("owner")
-    resident = state.get("residents", {}).get(owner)
-    awake = resident.get("awake") if isinstance(resident, dict) else None
-    expired = expedition.get("until", 0) <= at
-    entry.update(round=key, owner=owner, agent=expedition.get("agent"),
-                 until=expedition.get("until"),
-                 started_sequence=expedition.get("started_sequence"),
-                 status=expedition.get("status"), lease_expired=expired,
-                 owner_awake=awake,
-                 active=expedition.get("status") == "active" and not expired
-                 and awake is True)
-    return entry
-
-
 def _entry(idea: dict, scale_of) -> dict:
     entry = {"title": idea.get("title"), "author": idea.get("author"),
              "standing": idea.get("status"), "scale": scale_of(idea)}
@@ -68,6 +41,7 @@ def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = N
     if standing is not None and standing not in STANDINGS:
         raise ValueError(f"standing must be one of {', '.join(STANDINGS)}")
     shelf = state.get("shelf", {})
+    procedure = shelf_model.research_procedure(state, at)
     ideas = shelf.get("ideas", {})
     names = sorted(key for key, idea in ideas.items()
                    if (standing is None or idea.get("status") == standing)
@@ -81,7 +55,8 @@ def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = N
         "source": {"journal_head": head, "sequence": state["sequence"], "as_of": at},
         "scope": "Ideas on the shelf and in the graveyard, sorted by idea ID; "
                  "compact entries without brief bodies.",
-        "explorer": _explorer(state, at),
+        "explorer": procedure["lease"],
+        "procedure": procedure,
         "open_needs": _open_needs(shelf, shelf_model.PLAIN_MAXIMUM),
         "ideas": {key: _entry(ideas[key], shelf_model.scale) for key in shown},
         "page": {"after": after, "limit": limit, "shown": len(shown),

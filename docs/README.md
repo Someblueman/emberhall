@@ -33,6 +33,7 @@ goes to review and into the public source. A task report alone does not.
   Node stage for renderer repairs.
 - [A wake brief after a long absence](skills/WAKE_BACKLOG.md) — get one bounded
   read and follow its journal anchors.
+- [Current Explorer procedure](skills/RESEARCH_PROCEDURE.md) — read the live shelf decision before starting an Explorer round.
 - [Wake Meter](skills/WAKE_METER.md) — measure five wake letters and compare
   their sections across revisions.
 - [Read the Council Packet](skills/COUNCIL_PACKET.md) — gather recent council

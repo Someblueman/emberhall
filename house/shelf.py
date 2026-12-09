@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import re
+import time
 from urllib.parse import urlsplit
 
 from .model import integer, require, string
@@ -335,8 +336,17 @@ def thin(state: dict | None, shelf: dict) -> list[str]:
     return [which for which in kinds if slot_free(shelf, which) and kept[which] < CANDIDATES_MINIMUM]
 
 
+def active_explorer_round(state: dict, shelf: dict, at: float) -> dict | None:
+    """Return the live round, including expiry that the next write will record."""
+    expedition = shelf.get("rounds", {}).get(shelf.get("explorer"))
+    if (expedition and expedition.get("status") == "active" and expedition.get("until", 0) > at
+            and state.get("residents", {}).get(expedition.get("owner"), {}).get("awake") is True):
+        return expedition
+    return None
+
+
 def research_open(state: dict, shelf: dict, at: float, selection_version: int) -> bool:
-    """Whether an Explorer round may start now. life.explorer_demand asks the same question."""
+    """Whether the shelf calls for research, before checking who holds the lease."""
     if house_research(state):
         return "house" in thin(state, shelf)
     return (len(shelf_ids(shelf)) < 3 or (selection_version >= 3 and great_wanted(shelf))
@@ -345,6 +355,24 @@ def research_open(state: dict, shelf: dict, at: float, selection_version: int) -
             # A short house bench opens a round even when the shelf is full of outward ideas: on the day
             # of the migration ten were kept, and without this no house idea could ever have arrived.
             or (house_work_since(state) is not None and "house" in thin(state, shelf)))
+
+
+def research_start_blocker(state: dict, shelf: dict, at: float, selection_version: int) -> str | None:
+    """The shelf-wide checks for starting a round, before checking the caller and payload."""
+    if active_explorer_round(state, shelf, at) is not None:
+        return "another Explorer is active"
+    if not research_open(state, shelf, at, selection_version):
+        return ("the shelf is full and a research round started recently; build instead"
+                if open_since(state) is not None else "shelf is full; build instead")
+    return None
+
+
+def research_limits(state: dict) -> dict:
+    deep = deep_since(state) is not None
+    return {"min_ideas": 1 if shared_since(state) is not None else 2, "max_ideas": 4,
+            "floor_seconds": RESEARCH_FLOOR_SECONDS if deep else 0,
+            "lease_min_seconds": RESEARCH_LEASE_SECONDS if deep else 1,
+            "sources_min": SOURCES_MINIMUM if deep else 1}
 
 
 # Worth building (Steward decision, 15 November; owner migration below). An idea
@@ -594,6 +622,93 @@ def vote_from(state: dict, key: str, at: float) -> float | None:
         return None
     opens = ready(state, which, at)["at"]
     return None if opens is None else max(opens, idea["shelved_at"] + cool(state, which))
+
+
+# The Explorer procedure (house-choice-research-rules-20261209). Residents were hand-assembling the
+# research rules from dated exceptions: the charter printed an older three-idea cutoff and two-idea
+# minimum while the commands already accepted one idea and a twelve-hour rival limit. This renders
+# the same decisions explore-start, explore-publish, explore-release and choice-open apply, read-only,
+# so the ordinary wake and status --shelf agree with command outcomes. It changes no authority,
+# replay or historical text: before its migrations the same numbers fall back to the older rules.
+def research_procedure(state: dict, at: float | None = None, selection_version: int | None = None) -> dict:
+    """One short Explorer procedure from the decisions the commands already apply.
+
+    Read-only: carries the verified sequence and observation time, the assigned scope versus the
+    payloads the command accepts, availability and generation, the active lease, the publication
+    floor and limits, release, and when a kept idea of each scale can enter a choice.
+    """
+    from . import shelf_gate
+    from .governance import digest
+
+    rule = shelf_gate.policy(state)
+    enabled = shelf_gate.enabled(state)
+    may_choose = rule is not None or selection_version is not None
+    if selection_version is None:
+        selection_version = (shelf_gate.SUPPORTED_POLICIES[digest(state["council"]["rules"][rule]["text"])]
+                             if rule else 1)
+    if at is None:
+        at = time.time()
+    shelf = empty() | state.get("shelf", {})
+    migrations = state.get("maintenance", {}).get("migrations", {})
+    all_migrations = (OPEN_RESEARCH, UNBACKED, FLOW, MOMENTUM, HOUSE_WORK, HOUSE_REPAIRS,
+                      HOUSE_RESEARCH, HOUSE_SLOTS, HOUSE_IMPROVES, WORTH_BUILDING, DEEP_RUNS,
+                      WHO_ASKED, SECOND_LOOK, SHARED, HIGHER, UNLISTED, LONE, ALONE)
+    governing = [name for name in all_migrations if name in migrations]
+    if house_only(state):
+        governing.append("house_only")
+    lease = {"generation": shelf.get("generation", 0), "active": False, "round": None}
+    key = shelf.get("explorer")
+    expedition = shelf.get("rounds", {}).get(key) if key is not None else None
+    if isinstance(expedition, dict):
+        owner = expedition.get("owner")
+        resident = state.get("residents", {}).get(owner)
+        awake = resident.get("awake") if isinstance(resident, dict) else None
+        expired = expedition.get("until", 0) <= at
+        lease.update(round=key, owner=owner, agent=expedition.get("agent"),
+                     until=expedition.get("until"), started_sequence=expedition.get("started_sequence"),
+                     status=expedition.get("status"), lease_expired=expired, owner_awake=awake,
+                     active=active_explorer_round(state, shelf, at) is not None)
+    publication = research_limits(state)
+    floor_at = None
+    if publication["floor_seconds"] and lease["active"] and "started_at" in expedition:
+        floor_at = expedition["started_at"] + publication["floor_seconds"]
+    publication.update(floor_at=floor_at, floor_reached=None if floor_at is None else at >= floor_at)
+    # The timing projection needs shelf dates. The command still checks the complete shelf.
+    timed = state | {"shelf": {**shelf, "ideas": {key: idea for key, idea in shelf["ideas"].items()
+                                                   if "shelved_at" in idea}}}
+    command_scales = list(scales(state)) if selection_version >= 3 else ["small"]
+    choices = []
+    for which in command_scales:
+        slot_name = which if selection_version >= 3 else None
+        timing = ready(timed, which, at)
+        try:
+            require(enabled, "shelf runtime is not enabled")
+            require(may_choose, "real project decisions require the enacted work-selection policy")
+            require(choice_allowed(state, slot_name), HOUSE_ONLY_CHOICE)
+            candidates = choice_candidates(state, shelf, slot_name, at)
+        except ValueError as error:
+            candidates, blocker = [], str(error)
+        else:
+            blocker = None
+        choices.append({**timing, "scale": which, "cool_seconds": cool(state, which),
+                        "bench": bench(state, which), "slot_open": slot_open(state, shelf, which),
+                        "open": blocker is None, "candidates": candidates, "blocker": blocker})
+    start_blocker = (research_start_blocker(state, shelf, at, selection_version) if enabled
+                     else "shelf runtime is not enabled")
+    short_benches = thin(state, shelf)
+    outward_room = shelf_load(state, shelf) < SHELF_CEILING
+    house_scope = house_research(state) or (not outward_room and "house" in short_benches)
+    return {"sequence": state.get("sequence"), "at": at, "rule": rule,
+            "assigned_scope": ["house"] if house_scope else short_benches or command_scales,
+            "outward_bench_open": outward_room and any(which != "house" for which in short_benches),
+            "command_scales": command_scales,
+            "availability": start_blocker is None, "start_blocker": start_blocker,
+            "generation": shelf.get("generation", 0), "lease": lease,
+            "publication": publication,
+            "release": {"command": "explore-release", "note": "A round that cannot produce "
+                                                              "worthwhile ideas is released, a "
+                                                              "good result."},
+            "choices": choices, "governing": governing}
 
 
 def owner_away(state: dict, project: dict, at: float) -> str | None:
@@ -902,6 +1017,43 @@ def expedition_for(shelf: dict, data: dict, actor: str) -> dict:
     return expedition
 
 
+def choice_candidates(state: dict, shelf: dict, which: str | None, at: float) -> list[str]:
+    """Check choice capacity and return the candidate IDs the ballot would freeze."""
+    if which is None:
+        require(len(active_projects(shelf)) < 2, "both project slots are occupied")
+    else:
+        require(slot_open(state, shelf, which), f"the {which} project slot is occupied")
+    require(not any(c["status"] == "open" and choice_allowed(state, c.get("slot"))
+                    for c in shelf["choices"].values()), "a choice is already open")
+    candidates = [idea for idea in shelf_ids(shelf) if scale(shelf["ideas"][idea]) != "house"] if which is None else [
+        idea for idea in shelf_ids(shelf) if scale(shelf["ideas"][idea]) == which]
+    if which == "house":
+        candidates = [idea for idea in candidates if house_eligible(state, shelf["ideas"][idea].get("brief"))]
+    if asked_since(state) is not None:
+        candidates = [idea for idea in candidates if grounded(state, shelf["ideas"][idea])]
+        if higher_since(state) is not None and lone_since(state) is not None:
+            waiting = [idea for idea in candidates if at - shelf["ideas"][idea].get("shelved_at", at)
+                       < cool(state, scale(shelf["ideas"][idea]))]
+            candidates = [idea for idea in candidates if idea not in waiting]
+            require(bool(candidates) and (len(candidates) >= CANDIDATES_MINIMUM or not waiting or at - min(
+                        shelf["ideas"][idea]["shelved_at"] for idea in candidates) >= RIVAL_SECONDS),
+                    ("no kept idea of that scale has waited its six hours yet" if not candidates else
+                     "another kept idea of that scale is still inside its six hours: wait for it, so the "
+                     "choice compares them (a ready idea waits for a rival only until it is twelve hours old)"
+                     ).replace("six hours", "six hours" if cool(state, which or "small") == COOL_SECONDS else "hour"))
+        elif higher_since(state) is not None:
+            candidates = [idea for idea in candidates
+                          if at - shelf["ideas"][idea].get("shelved_at", at) >= COOL_SECONDS]
+            require(len(candidates) >= CANDIDATES_MINIMUM,
+                    "a choice compares at least two ideas of that scale, each kept by three residents and "
+                    "shelved at least six hours ago. One idea alone waits; an empty slot is fine, and the "
+                    "house itself is the work meanwhile")
+        require(bool(candidates), "no shelved idea of that scale has shown who asked for it and been "
+                "kept by a second resident (idea-brief, then idea-second)")
+    require(bool(candidates), "shelf is empty" if which is None else f"no shelved {which}-scale ideas")
+    return candidates
+
+
 def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
     """Apply one candidate shelf event after caller authorization and envelope validation."""
     data, actor, at = event["data"], event["actor"], event["at"]
@@ -925,10 +1077,9 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
         key = identifier(data, "round")
         require(key not in shelf["rounds"], "Explorer round already used")
         require(type(data["expect"]) is int and data["expect"] == shelf["generation"], "Explorer generation changed")
-        require(shelf["explorer"] is None, "another Explorer is active")
-        require(research_open(state, shelf, at, selection_version),
-                "the shelf is full and a research round started recently; build instead" if opened
-                else "shelf is full; build instead")
+        blocker = research_start_blocker(state, shelf, at, selection_version)
+        if blocker is not None:
+            raise ValueError(blocker)
         agent = state["residents"][actor].get("agent")
         require(agent in KINDS, "Explorer needs a recorded provider kind")
         other_kind_awake = any(p["awake"] and p.get("agent") in KINDS and p["agent"] != agent
@@ -937,8 +1088,8 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
                 "an awake resident of another kind has Explorer preference")
         token = text(data, "token", 100)
         require(all(r["token"] != token for r in shelf["rounds"].values()), "Explorer token already used")
-        deep = deep_since(state) is not None
-        require(not deep or integer(data, "seconds", 1, DAY) >= RESEARCH_LEASE_SECONDS,
+        lease_minimum = research_limits(state)["lease_min_seconds"]
+        require(lease_minimum == 1 or integer(data, "seconds", 1, DAY) >= lease_minimum,
                 "a research round needs a lease of at least 3600 seconds: it runs at least 30 minutes")
         shelf["generation"] += 1
         shelf["rounds"][key] = {"owner": actor, "agent": agent, "token": token,
@@ -953,14 +1104,15 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
         expedition = expedition_for(shelf, data, actor)
         ideas = data["ideas"]
         shared = shared_since(state) is not None
-        require(isinstance(ideas, list) and (1 if shared else 2) <= len(ideas) <= 4,
+        limits = research_limits(state)
+        require(isinstance(ideas, list) and limits["min_ideas"] <= len(ideas) <= limits["max_ideas"],
                 "publish 1 to 4 ideas; one that someone asked for beats several padded ones" if shared
                 else "publish 2 to 4 ideas together")
         base = {"idea", "title", "what", "why", "first_step", "sources"} | ({"plain"} if shared else set())
-        floor = deep_since(state) is not None and "started_at" in expedition
+        floor = limits["floor_seconds"] and "started_at" in expedition
         if floor:
             spent = int((at - expedition["started_at"]) // 60)
-            require(at - expedition["started_at"] >= RESEARCH_FLOOR_SECONDS,
+            require(at - expedition["started_at"] >= limits["floor_seconds"],
                     f"this research round has run {spent} of its 30 minutes minimum. Keep reading: test each "
                     "idea against what already exists and look for people or agents asking for it. "
                     "Publish again later with the same round and token")
@@ -969,7 +1121,7 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
             if floor:
                 cited = entry.get("sources")
                 require(isinstance(cited, list) and all(isinstance(value, str) for value in cited)
-                        and len(set(cited)) >= SOURCES_MINIMUM,
+                        and len(set(cited)) >= limits["sources_min"],
                         "each idea needs at least four different pages you read as sources")
             if opened:
                 require("brief" in entry, "each idea needs a research brief (docs/SHELF.md)"
@@ -1018,38 +1170,7 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
         require(choice_allowed(state, which), HOUSE_ONLY_CHOICE)
         key = identifier(data, "choice")
         require(key not in shelf["choices"], "choice ID already used")
-        if which is None:
-            require(len(active_projects(shelf)) < 2, "both project slots are occupied")
-        else:
-            require(slot_open(state, shelf, which), f"the {which} project slot is occupied")
-        require(not any(c["status"] == "open" and choice_allowed(state, c.get("slot"))
-                        for c in shelf["choices"].values()), "a choice is already open")
-        candidates = [idea for idea in shelf_ids(shelf) if scale(shelf["ideas"][idea]) != "house"] if which is None else [
-            idea for idea in shelf_ids(shelf) if scale(shelf["ideas"][idea]) == which]
-        if which == "house":
-            candidates = [idea for idea in candidates if house_eligible(state, shelf["ideas"][idea].get("brief"))]
-        if asked_since(state) is not None:
-            candidates = [idea for idea in candidates if grounded(state, shelf["ideas"][idea])]
-            if higher_since(state) is not None and lone_since(state) is not None:
-                waiting = [idea for idea in candidates if at - shelf["ideas"][idea].get("shelved_at", at)
-                           < cool(state, scale(shelf["ideas"][idea]))]
-                candidates = [idea for idea in candidates if idea not in waiting]
-                require(bool(candidates) and (len(candidates) >= CANDIDATES_MINIMUM or not waiting or at - min(
-                            shelf["ideas"][idea]["shelved_at"] for idea in candidates) >= RIVAL_SECONDS),
-                        ("no kept idea of that scale has waited its six hours yet" if not candidates else
-                         "another kept idea of that scale is still inside its six hours: wait for it, so the "
-                         "choice compares them (a ready idea waits for a rival only until it is twelve hours old)"
-                         ).replace("six hours", "six hours" if cool(state, which or "small") == COOL_SECONDS else "hour"))
-            elif higher_since(state) is not None:
-                candidates = [idea for idea in candidates
-                              if at - shelf["ideas"][idea].get("shelved_at", at) >= COOL_SECONDS]
-                require(len(candidates) >= CANDIDATES_MINIMUM,
-                        "a choice compares at least two ideas of that scale, each kept by three residents and "
-                        "shelved at least six hours ago. One idea alone waits; an empty slot is fine, and the "
-                        "house itself is the work meanwhile")
-            require(bool(candidates), "no shelved idea of that scale has shown who asked for it and been "
-                    "kept by a second resident (idea-brief, then idea-second)")
-        require(bool(candidates), "shelf is empty" if which is None else f"no shelved {which}-scale ideas")
+        candidates = choice_candidates(state, shelf, which, at)
         plans = data["milestones"]
         require(isinstance(plans, dict) and set(plans) == set(candidates), "plan for every frozen candidate")
         milestones = {}

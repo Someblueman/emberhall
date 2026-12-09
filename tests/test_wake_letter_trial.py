@@ -44,12 +44,11 @@ class WakeLetterTrialTests(unittest.TestCase):
 
     def test_shellless_explorer_scope_and_release(self):
         _, _, trial = self.trial("explorer")
-        self.assertIn(GREAT_DIRECTIVE, trial.current)
-        for text in (trial.corrected, trial.short):
+        for text in (trial.current, trial.corrected, trial.short):
             self.assertNotIn(GREAT_DIRECTIVE, text)
             self.assertIn("house_journal tool with an argv array", text)
             for duty in ("lease of at least 3600 seconds", "30 minutes after explore-start",
-                         "four different pages", "explore-release", "house ideas only"):
+                         "4 different pages", "explore-release", "house ideas only"):
                 self.assertIn(duty, text)
 
     def test_manual_checks_both_revisions(self):
