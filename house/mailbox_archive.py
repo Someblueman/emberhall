@@ -22,7 +22,8 @@ Formats (all paths relative to a run's private copy)::
 A real finished run keeps its envelopes in ``mailbox/`` and its logs at the
 top level as ``stdout.jsonl`` / ``stderr.log``; migration maps those two
 logs into ``logs/`` so the archive holds the same names the copy trial
-proved. The packer never deletes originals. Crash recovery: interruption
+proved. Block transcripts stream into those same entries after verification.
+The packer never deletes originals. Crash recovery: interruption
 before the locator ``os.replace`` leaves a complete archive+manifest orphan
 that :func:`recover` publishes; interruption after it leaves the locator
 plus the still-present originals. Both sides retain a complete recoverable
@@ -39,6 +40,8 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+
+from . import run_transcripts
 
 ARCHIVE_NAME = "archive.zip"
 MANIFEST_NAME = "manifest.json"
@@ -138,18 +141,14 @@ def _request_identity(rel: str) -> str:
 
 # Real finished runs carry their logs at the top level; the archive stores
 # them under logs/ exactly as the copy trial staged them.
-_TOP_LOG_MAP = (("stdout.jsonl", "logs/stdout.jsonl"),
-                ("stderr.log", "logs/stderr.log"))
-
-
-def _source_files(source_dir: Path) -> dict[str, Path]:
+def _source_files(source_dir: Path) -> dict[str, Path | run_transcripts.Transcript]:
     """Map archive names to the files in a closed run.
 
     Also maps a real run's top-level ``stdout.jsonl`` / ``stderr.log`` into
     ``logs/`` when ``logs/`` does not already carry them.
     """
     source_dir = Path(source_dir)
-    out: dict[str, Path] = {}
+    out: dict[str, Path | run_transcripts.Transcript] = {}
     for sub in ("mailbox", "logs", "jobs"):
         base = source_dir / sub
         if not base.is_dir():
@@ -157,15 +156,42 @@ def _source_files(source_dir: Path) -> dict[str, Path]:
         for path in sorted(base.rglob("*")):
             if path.is_file():
                 out[path.relative_to(source_dir).as_posix()] = path
-    for top, rel in _TOP_LOG_MAP:
-        if rel not in out and (source_dir / top).is_file():
-            out[rel] = source_dir / top
+    for top in run_transcripts.NAMES:
+        rel = "logs/" + top
+        if rel not in out:
+            transcript = run_transcripts.Transcript.locate(source_dir / top)
+            if transcript.path.is_file():
+                out[rel] = transcript if transcript.packed else transcript.path
     return out
+
+
+def _source_size(source: Path | run_transcripts.Transcript) -> int:
+    return (source.path if isinstance(source, run_transcripts.Transcript) else source).stat().st_size
+
+
+def _source_fingerprint(source: Path | run_transcripts.Transcript,
+                        destination=None) -> tuple[int, str]:
+    if isinstance(source, Path):
+        with source.open("rb") as stream:
+            return _stream_fingerprint(stream, destination)
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        for chunk in source.chunks(require_complete=True):
+            digest.update(chunk)
+            size += len(chunk)
+            if destination is not None:
+                destination.write(chunk)
+    except ValueError as error:
+        raise ArchiveCorruptionError(str(error)) from error
+    return size, digest.hexdigest()
 
 
 def collect_sources(source_dir: Path) -> dict[str, bytes]:
     """Read all fixture files under their archive names."""
-    return {rel: path.read_bytes() for rel, path in _source_files(source_dir).items()}
+    return {rel: (source.read_bytes() if isinstance(source, Path)
+                  else b"".join(source.chunks(require_complete=True)))
+            for rel, source in _source_files(source_dir).items()}
 
 
 def has_sources(source_dir: Path) -> bool:
@@ -202,12 +228,13 @@ def pack_closed_run(source_dir: Path, dest_dir: Path,
     with zipfile.ZipFile(archive_tmp, "w",
                          compression=zipfile.ZIP_DEFLATED,
                          compresslevel=COMPRESS_LEVEL) as zf:
-        for rel, path in sorted(sources.items()):
-            with path.open("rb") as source:
-                # Leave headroom for compression overhead near the ZIP64 boundary.
-                large = os.fstat(source.fileno()).st_size * 1.05 > zipfile.ZIP64_LIMIT
-                with zf.open(rel, "w", force_zip64=large) as member:
-                    size, digest = _stream_fingerprint(source, member)
+        for rel, source in sorted(sources.items()):
+            # A packed source can decode to more than its on-disk size. Use
+            # ZIP64 headers for that stream without a second decoding pass.
+            large = (isinstance(source, run_transcripts.Transcript)
+                     or _source_size(source) * 1.05 > zipfile.ZIP64_LIMIT)
+            with zf.open(rel, "w", force_zip64=large) as member:
+                size, digest = _source_fingerprint(source, member)
             manifest.append({
                 "name": rel,
                 "bytes": size,
@@ -477,7 +504,7 @@ def _verify_source_entries(source_dir: Path, entries: list[dict]) -> None:
     if {entry["name"] for entry in entries} != sources.keys():
         raise ArchiveCorruptionError("archive inventory differs from source")
     for entry in entries:
-        if file_fingerprint(sources[entry["name"]]) != (entry["bytes"], entry["sha256"]):
+        if _source_fingerprint(sources[entry["name"]]) != (entry["bytes"], entry["sha256"]):
             raise ArchiveCorruptionError(f"source mismatch: {entry['name']}")
 
 
@@ -498,7 +525,7 @@ def measure_sizes(source_dir: Path, dest_dir: Path) -> dict:
     archive_bytes = sum((dest / name).stat().st_size
                         for name in (ARCHIVE_NAME, MANIFEST_NAME, LOCATOR_NAME)
                         if (dest / name).is_file())
-    live = sum(path.stat().st_size for path in sources.values())
+    live = sum(_source_size(source) for source in sources.values())
     return {"live_bytes": live,
             "archive_bytes": archive_bytes,
             "saved_bytes": live - archive_bytes,
@@ -671,7 +698,7 @@ def inventory(store_dir: Path) -> dict:
         has_dest = dest.exists() or dest.is_symlink()
         if not has_live and not has_dest:
             continue
-        live = sum(path.stat().st_size for path in _source_files(child).values())
+        live = sum(_source_size(source) for source in _source_files(child).values())
         entry = {"run": child.name, "live_bytes": live}
         if not has_dest:
             entry["state"] = "live-not-migrated"
