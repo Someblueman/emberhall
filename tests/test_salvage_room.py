@@ -59,6 +59,22 @@ for(const item of salvageCases){{
 }}
 ''')
 
+    def test_restore_link_requires_the_restore_room_to_be_open(self):
+        self.run_js(r'''
+for(const status of ['open','closed','construction',null]) {
+    frame={rooms:status?[{id:'restore',status}]:[]};
+    root.replaceChildren();
+    renderSalvageRoom(root);
+    const link=find('salvage-restore-room');
+    if(status==='open') {
+        assert.equal(link.href,'#room/restore');
+    } else {
+        assert.equal(link,undefined);
+    }
+    assert.match(find('salvage-recovery-guide').href,/docs\/RESUME\.md$/);
+}
+''')
+
     def test_full_fingerprint_comparison_persists_without_answering(self):
         self.run_js(r''' 
 renderSalvageRoom(root);
