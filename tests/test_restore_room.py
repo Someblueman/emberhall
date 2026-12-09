@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts import restore_room_check
+from tests.house_page_stage import run_stage
 
 
 @unittest.skipUnless(shutil.which("node"), "Node executes the actual SVG renderer")
@@ -104,6 +105,42 @@ for(const status of ['open','closed','construction',null]) {
     assert(all(host).some(node=>node.id==='restore-recovery-guide'));
 }
 ''')
+
+    def test_saved_copy_comparison_survives_a_new_publication(self):
+        run_stage(r'''
+redraw(`
+const restoreRoom={id:'restore',name:'The Restore Room',status:'open'};
+const moment=seq=>({seq,at:1000+seq,rooms:[restoreRoom],residents:[],tasks:[],scars:[],runs:[]});
+frame=moment(100);data={frames:[frame]};index=0;current=true;selected='restore';
+roomPanel=()=>{const host=$('room-content');host.replaceChildren();renderRestoreRoom(host,current);};
+render=()=>{frame=data.frames[index];roomPanel();};
+roomPanel();
+`);
+const field=()=>document.getElementById('restore-saved-event');
+const result=()=>document.getElementById('restore-saved-event-result');
+const enter=value=>{field().value=value;field().dispatchEvent('input');return result().textContent;};
+assert.equal(result().getAttribute('role'),'status');
+assert.match(result().textContent,/event count from the saved copy record/);
+assert.match(enter(' 90 '),/10 published events, from 91 through 100/);
+assert.match(enter('99'),/leave out published event 100/);
+assert.match(enter('100'),/Both end at the same event/);
+assert.match(enter('105'),/event 105, after the latest published event/);
+for(const invalid of ['0','-1','1e2','99.5','9007199254740993']) {
+  assert.match(enter(invalid),/positive whole event number/);
+}
+enter('90');
+const before=field();
+before.focus();before.setSelectionRange(1,1);
+redraw('data.frames.push(moment(102));index=1;refreshView(true);');
+assert.notEqual(field(),before);
+assert.equal(field().value,'90');
+assert.equal(document.activeElement,field());
+assert.equal(field().selectionStart,1);
+assert.match(result().textContent,/12 published events, from 91 through 102/);
+redraw('current=false;index=0;render();');
+assert.equal(field(),null);
+assert(document.getElementById('restore-recovery-guide'));
+''', mount=('room-content',))
 
 
 class RestoreRoomCheckTests(unittest.TestCase):
