@@ -102,6 +102,36 @@ class HelpBackoffTests(HouseCase):
                 self.assertEqual({}, source_delivery.deferred_reviews(self.record, state, at))
         self.assertEqual("review", self.next_start(at).args[1])
 
+    def test_duplicate_request_waits_for_standing_reviewer(self):
+        self.candidate("source")
+        self.candidate("other-source")
+        self.request("standing", "source")
+        self.request("duplicate", "source")
+        self.request("unrelated", "other-source")
+        self.upgrade()
+        self.start("reviewer", help_request="standing", mode="review")
+
+        status = home.inspect(self.record)
+        self.assertEqual("source", status["deferred_reviews"]["duplicate"]["review_run"])
+        self.assertNotIn("duplicate", status["workload"]["pending_help"])
+        self.assertEqual("unrelated", self.next_start().args[1])
+
+        self.finish("reviewer")
+
+        status = home.inspect(self.record)
+        self.assertNotIn("duplicate", status["deferred_reviews"])
+        self.assertIn("duplicate", status["workload"]["pending_help"])
+
+    def test_active_reviewers_tolerates_legacy_request_without_run(self):
+        runs = {"reviewer": {"status": "active", "resident": "bob", "started_sequence": 1}}
+        legacy = {"review_run": "source", "status": "assigned", "resident": "alice"}
+        only_legacy = {"life": {"runs": runs, "requests": {"legacy": legacy}}}
+        self.assertEqual({}, source_delivery.active_reviewers(only_legacy))
+
+        standing = {"review_run": "source", "status": "assigned", "resident": "bob", "run": "reviewer"}
+        mixed = {"life": {"runs": runs, "requests": {"legacy": legacy, "standing": standing}}}
+        self.assertEqual({"source": "bob"}, source_delivery.active_reviewers(mixed))
+
     def test_old_migration_keeps_dispatch_and_new_migration_preserves_replay(self):
         self.start("missing")
         self.finish("missing")

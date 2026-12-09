@@ -80,6 +80,26 @@ def source_prerequisite_pending(record, state: dict, run: str) -> bool:
         return True
 
 
+def active_reviewers(state: dict) -> dict[str, str]:
+    """Return each contribution's earliest active assigned reviewer."""
+    life = state.get("life", {})
+    runs = life.get("runs", {})
+    first = {}
+    for request in life.get("requests", {}).values():
+        target = request.get("review_run")
+        if target is None or request["status"] != "assigned":
+            continue
+        run = request.get("run")
+        if run is None:
+            continue  # A legacy request with no reviewer run proves no standing reviewer.
+        run = runs.get(run)
+        if run is None or run["status"] != "active":
+            continue
+        if target not in first or run["started_sequence"] < first[target]["started_sequence"]:
+            first[target] = run
+    return {target: run["resident"] for target, run in first.items()}
+
+
 def deferred_reviews(record, state: dict, at: float) -> dict:
     """Derive scheduler waits from completed attempts and current source availability."""
     from .providers import help_backoff_changed
@@ -96,8 +116,13 @@ def deferred_reviews(record, state: dict, at: float) -> dict:
             if key in pending and run["status"] != "active":
                 count, last_end = attempts.get(key, (0, 0))
                 attempts[key] = count + 1, max(last_end, run["ended_at"])
+    reviewers = active_reviewers(state)
     deferred = {}
     for key, target in pending.items():
+        if target in reviewers:
+            deferred[key] = {"review_run": target, "status": "waiting",
+                             "reason": "This change already has an active reviewer."}
+            continue
         if source_prerequisite_pending(record, state, target):
             deferred[key] = {"review_run": target, "status": "blocked", "reason": PREREQUISITE_WAIT}
             continue
