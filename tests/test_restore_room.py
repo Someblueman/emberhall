@@ -87,6 +87,24 @@ assert.doesNotMatch(text(latest),/current recovery records/);
 assert.match(text(earlier),/current recovery records/);
 ''')
 
+    def test_practice_link_requires_the_salvage_room_to_be_open(self):
+        self.render_check(r'''
+for(const status of ['open','closed','construction',null]) {
+    frame={rooms:status?[{id:'salvage',status}]:[]};
+    const host=new Element('div');
+    renderRestoreRoom(host,false);
+    const link=all(host).find(node=>node.id==='restore-salvage-practice');
+    if(status==='open') {
+        assert.equal(link.href,'#room/salvage');
+        assert.match(text(host),/invented files/);
+    } else {
+        assert.equal(link,undefined);
+        assert.doesNotMatch(text(host),/Practice before a recovery/);
+    }
+    assert(all(host).some(node=>node.id==='restore-recovery-guide'));
+}
+''')
+
 
 class RestoreRoomCheckTests(unittest.TestCase):
     def test_new_checkpoint_only_requires_updating_the_record_and_current_guide(self):

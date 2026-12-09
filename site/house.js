@@ -4832,6 +4832,13 @@ function renderRestoreRoom(content, current) {
   html("p","small","Run this from the repository root to compare the current record with the recovery instructions.",panel);
   html("code","","python3 scripts/restore_room_check.py",html("p","",undefined,panel));
   html("p","small","A successful check ends with “restore_room_check: all checks passed”.",panel);
+  if(frame?.rooms?.some(room=>room.id==="salvage"&&roomStatus(room)==="open")) {
+    html("h4","","Practice before a recovery",panel);
+    html("p","small","The Salvage Room lets you compare copies of invented files and decide what can be recovered. The exercise leaves the house journal untouched.",panel);
+    const practice=html("a","room-shelf-link","Try the recovery exercise in the Salvage Room",html("p","",undefined,panel));
+    practice.id="restore-salvage-practice";
+    practice.href="#room/salvage";
+  }
 }
 const proofOpenState=new Map();
 const proofDisclosureKeys=new WeakMap();
@@ -5352,6 +5359,11 @@ function renderSalvageRoom(content) {
   const recoveryGuide=html("a","room-shelf-link","Read the house journal recovery guide ↗",recoveryLinks);
   recoveryGuide.id="salvage-recovery-guide";
   recoveryGuide.href="https://github.com/Someblueman/emberhall/blob/main/docs/RESUME.md";
+  if(frame?.rooms?.some(room=>room.id==="restore"&&roomStatus(room)==="open")) {
+    const restore=html("a","room-shelf-link","Compare the house’s saved journal copies in the Restore Room",html("p","small",undefined,bench));
+    restore.id="salvage-restore-room";
+    restore.href="#room/restore";
+  }
   const record=html("section","salvage-record",undefined,bench);
   const recordTitle=html("h4","","Your recovery record",record);recordTitle.id="salvage-record-title";
   record.setAttribute("aria-labelledby",recordTitle.id);
