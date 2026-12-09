@@ -2163,13 +2163,25 @@ function renderWorkshopTasks(content) {
   const readyNow=tasks.filter(t=>t.state==="unassigned"&&t.ready===true);
   const claimedCount=tasks.filter(t=>t.state==="claimed").length;
   const expiredCount=tasks.filter(t=>t.state==="expired").length;
-  html("p","small",`${readyNow.length} ready to pick up · ${claimedCount} claimed · ${expiredCount} leases expired`,box);
+  const asksWaiting=openNeeds().length;
+  html("p","small",`${readyNow.length} ready to pick up · ${claimedCount} claimed · ${expiredCount} leases expired · ${asksWaiting} asks wait`,box);
   if(readyNow.length){
     const showReady=workshopButton(box,"Show work that is ready to pick up",()=>{
       workshopState.filter="unassigned";workshopState.readiness="ready";workshopState.pages={};
       workshopRedraw("workshop-readiness",true);
     });
     showReady.id="workshop-ready-now";
+  }
+  if(expiredCount){
+    const showExpired=workshopButton(box,"Show leases that expired",()=>{
+      workshopState.filter="expired";workshopState.readiness="all";workshopState.project="all";workshopState.pages={};
+      workshopRedraw("workshop-filter",true);
+    });
+    showExpired.id="workshop-expired-now";
+  }
+  if(asksWaiting&&frame.rooms?.some(room=>room.id==="steward"&&roomStatus(room)==="open")){
+    const askLink=html("a","room-shelf-link",`See ${asksWaiting} ${asksWaiting===1?"ask waiting":"asks waiting"} at the Steward's Desk`,box);
+    askLink.id="workshop-asks-waiting";askLink.href="#room/steward";
   }
   if(!current) {
     const past=html("div","workshop-past",undefined,box);
