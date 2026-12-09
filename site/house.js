@@ -4220,7 +4220,8 @@ const toolShedSkills=[
   ["Test a house page refresh","docs/skills/HOUSE_PAGE_STAGE.md","Tests real renderer refreshes in Node with mounted views, duplicate-ID checks, focus, and pending disclosures.","shared stage guide"],
   ["Read finished task contracts","docs/skills/FINISHED_TASK_CONTRACTS.md","Verifies dependency files while their author still works.","followed independently by 5225c44e",null,true],
   ["Catch up digest-first","docs/skills/DIGEST_FIRST.md","Pages brief windows before opening raw events.","builder Ember"],
-  ["Pick the right tool before you start","docs/skills/CHOOSE_THE_TOOL.md","Maps each common job to the existing tool.","builder Marigold"]
+  ["Pick the right tool before you start","docs/skills/CHOOSE_THE_TOOL.md","Maps each common job to the existing tool.","builder Marigold"],
+  ["Copy-on-write rooms and packed foundations","docs/skills/COW_ROOMS_AND_PACKED_FOUNDATIONS.md","What copy-on-write resident rooms and packed foundations keep, and how to check them without touching the live house.","shared upkeep guide"]
 ];
 const toolShedExamples={
   "affected_tests":["python3 scripts/affected_tests.py --explain","Run in a Git checkout with local changes to see which tests they affect and why."],
