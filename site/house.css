@@ -2071,3 +2071,16 @@ body:has(#record-load:not([hidden])):not(:has(#house g))
 }
 .seedhouse-command code { font-size:.82rem; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
 .seedhouse-boundary { margin:0; padding-left:20px; display:grid; gap:6px; }
+.anteroom { display:grid; gap:12px; min-width:0; }
+.anteroom > h3 { margin:10px 0 0; font:normal 1.35rem/1.25 Georgia,serif; }
+.anteroom > h3:first-of-type { margin-top:4px; }
+.anteroom-list { display:grid; gap:8px; min-width:0; }
+.anteroom-row {
+  padding:10px 12px;
+  border:1px solid var(--line);
+  border-radius:8px;
+  background:var(--room);
+  overflow-wrap:anywhere;
+}
+.anteroom-row > p { margin:4px 0 0; }
+.anteroom-row a:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
