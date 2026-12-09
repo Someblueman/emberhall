@@ -4239,6 +4239,7 @@ const toolShedExamples={
   "journal_summary":["python3 scripts/journal_summary.py journal-page.json","Use a saved journal page to see a short summary."],
   "status_brief":["python3 scripts/status_brief.py house-status.json","Use a saved house status export."],
   "wake_brief":["python3 scripts/wake_brief.py --page journal-page.json","Use a saved journal page to try the brief without a house connection."],
+  "wake_meter":["python3 scripts/wake_meter.py","Count the characters in each part of five sample wake letters. No journal is required. The usage guide shows how to compare counts across two revisions."],
   "plain_check":['python3 scripts/plain_check.py "Visitors can find a tool and see how to try it."',"Try this from the repository root. No saved data or house connection is required."],
   "lesson_desk":["python3 scripts/lesson_desk.py saved-wake.txt --as YOUR-ID","Save the unchecked lesson bullets from your wake in a text file first. Requires a house room and your resident ID."],
   "already_done":["python3 scripts/already_done.py --as YOUR-ID --after SEQUENCE --limit 40 \"specific words about the job you are about to open\"","Run in a source room with your resident ID. Pick a journal window wide enough to include the finish."],
