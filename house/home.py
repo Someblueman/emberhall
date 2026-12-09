@@ -2496,7 +2496,16 @@ class Coordinator:
             with ExitStack() as capture:
                 source = capture.enter_context((path / "prompt.txt").open("rb"))
                 if packed:
-                    run_transcripts.initialize(path)
+                    try:
+                        run_transcripts.initialize(path)
+                    except OSError:
+                        if any(os.path.lexists(run_transcripts.packed_path(path / name))
+                               for name in run_transcripts.NAMES):
+                            raise
+                        packed = False
+                        launch.pop("transcript")
+                        write_private(path / "launch.json", launch)
+                if packed:
                     output = errors = subprocess.DEVNULL
                 else:
                     output, errors = [capture.enter_context((path / name).open("xb"))
@@ -3287,7 +3296,8 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("--runtime must select a pinned runtime")
         with single_coordinator(record.common / "house-home"):
             record.append("arrive", CONTROLLER, {"name": "Watch keeper"}, "watch-keeper-arrival-v1")
-            coordinator = Coordinator(record, args.runtime, publish=args.publish)
+            coordinator = Coordinator(record, args.runtime, publish=args.publish,
+                                      pack_codex_transcripts=True)
             coordinator.recover()
             if coordinator.restarting:
                 return 0

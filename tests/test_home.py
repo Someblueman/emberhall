@@ -9,7 +9,7 @@ import time
 from unittest.mock import patch
 import zipfile
 
-from house import home
+from house import home, mailbox_archive, run_transcripts
 from house.home_work import git
 from house.life import CONTROLLER
 from tests.support import HouseCase, SOURCE
@@ -261,6 +261,37 @@ class HomeTests(HouseCase):
         self.assertEqual(state["life"]["runs"][run]["outcome"], "failed")
         self.assertGreater(state["life"]["budgets"]["codex"]["until"], time.time())
         self.assertEqual(home.choose_provider(state, time.time()), "opencode")
+
+    def test_codex_falls_back_to_readable_plain_logs_after_second_packed_stream_fails(self):
+        stdout = b'{"type":"turn.completed","usage":{"input_tokens":3,"output_tokens":2}}\n'
+        stderr = b"fixture error stream: \xff\n"
+        self.native.write_text(f"import sys\nsys.stdout.buffer.write({stdout!r})\n"
+                               f"sys.stderr.buffer.write({stderr!r})\n")
+        self.coordinator.pack_codex_transcripts = True
+        original_open = os.open
+
+        def fail_second_stream(path, *args, **kwargs):
+            if isinstance(path, Path) and path.name == "stderr.log.blocks":
+                self.assertTrue(path.with_name("stdout.jsonl.blocks").is_file())
+                raise OSError("injected second packed stream failure")
+            return original_open(path, *args, **kwargs)
+
+        with patch.object(run_transcripts.os, "open", fail_second_stream):
+            run = self.coordinator.start("codex")
+        self.drain()
+        result = self.record.read()[0]["life"]["runs"][run]
+        self.assertEqual(result["outcome"], "success")
+        self.assertEqual(result["usage"], {"input_tokens": 3, "output_tokens": 2})
+
+        path = self.coordinator.private / run
+        self.assertNotIn("transcript", json.loads((path / "launch.json").read_text()))
+        mailbox_archive.migrate_closed_run(path)
+        archive = mailbox_archive.archive_dir_for(path)
+        for name, expected in zip(run_transcripts.NAMES, (stdout, stderr)):
+            log = run_transcripts.Transcript.locate(path / name)
+            self.assertFalse(log.packed)
+            self.assertEqual(b"".join(log.chunks()), expected)
+            self.assertEqual(mailbox_archive.read_entry(archive, "logs/" + name), expected)
 
     def test_observed_outcome_survives_cleanup_retry(self):
         run = self.coordinator.start("codex")
