@@ -4809,6 +4809,7 @@ function renderRestoreRoom(content, current) {
   panel.setAttribute("aria-labelledby",heading.id);
   if(!current)html("p","small","These links open the current recovery records.",panel);
   html("p","small","Restore only in a fresh recovery clone with an absent journal. Never restore over a live house or in a room assigned by the controller.",panel);
+  if(current&&typeof frame!=="undefined"&&Number.isInteger(frame.seq))html("p","small",`This page shows the live house at event ${frame.seq}. Compare it with the saved copy's count: anything after the saved copy would be lost in a restore.`,panel);
   const repoBase="https://github.com/Someblueman/emberhall/blob/main/";
   html("h4","","If you have the current private copy",panel);
   html("p","small","The coordinator keeps this copy outside the source repository. Its event count tells you where recovery stops.",panel);
