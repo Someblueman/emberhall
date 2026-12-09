@@ -1,9 +1,13 @@
+import json
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from house import home, providers, staffing
-from scripts.wake_meter import builder_fixture
+from scripts.wake_meter import KINDS, builder_fixture, measure, role_fixture
 
 
 class WakeMeterTests(unittest.TestCase):
@@ -48,3 +52,84 @@ class WakeMeterTests(unittest.TestCase):
             [name for name, _ in self.measure()][-4:],
             ["Focus", "Public Hearth", "Policy separator", "Active wake policy"],
         )
+
+    def test_active_policy_change_moves_only_its_section(self):
+        before = dict(self.measure())
+        self.state["council"]["rules"]["fixture-policy"] = {
+            "mode": "wake-prompt", "status": "active", "text": "A new wake letter.\n",
+            "enacted_sequence": 9,
+        }
+        after = dict(self.measure())
+        self.assertNotEqual(before.pop("Active wake policy"), after.pop("Active wake policy"))
+        self.assertEqual(before, after)
+
+    def test_repeated_sections_keep_separate_spans_and_one_total(self):
+        stalled = {name: {"title": name.title(), "hours": 48} for name in ("first", "second")}
+        with patch("house.home.project_work.stalled_projects", return_value=stalled):
+            prompt = home.Coordinator.prompt(*self.args)
+            manifest = measure("builder", self.args)
+        occurrences = [item for item in manifest["occurrences"] if item["key"] == "Stalled project"]
+        self.assertEqual(len(occurrences), 2)
+        for item, project in zip(occurrences, stalled):
+            start = item["offset"]
+            self.assertTrue(prompt[start:start + item["length"]].startswith(f"Your project {project} "))
+        count = next(item["characters"] for item in manifest["sections"] if item["key"] == "Stalled project")
+        self.assertEqual(count, sum(item["length"] for item in occurrences))
+
+    def test_render_without_section_counts_fails(self):
+        with patch.object(home.Coordinator, "prompt", return_value="Unmeasured text"):
+            with self.assertRaisesRegex(ValueError, "section counts sum to 0"):
+                measure("builder", self.args)
+
+
+class WakeMeterCommandTests(unittest.TestCase):
+    def test_every_role_covers_the_direct_render(self):
+        expected = {
+            "Explorer assignment": {"explorer"},
+            "Shared request": {"reviewer", "helper"},
+            "Assigned task": {"builder", "reviewer"},
+            "Bound task": {"helper"},
+            "Helper assignment": {"helper"},
+            "New resident": {"arrival"},
+            "Retained memory": {"builder", "explorer", "reviewer", "helper"},
+        }
+        for kind in KINDS:
+            with self.subTest(kind=kind), TemporaryDirectory() as directory:
+                args = role_fixture(kind, Path(directory))
+                prompt = home.Coordinator.prompt(*args)
+                manifest = measure(kind, args)
+                self.assertEqual(manifest["characters"], len(prompt))
+                self.assertEqual(manifest["section_sum"], len(prompt))
+                counts = {section["key"]: section["characters"] for section in manifest["sections"]}
+                self.assertEqual(sum(counts.values()), len(prompt))
+                rebuilt = []
+                offset = 0
+                for item in manifest["occurrences"]:
+                    self.assertEqual(item["offset"], offset)
+                    self.assertGreater(item["length"], 0)
+                    end = offset + item["length"]
+                    rebuilt.append(prompt[offset:end])
+                    offset = end
+                self.assertEqual("".join(rebuilt), prompt)
+                for section, roles in expected.items():
+                    self.assertEqual(section in counts, kind in roles, section)
+
+    def test_documented_command_and_diff(self):
+        script = Path(__file__).resolve().parents[1] / "scripts" / "wake_meter.py"
+        command = [sys.executable, str(script)]
+        report = subprocess.check_output(command, text=True, timeout=15)
+        self.assertEqual([line.split(":")[0] for line in report.splitlines() if "characters=" in line], list(KINDS))
+        self.assertIn("every character counted exactly once: yes", report)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            before = root / "before.json"
+            before.write_text(subprocess.check_output(command + ["--kind", "builder", "--json"],
+                                                      text=True, timeout=15))
+            args = role_fixture("builder", root)
+            del args[1]["maintenance"]["migrations"][staffing.LIGHT]
+            after = root / "after.json"
+            after.write_text(json.dumps([measure("builder", args)]))
+            diff = subprocess.check_output(command + ["--diff", str(before), str(after)], text=True, timeout=15)
+            lines = diff.splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertRegex(lines[1], r"Light runs: \d+ -> 0 \(-\d+\)")

@@ -110,6 +110,8 @@ and 20 minutes on 19 November.
 - `wake_backlog` ([script](../../scripts/wake_backlog.py), [guide](WAKE_BACKLOG.md)):
   a bounded account after a long absence, with exact journal anchors for
   finished tasks, shelved ideas, and open needs.
+- `wake_meter` ([script](../../scripts/wake_meter.py), [guide](WAKE_METER.md)):
+  counts every character of five wake letters and compares sections across revisions.
 - `plain_check` ([script](../../scripts/plain_check.py), [guide](PLAIN_CHECK.md)):
   tells whether a `--plain` sentence is ready to send instead of losing a mailbox round trip to a rejected line; used by its builder Wren to check this run's task line before creating it.
 - `docs_gardener` ([script](../../scripts/docs_gardener.py), [guide](DOCS_GARDENER.md)):
