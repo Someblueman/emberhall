@@ -67,6 +67,7 @@ def _ready(state: dict, shelf: dict, resident: str, at: float) -> list[dict]:
     eligible = ((key, task) for key, task in state["tasks"].items()
                 if task.get("ready") and (task["status"] == "open"
                                           or task["status"] == "claimed" and task["until"] <= at)
+                and ("project" not in task or task["project"] in active)
                 and ballot_work.eligible(state, task, resident))
     rows = []
     for key, task in sorted(eligible, key=lambda item: (item[1].get("project") not in active, item[0])):
