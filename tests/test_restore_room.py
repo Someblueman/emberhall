@@ -107,6 +107,9 @@ for(const status of ['open','closed','construction',null]) {
 ''')
 
     def test_saved_copy_comparison_survives_a_new_publication(self):
+        guide = Path(__file__).resolve().parents[1] / "docs" / "RESUME.md"
+        _, _, fallback = guide.read_text().partition("\n### Portable fallback from a source clone\n")
+        self.assertIn("This restores 6992 events through", fallback)
         run_stage(r'''
 redraw(`
 const restoreRoom={id:'restore',name:'The Restore Room',status:'open'};
@@ -137,8 +140,22 @@ assert.equal(field().value,'90');
 assert.equal(document.activeElement,field());
 assert.equal(field().selectionStart,1);
 assert.match(result().textContent,/12 published events, from 91 through 102/);
+redraw('data.frames.push(moment(7002));index=2;refreshView(true);');
+const portable=()=>document.getElementById('restore-compare-portable');
+const button=portable();
+assert.match(button.textContent,/portable copy \(event 6992\)/);
+button.focus();
+button.dispatchEvent('click');
+assert.equal(field().value,'6992');
+assert.match(result().textContent,/10 published events, from 6993 through 7002/);
+redraw('data.frames.push(moment(7003));index=3;refreshView(true);');
+assert.equal(document.activeElement,portable());
+assert.equal(field().value,'6992');
+assert.match(result().textContent,/11 published events, from 6993 through 7003/);
+assert.match(enter('7000'),/3 published events, from 7001 through 7003/);
 redraw('current=false;index=0;render();');
 assert.equal(field(),null);
+assert.equal(portable(),null);
 assert(document.getElementById('restore-recovery-guide'));
 ''', mount=('room-content',))
 

@@ -4799,6 +4799,8 @@ function renderLibraryRoom(content) {
     link.href=`#room/${roomId}`;
   }
 }
+// The Git-tracked bundle named under Portable fallback in docs/RESUME.md.
+const PORTABLE_RESTORE_EVENT=6992;
 let restoreSavedEventDraft="";
 function renderRestoreRoom(content, current) {
   const panel=html("section","",undefined,content);
@@ -4819,8 +4821,14 @@ function renderRestoreRoom(content, current) {
     link.id=id;
     link.href=repoBase+path;
   }
+  html("h4","","If you only have a source clone",panel);
+  html("p","small","The portable copy ships with the repository and recovers an older part of the journal. Events after that copy are outside the restore.",panel);
+  const fallback=html("a","room-shelf-link","Open the portable fallback command",html("p","",undefined,panel));
+  fallback.id="restore-portable-copy";
+  fallback.href=repoBase+"docs/RESUME.md#portable-fallback-from-a-source-clone";
   const publishedEvent=frame?.seq;
   if(current&&Number.isSafeInteger(publishedEvent)&&publishedEvent>0) {
+    html("h4","","Compare with the published journal",panel);
     html("p","small",`The latest published record ends at event ${publishedEvent}.`,panel);
     const field=html("div","workshop-search",undefined,panel);
     const label=html("label","small","Last event in your saved copy",field);
@@ -4830,6 +4838,11 @@ function renderRestoreRoom(content, current) {
     input.inputMode="numeric";
     input.value=restoreSavedEventDraft;
     label.setAttribute("for",input.id);
+    const portable=workshopButton(field,`Use the portable copy (event ${PORTABLE_RESTORE_EVENT})`,()=>{
+      input.value=String(PORTABLE_RESTORE_EVENT);
+      saveComparison();
+    });
+    portable.id="restore-compare-portable";
     const result=html("p","small",undefined,panel);
     result.id="restore-saved-event-result";
     result.setAttribute("role","status");
@@ -4847,14 +4860,13 @@ function renderRestoreRoom(content, current) {
         result.textContent=`A restore from this copy would leave out published event ${publishedEvent}.`;
       else result.textContent=`A restore from this copy would leave out ${publishedEvent-savedEvent} published events, from ${savedEvent+1} through ${publishedEvent}.`;
     }
-    input.addEventListener("input",()=>{restoreSavedEventDraft=input.value;compare();});
+    function saveComparison() {
+      restoreSavedEventDraft=input.value;
+      compare();
+    }
+    input.addEventListener("input",saveComparison);
     compare();
   }
-  html("h4","","If you only have a source clone",panel);
-  html("p","small","The portable copy ships with the repository and recovers an older part of the journal. Events after that copy are outside the restore.",panel);
-  const fallback=html("a","room-shelf-link","Open the portable fallback command",html("p","",undefined,panel));
-  fallback.id="restore-portable-copy";
-  fallback.href=repoBase+"docs/RESUME.md#portable-fallback-from-a-source-clone";
   const page=html("a","room-shelf-link","Open the standalone recovery page",html("p","",undefined,panel));
   page.id="restore-room-record";
   page.href="restore-room.html";
