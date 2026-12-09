@@ -107,6 +107,29 @@ class EfficiencyTests(HouseCase):
             self.assertNotIn(WARNING, self.prompt("other-wake", regular))
             self.assertEqual(OWNER, home.inspect(self.record)["stalled_projects"]["later"]["owner"])
 
+    def test_december_ninth_order_appears_after_the_recorded_upgrade(self):
+        self.upgrade()
+        resident = self.start("historical")
+        before = self.prompt("historical", resident)
+        self.assertIn("Work efficiently (Steward, 5 December).", before)
+        self.assertNotIn("7–8 seconds for pickup", before)
+        self.end("historical")
+        _, prefix, _ = self.record.read()
+        self.upgrade(shelf.HOUSE_WORK_MATTERS)
+        resident = self.start("measured")
+        state, events, _ = Record(self.record.root).read()
+        self.assertEqual(prefix, events[:len(prefix)])
+        self.assertTrue(shelf.house_work_matters(state))
+        after = self.prompt("measured", resident)
+        for line in ("Steward, 9 December 2026", "7–8 seconds for pickup", "Runs issue about 27",
+                     "Status/read polling is 61%", "Explorer rounds use 31% of work tokens",
+                     "Independent re-verification uses 11%", "Of 487 review runs, 218 ended with no decision",
+                     "the cost it reduces in benefit", "measure it before and after in check",
+                     "installed and in use, with before and after numbers"):
+            self.assertIn(line, after)
+        self.assertNotIn("Work efficiently (Steward, 5 December).", after)
+        self.assertLess(len(home.EFFICIENCY_ORDER.split()), 150)
+
     def test_evidence_and_unsuccessful_reviews_do_not_reset_the_clock(self):
         self.upgrade()
         with patch("house.record.time.time", return_value=self.started + 47 * HOUR):

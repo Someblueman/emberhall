@@ -409,11 +409,15 @@ canonical journal operations. The client writes only inside its room; the
 existing coordinator carries the request to the journal. All kinds receive the
 active council prompt within the Steward's protected limits.
 
-One resident at a time is given a house focus instead of the current project, at most once
-every half hour, rotating through four: improve the house's own code or public page, plan and
-build a room, tend the backlog (ready or close stale tasks, give stalled projects a next task), or
-research one shelved idea and record its brief (docs/SHELF.md, open research).
-It applies only to an ordinary run with no review, help, ballot or Explorer demand waiting.
+House focus applies to an ordinary run with no review, help, ballot or Explorer
+assignment waiting. From `upgrade-20261209-house-work-that-matters`, ordinary
+house-time turns advance house projects. Outside house time, the former room
+turn goes to house improvements. Build a room only when an active house
+project's milestone needs one.
+
+The original rotation gave a house focus at most once every half hour. Its
+turns were house improvements, room building, backlog tending and shelf
+research (see [SHELF.md](SHELF.md)).
 From 17 November (evening, `upgrade-20261117-momentum`) a fifth focus is second looks: checks of
 shelf ideas, council steps and lessons that nobody was asking for (`house/checks.py`). Whoever the
 rotation wakes takes it. For one night (17 November) these runs and the research rounds went to a

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from house import course, home, providers
+from house import course, home, providers, shelf
 
 
 def state(migrated: bool) -> dict:
@@ -16,6 +16,7 @@ def state(migrated: bool) -> dict:
 class Stub:
     def __init__(self, count):
         self.count = count
+        self.running = {}
 
     def focus_record(self):
         return {"count": self.count}
@@ -54,6 +55,25 @@ class RoomTurnTests(unittest.TestCase):
         self.assertNotIn("ADVANCE THE HOUSE PROJECT", after)
         self.assertIn("ROOM TURN", after)
         self.assertTrue(after.endswith(".\n"))
+
+    def test_house_work_migration_retires_room_turns_in_both_rotations(self):
+        current = state(True)
+        current["maintenance"]["migrations"][course.SCOPE] = {"at": 1}
+        with patch("house.shelf.house_only", return_value=False):
+            self.assertEqual("room", home.Coordinator.home_focus(Stub(1), current))
+        self.assertTrue(home.room_turn(current))
+        current["maintenance"]["migrations"][shelf.HOUSE_WORK_MATTERS] = {"at": 2}
+        self.assertFalse(home.room_turn(current))
+        self.assertEqual(["improve"] * 6, rotation(current, 6))
+        with patch("house.shelf.house_only", return_value=False):
+            self.assertEqual("improve", home.Coordinator.home_focus(Stub(1), current))
+        with patch("house.shelf.house_only", return_value=True), \
+                patch("house.home.house_work_line", return_value="ADVANCE THE HOUSE PROJECT.\n"):
+            self.assertIn("ADVANCE THE HOUSE PROJECT", home.focus_prompt(current, "room"))
+        line = home.room_line(current)
+        self.assertIn("only when an active house project's milestone needs one", line)
+        self.assertNotIn("ROOM TURN", line)
+        self.assertNotIn("visitor", line)
 
 
 class CouncilTurnTests(unittest.TestCase):

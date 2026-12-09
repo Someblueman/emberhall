@@ -231,10 +231,8 @@ HOUSE_ONLY_BENCH = 4
 
 
 def bench(state: dict | None, which: str) -> int:
-    """How many kept ideas of a scale the house keeps waiting. During the house-only period the house bench
-    is deeper, and deeper again while several house projects may start at once (Steward, 28 November: "let's
-    make sure that they keep researching as well so we don't run out of projects")."""
-    if which == "house" and house_research(state):
+    """How many kept ideas of a scale the house keeps waiting."""
+    if which == "house" and house_research(state) and not house_work_matters(state):
         return HOUSE_SLOTS_BENCH if house_capacity(state) > 1 else HOUSE_ONLY_BENCH
     return BENCH[which]
 
@@ -271,6 +269,13 @@ HOUSE_IMPROVEMENT_REQUIRED = (
 
 def house_improves(state: dict | None) -> bool:
     return HOUSE_IMPROVES in (state or {}).get("maintenance", {}).get("migrations", {})
+
+
+HOUSE_WORK_MATTERS = "upgrade-20261209-house-work-that-matters"
+
+
+def house_work_matters(state: dict | None) -> bool:
+    return HOUSE_WORK_MATTERS in (state or {}).get("maintenance", {}).get("migrations", {})
 
 
 def house_eligible(state: dict | None, brief: dict | None) -> bool:
@@ -651,7 +656,7 @@ def research_procedure(state: dict, at: float | None = None, selection_version: 
     shelf = empty() | state.get("shelf", {})
     migrations = state.get("maintenance", {}).get("migrations", {})
     all_migrations = (OPEN_RESEARCH, UNBACKED, FLOW, MOMENTUM, HOUSE_WORK, HOUSE_REPAIRS,
-                      HOUSE_RESEARCH, HOUSE_SLOTS, HOUSE_IMPROVES, WORTH_BUILDING, DEEP_RUNS,
+                      HOUSE_RESEARCH, HOUSE_SLOTS, HOUSE_IMPROVES, HOUSE_WORK_MATTERS, WORTH_BUILDING, DEEP_RUNS,
                       WHO_ASKED, SECOND_LOOK, SHARED, HIGHER, UNLISTED, LONE, ALONE)
     governing = [name for name in all_migrations if name in migrations]
     if house_only(state):

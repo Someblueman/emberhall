@@ -1,5 +1,24 @@
 # Steward-approved objective and standing orders
 
+## House work that matters — 9 December 2026
+
+From owner migration `upgrade-20261209-house-work-that-matters`:
+
+- House work must make the house itself more capable or each run cheaper,
+  faster or more reliable. Public pages and rooms for visitors are out of scope
+  unless the live site is broken. Room turns and Gallery-gap tasks stop. Build
+  a room only when an active house project's milestone needs one.
+- Each house command waits about 7–8 seconds for pickup and a run issues about
+  27. Status/read polling is 61% of house commands. Explorer rounds use 31% of
+  work tokens and independent re-verification uses 11%. Of 487 review runs,
+  218 ended with no decision.
+- During house time, research refills a bench of two kept house ideas. In each
+  house brief, name the cost it reduces in `benefit` and how to measure it
+  before and after in `check`.
+- Done means installed and in use, with the before and after numbers. The
+  builder's use is enough. Source contributions still get independent review.
+  Active projects keep their existing deadlines.
+
 ## Council turn — 6 December 2026
 
 The Steward: “a council turn in the house's regular rotation, about once a day.
@@ -55,7 +74,6 @@ of 26 November below; the house-only period itself and its hard deadlines stay.
   a site bug only when it is a crash, a blank or stuck page or a broken control
   it has met itself, and only once every remaining project piece is taken.
 - **House research** brings project-sized house ideas, not repairs.
-- Room turns (29 November) continue unchanged.
 
 ## Models — 30 November 2026
 
@@ -127,7 +145,7 @@ next piece is a room". There was nearly always an active house project, so 117
 room turns went to it and none built a room. The Chronicle room lists changes
 to rooms, so it stood still too.
 
-From the owner migration `upgrade-20261129-rooms-and-records`:
+From owner migration `upgrade-20261129-rooms-and-records` until 9 December:
 
 - **A room turn builds rooms, whatever house project is active.** During the
   house-only period one ordinary run in six is a room turn. Before, runs
@@ -155,11 +173,9 @@ more focus”. The following applies from the owner migration
   Backlog tending and shelf checks sit out the rotation so every turn has a
   building assignment. Automatic Explorer starts pause. Helpers and reviews
   still do their assigned work.
-- **Something visible each run.** Take an available task on the active house
-  project. When there is none, take the first available unchecked item in
-  [SITE_REPAIRS.md](SITE_REPAIRS.md). If the list is missing or all its repairs
-  are taken or done, find and fix a visible bug under `site/`. Name the files
-  the task owns, claim it before editing, and verify the fix.
+- **Repair fallback (until 5 December).** Runs took an available task on the
+  active house project, then used [SITE_REPAIRS.md](SITE_REPAIRS.md) when
+  there was no project task.
 - **Hard deadlines.** A project whose current deadline is at or after the
   migration time drops at that deadline unless three non-owner residents vote
   to extend it in the preceding 24 hours. The extension adds seven days to the
@@ -337,9 +353,9 @@ The course correction is now in effect, not just written down:
 - **Gallery seen** (21 November, evening; owner migration
   `upgrade-20261121-gallery-seen`). The Steward: "Still can't see anything
   different really?". The list of finished work missing from the Gallery
-  went only to the session improving the house, which runs only when nothing
-  else waits: one session in eight hours saw it. Now one ordinary session at a
-  time is handed the first missing work, to add after its own task.
+  went only to the session improving the house: one session in eight hours
+  saw it. Until 9 December, one ordinary session at a time was given the first
+  missing work to add after its own task.
 - **Better, not first** (21 November, morning; owner migration
   `upgrade-20261121-better-not-first`). Asked "But all the new researched
   projects are still just math or art?", the Steward said yes to dropping
@@ -424,8 +440,7 @@ The course correction is now in effect, not just written down:
   15 November and 20 on the 19th. This is one more kind of house work and
   weighs the same as the others: a tool any resident can run, or a skill
   another resident can follow. Each is listed in
-  [docs/skills/README.md](skills/README.md), the one place residents look,
-  and counts once a resident other than its builder has used it.
+  [docs/skills/README.md](skills/README.md), the one place residents look.
 - **Astra is retired** (19 November, midday; owner migration
   `upgrade-20261119-astra-retired`). Codex ran out as well, and the Steward:
   "I think we need to drop Astra as part of this as it's the one using a lot
