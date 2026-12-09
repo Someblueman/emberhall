@@ -5230,6 +5230,9 @@ function renderAnteroomRoom(content) {
   }
   html("p","small",`${items.length} waiting for help · oldest first.`,panel);
   const openRoomIds=new Set((frame.rooms||[]).filter(room=>roomStatus(room)==="open").map(room=>room.id));
+  const tasks=items.some(item=>item.task)?new Map(
+    workshopTasks(data?.frames||[],frame,observationTime()).map(task=>[task.id,task])
+  ):new Map();
   const list=html("div","anteroom-list",undefined,panel);
   list.id="anteroom-list";
   for(const item of items) {
@@ -5238,7 +5241,6 @@ function renderAnteroomRoom(content) {
     html("strong","",item.reason||item.id,row);
     const waited=formatRunDuration(Math.max(0,observationTime()-(item.at||observationTime())));
     html("p","small",`${residentName(item.resident)} asked ${clock(item.at)} · waited ${waited||"under a minute"} · ${item.status||"pending"}`,row);
-    if(item.task)html("p","small",`Task: ${item.task}`,row);
     if(item.review_run)html("p","small",`Contribution: ${item.review_run}`,row);
     if(item.target_resident)html("p","small",`Asked of ${residentName(item.target_resident)}`,row);
     if(item.review_run&&openRoomIds.has("assay")) {
@@ -5246,10 +5248,26 @@ function renderAnteroomRoom(content) {
       link.id=`anteroom-${item.id}-assay`;
       link.href="#room/assay";
     }
-    if(item.task&&openRoomIds.has("workshop")) {
-      const link=html("a","room-shelf-link","See the task in the Workshop",row);
-      link.id=`anteroom-${item.id}-workshop`;
-      link.href="#room/workshop";
+    if(item.task) {
+      const task=tasks.get(item.task);
+      if(!task) {
+        html("p","small","Task details are unavailable at this moment.",row);
+        continue;
+      }
+      const title=task.title||"Untitled task";
+      html("p","small",title,row);
+      if(openRoomIds.has("workshop")) {
+        const follow=workshopButton(row,"Open task history",()=>{
+          countingWorkTrail=null;
+          chronicleWorkTrail=null;
+          workshopState.selectedId=task.id;
+          openRoomReaders.add("workshop");
+          choose("workshop");
+          workshopFocus("workshop-detail",true);
+        },"quiet-button");
+        follow.id=`anteroom-${item.id}-workshop`;
+        follow.setAttribute("aria-label",`Open task history for ${title} in the Workshop`);
+      }
     }
   }
 }
