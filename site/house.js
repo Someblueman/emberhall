@@ -8174,6 +8174,13 @@ function renderCouncilRoom(content) {
     order.id="council-turn-order";
     order.href=`#room/steward/order/${councilTurnOrder}`;
   }
+  if(frame.rooms?.some(room=>room.id==="charter"&&roomStatus(room)==="open")) {
+    const rules=workshopButton(panel,"Read the rules in force",()=>{
+      choose("charter");
+      workshopFocus("charter-rules-heading",true);
+    },"quiet-button");
+    rules.id="council-rules-in-force";
+  }
   const record = frame.voting;
   if (!record) {
     const pending = frame.council?.pending || 0, enacted = frame.council?.enacted || 0;
