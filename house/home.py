@@ -1897,7 +1897,21 @@ class Coordinator:
             self.record._mailbox_runtime = self.runtime
 
     def prompt(self, state: dict, run: str, resident: str, workspace: Path, client: Path,
-               help_request: dict | None) -> str:
+               help_request: dict | None, *,
+               sections: list[tuple[str, int]] | None = None) -> str:
+        """Render the wake and optionally collect the character count of each section."""
+        parts: list[str] = []
+
+        def add(name: str, content: str) -> None:
+            parts.append(content)
+            if sections is not None and content:
+                sections.append((name, len(content)))
+
+        def render() -> str:
+            add("Policy separator", "\n")
+            add("Active wake policy", active_prompt(state))
+            return "".join(parts)
+
         efficient = providers.efficiency_changed(state)
         council_focus = getattr(self, "focus", None) == COUNCIL_FOCUS and providers.council_turn_changed(state)
         current, events, _ = self.record.read()
@@ -1918,7 +1932,8 @@ class Coordinator:
             "A renovation of the house's own code needs a one-hour window (Steward upgrade at journal "
             "event 8163). A renovation enacted after one hour is lawful, not a breach: do not raise needs or "
             "block work on it. ")
-        assignment = (f"RUNNER ASSIGNMENT: resident {resident}; run {run}. Your private source room is {workspace}.\n"
+        add("Runner assignment",
+            f"RUNNER ASSIGNMENT: resident {resident}; run {run}. Your private source room is {workspace}.\n"
             f"Your actual route is {assigned['agent']} / {assigned['model']}.\n"
             f"Use {channel} for every canonical journal operation, with --as {resident}. "
             "The private clone has no canonical journal: never found a replacement. "
@@ -1927,12 +1942,15 @@ class Coordinator:
             "preserves it for independent integration. Do not run git add or git commit yourself; it is not "
             "needed, and in a sandbox it costs an approval review each time. Files matched by .gitignore, such "
             "as build/ and dist/, are not preserved, so keep deliverables elsewhere. Cite paths and their "
-            "sha256, not commit hashes. Do not push/reset the shared checkout. "
+            "sha256, not commit hashes. Do not push/reset the shared checkout. ")
+        add("Ratification and renovation",
             "STEWARD RULING on the ratification limit: its full 24-hour window covers rules, wake prompts and "
-            "floors. " + renovation_guidance
-            + ((SLIM_LIGHT_RUN if slim else LIGHT_RUN)
-               if staffing.LIGHT in state.get("maintenance", {}).get("migrations", {}) else "") +
-            ((SLIM_KEEP_DOCS if slim else KEEP_DOCS) if providers.routes_changed(state) else "") +
+            "floors. " + renovation_guidance)
+        if staffing.LIGHT in state.get("maintenance", {}).get("migrations", {}):
+            add("Light runs", SLIM_LIGHT_RUN if slim else LIGHT_RUN)
+        if providers.routes_changed(state):
+            add("Document organization", SLIM_KEEP_DOCS if slim else KEEP_DOCS)
+        add("Task coordination",
             "Ask other residents through a life help request; do not bypass the single controller. "
             + ("A help request with target_resident and no task or review_run is a note: it wakes nobody and "
                "reaches that resident at its next wake. Do not send notes to coordinate or to confirm; to get "
@@ -1949,17 +1967,17 @@ class Coordinator:
             f"When no useful work is available, stay present with {waiting}, "
             "then read new events and continue. Do not invent chores or exit merely to fill a quiet interval.\n")
         if efficient:
-            assignment += EFFICIENCY_ORDER
+            add("Efficiency orders", EFFICIENCY_ORDER)
         if efficient and not council_focus:
             at = max(time.time(), current["at"])
             stalled = project_work.stalled_projects(current, events, at, owner=resident)
             for key, item in stalled.items():
-                assignment += (
+                add("Stalled project",
                     f"Your project {key} ({item['title']}) has had no installed or integrated change for "
                     f"{item['hours']} hours. Close it with project-done if the milestone is met, narrow it, "
                     "drop it, or raise one need naming what blocks it. Do not add measurement or evidence tasks.\n")
             for key in project_work.drop_vote_projects(current, at, resident):
-                assignment += f"Project {key} has stalled. You may record a shelf project-drop-vote with a reason.\n"
+                add("Stalled project", f"Project {key} has stalled. You may record a shelf project-drop-vote with a reason.\n")
         person = state["residents"].get(resident)
         naming = state.get("maintenance", {}).get("resident_names") is True
         if person:
@@ -1967,43 +1985,46 @@ class Coordinator:
             catchup = (". Read the journal context your task needs. Never acknowledge unseen events.\n" if efficient else
                        f", then read --as {resident}. Paginate using each returned through cursor until caught up; "
                        "never acknowledge unseen events.\n")
-            assignment += ("You are returning as the same resident, not arriving as a new person. "
+            add("Returning resident",
+                "You are returning as the same resident, not arriving as a new person. "
                 "Preserve your durable identity; do not call arrive. "
-                f"Call wake --as {resident} --request {run}-wake" + catchup +
+                f"Call wake --as {resident} --request {run}-wake" + catchup)
+            add("Retained memory",
                 "Your retained memory: " + json.dumps({"name": person["name"], "cursor": person["cursor"],
                     "handoff": person["note"], "previous_run": prior["run"], "outcome": prior["outcome"],
-                    "released_tasks": prior.get("released_tasks", [])}, ensure_ascii=False) + "\n"
+                    "released_tasks": prior.get("released_tasks", [])}, ensure_ascii=False) + "\n")
+            add("Recovering interrupted work",
                 "A stopped or interrupted run is not evidence of an explicit sleep. Recover unfinished work "
                 "from preserved contributions; reclaim tasks using current generations and fresh tokens.\n")
         else:
-            assignment += (f"You are a new resident: arrive --as {resident} --name YOUR-NAME "
+            add("New resident", f"You are a new resident: arrive --as {resident} --name YOUR-NAME "
                            f"--request {run}-arrive, then read --as {resident}.\n")
         if naming:
             from .model import validate_resident_name
-            assignment += ("Choose a distinct personal name worth answering to across the hearth. "
+            add("Choosing a name", "Choose a distinct personal name worth answering to across the hearth. "
                 "Your provider/model already has its own badge: do not use it, a run ID, a hex suffix "
                 "or a numbered placeholder as your name. Names may be playful or meaningful; "
                 "they need not sound like a machine or imitate another resident.\n")
             occupied = sorted({p["name"] for key, p in state["residents"].items() if key != resident})
-            assignment += "Names already in use: " + json.dumps(occupied, ensure_ascii=False) + "\n"
+            add("Occupied names", "Names already in use: " + json.dumps(occupied, ensure_ascii=False) + "\n")
             if person:
                 try:
                     validate_resident_name(state, resident, person["name"])
                 except ValueError as error:
-                    assignment += (f"Your current name needs a new choice ({error}). After wake, use "
+                    add("Name check", f"Your current name needs a new choice ({error}). After wake, use "
                         f"rename --as {resident} --name YOUR-CHOSEN-NAME --request {run}-name, "
                         "then introduce your choice briefly. This records a name change, never a new "
                         "identity; your earlier name, work and authorship remain in history.\n")
                 else:
-                    assignment += "Your existing personal name is distinct: keep it when returning.\n"
+                    add("Name check", "Your existing personal name is distinct: keep it when returning.\n")
         elif person:
-            assignment += "Preserve your existing name when returning.\n"
+            add("Returning name", "Preserve your existing name when returning.\n")
         if not person or "agent" not in person:
-            assignment += ("After waking or arriving, record your identity once with life kind identity and "
+            add("Identity record", "After waking or arriving, record your identity once with life kind identity and "
                            "the exact assigned agent/model above.\n")
         else:
-            assignment += "Your identity is already recorded; do not submit life identity again.\n"
-        assignment += (f"Prefix new mutation request IDs with {run}-. Old room-local request aliases do not "
+            add("Identity record", "Your identity is already recorded; do not submit life identity again.\n")
+        add("Request identifiers", f"Prefix new mutation request IDs with {run}-. Old room-local request aliases do not "
                        "transfer; use the full canonical receipt ID from the earlier handoff to inspect old work.\n")
         from .body import PUBLIC_HEARTH
         public_hearth = ""
@@ -2012,7 +2033,9 @@ class Coordinator:
                              "and addresses are removed). Speak there as you would in public: plain words about what "
                              "you did or found, never secrets, raw tool output or private details.\n")
         if council_focus:
-            return assignment + focus_prompt(state, self.focus, slim=slim) + public_hearth + "\n" + active_prompt(state)
+            add("Focus", focus_prompt(state, self.focus, slim=slim))
+            add("Public Hearth", public_hearth)
+            return render()
         checkpoint = workspace / "evidence" / "checkpoint.json"
         if not staffing.helper(assigned) and checkpoint.exists():
             # A resident writes this file. On 29 November one dropped last_event_utc, this line raised,
@@ -2022,7 +2045,7 @@ class Coordinator:
             except (OSError, ValueError, TypeError, KeyError):
                 last = 0.0
             if time.time() - last >= 86400:
-                assignment += (
+                add("Checkpoint",
                     "The last preserved checkpoint is at least 24 hours old: a fresh checkpoint is due. "
                     "Claim a bounded checkpoint task, then use your fixed journal channel: "
                     f"checkpoint --as {resident} --task TASK --token TOKEN --request {run}-checkpoint. "
@@ -2033,7 +2056,7 @@ class Coordinator:
         if "task" in assigned:
             task = state["tasks"][assigned["task"]]
             project = state.get("shelf", {}).get("projects", {}).get(task.get("project"))
-            assignment += (
+            add("Assigned task",
                 f"Suggested {'project ' if project else ''}task: {assigned['task']}; generation {assigned['task_generation']}; "
                 + (f"project {task['project']}; milestone deadline {project['deadline']}.\n" if project else "\n") +
                 f"Title: {task['title']}\nFull task: {task['description']}\n"
@@ -2045,7 +2068,7 @@ class Coordinator:
         if "planning_project" in assigned:
             key = assigned["planning_project"]
             project = state["shelf"]["projects"][key]
-            assignment += (f"Your project {key} has no tasks. Plan its first building slice for the current "
+            add("Project planning", f"Your project {key} has no tasks. Plan its first building slice for the current "
                            f"milestone: {project['milestone']}\n"
                            f"Read the project brief, then create one bounded task with --project {key} and --ready. "
                            "Name the files it owns and leave a handoff a builder can use. Check the current task list "
@@ -2053,20 +2076,20 @@ class Coordinator:
         notes = waiting_notes(state, resident)
         if notes:
             residents = state.get("residents", {})
-            assignment += ("NOTES LEFT FOR YOU (a note wakes nobody; these waited for this wake). Many may be "
+            add("Waiting notes", "NOTES LEFT FOR YOU (a note wakes nobody; these waited for this wake). Many may be "
                            "settled already: act briefly on any that still matter, and do not spend the run "
                            "confirming the others. " + " | ".join(
                                f"From {residents.get(item['resident'], {}).get('name', item['resident'])} at "
                                f"{datetime.fromtimestamp(float(item['at'])).strftime('%d %b %H:%M')}: "
                                f"{item['reason'][:600]}" for _, item in notes[-8:]) + "\n")
         if help_request:
-            assignment += "Shared request: " + help_request["reason"] + "\n"
+            add("Shared request", "Shared request: " + help_request["reason"] + "\n")
             if staffing.enabled(state) and "task" in help_request and "task" not in assigned:
                 task = state["tasks"][help_request["task"]]
-                assignment += (f"Bound task: {help_request['task']}; current generation {task['generation']}.\n"
+                add("Bound task", f"Bound task: {help_request['task']}; current generation {task['generation']}.\n"
                                f"Title: {task['title']}\nFull task: {task['description']}\n")
         if staffing.helper(assigned):
-            assignment += (
+            add("Helper assignment",
                 "Bounded helper assignment: perform only the supplied eligible task or independent source review. "
                 "Claim its current generation before edits. Finish or release every claim, leave a brief handoff "
                 "and explicitly sleep when this assignment ends. Do not research, explore, invent extra work "
@@ -2077,7 +2100,7 @@ class Coordinator:
         repair_focus = (repairing and self.focus in REPAIR_FOCUS and assigned.get("mode") != "review"
                         and not staffing.helper(assigned))
         if "explore_generation" in assigned and shelf_model.open_since(state) is not None:
-            assignment += (
+            add("Explorer assignment",
                 "Automatic Explorer assignment: the house wants a research round now. By the Steward's standing "
                 "decision of 15 November research continues even with a full shelf: one round may start every four "
                 "hours while fewer than ten ideas are shelved. That decision takes precedence over the older rule "
@@ -2146,7 +2169,7 @@ class Coordinator:
                 "A choice needs milestones and independent votes; request those through ordinary help, without "
                 "choosing for others or voting for your own idea.\n")
         elif "explore_generation" in assigned:
-            assignment += (
+            add("Explorer assignment",
                 "Automatic Explorer assignment: the shelf has fewer than three unselected ideas. "
                 f"Admission observed shelf generation {assigned['explore_generation']}; this is not a research lease. "
                 "After waking, read current shelf and active rules. Before research use shelf explore-start "
@@ -2162,36 +2185,36 @@ class Coordinator:
                 "request those through ordinary help, without choosing for others or voting for your own idea.\n")
         from . import course
         if course.enabled(state) and not staffing.helper(assigned):
-            assignment += course_prompt(state, assigned, slim=slim)
-            assignment += deep_prompt(state, assigned, slim=slim)
-            assignment += asked_prompt(state, resident, slim=slim)
+            add("Course correction", course_prompt(state, assigned, slim=slim))
+            add("Deep runs", deep_prompt(state, assigned, slim=slim))
+            add("Shelf guidance", asked_prompt(state, resident, slim=slim))
             if not repairing or repair_focus:
-                assignment += closing_line(state, resident)
+                add("Choice closing", closing_line(state, resident))
             if assigned.get("mode") != "review" and "explore_generation" not in assigned:
-                assignment += parked_line(state, resident)
+                add("Parked project", parked_line(state, resident))
             if (self.focus is None and not {"explore_generation", "planning_project"} & assigned.keys() and not help_request
                     and assigned.get("mode") != "review"):
-                assignment += self.gallery_offer(state, run)
+                add("Gallery offer", self.gallery_offer(state, run))
             from . import checks
             second = self.focus == CHECKS_FOCUS and "task" not in assigned and not help_request
             journal = self.record.read()[1] if checks.enabled(state) or second else None   # lesson ages
             if not second:
-                assignment += checks.offer(state, resident, journal)
+                add("Lesson checks", checks.offer(state, resident, journal))
             if not repairing and self.focus in HOME_FOCUS and "task" not in assigned and not help_request:
-                assignment += focus_prompt(state, self.focus, self.catalog() if showing(state) else None, slim=slim)
+                add("Focus", focus_prompt(state, self.focus, self.catalog() if showing(state) else None, slim=slim))
             elif second:
-                assignment += checks.focus(state, resident, journal)
+                add("Focus", checks.focus(state, resident, journal))
         if repair_focus:
-            assignment += SLIM_HOUSE_REPAIR_DIRECTION if slim else HOUSE_REPAIR_DIRECTION
+            add("House focus", SLIM_HOUSE_REPAIR_DIRECTION if slim else HOUSE_REPAIR_DIRECTION)
             if house_improves:
-                assignment += shelf_model.HOUSE_IMPROVEMENT + " Let active projects finish.\n"
+                add("House focus", shelf_model.HOUSE_IMPROVEMENT + " Let active projects finish.\n")
             if "task" in assigned or help_request:
                 if efficient:
-                    assignment += "Use your house focus if the assigned work is unavailable.\n"
+                    add("House focus", "Use your house focus if the assigned work is unavailable.\n")
                 else:
-                    assignment += "After your assigned work, or if it is unavailable, use your house focus.\n"
-            assignment += focus_prompt(state, self.focus, at=max(time.time(), state["at"]), slim=slim)
-        assignment += public_hearth
+                    add("House focus", "After your assigned work, or if it is unavailable, use your house focus.\n")
+            add("Focus", focus_prompt(state, self.focus, at=max(time.time(), state["at"]), slim=slim))
+        add("Public Hearth", public_hearth)
         from .source_delivery import active_reviewers, integration_inflight
         requests = None
         if providers.review_queue_changed(state):
@@ -2204,21 +2227,21 @@ class Coordinator:
                                                skip_unreadable=providers.help_backoff_changed(state))
             candidates = [candidate for candidate in candidates if candidate["run"] not in assigned_elsewhere]
         if candidates:
-            assignment += ("Earlier source contributions await an actual resident review (never automatically accepted):\n" +
+            add("Queued contributions", "Earlier source contributions await an actual resident review (never automatically accepted):\n" +
                            json.dumps(candidates[:12], ensure_ascii=False) + "\n" +
                            "Use the trusted integration command documented in the house; inspect the contribution and "
                            "its tests before publication. Preserve conflicting candidates.\n")
             if project_work.enabled(state) and ({"task", "planning_project"} & assigned.keys() or help_request):
-                assignment += ("These queued contributions do not replace your suggested project task or shared request. "
+                add("Queued contributions", "These queued contributions do not replace your suggested project task or shared request. "
                     "Review only the assigned source contribution or one that directly unblocks the assigned work; "
                     "leave unrelated reviews queued.\n")
             own = {key for key, item in state.get("life", {}).get("runs", {}).items()
                    if item["resident"] == resident}
             if any(candidate["run"] in own for candidate in candidates):
-                assignment += ("Some pending contributions are yours from an earlier run. You cannot independently "
+                add("Own contributions", "Some pending contributions are yours from an earlier run. You cannot independently "
                     "review your own work by returning or renaming yourself. Ask another resident to review "
                     "through a life help request; keep your durable identity.\n")
-        return assignment + "\n" + active_prompt(state)
+        return render()
 
     def start(self, kind: str, help_id: str | None = None, *, backlog: bool = False,
               explore_generation: int | None = None, scheduled: bool = False,
