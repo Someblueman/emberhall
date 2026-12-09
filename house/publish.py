@@ -1501,7 +1501,7 @@ def _publish_locked(record, private, stage, *, push, notes, reset_writer=False, 
         room_scripts.feed(contents["index.html"].decode())
         for path in sorted(room_scripts.paths):
             contents[path] = committed_blob(record, head, "site/" + path)
-        for page in ("404.html", "restore-room.html"):
+        for page in ("404.html", "restore-room.html", "library-map.html"):
             body = committed_blob(record, head, "site/" + page, optional=True)
             if body is not None:
                 contents[page] = body
