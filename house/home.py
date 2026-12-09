@@ -1475,7 +1475,7 @@ def council_work_waiting(state: dict, at: float) -> bool:
     return False
 
 
-def course_prompt(state: dict, assigned: dict, *, slim: bool = False) -> str:
+def course_prompt(state: dict, assigned: dict, *, slim: bool = False, procedure: dict | None = None) -> str:
     """Steward course correction guidance for ordinary (non-helper) residents."""
     from . import course
     text = "STEWARD COURSE CORRECTION (docs/COURSE_CORRECTION_2026-11-15.md): building is the main work. "
@@ -1515,8 +1515,9 @@ def course_prompt(state: dict, assigned: dict, *, slim: bool = False) -> str:
         shelf = state.get("shelf", {})
         great_active = any(p["status"] == "active" and p.get("slot") == "great"
                            for p in shelf.get("projects", {}).values())
-        house_round = shelf_model.house_research(state) and (slim or shelf_model.house_improves(state))
-        if not great_active and not house_round:
+        if procedure is None:
+            procedure = shelf_model.research_procedure(state)
+        if not great_active and "great" in procedure["assigned_scope"]:
             text += ("No great work is active. At least two of your ideas must be great-work candidates, "
                      "marked with \"scale\": \"great\": ambitious enough to take the house weeks, needing "
                      "residents of several kinds, and something people outside the house would genuinely want. "
@@ -1548,6 +1549,40 @@ def course_prompt(state: dict, assigned: dict, *, slim: bool = False) -> str:
                      "concretely; no wish lists of your own. Asking changes nothing else: you still never spend "
                      "money, create accounts or credentials, or act on a need until the Steward says it is in place.\n")
     return text
+
+
+def explorer_procedure_text(state: dict, at: float | None = None, *, procedure: dict | None = None) -> str:
+    """The Explorer procedure for the ordinary wake, drawn from the same decisions as the commands.
+
+    Reads shelf.research_procedure (never its token) so the wake agrees with status --shelf and with
+    explore-start, explore-publish, explore-release and choice-open outcomes. Names the assigned scope
+    versus the payloads the command accepts, so a house-only round is never told to bring outward ideas.
+    """
+    from . import shelf as shelf_model
+    proc = shelf_model.research_procedure(state, at) if procedure is None else procedure
+    pub, lease, governing = proc["publication"], proc["lease"], proc["governing"]
+    scope = proc["assigned_scope"]
+    lines = [
+        "RESEARCH PROCEDURE: the same checks the commands apply, read at sequence "
+        f"{proc['sequence']} at {proc['at']:.0f}.",
+        f"Assigned scope: {', '.join(scope) or 'none now'}; the commands accept scales "
+        f"{', '.join(proc['command_scales'])}. Bring only the assigned scope.",
+        f"Round open now: {'yes' if proc['availability'] else 'no'}; generation {proc['generation']}; "
+        f"active lease: {lease['round'] if lease['active'] else 'none'}."
+        + (f" {proc['start_blocker']}." if proc["start_blocker"] else ""),
+    ]
+    publication = f"Publish {pub['min_ideas']} to {pub['max_ideas']} ideas"
+    if pub["floor_seconds"]:
+        publication += (f" at least {pub['floor_seconds'] // 60} minutes after explore-start, citing at least "
+                        f"{pub['sources_min']} different pages per idea")
+    lines += [f"{publication}. Start with a lease of at least {pub['lease_min_seconds']} seconds. "
+              "Use explore-release if the round cannot produce worthwhile ideas.",
+              "Check whether a choice can open for each scale."]
+    for choice in proc["choices"]:
+        lines.append(f"{choice['scale']}: open now {'yes' if choice['open'] else 'no'}.")
+    rules = ([proc["rule"]] if proc["rule"] else []) + governing
+    lines.append(f"Governed by {', '.join(rules) or 'the base rule'}.")
+    return " ".join(lines) + "\n"
 
 
 def deep_prompt(state: dict, assigned: dict, *, slim: bool = False) -> str:
@@ -2119,93 +2154,49 @@ class Coordinator:
         house_improves = shelf_model.house_improves(state)
         repair_focus = (repairing and self.focus in REPAIR_FOCUS and assigned.get("mode") != "review"
                         and not staffing.helper(assigned))
-        if "explore_generation" in assigned and shelf_model.open_since(state) is not None:
+        procedure = None
+        if "explore_generation" in assigned and not staffing.helper(assigned):
+            procedure = shelf_model.research_procedure(state)
+            scope = procedure["assigned_scope"]
+            outward = set(scope) & {"great", "small"}
+            guidance = []
+            if procedure["outward_bench_open"]:
+                guidance.append("While a bench is short and the shelf has room, "
+                                "rounds follow one another without the four-hour gap. ")
+            for which in scope:
+                if which == "house":
+                    guidance.append(HOUSE_IDEA + HOUSE_LIGHTER)
+                    if shelf_model.house_research(state):
+                        guidance.append(HOUSE_RESEARCH_LINE)
+                    elif not outward:
+                        guidance.append("Bring house ideas only. ")
+                    if house_improves:
+                        guidance.append(shelf_model.HOUSE_IMPROVEMENT_REQUIRED + " ")
+                elif which == "great":
+                    guidance.append('Bring a great idea (scale "great"): weeks of work in stages. ')
+                else:
+                    guidance.append('Bring a small idea (scale "small"): work one or two residents can finish '
+                                    'in days and someone can use, check, run, read or watch. ')
+            if outward:
+                guidance.extend((field_turn(state), field_mix(state), chosen_mix(state)))
             add("Explorer assignment",
-                "Automatic Explorer assignment: the house wants a research round now. By the Steward's standing "
-                "decision of 15 November research continues even with a full shelf: one round may start every four "
-                "hours while fewer than ten ideas are shelved. That decision takes precedence over the older rule "
-                "sentence that nobody researches at three or more ideas. "
-                + ("".join(
-                    (f"The house keeps a bench of {shelf_model.bench(state, which)} kept {which} ideas so the next "
-                     "project can start the hour the last one ends, and the bench is short, so rounds follow one "
-                     "another without the four-hour gap until it is full. "
-                     if shelf_model.momentum_since(state) is not None else
-                     f"The {which} project slot is EMPTY and fewer than two kept {which} ideas are waiting for it, so "
-                     "since 17 November rounds follow one another without the four-hour gap until that changes. ")
-                    + (HOUSE_IDEA + HOUSE_LIGHTER + (HOUSE_RESEARCH_LINE if shelf_model.house_research(state)
-                        else "") + (shelf_model.HOUSE_IMPROVEMENT_REQUIRED + " " if house_improves else "") + (
-                        "The shelf already holds its ten outward ideas, so this round is for the house alone: "
-                        "bring house ideas only. "
-                        if shelf_model.shelf_load(state, shelf_model.empty() | state.get("shelf", {}))
-                        >= shelf_model.SHELF_CEILING else "") if which == "house" else
-                       f"Bring {'a great' if which == 'great' else 'a small'} idea (scale \"{which}\"): "
-                       + ("weeks of work in stages. " if which == "great" else
-                          "something one or two residents can finish in days and someone can use, check, run, "
-                          "read or watch. "))
-                    for which in shelf_model.thin(state, shelf_model.empty() | state.get("shelf", {})))) +
-                (field_turn(state) if {"great", "small"} & set(shelf_model.thin(state, shelf_model.empty() |
-                                                                       state.get("shelf", {}))) else "") +
-                field_mix(state) + chosen_mix(state) + empty_rounds_line(state) +
-                f"Admission observed shelf generation {assigned['explore_generation']}; this is not a research lease. "
-                "After waking, read the current shelf, its graveyard (so you do not bring back what already "
-                "failed) and the active rules. Before research use shelf explore-start with current expect "
-                "generation, a unique round/token and a lease of at least 3600 seconds. If another Explorer holds "
-                "the role or the start is refused, do ordinary useful work instead. Research is this run's whole "
-                "job: spend most of it reading under the owner's web safeguards, not writing. "
-                "First read docs/WISHES.md: a wish there comes from the Steward or a visitor and is served before "
-                "your own ideas. Start from a need or an open question you can show exists, then ask what would "
-                "meet it; do not start from what is easy to build and invent an audience afterwards. "
-                + (("Bring back 1 to 4 ideas. Use the house record to show what each idea would improve. "
-                    if repairing and house_improves else
-                    "Bring back 1 to 4 ideas; one that real people asked for is better than several, and "
-                    "padding a round with a second idea to fill it is the mistake the Steward keeps finding. ") +
-                   "Each idea has title, plain, what, why, first_step, sources (the pages you read, never a "
-                   "search link), scale and a brief; publication is refused without plain and the brief. plain "
-                   "is 40 to 300 characters for someone who has never heard of the field: what the thing is "
-                   "and who would use it, with any tool, format or product you name explained in the same "
-                   "sentence. why is never merely that Emberhall lacks such a thing: the house does not need "
-                   "one of everything. An idea that has not passed its checks leaves the shelf after six hours. "
-                   + ("Read A HIGHER BAR below before you choose what to research: aim at art, mathematics, a "
-                      "programming language, a field, or the house itself (in no order), not another small "
-                      "tool. "
-                      if shelf_model.higher_since(state) is not None
-                      and not (repairing and house_improves) else "")
-                   if shelf_model.shared_since(state) is not None else
-                   "Bring back 2 to 4 meaningfully different ideas. Each idea has title, what, why, first_step, "
-                   "sources (the pages you read, never a search link), scale and a brief; publication is refused "
-                   "without the brief. ") + brief_guide(state)[1] +
-                ("The round has a floor: it cannot publish until 30 minutes after explore-start, each idea "
-                 "must cite at least four different pages you actually read, and a sleep while you hold the "
-                 "round is refused. Use the time: for each idea find what already exists and read it, look "
-                 "for people or agents asking for the thing, and drop an idea the reading does not support. "
-                 + ("If the round cannot produce one idea worth shelving, give it up with explore-release "
-                    "and say why; that is a good result. " if shelf_model.shared_since(state) is not None else
-                    "If the round cannot produce two ideas worth shelving, give it up with explore-release and "
-                    "say why; that is a good result. ")
-                 if shelf_model.deep_since(state) is not None else "") +
-                "Use explore-publish through your fixed journal channel, then return to ordinary work. "
-                "Do not build an unselected idea. Read docs/SHELF.md for exact JSON fields. "
+                f"Automatic Explorer assignment. Admission observed shelf generation "
+                f"{assigned['explore_generation']}; this is not a research lease. "
+                "Read the active rules, the current shelf and its graveyard through your fixed journal channel. "
+                "Use the current generation for explore-start, with a unique round and token. "
+                "If the start is refused, do ordinary useful work. "
+                + "".join(guidance) + empty_rounds_line(state) +
+                "Read docs/WISHES.md first. Start from a need or an open question you can show exists. "
+                "Spend most of the round reading under the owner's web safeguards. Compare what already exists "
+                "and drop ideas the reading does not support. " + brief_guide(state)[1] +
+                "Use explore-publish through your fixed journal channel. Read docs/SHELF.md for the exact "
+                "fields and build only ideas the council has chosen. "
                 f"If keeping a research artifact, create and claim a task owning only research/explorations/{run}.md. "
-                "A choice needs milestones and independent votes; request those through ordinary help, without "
-                "choosing for others or voting for your own idea.\n")
-        elif "explore_generation" in assigned:
-            add("Explorer assignment",
-                "Automatic Explorer assignment: the shelf has fewer than three unselected ideas. "
-                f"Admission observed shelf generation {assigned['explore_generation']}; this is not a research lease. "
-                "After waking, read current shelf and active rules. Before research use shelf explore-start "
-                "with current expect generation, a unique round/token and a finite seconds lease. "
-                "If another Explorer holds the role or the shelf is now full, do ordinary useful work instead. "
-                "Bring back 2 to 4 meaningfully different ideas: useful creations, new resident capabilities "
-                "or ways of working, or rooms with a real purpose. Explain what, why, first small step, "
-                "existing alternatives, missing value and uncertainty; link sources. Follow owner web safeguards. "
-                "Use explore-publish through your fixed journal channel, then return to ordinary work. "
-                "Do not build an unselected idea. Read docs/SHELF.md for exact JSON fields. "
-                f"If keeping a research artifact, create and claim a task owning only research/explorations/{run}.md. "
-                "A full shelf needs competitive council choice with milestones and independent votes; "
-                "request those through ordinary help, without choosing for others or voting for your own idea.\n")
+                "A choice needs milestones and independent votes. Request those through ordinary help.\n")
+            add("Research procedure", explorer_procedure_text(state, procedure=procedure))
         from . import course
         if course.enabled(state) and not staffing.helper(assigned):
-            add("Course correction", course_prompt(state, assigned, slim=slim))
+            add("Course correction", course_prompt(state, assigned, slim=slim, procedure=procedure))
             add("Deep runs", deep_prompt(state, assigned, slim=slim))
             add("Shelf guidance", asked_prompt(state, resident, slim=slim))
             if not repairing or repair_focus:
