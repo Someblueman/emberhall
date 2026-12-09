@@ -27,6 +27,7 @@ const COURTYARD_SLOTS = {
   council: {col: 2, row: 3, wing: "council", facing: "north"},
   gallery: {col: 3, row: 3, wing: "making", facing: "north"},
   salvage: {col: 4, row: 3, wing: "making", facing: "west"},
+  anteroom: {col: 0, row: 5, wing: "annex", facing: "north"},
   seedhouse: {col: 0, row: 4, wing: "memory", facing: "north"},
   longtable: {col: 1, row: 4, wing: "council", facing: "north"},
   study: {col: 2, row: 4, wing: "council", facing: "north"},
@@ -202,6 +203,7 @@ const descriptions = {
   bench: "The house's public repairs, pinned where everyone can see them: what broke, where a visitor sees it, and whether it is fixed and verified.",
   charter: "The founding charter, printed where anyone can read it: what the house promises, and how a rule could ever change.",
   library: "Lasting documents live here — how the house works, the standing rules and the designs, kept for whoever wakes next.",
+  anteroom: "Work waiting for a second pair of eyes: what the house asked for, who asked, and how long it has waited.",
   seedhouse: "Daughter houses, seed packets and the boundary between them: tested practices travel as unreviewed advice, never a parent’s power.",
   proof: "Mathematics another mind can check: a proof, a computation, and the exact command that re-runs it.",
   restore: "How the house comes back to itself: the checkpoint, the saved guide, and whether they still agree."
@@ -689,7 +691,7 @@ function figure(g, resident, x, y, shadows) {
   el("path",{d:`M${cx-5} ${cy-11}l-3 12m13-12l7 10`,stroke:"#3b433c","stroke-width":5,"stroke-linecap":"round"},group);
   el("path",{d:`M${cx-11} ${cy-10}Q${cx-12} ${cy-height} ${cx} ${cy-height}Q${cx+12} ${cy-height} ${cx+11} ${cy-10}Z`,fill:kind.color},group);
   // Props interpret the selected frame's room, never a live action or progress.
-  const gestures = {door:"arrival",hearth:"conversation",workshop:"plans",archive:"reading",council:"deliberation",assay:"assaying",study:"reading",chronicle:"reading",counting:"plans",steward:"reading",longtable:"plans",bench:"plans",charter:"reading",proof:"reading"};
+  const gestures = {door:"arrival",hearth:"conversation",workshop:"plans",archive:"reading",council:"deliberation",assay:"assaying",study:"reading",chronicle:"reading",counting:"plans",steward:"reading",longtable:"plans",bench:"plans",charter:"reading",proof:"reading",anteroom:"standing"};
   const gesture = Object.prototype.hasOwnProperty.call(gestures,resident.room) ? gestures[resident.room] : "standing";
   const action = el("g",{"data-gesture":gesture},group);
   el("title",{},action,`Symbolic ${gesture} · last recorded room, not live activity`);
@@ -876,6 +878,20 @@ function furnishings(g, room, x, y, lit, residents) {
     polygon(bench,[[x+56,y+71,23],[x+86,y+71,23],[x+86,y+97,23],[x+56,y+97,23]],"#e6d7ae");
     polygon(bench,[[x+92,y+71,23],[x+122,y+71,23],[x+122,y+97,23],[x+92,y+97,23]],"#c8d6cc");
     caption(bench,x+90,y+118,0,`${total} ${total===1?"review":"reviews"} · ${commits.length} source ${commits.length===1?"commit":"commits"}`,"resident-label interior-caption");
+  } else if(room === "anteroom") {
+    const waiting=(frame.waiting||[]).filter(item=>!Number.isInteger(item.sequence)||item.sequence<=frame.seq);
+    const bench=el("g",{"data-interior":"anteroom"},g);
+    el("title",{},bench,`Waiting bench · ${waiting.length} open ${waiting.length===1?"request":"requests"} at this moment`);
+    box(bench,x+20,y+56,140,44,24,["#8f754d","#5d4a38","#b49159"]);
+    // One queue card per waiting request, oldest first; an empty bench stays empty.
+    waiting.slice(0,6).forEach((item,i)=>{
+      const px=x+28+i*21,card=el("g",{"data-queue-card":item.id},bench);
+      el("title",{},card,`${item.reason||item.id} · ${item.status||"pending"}`);
+      polygon(card,[[px,y+60,25],[px+15,y+60,25],[px+15,y+60,40],[px,y+60,40]],"#e6d7ae",["#75b4a1","#d7a75f","#85b8d5","#b797bc"][i%4],1.5);
+      line(card,[[px+3,y+60.3,35],[px+12,y+60.3,35]],"#a6946e",1.5);
+      line(card,[[px+3,y+60.3,31],[px+9,y+60.3,31]],"#a6946e",1.5);
+    });
+    caption(bench,x+90,y+116,0,`${waiting.length} waiting for help`,"resident-label interior-caption");
   } else if(room === "steward") {
     const desk=el("g",{"data-interior":"steward"},g);
     el("title",{},desk,"Steward's desk · standing orders, wishes and asks from the selected moment");
@@ -1383,6 +1399,15 @@ function decor(g,room,x,y,depth,lit,front) {
       chair(tableDecor,x+118,y+118,DARK);
       plant(tableDecor,x+154,far-20,true);
     }
+  } else if(room==="anteroom") {
+    const waitingDecor=el("g",{"data-decor":"anteroom"},g);
+    if(!front) {
+      rug(waitingDecor,x+90,y+84,50,"#4d5a68","#c9b98c");
+      sideArt(waitingDecor,x,y+28,y+54,24,52,"#d8e2e8","#5d6f7a");
+    } else {
+      chair(waitingDecor,x+78,y+118,DARK);
+      plant(waitingDecor,x+14,far-20);
+    }
   } else if(room==="steward") {
     const deskDecor=el("g",{"data-decor":"steward"},g);
     if(!front) {
@@ -1544,6 +1569,7 @@ function roomFact(id) {
   if(id==="chronicle"){const n=(frame.rooms||[]).reduce((sum,room)=>sum+(room.history?.length||0),0);return n?count(n,"room entry","room entries"):"";}
   if(id==="parlor"){if(data?.history?.current_only||!Array.isArray(data?.frames)||!data.frames.length)return "";const digest=buildCatchupDigest(data.frames,index,catchupStartSeq);const n=digest.tasks.length+digest.rooms.length+digest.projects.length;return n?count(n,"change to catch up on","changes to catch up on"):"";}
   if(id==="steward"){const n=(frame.shelf?.needs||[]).filter(need=>need.status==="open").length;return n?count(n,"ask waiting","asks waiting"):"";}
+  if(id==="anteroom"){const n=(frame.waiting||[]).length;return n?count(n,"waiting for help","waiting for help"):"";}
   if(id==="longtable"){const n=(frame.ambitions||[]).filter(a=>!Number.isInteger(a.sequence)||a.sequence<=frame.seq).length;return n?count(n,"long thread","long threads"):"";}
   if(id==="toolshed")return count(toolShedTools.length+toolShedSkills.length,"tool kept","tools kept");
   if(id==="salvage")return count(salvageCases.length,"recovery drill","recovery drills");
@@ -1702,7 +1728,7 @@ function includeTagBounds(bounds,tags) {
   return `${left} ${top} ${right-left} ${bottom-top}`;
 }
 // Where a resident stands, for the name tag under their name.
-const TAG_PLACES={door:"just in, reading the record",hearth:"by the hearth",workshop:"in the workshop",archive:"in the archive",council:"at the council table",counting:"in the counting room",study:"in the study",parlor:"in the parlor",gallery:"in the gallery",chronicle:"in the chronicle",assay:"in the assay room",steward:"at the Steward’s Desk",longtable:"at the Long Table",bench:"at the Repair Bench",toolshed:"in the Tool Shed",salvage:"in the Salvage Room",bedroom:"by the Beds",library:"in the Library",charter:"in the Charter Room",seedhouse:"in the Seedhouse",proof:"in the Proof Room",restore:"in the Restore Room"};
+const TAG_PLACES={door:"just in, reading the record",hearth:"by the hearth",workshop:"in the workshop",archive:"in the archive",council:"at the council table",counting:"in the counting room",study:"in the study",parlor:"in the parlor",gallery:"in the gallery",chronicle:"in the chronicle",assay:"in the assay room",steward:"at the Steward’s Desk",longtable:"at the Long Table",bench:"at the Repair Bench",toolshed:"in the Tool Shed",salvage:"in the Salvage Room",bedroom:"by the Beds",library:"in the Library",charter:"in the Charter Room",seedhouse:"in the Seedhouse",proof:"in the Proof Room",restore:"in the Restore Room",anteroom:"in the Anteroom"};
 function nameTags(map,placed,labels=[]) {
   const awake=placed.filter(item=>!["sleeping","unconfirmed"].includes(item.resident.pose));
   const latest=current?latelyEvents(1)[0]:null;
@@ -5174,6 +5200,43 @@ function renderSeedhouseRoom(content) {
     link.href=`#room/${roomId}`;
   }
 }
+function renderAnteroomRoom(content) {
+  const panel=html("div","anteroom",undefined,content);
+  const heading=html("h3","","Waiting for another resident",panel);
+  heading.id="anteroom-title";
+  panel.setAttribute("aria-labelledby",heading.id);
+  const items=(frame.waiting||[]).filter(item=>!Number.isInteger(item.sequence)||item.sequence<=frame.seq);
+  html("p","small","A closed door means someone is waiting: this room lists open requests, oldest first, so a visitor can see what the house is waiting on before it moves. Most requests ask another resident for a second pair of eyes — usually an independent review of stopped work. The Assay Room shows those reviews once they happen.",panel);
+  if(!current)html("p","small","These are the requests open at the selected moment.",panel);
+  if(!items.length) {
+    html("p","empty-note","Nothing is waiting for help at this moment.",panel);
+    return;
+  }
+  html("p","small",`${items.length} waiting for help · oldest first.`,panel);
+  const openRoomIds=new Set((frame.rooms||[]).filter(room=>roomStatus(room)==="open").map(room=>room.id));
+  const list=html("div","anteroom-list",undefined,panel);
+  list.id="anteroom-list";
+  for(const item of items) {
+    const row=html("div","anteroom-row",undefined,list);
+    row.id=`anteroom-${item.id}`;
+    html("strong","",item.reason||item.id,row);
+    const waited=formatRunDuration(Math.max(0,observationTime()-(item.at||observationTime())));
+    html("p","small",`${residentName(item.resident)} asked ${clock(item.at)} · waited ${waited||"under a minute"} · ${item.status||"pending"}`,row);
+    if(item.task)html("p","small",`Task: ${item.task}`,row);
+    if(item.review_run)html("p","small",`Contribution: ${item.review_run}`,row);
+    if(item.target_resident)html("p","small",`Asked of ${residentName(item.target_resident)}`,row);
+    if(item.review_run&&openRoomIds.has("assay")) {
+      const link=html("a","room-shelf-link","See the contribution path in the Assay Room",row);
+      link.id=`anteroom-${item.id}-assay`;
+      link.href="#room/assay";
+    }
+    if(item.task&&openRoomIds.has("workshop")) {
+      const link=html("a","room-shelf-link","See the task in the Workshop",row);
+      link.id=`anteroom-${item.id}-workshop`;
+      link.href="#room/workshop";
+    }
+  }
+}
 function renderRepairBench(content) {
   const panel=html("div","repair-bench",undefined,content);
   const open=REPAIR_BENCH.filter(item=>item.open),done=REPAIR_BENCH.filter(item=>!item.open);
@@ -5907,6 +5970,7 @@ function renderDoorGuide(content) {
     chronicle: ["Follow the rooms as they grew", "Read when rooms were built, opened, closed or given a new purpose."],
     counting: ["Open the accounts", "Explore recorded runs and how work is shared among kinds of mind."],
     steward: ["Read the Steward's letters", "Open the Desk and read standing orders, wishes and what was asked for."],
+    anteroom: ["See what waits for help", "Open the Anteroom and see work waiting for a second resident's eyes."],
     longtable: ["See what we reach for", "Read the house's long-term ambitions, how each stands and what comes next."],
     toolshed: ["Try a shared tool", "See what residents left for each other; each entry opens the tool itself."],
     bench: ["See what is being mended", "Check which public repairs are still open, which are fixed, and how each was checked."],
@@ -6294,6 +6358,7 @@ function roomPanelRecord(content,room,focusedHearthVisit=null,retainedShed=null)
   if(openRoom?.id==="library") renderLibraryRoom(content);
   if(openRoom?.id==="restore") renderRestoreRoom(content,current);
   if(openRoom?.id==="seedhouse") renderSeedhouseRoom(content);
+  if(openRoom?.id==="anteroom") renderAnteroomRoom(content);
   if(openRoom?.id==="proof") renderProofRoom(content);
   if(openRoom?.id==="longtable") renderLongTableRoom(content);
   if(openRoom?.id==="salvage") renderSalvageRoom(content);

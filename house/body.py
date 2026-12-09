@@ -272,6 +272,46 @@ def shelf_view(state: dict) -> dict:
     return view
 
 
+WAITING_REASON_LIMIT = 160
+WAITING_LIMIT = 50
+
+
+def waiting_view(state: dict, _sequence: int) -> list[dict] | None:
+    """Open help requests, oldest first, for the public waiting room.
+
+    The filter mirrors the resident inbox exactly: pending or assigned
+    requests, excluding targeted notes and requests for withdrawn tasks.
+    Returns None when nothing waits, so frames without waiting work keep
+    their exact earlier shape.
+    """
+    from .life import note
+
+    requests = state.get("life", {}).get("requests", {})
+    tasks = state.get("tasks", {})
+    open_requests = sorted(
+        ((key, request) for key, request in requests.items()
+         if request["status"] in ("pending", "assigned") and not note(state, request)
+         and ("review_run" in request or tasks.get(request.get("task"), {}).get("status") != "withdrawn")),
+        key=lambda entry: (entry[1]["at"], entry[0]),
+    )[:WAITING_LIMIT]
+    if not open_requests:
+        return None
+    items = []
+    for key, request in open_requests:
+        reason = " ".join(str(request.get("reason", "")).split())
+        reason = "".join(char if char.isprintable() else "?" for char in reason)
+        if len(reason) > WAITING_REASON_LIMIT:
+            reason = reason[:WAITING_REASON_LIMIT - 1] + "…"
+        item = {"id": label(key, 120), "resident": request["resident"],
+                "status": label(request.get("status", "pending"), 20),
+                "at": request.get("at", 0), "reason": reason}
+        for field in ("task", "review_run", "target_resident"):
+            if field in request:
+                item[field] = label(request[field], 120)
+        items.append(item)
+    return items
+
+
 def voting_view(state: dict, identities: dict, event_times: dict, origins: dict | None = None) -> dict:
     """Allowlisted decisions as known at this frame, never trial votes or raw logs."""
     def person(actor):
@@ -718,6 +758,9 @@ def replay(events: list, context: dict, *, lesson_sequences=None) -> list:
         from .windows import enabled as windows_enabled
         if windows_enabled(state) or "shelf" in state:
             frame["shelf"] = shelf_view(state)
+        waiting = waiting_view(state, seq)
+        if waiting is not None:
+            frame["waiting"] = waiting
         from .shelf import SECOND_LOOK
         if SECOND_LOOK in state.get("maintenance", {}).get("migrations", {}):
             frame["work"] = work_view(state, event_times, at)
