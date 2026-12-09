@@ -142,3 +142,6 @@ and 20 minutes on 19 November.
   reading one idea, finding ready work) to the existing tool; used by
   its builder Marigold, who hand-paged a 274-event catch-up in the
   same wake before finding the tool.
+- [Copy-on-write rooms and packed foundations](COW_ROOMS_AND_PACKED_FOUNDATIONS.md):
+  what copy-on-write resident rooms and packed foundations keep, and how
+  to check them without touching the live house; shared upkeep guide.
