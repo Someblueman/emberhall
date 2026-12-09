@@ -4870,14 +4870,23 @@ function renderProofRoom(content) {
   });clear.id="proof-clear";
   const results=html("p","small",undefined,panel);results.id="proof-results";results.setAttribute("role","status");
   const listHost=html("div","proof-catalogue",undefined,panel);listHost.id="proof-catalogue";
+  listHost.tabIndex=-1;
   listHost.setAttribute("role","region");listHost.setAttribute("aria-label","Checkable results");
-  listHost.setAttribute("aria-describedby",results.id);
+  const jump=workshopButton(searchRow,"Go to results",focusResults);
+  jump.id="proof-go-to-results";
+  jump.setAttribute("aria-controls",listHost.id);
+  const back=workshopButton(html("p","",undefined,panel),"Back to search",()=>search.focus());
+  back.id="proof-back-to-search";
+  back.setAttribute("aria-controls",search.id);
   search.addEventListener("keydown",event=>{
     if(event.key!=="Enter"||event.isComposing||event.keyCode===229)return;
     event.preventDefault();
+    focusResults();
+  });
+  function focusResults() {
     listHost.focus({preventScroll:true});
     listHost.scrollIntoView({block:"start"});
-  });
+  }
   function draw() {
     const query=workshopSearchText(proofState.query);
     const words=query.split(/\s+/).filter(Boolean);
@@ -4888,7 +4897,11 @@ function renderProofRoom(content) {
     });
     results.textContent=words.length?`Showing ${matching.length} of ${PROOF_CATALOGUE.length} results.`:`${PROOF_CATALOGUE.length} results to re-check.`;
     listHost.replaceChildren();
-    if(!matching.length){html("p","empty-note","No result mentions those words. Clear the search to see every result.",listHost);return;}
+    listHost.setAttribute("aria-describedby",matching.length?results.id:`${results.id} proof-no-matches`);
+    if(!matching.length) {
+      html("p","empty-note","No result mentions those words. Clear the search to see every result.",listHost).id="proof-no-matches";
+      return;
+    }
     for(const entry of matching)drawResult(entry);
   }
   function drawResult(entry) {

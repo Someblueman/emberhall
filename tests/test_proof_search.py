@@ -17,7 +17,8 @@ class Element {
  replaceChildren(...n){this.children=[];n.forEach(x=>this.appendChild(x));}
  setAttribute(k,v){this.attrs[k]=String(v);} getAttribute(k){return this.attrs[k];}
  addEventListener(t,f){this.listener[t]=f;} querySelectorAll(){return[];}
- focus(){} scrollIntoView(){} closest(){return null;} querySelector(){return null;}
+ focus(){if(this.tag==='input'||this.tabIndex===-1)document.activeElement=this;}
+ scrollIntoView(){} closest(){return null;} querySelector(){return null;}
 }
 const document={createElement:t=>new Element(t),createElementNS:(_,t)=>new Element(t),
  getElementById:()=>null,activeElement:null,body:new Element('body')};
@@ -36,8 +37,13 @@ globalThis.__content=new Element('div');renderProofRoom(__content);
 const run=s=>vm.runInContext(s,context);
 run(`
 const search=byId(__content,'proof-search');
+const catalogue=byId(__content,'proof-catalogue');
+const jump=byId(__content,'proof-go-to-results');
+const back=byId(__content,'proof-back-to-search');
 assert.ok(search);
 assert.equal(search.tag,'input');
+assert.equal(jump.attrs['aria-controls'],catalogue.id);
+assert.equal(back.attrs['aria-controls'],search.id);
 assert.equal(byId(__content,'proof-results').attrs.role,'status');
 assert.equal(rows(__content).length,7);
 assert.equal(byId(__content,'proof-results').textContent,'7 results to re-check.');
@@ -49,11 +55,29 @@ assert.equal(byId(__content,'proof-clear').disabled,false);
 search.value='five marks';search.listener.input();
 assert.equal(rows(__content).length,1);
 assert.ok(byId(__content,'proof-result-five-marks'));
+assert.equal(catalogue.attrs['aria-describedby'],'proof-results');
+search.focus();
+let prevented=false;
+const enter=(isComposing=false,keyCode=0)=>search.listener.keydown({key:'Enter',isComposing,keyCode,preventDefault(){prevented=true;}});
+enter(true);
+enter(false,229);
+assert.equal(document.activeElement,search);
+assert.equal(prevented,false);
+enter();
+assert.equal(prevented,true);
+assert.equal(document.activeElement,catalogue);
+back.listener.click();
+assert.equal(document.activeElement,search);
+assert.equal(search.value,'five marks');
 search.value='zzznomatchword';search.listener.input();
 assert.equal(rows(__content).length,0);
 assert.match(text(__content),/No result mentions those words/);
+assert.equal(catalogue.attrs['aria-describedby'],'proof-results proof-no-matches');
+jump.listener.click();
+assert.equal(document.activeElement,catalogue);
 search.value='';search.listener.input();
 assert.equal(rows(__content).length,7);
+assert.equal(catalogue.attrs['aria-describedby'],'proof-results');
 search.value='isothermal';search.listener.input();
 assert.equal(rows(__content).length,1);
 assert.ok(byId(__content,'proof-result-isothermal-counterexample'));
