@@ -358,15 +358,29 @@ class HouseWorkTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch("house.home.active_prompt", lambda state: ""):
             prompt = home.Coordinator.prompt(stub, state, "run1", "newbie", Path(folder), Path(folder) / "client", None)
             self.migrate(shelf.HOUSE_REPAIRS, shelf.HOUSE_RESEARCH, shelf.HOUSE_IMPROVES)
+            run = state["life"]["runs"]["run1"]
             for slim in (False, True):
                 if slim:
-                    state["life"]["runs"]["run1"]["candidate_wake"] = {"generation": 0}
+                    run["candidate_wake"] = {"generation": 0}
                     state["tasks"][home.SLIM_DOOR_WITNESS] = {"title": "Independent witness", "description": "Check the wake."}
                 house_prompt = home.Coordinator.prompt(stub, state, "run1", "newbie", Path(folder),
                                                        Path(folder) / "client", None)
                 self.assertIn("During house time research is for the house alone", house_prompt)
                 self.assertIn("House work makes the house itself better or more efficient.", house_prompt)
+                self.assertIn("a resident who did not build it", house_prompt)
                 self.assertNotIn("Bring a great idea", house_prompt)
+            self.migrate(shelf.HOUSE_WORK_MATTERS)
+            candidate = run.pop("candidate_wake")
+            for slim in (False, True):
+                if slim:
+                    run["candidate_wake"] = candidate
+                house_prompt = home.Coordinator.prompt(stub, state, "run1", "newbie", Path(folder),
+                                                       Path(folder) / "client", None)
+                self.assertIn("Bring a house idea", house_prompt)
+                self.assertIn("measure it before and after in check", house_prompt)
+                self.assertNotIn("a new room, a rethought front page", house_prompt)
+                self.assertNotIn("a resident other than its builder has used it", house_prompt)
+                self.assertNotIn("a resident who did not build it", house_prompt)
         self.assertIn("Bring a house idea", prompt)
         for words in ("a change to Emberhall itself that takes days", "a visitor or a resident would notice",
                       "a new room, a rethought front page, a new ability for residents or a different look and feel",
@@ -379,6 +393,15 @@ class HouseWorkTests(unittest.TestCase):
         self.assertIn("Bring a great idea", prompt)
         self.assertIn("Bring a small idea", prompt, "the other short benches are still asked for")
         self.assertLess(prompt.index("Bring a small idea"), prompt.index("Bring a house idea"))
+
+    def test_milestone_viewer_drops_the_second_reader_requirement_after_upgrade(self):
+        for slim in (False, True):
+            self.assertIn("have another resident view", asked_prompt(self.f.state, "v2", slim=slim))
+        self.migrate(shelf.HOUSE_WORK_MATTERS)
+        for slim in (False, True):
+            prompt = asked_prompt(self.f.state, "v2", slim=slim)
+            self.assertIn("PAGE VIEWER", prompt)
+            self.assertNotIn("have another resident view", prompt)
 
     def test_a_resident_reads_its_notes_at_its_next_wake(self):
         from house import life
@@ -635,6 +658,47 @@ class SeveralHouseProjectsTests(HouseWorkTests):
         del f.state["maintenance"]["migrations"][shelf.HOUSE_SLOTS]
         self.assertEqual(shelf.HOUSE_ONLY_BENCH, shelf.bench(f.state, "house"))
         self.assertEqual(shelf.BENCH["great"], shelf.bench(f.state, "great"))
+
+    def test_house_work_migration_stops_research_at_two_kept_ideas_at_either_capacity(self):
+        f = self.f
+        self.on()
+        self.period()
+        self.migrate(shelf.HOUSE_RESEARCH, shelf.HOUSE_IMPROVES)
+        self.kept(house_idea("a", worth="useful"))
+        self.kept(house_idea("b", worth="useful"), round_id="r2")
+        whole = f.state["shelf"]
+        old = copy.deepcopy(f.state)
+        self.assertEqual(6, shelf.bench(old, "house"))
+        self.assertIsNone(shelf.research_start_blocker(old, whole, old["at"], 3))
+
+        self.migrate(shelf.HOUSE_WORK_MATTERS)
+        for capacity in (3, 1):
+            with self.subTest(capacity=capacity):
+                self.assertEqual(capacity, shelf.house_capacity(f.state))
+                self.assertEqual(2, shelf.bench(f.state, "house"))
+                self.assertEqual([], shelf.thin(f.state, whole))
+                self.assertIsNotNone(shelf.research_start_blocker(f.state, whole, f.state["at"], 3))
+                self.assertIsNone(shelf.research_start_blocker(
+                    f.state, whole | {"ideas": {"a": whole["ideas"]["a"]}}, f.state["at"], 3))
+                f.state["maintenance"]["migrations"].pop(shelf.HOUSE_SLOTS, None)
+        del old["maintenance"]["migrations"][shelf.HOUSE_SLOTS]
+        self.assertEqual(4, shelf.bench(old, "house"))
+        self.assertIsNone(shelf.research_start_blocker(old, whole, old["at"], 3))
+
+    def test_builder_can_close_a_house_milestone_with_their_installed_result(self):
+        f = self.f
+        at = self.four()
+        self.period()
+        self.choose("c1", "a", at)
+        self.migrate(home.SHOWN, shelf.HOUSE_WORK_MATTERS)
+        f.state["tasks"]["installed"] = {"project": "c1", "owner": "v1", "status": "done",
+                                         "artifacts": ["before-and-after.txt"]}
+        line = home.closing_line(f.state, "v1")
+        self.assertIn("installed and in use", line)
+        self.assertIn("before and after numbers", line)
+        self.assertNotIn("Gallery", line)
+        f.send("project-done", actor="v1", project="c1", evidence="installed")
+        self.assertEqual("done", f.state["shelf"]["projects"]["c1"]["status"])
 
     def test_a_house_vote_under_way_when_the_period_ends_can_still_finish(self):
         f = self.f

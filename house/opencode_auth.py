@@ -1,7 +1,7 @@
 """Reuse one existing OpenCode Go key in a fresh, private V2 database.
 
-Only the already-gated resident process calls this; it never runs in the
-coordinator or against the source through OpenCode's mutable native services.
+Only the already-gated resident process imports the key. The coordinator
+removes the private database once the process group has stopped.
 """
 from __future__ import annotations
 
@@ -11,6 +11,25 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+
+
+DATABASE_FILES = ('opencode.db', 'opencode.db-wal', 'opencode.db-shm', 'opencode.db-journal')
+
+
+def cleanup(private: Path) -> None:
+    """Unlink a finished run's database and sidecars without following symlinks."""
+    try:
+        directory = os.open(private, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return
+    try:
+        for name in DATABASE_FILES:
+            try:
+                os.unlink(name, dir_fd=directory)
+            except FileNotFoundError:
+                continue
+    finally:
+        os.close(directory)
 
 
 def source_database(env: dict) -> Path:
@@ -43,8 +62,8 @@ def _bootstrap(executable: str, source: Path, private: Path, env: dict) -> None:
     target = private / 'opencode.db'
     if env.get('OPENCODE_DB') != str(target):
         raise ValueError('destination')
-    for suffix in ('', '-wal', '-shm', '-journal'):
-        candidate = Path(str(target) + suffix)
+    for name in DATABASE_FILES:
+        candidate = private / name
         if candidate.exists() or candidate.is_symlink():
             raise ValueError('destination exists')
     data = Path(env['XDG_DATA_HOME'])

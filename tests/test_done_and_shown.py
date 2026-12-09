@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unittest
 
-from house import course, home
+from house import course, home, shelf
 
 
 def house_state(*, shown: bool) -> dict:
@@ -118,3 +118,18 @@ class GallerySeenTests(unittest.TestCase):
             self.assertIn("Fair Swaps", house.gallery_offer(state, "r3"), "once it ends, the next one gets it")
             state["shelf"]["projects"]["fair"]["status"] = "active"
             self.assertEqual("", self.coordinator(private).gallery_offer(state, "r4"), "nothing missing, nothing said")
+
+    def test_house_work_upgrade_retires_both_gallery_gap_prompts(self):
+        import tempfile
+        state = house_state(shown=True)
+        migrations = state["maintenance"]["migrations"]
+        migrations[home.SEEN] = {"at": 0.0}
+        with tempfile.TemporaryDirectory() as private:
+            house = self.coordinator(private)
+            self.assertIn("Fair Swaps", house.gallery_offer(state, "r1"))
+            migrations[shelf.HOUSE_WORK_MATTERS] = {"at": state["at"]}
+            self.assertEqual("", house.gallery_offer(state, "r2"))
+        prompt = home.focus_prompt(state, "improve", CATALOG)
+        self.assertIn("reduces a cost you measured in your runs", prompt)
+        self.assertNotIn("FINISHED BUT NOT IN THE GALLERY", prompt)
+        self.assertNotIn("its public page under site/", prompt)

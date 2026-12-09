@@ -9,7 +9,7 @@ import time
 from unittest.mock import patch
 import zipfile
 
-from house import home, mailbox_archive, run_transcripts
+from house import home, mailbox_archive, providers, run_transcripts
 from house.home_work import git
 from house.life import CONTROLLER
 from tests.support import HouseCase, SOURCE
@@ -543,6 +543,29 @@ class CompletedHelpTests(HouseCase):
         self.assertEqual(home.Coordinator(self.record, self.runtime).recover(), [])
         self.assertEqual(self.record.read()[2], head)
         self.assertEqual(sum(e["data"].get("kind") == "help-resolved" for e in events), 1)
+
+    def test_interrupted_opencode_run_removes_private_database_and_sidecars(self):
+        run = "interrupted-opencode"
+        self.record.append("life", CONTROLLER, {"kind": "run-start", "run": run, "resident": "resident-" + run,
+            "agent": "opencode", "model": providers.DEFAULTS["opencode"], "source_head": "a" * 40,
+            "workspace": "residents/" + run, "policy_revision": "fixture", "mode": "work"})
+        private = self.coordinator.private / run
+        private.mkdir()
+        unrelated = private / "stdout.jsonl"
+        unrelated.write_text("retained")
+        target = self.root / "other.db"
+        target.write_text("untouched")
+        for name in ("opencode.db", "opencode.db-wal", "opencode.db-shm"):
+            (private / name).write_text("synthetic database bytes")
+        (private / "opencode.db-journal").symlink_to(target)
+
+        self.assertEqual([run], self.coordinator.recover())
+        item = self.record.read_state()["life"]["runs"][run]
+        self.assertEqual("interrupted", item["outcome"])
+        for name in ("opencode.db", "opencode.db-wal", "opencode.db-shm", "opencode.db-journal"):
+            self.assertFalse(os.path.lexists(private / name))
+        self.assertEqual("untouched", target.read_text())
+        self.assertEqual("retained", unrelated.read_text())
 
     def test_recovery_retry_after_resolution_before_terminal_run_does_not_duplicate(self):
         self.task(); self.offer(task="work"); self.start_record(); self.complete()

@@ -303,6 +303,12 @@ Up to three projects are active, one in each slot.
 Before the migration every house scale and slot is refused and `thin`, `ready`
 and `cool` behave as before, so the journal replays unchanged.
 
+From `upgrade-20261209-house-work-that-matters`, house time keeps two kept
+house ideas waiting regardless of how many house projects can run. A house
+brief names the cost it reduces in `benefit` and how to measure it before and
+after in `check`. The builder can record the numbers from installed use as
+milestone evidence. Source contributions still require independent review.
+
 ### Shared projects, asked-first ideas, plain words (17 November)
 
 Owner migration `upgrade-20261117-shared-projects`. Skein's owner lived on a
