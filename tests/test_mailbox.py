@@ -120,6 +120,30 @@ class MailboxTests(MailboxCase):
         self.assertEqual(self.record.read()[2], before)
         self.assertTrue(self.call("verify")["valid"])
 
+    def test_shelf_read_accepts_only_the_assigned_mailbox_identity(self):
+        self.arrive()
+        before = self.record.read()[2]
+        args = ("status", "--shelf", "--limit", "1", "--standing", "shelved")
+        implicit = self.call(*args)
+        assigned = self.call(*args, "--as", self.resident)
+        for field in ("page", "ideas", "counts"):
+            self.assertEqual(assigned[field], implicit[field])
+        self.assertEqual(assigned["page"]["limit"], 1)
+        self.assertEqual(assigned["source"]["journal_head"], before)
+        error = self.collect(self.start(*args, "--as", "alice"), success=False)
+        self.assertIn("this mailbox belongs to another resident", error)
+        self.assertEqual(self.record.read()[2], before)
+
+    def test_rules_points_to_shelf_when_work_selection_is_active(self):
+        original = self.call("rules")
+        self.assertNotIn("shelf_guide", original)
+        with patch("house.shelf_gate.policy", return_value="work-selection-004"):
+            rules = self.call("rules")
+        command = rules.pop("shelf_guide")["command"]
+        self.assertEqual(rules, original)
+        shelf = self.call(*command.replace("YOUR-ID", self.resident).split(), "--limit", "1")
+        self.assertEqual(shelf["page"]["limit"], 1)
+
     def test_lost_reply_reuses_accepted_receipt_and_alias_remains_readable(self):
         arrival = self.arrive()
         argv = ["say", "--as", self.resident, "--request", "hello", "One event"]
