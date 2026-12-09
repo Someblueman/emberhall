@@ -46,7 +46,12 @@ const panel=run(`(()=>{const root=new Element('div');renderLibraryRoom(root);ret
 assert.match(text(panel),/Lasting documents/);
 assert.match(text(panel),/The house documents index/);
 assert.match(text(panel),/How a room earns its floorboards/);
-const links=all(panel).filter(n=>n.tag==='a');
+const mapLink=all(panel).find(n=>n.id==='library-map-link');
+assert.equal(mapLink.tag,'a');
+assert.equal(mapLink.href,'library-map.html');
+assert.equal(text(mapLink),'Browse the Library Map');
+assert(all(panel).indexOf(mapLink)<all(panel).findIndex(n=>n.id==='library-search'));
+const links=all(panel).filter(n=>n.tag==='a'&&n.id?.startsWith('library-doc-'));
 assert.equal(links.length,16);
 assert.equal(links.map(n=>n.id).join(','),'library-doc-index,library-doc-skills,library-doc-explorer-procedure,library-doc-home,library-doc-shelf,library-doc-resume,library-doc-renovation,library-doc-orders,library-doc-proposals,library-doc-charter,library-doc-research,library-doc-worker-fixture,library-doc-building,library-doc-repairs,library-doc-wishes,library-doc-council');
 assert.match(links.find(n=>n.id==='library-doc-home').href,/docs\/HOME\.md$/);

@@ -4807,7 +4807,9 @@ function renderLibraryRoom(content) {
   const panel=html("section","library-shelf",undefined,content);
   const heading=html("h3","","Lasting documents",panel);heading.id="library-title";
   panel.setAttribute("aria-labelledby",heading.id);
-  html("p","small","Search the Library’s featured guides, rules and designs. The house documents index shows where to find other lasting documents.",panel);
+  const mapLink=html("a","room-shelf-link","Browse the Library Map",html("p","small",undefined,panel));
+  mapLink.id="library-map-link";
+  mapLink.href="library-map.html";
   const controls=html("div","workshop-search library-controls",undefined,panel);
   const searchLabel=html("label","small","Find a lasting document",controls);
   searchLabel.setAttribute("for","library-search");
