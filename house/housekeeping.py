@@ -478,6 +478,29 @@ def _sweep_records(state: dict, private: Path, now: float, report: dict, *, appl
         tidy_records(state, private, now, report, apply=apply)
 
 
+def _remove_finished_opencode_databases(state: dict, private: Path, report: dict) -> None:
+    """Catch OpenCode credential databases left in stopped runs (a straggling child can recreate them)."""
+    from . import opencode_auth
+    removed = 0
+    for run, item in state.get("life", {}).get("runs", {}).items():
+        if item.get("agent") != "opencode" or item.get("status") != "completed":
+            continue
+        if not re.fullmatch(r"[0-9a-f]{32}", run):
+            continue
+        folder = private / run
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        if not any((folder / name).exists() or (folder / name).is_symlink()
+                   for name in opencode_auth.DATABASE_FILES):
+            continue
+        try:
+            opencode_auth.cleanup(folder)
+        except OSError:
+            continue
+        removed += 1
+    report["opencode_databases_removed"] = removed
+
+
 def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
           now: float | None = None, limit: int | None = None,
           active_runtime: Path | str | None = None,
@@ -496,6 +519,8 @@ def sweep(record: Record, private: Path | None = None, *, apply: bool = False,
         retained = providers.housekeeping_changed(state)
         backfills = BACKFILL_LIMIT
         jobs = open_jobs(private)
+        if apply:
+            _remove_finished_opencode_databases(state, private, report)
         for run, item in state.get("life", {}).get("runs", {}).items():
             if limit is not None and len(report["rooms"]) + len(report["checkouts"]) >= limit:
                 break

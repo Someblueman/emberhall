@@ -1273,6 +1273,11 @@ def house_fallback(state: dict, *, slim: bool = False) -> str:
                   + review)
     visible = ("fix a crash, blank or stuck page, or broken control on the public site that you have met yourself, "
                "with a task that names the files it owns. Do not sleep BLOCKED for lack of a task.\n")
+    if shelf_model.house_work_matters(state):
+        visible = ("take one measured cost from the Steward's 9 December order that you met in this run, and "
+                   "either build a bounded fix as one --ready task naming the files it owns, or bring it to the "
+                   "shelf as a house idea. A crash, blank page or broken control on the live site may also be "
+                   "fixed. If none of these applies, hand off and sleep.\n")
     if not projects:
         reason = ("Every active house project waits on an open need for the Steward or owner, so add no task to "
                   "them. " if shelf_model.house_projects(state) else
@@ -1832,7 +1837,11 @@ class Coordinator:
         item = state["life"]["runs"][run]
         if item["agent"] == "opencode":
             from . import opencode_auth
-            opencode_auth.cleanup(self.private / run)
+            try:
+                opencode_auth.cleanup(self.private / run)
+            except OSError as error:
+                # Credential cleanup must never hold up run teardown; housekeeping retries it.
+                print(f"house home: OpenCode database cleanup for {run} failed: {error}", file=sys.stderr)
         from .files import workspace_path
         try:
             workspace = workspace_path(self.record, run, state)
@@ -2093,7 +2102,9 @@ class Coordinator:
                 add("Stalled project",
                     f"Your project {key} ({item['title']}) has had no installed or integrated change for "
                     f"{item['hours']} hours. Close it with project-done if the milestone is met, narrow it, "
-                    "drop it, or raise one need naming what blocks it. Do not add measurement or evidence tasks.\n")
+                    "drop it, or raise one need naming what blocks it. "
+                    + ("Take the before and after numbers inside the milestone task itself.\n" if work_matters
+                       else "Do not add measurement or evidence tasks.\n"))
             for key in project_work.drop_vote_projects(current, at, resident):
                 add("Stalled project", f"Project {key} has stalled. You may record a shelf project-drop-vote with a reason.\n")
         person = state["residents"].get(resident)

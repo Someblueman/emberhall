@@ -713,3 +713,30 @@ class SeveralHouseProjectsTests(HouseWorkTests):
         self.vote("c2", "b")
         self.assertEqual(["c1", "c2"], shelf.house_projects(f.state))
         self.assertFalse(shelf.slot_open(f.state, f.state["shelf"], "house"))
+
+
+class FinishedOpenCodeDatabaseSweepTests(unittest.TestCase):
+    def test_sweep_removes_only_stopped_opencode_databases(self):
+        import tempfile
+        from pathlib import Path
+        from house import housekeeping
+        with tempfile.TemporaryDirectory() as tmp:
+            private = Path(tmp)
+            done, active, other = "a" * 32, "b" * 32, "c" * 32
+            for run in (done, active, other):
+                (private / run).mkdir()
+                for name in ("opencode.db", "opencode.db-wal"):
+                    (private / run / name).write_bytes(b"secret")
+            (private / done / "stdout.jsonl").write_bytes(b"kept")
+            state = {"life": {"runs": {
+                done: {"agent": "opencode", "status": "completed"},
+                active: {"agent": "opencode", "status": "active"},
+                other: {"agent": "codex", "status": "completed"}}}}
+            report = {}
+            housekeeping._remove_finished_opencode_databases(state, private, report)
+            self.assertEqual(report["opencode_databases_removed"], 1)
+            self.assertFalse((private / done / "opencode.db").exists())
+            self.assertFalse((private / done / "opencode.db-wal").exists())
+            self.assertTrue((private / done / "stdout.jsonl").exists())
+            self.assertTrue((private / active / "opencode.db").exists())
+            self.assertTrue((private / other / "opencode.db").exists())
