@@ -10,6 +10,7 @@ from house import first_page_scene as scene
 from house.body import export, waiting_view
 from tests.house_page_stage import node_available, run_stage
 from tests.support import HouseCase
+from tests.test_workshop_ui import RendererMixin
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -101,7 +102,7 @@ class WaitingViewTests(unittest.TestCase):
 
 
 @unittest.skipUnless(node_available(), "Node executes the shipped renderer")
-class AnteroomRoomTests(unittest.TestCase):
+class AnteroomRoomTests(RendererMixin, unittest.TestCase):
     def test_description_fact_furnishings_and_decor(self):
         scenario = r"""
 assert.match(run('descriptions.anteroom'), /waiting for a second/i);
@@ -131,7 +132,7 @@ assert.equal(all(frontDecor).filter(n => n.getAttribute('data-decor') === 'anter
 """
         run_stage(scenario)
 
-    def test_panel_lists_oldest_first_with_wait_and_links(self):
+    def test_panel_lists_oldest_first_with_wait_and_request_labels(self):
         scenario = r"""
 const root = mount('anteroom-root');
 ctx.root = root;
@@ -150,6 +151,7 @@ frame = {
     {id: 'r-alice', name: 'Alice', room: 'anteroom', pose: 'standing'},
     {id: 'r-bob', name: 'Bob', room: 'workshop', pose: 'standing'},
   ],
+  tasks: [{id: 'small-work', title: 'Repair the latch', status: 'open'}],
   waiting: [
     {id: 'source-review-old', resident: 'r-alice', status: 'pending', at: 1796817000 - 7200, reason: 'Review my stopped contribution.', review_run: 'run-old'},
     {id: 'task-ask', resident: 'r-bob', status: 'assigned', at: 1796817000 - 600, reason: 'Take my small task.', task: 'small-work', target_resident: 'r-alice'},
@@ -170,10 +172,57 @@ assert(body.includes('Review my stopped contribution.'), 'reason missing');
 assert(body.includes('2h'), 'wait duration missing');
 const links = all(root).filter(n => n.tag === 'a');
 assert(links.some(n => n.href === '#room/assay'), 'assay cross-link missing');
-assert(links.some(n => n.href === '#room/workshop'), 'workshop cross-link missing');
+assert(body.includes('Repair the latch'), 'requested task title missing');
+assert(!body.includes('small-work'), 'task ID shown in place of a title');
+const follow = all(root).find(n => n.id === 'anteroom-task-ask-workshop');
+assert.equal(follow.tag, 'button');
+assert.equal(follow.getAttribute('aria-label'), 'Open task history for Repair the latch in the Workshop');
 assert(!all(root).some(n => n.tag === 'script'), 'script injection');
 """
         run_stage(scenario)
+
+    def test_unavailable_task_has_no_misleading_workshop_link(self):
+        run_stage(r"""
+const root = mount('anteroom-missing-task');
+ctx.root = root;
+run(`
+data = {timezone: 'UTC'};
+current = false;
+frame = {
+  seq: 20, at: 1000, residents: [],
+  rooms: [{id: 'workshop', status: 'open'}],
+  waiting: [{id: 'missing', task: 'later-task', at: 900}],
+};
+data.frames = [frame, {seq: 21, tasks: [{id: 'later-task', title: 'Later task', status: 'open'}]}];
+renderAnteroomRoom(root);
+`);
+assert(all(root).some(n => n.textContent === 'Task details are unavailable at this moment.'));
+assert(!all(root).some(n => n.id === 'anteroom-missing-workshop'));
+assert(!all(root).some(n => n.textContent === 'Later task'));
+""")
+
+    def test_opening_request_selects_task_and_preserves_viewed_moment(self):
+        self.run_renderer(r'''
+draw([
+  {id:'other',title:'Other work',status:'open'},
+  {id:'latch',title:'Repair the latch',status:'open'}
+]);
+const moment=frame;
+moment.rooms.push({id:'anteroom',name:'The Anteroom',status:'open'});
+moment.waiting=[{id:'help',task:'latch',at:900,reason:'Help with the latch.'}];
+data.frames=[moment,{...moment,seq:11,tasks:[]}];
+drawHouse=()=>{};dormControls=()=>{};
+openRoomReaders.delete('workshop');openRoomReaders.add('anteroom');
+workshopState.selectedId='other';workshopState.query='other';
+selected='anteroom';roomPanel();
+$('anteroom-help-workshop').click();
+assert.equal(selected,'workshop');
+assert.equal(frame,moment);assert.equal(current,false);
+assert.equal(workshopState.selectedId,'latch');
+assert.match(text($('workshop-detail')),/Repair the latch/);
+assert.equal(document.activeElement.id,'workshop-detail');
+assert(document.activeElement.scrolled);
+''')
 
     def test_empty_state_and_literal_reasons(self):
         scenario = r"""
