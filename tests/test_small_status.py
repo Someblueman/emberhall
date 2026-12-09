@@ -215,3 +215,9 @@ class SmallStatusCommandTests(HouseCase):
         ):
             with self.subTest(options=options):
                 self.assertIn(message, self.cli("status", "--now", *options, success=False))
+
+    def test_now_rejects_slim_and_raw(self):
+        for modifier in ("--slim", "--raw"):
+            with self.subTest(modifier=modifier):
+                self.assertIn("accepts only",
+                              self.cli("status", "--now", modifier, "--as", "bob", success=False))

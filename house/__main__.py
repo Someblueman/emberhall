@@ -313,10 +313,11 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         return {"changed": state["sequence"] > args.after, "through": state["sequence"],
                 "head": head, "note": "Resident process waited; no model call was required."}
     if command == "status":
-        if args.idea_view is not None and args.idea is None:
+        if args.idea_view is not None and args.idea is None and args.now is None:
             raise ValueError(f"status --{args.idea_view} requires --idea")
         if args.now is not None:
             if (args.tasks or args.queue or args.shelf or args.morning_round or args.help_inbox
+                    or args.idea_view is not None
                     or any(value is not None for value in (
                         args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
                         args.finished_task, args.wake_backlog, args.limit,
