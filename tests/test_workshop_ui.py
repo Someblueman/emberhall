@@ -131,7 +131,7 @@ draw([
  {id:'blocked',title:'Repair',status:'open',ready:false},
  {id:'claimed',title:'Claimed work',status:'claimed',owner:'mallow',until:3000}
 ]);
-assert.match(text(panel()),/1 ready to pick up · 1 claimed · 0 leases expired/);
+assert.match(text(panel()),/1 ready to pick up · 1 claimed · 0 leases expired · 0 asks wait/);
 const btn=all(panel()).find(n=>n.id==='workshop-ready-now');
 assert.ok(btn);assert.equal(btn.textContent,'Show work that is ready to pick up');
 btn.click();
@@ -141,9 +141,32 @@ assert.doesNotMatch(text(panel()),/Repair/);
 ''')
         self.run_renderer(r'''
 draw([{id:'blocked',title:'Repair',status:'open',ready:false}]);
-assert.match(text(panel()),/0 ready to pick up · 0 claimed · 0 leases expired/);
+assert.match(text(panel()),/0 ready to pick up · 0 claimed · 0 leases expired · 0 asks wait/);
 assert.equal(all(panel()).find(n=>n.id==='workshop-ready-now'),undefined);
+assert.equal(all(panel()).find(n=>n.id==='workshop-expired-now'),undefined);
+assert.equal(all(panel()).find(n=>n.id==='workshop-asks-waiting'),undefined);
 assert.equal(cards().length,1);
+''')
+
+    def test_expired_and_asks_waiting_jumps(self):
+        self.run_renderer(r'''
+draw([
+ {id:'old',title:'Old work',status:'claimed',owner:'mallow',until:10},
+ {id:'open',title:'Open work',status:'open',ready:false}
+]);
+frame.rooms.push({id:'steward',name:"Steward's Desk",status:'open'});
+frame.shelf={needs:[{id:'n1',for:'x',ask:'Please help',plain:'Please help',status:'open',author:'wren',raised_at:900}]};
+roomPanel();
+assert.match(text(panel()),/0 ready to pick up · 0 claimed · 1 leases expired · 1 asks wait/);
+const expired=all(panel()).find(n=>n.id==='workshop-expired-now');
+assert.ok(expired);assert.equal(expired.textContent,'Show leases that expired');
+expired.click();
+assert.equal($('workshop-filter').value,'expired');
+assert.equal(cards().length,1);
+assert.match(text(panel()),/Old work/);
+const link=all(panel()).find(n=>n.id==='workshop-asks-waiting');
+assert.ok(link);assert.equal(link.href,'#room/steward');
+assert.match(text(panel()),/1 ask waiting at the Steward's Desk/);
 ''')
 
 
