@@ -42,6 +42,8 @@ def parser() -> argparse.ArgumentParser:
                         help="show a bounded wake brief for the resident named by --as")
     status.add_argument("--morning-round", action="store_true",
                         help="read a short house health snapshot for the resident named by --as")
+    status.add_argument("--now", nargs="?", const="all", metavar="SECTION",
+                        help="show one short page of current work for --as (choices, projects, ready, checks, help)")
     status.add_argument("--idea", help="read one idea and its current brief revision")
     idea_view = status.add_mutually_exclusive_group()
     idea_view.add_argument("--slim", dest="idea_view", action="store_const", const="slim",
@@ -50,9 +52,9 @@ def parser() -> argparse.ArgumentParser:
                            help="with --idea, print the complete stored idea")
     status.add_argument("--as", dest="actor", default=argparse.SUPPRESS,
                         help="resident for --idea, --queue, --help-inbox, --wake-backlog, "
-                             "--morning-round or --finished-task")
+                             "--morning-round, --now or --finished-task")
     status.add_argument("--limit", type=int, help="task, shelf, queue or inbox page size, 1..50 (default 10)")
-    status.add_argument("--offset", type=int, help="task, queue or inbox page offset (default 0)")
+    status.add_argument("--offset", type=int, help="task, queue, inbox or --now section offset (default 0)")
     status.add_argument("--shelf", action="store_true",
                         help="page through shelf and graveyard ideas, without brief bodies")
     status.add_argument("--after", help="shelf page cursor: last idea ID already seen")
@@ -313,6 +315,18 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
     if command == "status":
         if args.idea_view is not None and args.idea is None:
             raise ValueError(f"status --{args.idea_view} requires --idea")
+        if args.now is not None:
+            if (args.tasks or args.queue or args.shelf or args.morning_round or args.help_inbox
+                    or any(value is not None for value in (
+                        args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
+                        args.finished_task, args.wake_backlog, args.limit,
+                        args.after, args.scale, args.standing))):
+                raise ValueError("status --now accepts only its section, --as and section --offset")
+            if not hasattr(args, "actor"):
+                raise ValueError("status --now requires --as with a known resident")
+            from .small_status import small_status
+            state, head = read_state_head(record, allow_event_fallback=False)
+            return small_status(state, head, args.actor, section=args.now, offset=args.offset)
         if args.help_inbox:
             if (args.tasks or args.queue or args.shelf or args.morning_round
                     or any(value is not None for value in (
@@ -394,7 +408,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                                   offset=0 if args.offset is None else args.offset,
                                   record=record)
         if hasattr(args, "actor"):
-            raise ValueError("status --as requires --idea, --queue, --wake-backlog, --morning-round or --finished-task")
+            raise ValueError("status --as requires --idea, --queue, --wake-backlog, --morning-round, --now or --finished-task")
         if args.shelf:
             if args.tasks or args.offset is not None:
                 raise ValueError("status --shelf cannot be combined with --tasks or --offset")
