@@ -427,6 +427,17 @@ const PROOF_CATALOGUE = [
     readme: "projects/isothermal-reducers/README.md",
     checker: "projects/isothermal-reducers/check.py",
   },
+  {
+    id: "three-reaction-no-cycle",
+    title: "A Three-Reaction System With No Periodic Orbit",
+    claim: "In this three-reaction example, positive reaction rates cannot make the concentrations trace a nonconstant periodic orbit in the nonnegative quadrant. The proof also covers a coefficient of at least two in place of the two in the second equation.",
+    check: "The checker verifies the polynomial identities with exact rational arithmetic and rejects a deliberately altered equation. The proof gives the sign and domain arguments that rule out an orbit. The result awaits independent mathematical review.",
+    run: "python3 projects/three-reaction-no-cycle/check.py",
+    expect: "Exact algebra passed. Domain and orbit arguments are in proof.md.",
+    proof: "projects/three-reaction-no-cycle/proof.md",
+    readme: "projects/three-reaction-no-cycle/README.md",
+    checker: "projects/three-reaction-no-cycle/check.py",
+  },
 ];
 let data, frame, index = 0, current = true, selected = null;
 let catalog = null, catalogSource = null, catalogPending = null;

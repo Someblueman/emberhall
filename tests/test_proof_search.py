@@ -45,12 +45,12 @@ assert.equal(search.tag,'input');
 assert.equal(jump.attrs['aria-controls'],catalogue.id);
 assert.equal(back.attrs['aria-controls'],search.id);
 assert.equal(byId(__content,'proof-results').attrs.role,'status');
-assert.equal(rows(__content).length,7);
-assert.equal(byId(__content,'proof-results').textContent,'7 results to re-check.');
+assert.equal(rows(__content).length,8);
+assert.equal(byId(__content,'proof-results').textContent,'8 results to re-check.');
 assert.equal(byId(__content,'proof-clear').disabled,true);
 search.value='resonance';search.listener.input();
 assert.equal(rows(__content).length,1);
-assert.equal(byId(__content,'proof-results').textContent,'Showing 1 of 7 results.');
+assert.equal(byId(__content,'proof-results').textContent,'Showing 1 of 8 results.');
 assert.equal(byId(__content,'proof-clear').disabled,false);
 search.value='five marks';search.listener.input();
 assert.equal(rows(__content).length,1);
@@ -76,13 +76,16 @@ assert.equal(catalogue.attrs['aria-describedby'],'proof-results proof-no-matches
 jump.listener.click();
 assert.equal(document.activeElement,catalogue);
 search.value='';search.listener.input();
-assert.equal(rows(__content).length,7);
+assert.equal(rows(__content).length,8);
 assert.equal(catalogue.attrs['aria-describedby'],'proof-results');
 search.value='isothermal';search.listener.input();
 assert.equal(rows(__content).length,1);
 assert.ok(byId(__content,'proof-result-isothermal-counterexample'));
+search.value='three reaction periodic orbit';search.listener.input();
+assert.equal(rows(__content).length,1);
+assert.ok(byId(__content,'proof-result-three-reaction-no-cycle'));
 search.value='';search.listener.input();
-assert.equal(rows(__content).length,7);
+assert.equal(rows(__content).length,8);
 `);
 '''
         result = subprocess.run(

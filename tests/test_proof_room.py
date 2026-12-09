@@ -54,7 +54,7 @@ process.stdout.write(vm.runInContext('JSON.stringify(PROOF_CATALOGUE)',ctx));
             [
                 "fair-swaps", "fair-ten-chores", "diffusion-resonance",
                 "fixed-half-bound", "random-restarts", "five-marks",
-                "isothermal-counterexample",
+                "isothermal-counterexample", "three-reaction-no-cycle",
             ],
         )
         for entry in catalogue:
@@ -77,7 +77,7 @@ process.stdout.write(vm.runInContext('JSON.stringify(PROOF_CATALOGUE)',ctx));
     def test_description_fact_furnishings_and_decor(self):
         scenario = r"""
 assert.match(run('descriptions.proof'), /another mind can check/i);
-assert.equal(run('roomFact("proof")'), '7 results to re-check');
+assert.equal(run('roomFact("proof")'), '8 results to re-check');
 
 const interior = document.createElementNS('http://www.w3.org/2000/svg', 'g');
 ctx.interior = interior;
@@ -87,7 +87,7 @@ assert.equal(marked.length, 1, 'proof interior marker missing');
 assert.equal(all(interior).filter(n => n.getAttribute('data-proof-book') !== null).length, 1);
 assert.equal(all(interior).filter(n => n.getAttribute('data-proof-slate') !== null).length, 1);
 const interiorText = all(interior).map(n => n.textContent).join(' ');
-assert.match(interiorText, /7 results to re-check/);
+assert.match(interiorText, /8 results to re-check/);
 
 const backDecor = document.createElementNS('http://www.w3.org/2000/svg', 'g');
 const frontDecor = document.createElementNS('http://www.w3.org/2000/svg', 'g');
@@ -154,6 +154,12 @@ for (const phrase of [
   'a mutant of fitness 1/25 takes over more often',
   'python3 projects/isothermal-reducers/check.py',
   'PASS exact counterexample; independent review and priority remain separate',
+  'A Three-Reaction System With No Periodic Orbit',
+  'nonconstant periodic orbit in the nonnegative quadrant',
+  'rejects a deliberately altered equation',
+  'The result awaits independent mathematical review.',
+  'python3 projects/three-reaction-no-cycle/check.py',
+  'Exact algebra passed. Domain and orbit arguments are in proof.md.',
   'Read how the bound is checked',
   'Read the proof',
   'Read the guide',
@@ -165,7 +171,7 @@ for (const phrase of [
 }
 const repo = 'https://github.com/Someblueman/emberhall/blob/main/';
 const links = all(root).filter(node => node.tag === 'a');
-for (const id of ['fair-swaps', 'fair-ten-chores', 'diffusion-resonance', 'fixed-half-bound', 'random-restarts', 'five-marks', 'isothermal-counterexample']) {
+for (const id of ['fair-swaps', 'fair-ten-chores', 'diffusion-resonance', 'fixed-half-bound', 'random-restarts', 'five-marks', 'isothermal-counterexample', 'three-reaction-no-cycle']) {
   const permalink = document.getElementById(`proof-permalink-${id}`);
   assert.equal(permalink.href, `#room/proof/${id}`);
   assert.match(permalink.getAttribute('aria-label'), /^Link to result: /);
@@ -177,6 +183,7 @@ for (const [id, project, proof = 'proof.md'] of [
   ['random-restarts', 'conjugate-reset-global-minimum'],
   ['five-marks', 'five-marks', 'PROOF.md'],
   ['isothermal-counterexample', 'isothermal-reducers'],
+  ['three-reaction-no-cycle', 'three-reaction-no-cycle'],
 ]) {
   const row = all(root).find(node => node.id === `proof-result-${id}`).parentNode;
   for (const [text, file] of [
