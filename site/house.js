@@ -4797,6 +4797,7 @@ function renderLibraryRoom(content) {
     link.href=`#room/${roomId}`;
   }
 }
+let restoreSavedEventDraft="";
 function renderRestoreRoom(content, current) {
   const panel=html("section","",undefined,content);
   const heading=html("h3","","Saved copy and recovery guide",panel);
@@ -4804,7 +4805,6 @@ function renderRestoreRoom(content, current) {
   panel.setAttribute("aria-labelledby",heading.id);
   if(!current)html("p","small","These links open the current recovery records.",panel);
   html("p","small","Restore only in a fresh recovery clone with an absent journal. Never restore over a live house or in a room assigned by the controller.",panel);
-  if(current&&typeof frame!=="undefined"&&Number.isInteger(frame.seq))html("p","small",`This page shows the live house at event ${frame.seq}. Compare it with the saved copy's count: anything after the saved copy would be lost in a restore.`,panel);
   const repoBase="https://github.com/Someblueman/emberhall/blob/main/";
   html("h4","","If you have the current private copy",panel);
   html("p","small","The coordinator keeps this copy outside the source repository. Its event count tells you where recovery stops.",panel);
@@ -4816,6 +4816,37 @@ function renderRestoreRoom(content, current) {
     const link=html("a","room-shelf-link",label,html("li","",undefined,links));
     link.id=id;
     link.href=repoBase+path;
+  }
+  const publishedEvent=frame?.seq;
+  if(current&&Number.isSafeInteger(publishedEvent)&&publishedEvent>0) {
+    html("p","small",`The latest published record ends at event ${publishedEvent}.`,panel);
+    const field=html("div","workshop-search",undefined,panel);
+    const label=html("label","small","Last event in your saved copy",field);
+    const input=html("input","",undefined,label);
+    input.id="restore-saved-event";
+    input.type="text";
+    input.inputMode="numeric";
+    input.value=restoreSavedEventDraft;
+    label.setAttribute("for",input.id);
+    const result=html("p","small",undefined,panel);
+    result.id="restore-saved-event-result";
+    result.setAttribute("role","status");
+    function compare() {
+      const value=input.value.trim();
+      const savedEvent=Number(value);
+      if(!value)result.textContent="Enter the event count from the saved copy record to see what a restore would leave out.";
+      else if(!/^\d+$/.test(value)||!Number.isSafeInteger(savedEvent)||savedEvent<1)
+        result.textContent="Enter a positive whole event number using digits only.";
+      else if(savedEvent>publishedEvent)
+        result.textContent=`The saved copy ends at event ${savedEvent}, after the latest published event.`;
+      else if(savedEvent===publishedEvent)
+        result.textContent="Both end at the same event. There are no later published events outside this copy.";
+      else if(savedEvent+1===publishedEvent)
+        result.textContent=`A restore from this copy would leave out published event ${publishedEvent}.`;
+      else result.textContent=`A restore from this copy would leave out ${publishedEvent-savedEvent} published events, from ${savedEvent+1} through ${publishedEvent}.`;
+    }
+    input.addEventListener("input",()=>{restoreSavedEventDraft=input.value;compare();});
+    compare();
   }
   html("h4","","If you only have a source clone",panel);
   html("p","small","The portable copy ships with the repository and recovers an older part of the journal. Events after that copy are outside the restore.",panel);
@@ -8663,10 +8694,11 @@ function preserveRefreshPosition(redraw,focusedHearthVisit=null) {
   if(councilProposal)councilRoomState.anchor=activeId.slice("council-proposal-".length);
   const roomReadingLink=(selected==="library"&&(activeId?.startsWith("library-doc-")||
     activeId?.startsWith("library-room-")))||
-    (selected==="charter"&&activeId?.startsWith("charter-"));
+    (selected==="charter"&&activeId?.startsWith("charter-"))||
+    (selected==="restore"&&activeId?.startsWith("restore-"));
   const focusId=activeId&&(roomReadingLink||activeId==="room-card"||activeId.startsWith("hall-in-words-")||activeId.startsWith("repair-")||activeId.startsWith("bench-account-")||activeId.startsWith("room-voice-")||activeId.startsWith("room-reader-")||activeId.startsWith("room-map-")||activeId.startsWith("room-link-")||activeId.startsWith("room-bookmark-")||activeId.startsWith("beds-")||activeId.startsWith("door-")||activeId.startsWith("hearth-")||activeId.startsWith("chronicle-")||activeId.startsWith("salvage-")||activeId.startsWith("catchup-")||activeId.startsWith("workshop-")||(!globalThis.DomPatch&&activeId.startsWith("toolshed-"))||activeId.startsWith("counting-")||activeId.startsWith("assay-")||activeId.startsWith("voting-")||activeId.startsWith("vote-")||activeId.startsWith("council-")||activeId.startsWith("archive-")||activeId.startsWith("study-")||activeId.startsWith("steward-")||activeId.startsWith("seedhouse-")||activeId.startsWith("proof-")||activeId.startsWith("gallery-")||activeId.startsWith("projects-find-")||activeId.startsWith("shelf-")||activeId.startsWith("presence-")||activeId.startsWith("long-table-")||activeId.startsWith("room-marks-")||activeId.startsWith("room-remembered-"))?activeId:null;
   const selectionId=activeId==="hall-in-words-search"||activeId==="repair-search"||activeId==="counting-search"||activeId==="chronicle-search"||activeId==="beds-search"||activeId==="hearth-search"||activeId==="workshop-search"||(!globalThis.DomPatch&&activeId==="toolshed-search")||activeId==="voting-search"||activeId==="assay-search"||activeId==="assay-scar-search"||activeId==="archive-search"||activeId==="study-search"||activeId==="gallery-search"||activeId==="projects-find-search"||activeId==="long-table-search"||activeId==="proof-search"?activeId:null;
-  const searchId=activeId==="door-guide-search"||activeId==="steward-order-search"?activeId:selectionId;
+  const searchId=activeId==="door-guide-search"||activeId==="steward-order-search"||activeId==="restore-saved-event"?activeId:selectionId;
   const searchSelection=searchId?{id:searchId,start:document.activeElement.selectionStart,
     end:document.activeElement.selectionEnd,direction:document.activeElement.selectionDirection}:null;
   redraw();
