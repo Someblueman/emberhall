@@ -224,15 +224,16 @@ for (const step of input.steps || []) {
     } else if (step.action) node.listeners[step.action]();
   }
   const panel = getEl("room-content"), nodes = walk(panel), active = document.activeElement;
-  interactions.push({ text:textOf(panel), focus:active?.id, selection:[active?.selectionStart,active?.selectionEnd,active?.selectionDirection],
+  interactions.push({ text:textOf(panel), focus:active?.id, eventLabel:getEl("event-label").textContent,
+    selection:[active?.selectionStart,active?.selectionEnd,active?.selectionDirection],
     scarsOpen:nodes.find(n=>n.className==="assay-scars")?.open,
     jumps:nodes.map(n=>n.id).filter(id=>id.startsWith("assay-jump-")), reviews:textOf(findById(panel,"assay-reviews")), commits:textOf(findById(panel,"assay-commits")),
-    disabled:nodes.filter(n=>n.disabled).map(n=>n.id), query:findById(panel,"assay-search").value });
+    disabled:nodes.filter(n=>n.disabled).map(n=>n.id), query:findById(panel,"assay-search")?.value });
 }
 
 const afterFrame = JSON.parse(vm.runInContext("JSON.stringify(frame)", context));
 function textOf(n) {
-  return [n.textContent, ...(n.children || []).map(textOf)].filter(Boolean).join(" | ");
+  return n ? [n.textContent, ...(n.children || []).map(textOf)].filter(Boolean).join(" | ") : "";
 }
 
 process.stdout.write(JSON.stringify({
@@ -354,6 +355,8 @@ process.stdout.write(JSON.stringify({
         self.assertIn("Yarrow", out["panelText"])
         self.assertIn("counting-room", out["panelText"])
         self.assertIn("assay-jump-5", out["panelIds"])
+        self.assertIn("Review event 5", out["panelText"])
+        self.assertNotIn("assay-completion-rev-11-3", out["panelIds"])
         self.assertIn("assay-family", out["panelIds"])
         self.assertIn("assay-outcome", out["panelIds"])
         self.assertEqual(out["refreshFocusId"], "assay-family")
@@ -388,6 +391,20 @@ process.stdout.write(JSON.stringify({
         self.assertTrue(any("2697 recorded reviews" in text for text in compact["svgText"]))
         self.assertIn("Yarrow", compact["panelText"])
         self.assertIn("counting-room", compact["panelText"])
+
+        # A retained target seals the task receipt even if the run was paged out.
+        # Opening the receipt goes to the finish, independently of the review event.
+        data["frames"][0]["seq"] = 3
+        data["frames"][0]["event"]["op"] = "finish"
+        data["frames"][0]["ambitions"] = []
+        data.update(observed_at=1050, journal_head="a" * 40)
+        completion = self.run_harness({
+            "data": data, "index": 2, "current": False, "selected": "assay",
+            "steps": [{"id": "assay-completion-rev-11-3", "action": "click"}],
+        })["interactions"][0]
+        self.assertIn("3 / ", completion["eventLabel"])
+        self.assertIn("finish", completion["eventLabel"])
+        self.assertEqual(completion["focus"], "event-label")
 
     def test_review_and_commit_pages_search_filters_and_historical_bounds(self):
         frame = {

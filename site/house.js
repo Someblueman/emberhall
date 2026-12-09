@@ -4019,7 +4019,7 @@ function renderAssayRoom(content) {
   }
   const tasksOf=run=>(targetOf(run)?.finished_tasks||[])
     .filter(task=>!Number.isInteger(task.sequence)||task.sequence<=frame.seq)
-    .map(task=>({id:task.task,...taskNames.get(task.task)}));
+    .map(task=>({id:task.task,...taskNames.get(task.task),finishSequence:task.sequence}));
   const controls=html("div","counting-controls",undefined,panel);
   for(const [key,label,options] of [
     ["family","Reviewer family",[["all","All reviewer families"],["codex","Codex"],["opencode","OpenCode"],["muse","Muse"],["agy","Gemini"]]],
@@ -4085,13 +4085,29 @@ function renderAssayRoom(content) {
       const row=html("div","counting-run",undefined,list);
       const kind=kinds[run.agent]||kinds.unrecorded,target=targetOf(run);
       const targetKind=target?(kinds[target.agent]||kinds.unrecorded):null;
-      const tasks=tasksOf(run).map(task=>task.plain||task.title||task.id);
+      const tasks=tasksOf(run);
       const cross=target&&target.agent&&run.agent&&target.agent!=="unrecorded"&&run.agent!=="unrecorded"?(target.agent!==run.agent?" · cross-family":" · same-family"):"";
       const info=html("div","counting-run-info",undefined,row);
       html("strong","",`${residentName(run.resident)} · ${kind.name}${target?` ← ${residentName(target.resident)} (${targetKind.name})`:""}${cross}`,info);
-      html("span","small",`Run ${reviewOutcomeLabel(run)}${tasks.length?` · tasks: ${tasks.join("; ")}`:run.assignment?.help_request?` · ${run.assignment.help_request}`:""}`,info);
+      html("span","small",`Run ${reviewOutcomeLabel(run)}${!tasks.length&&run.assignment?.help_request?` · ${run.assignment.help_request}`:""}`,info);
+      if(tasks.length) {
+        html("p","small","Work reviewed",info);
+        const work=html("ul","small",undefined,info);
+        for(const task of tasks) {
+          const title=task.plain||task.title||task.id;
+          const item=html("li","",`${title} `,work);
+          const sequence=task.finishSequence;
+          if(!Number.isSafeInteger(sequence)||sequence<1||!hasPublishedSequence(sequence))continue;
+          const button=workshopButton(item,`Completion event ${sequence}`,()=>jumpToSequence(sequence,()=>{
+            $("event-label")?.setAttribute("tabindex","-1");
+            workshopFocus("event-label",true);
+          }),"counting-jump");
+          button.id=`assay-completion-${run.id}-${sequence}`;
+          button.setAttribute("aria-label",`Open completion event ${sequence} for ${title}`);
+        }
+      }
       if(Number.isInteger(run.sequence)&&run.sequence>0&&hasPublishedSequence(run.sequence)) {
-        const btn=workshopButton(row,`Event ${run.sequence}`,()=>jumpToSequence(run.sequence),"counting-jump");
+        const btn=workshopButton(row,`Review event ${run.sequence}`,()=>jumpToSequence(run.sequence),"counting-jump");
         btn.id=`assay-jump-${run.sequence}`;
       }
     });
