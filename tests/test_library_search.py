@@ -32,8 +32,8 @@ const panel=()=>run(`(()=>{const root=new Element('div');renderLibraryRoom(root)
 const linksOf=root=>all(root).filter(n=>n.tag==='a'&&n.id?.startsWith('library-doc-'));
 const indexFallback=root=>all(root).find(n=>n.id==='library-browse-index');
 let root=panel();
-assert.equal(linksOf(root).length,14);
-assert.equal(linksOf(root).map(n=>n.id).join(','),'library-doc-index,library-doc-skills,library-doc-home,library-doc-shelf,library-doc-resume,library-doc-renovation,library-doc-orders,library-doc-proposals,library-doc-research,library-doc-worker-fixture,library-doc-building,library-doc-repairs,library-doc-wishes,library-doc-council');
+assert.equal(linksOf(root).length,16);
+assert.equal(linksOf(root).map(n=>n.id).join(','),'library-doc-index,library-doc-skills,library-doc-explorer-procedure,library-doc-home,library-doc-shelf,library-doc-resume,library-doc-renovation,library-doc-orders,library-doc-proposals,library-doc-charter,library-doc-research,library-doc-worker-fixture,library-doc-building,library-doc-repairs,library-doc-wishes,library-doc-council');
 const indexHref=linksOf(root)[0].href;
 assert.equal(indexFallback(root),undefined);
 const search=all(root).find(n=>n.id==='library-search');
@@ -44,7 +44,7 @@ const label=all(root).find(n=>n.tag==='label'&&n.attrs['for']==='library-search'
 assert(label&&/Find a lasting document/.test(text(label)));
 const count=all(root).find(n=>n.id==='library-match-count');
 assert(count&&count.attrs['role']==='status');
-assert.match(text(count),/14 lasting documents/);
+assert.match(text(count),/16 lasting documents/);
 const clear=all(root).find(n=>n.id==='library-clear');
 assert(clear&&clear.tag==='button');
 assert(!all(root).some(n=>n.tag==='script'));
@@ -52,7 +52,7 @@ search.value='recovery';
 search.listeners.input();
 assert.equal(linksOf(root).length,1);
 assert.equal(linksOf(root)[0].id,'library-doc-resume');
-assert.match(text(all(root).find(n=>n.id==='library-match-count')),/1 of 14 lasting documents match/);
+assert.match(text(all(root).find(n=>n.id==='library-match-count')),/1 of 16 lasting documents match/);
 assert.equal(indexFallback(root).href,indexHref);
 run(`librarySearch.query='floorboards';`);
 root=panel();
@@ -76,7 +76,7 @@ assert.equal(linksOf(root).length,1);
 assert.equal(linksOf(root)[0].href,indexHref);
 assert.equal(indexFallback(root),undefined);
 all(root).find(n=>n.id==='library-clear').listeners.click();
-assert.equal(linksOf(root).length,14);
+assert.equal(linksOf(root).length,16);
 assert.equal(filteredSearch.value,'');
 assert.equal(indexFallback(root),undefined);
 '''
