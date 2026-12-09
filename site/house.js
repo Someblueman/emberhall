@@ -1552,6 +1552,7 @@ function roomFact(id) {
   if(id==="library")return count(LIBRARY_DOCS.length,"lasting document","lasting documents");
   if(id==="seedhouse")return `${count(SEEDHOUSE_DAUGHTERS.length,"daughter house","daughter houses")} · ${count(SEEDHOUSE_EXCHANGES.length,"exchanged lesson","exchanged lessons")}`;
   if(id==="proof")return count(PROOF_CATALOGUE.length,"result to re-check","results to re-check");
+  if(id==="restore"){if(!Number.isSafeInteger(frame?.seq))return "";const behind=frame.seq-PORTABLE_RESTORE_EVENT;if(behind<0)return "";if(!behind)return "fallback copy up to date";return count(behind,"event outside the fallback copy","events outside the fallback copy");}
   return "";
 }
 function clip(value,limit) {value=String(value||"");return value.length>limit?value.slice(0,limit-1).trimEnd()+"…":value;}
