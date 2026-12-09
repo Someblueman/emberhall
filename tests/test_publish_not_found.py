@@ -78,3 +78,17 @@ class StandalonePagePublicationTests(HouseCase):
         publish(self.record)
         self.assertIn(name, self.names())
         self.assertEqual(self.record.git("show", BRANCH + ":" + name), accepted)
+
+    def test_library_map_uses_committed_bytes(self):
+        name = "library-map.html"
+        page = self.repo / "site" / name
+        page.write_text("private map draft")
+        publish(self.record)
+        self.assertNotIn(name, self.names())
+
+        accepted = b"<!doctype html>\n<title>Library Map</title>\n"
+        page.write_bytes(accepted)
+        self.commit()
+        page.write_text("unpublished changes to the map")
+        self.assertTrue(publish(self.record)["changed"])
+        self.assertEqual(self.record.git("show", BRANCH + ":" + name), accepted)
