@@ -4563,6 +4563,11 @@ function renderStewardDesk(content) {
     link.id="steward-charter-link";
     link.href="#room/charter";
   }
+  if(openRoomIds.has("library")) {
+    const link=html("a","room-shelf-link","Open the Library room for lasting documents",sources);
+    link.id="steward-library-link";
+    link.href="#room/library";
+  }
   for(const [id,label,path] of [["orders","Read the standing orders","STEWARD_ORDERS.md"],["wishes","Read the wishes","WISHES.md"],["docs","Browse the documentation index","README.md"]]) {
     const link=html("a","room-shelf-link",label,sources);
     link.id=`steward-source-${id}`;
