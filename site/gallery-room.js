@@ -26,9 +26,11 @@
           invite.setAttribute("aria-haspopup","dialog");
         }
       }
-      const display=html("div","gallery-room-display",undefined,panel);
+      const display=html("div","gallery-room-display room-page-results",undefined,panel);
       display.id="gallery-room-display";display.tabIndex=-1;
+      display.setAttribute("role","region");display.setAttribute("aria-label","Featured creation");
       const controls=html("div","workshop-pages",undefined,panel);
+      controls.setAttribute("data-room-pager","");
       controls.setAttribute("role","group");controls.setAttribute("aria-label","Browse finished creations");
       const previous=workshopButton(controls,"Previous creation",()=>turn(-1));
       previous.id="gallery-room-previous";

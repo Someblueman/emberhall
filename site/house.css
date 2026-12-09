@@ -7,6 +7,11 @@
   --warn:#ce846b;
   --line:#87917b38;
   --room:#233632;
+  --room-control-size:44px;
+  --room-control-gap:8px;
+  --room-control-radius:7px;
+  --room-focus-width:3px;
+  --room-focus-offset:4px;
 }
 * {
   box-sizing:border-box;
@@ -1286,7 +1291,6 @@ footer a {
 .gallery-room { margin-top:18px; min-width:0; }
 .gallery-room > h3 { font:normal 24px/1.2 Georgia,serif; }
 .gallery-room .creation-preview img { max-height:240px; object-fit:contain; }
-.gallery-room .workshop-pages { flex-wrap:wrap; }
 .gallery-room-display:focus { outline:2px solid var(--gold); outline-offset:4px; }
 .house-tools { margin-top:22px; }
 .house-tools .creation-card { margin-top:12px; }
@@ -1353,9 +1357,34 @@ footer a {
 .workshop-task.expired { border-left-color:var(--warn); }
 .workshop-task[aria-pressed="true"] { background:var(--room); border-color:var(--gold); }
 .workshop-task strong { display:block; font-size:13px; }
-.workshop-pages, .workshop-past { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:10px; }
+.workshop-pages, .workshop-past, [data-room-pager]:not([hidden]) {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:var(--room-control-gap);
+  margin-block-start:10px;
+}
 /* Author-level flex styling must still respect the renderer's hidden state. */
 .workshop-pages[hidden] { display:none; }
+
+[data-room-pager] > button {
+  min-inline-size:var(--room-control-size);
+  min-block-size:var(--room-control-size);
+  border-color:var(--muted);
+  border-radius:var(--room-control-radius);
+}
+[data-room-pager] > span { overflow-wrap:anywhere; }
+/* Paging moves focus to the updated results, including after pointer activation. */
+[data-room-pager] > button:focus-visible, .room-page-results[tabindex]:focus {
+  outline:var(--room-focus-width) solid var(--room-focus-color, var(--gold));
+  outline-offset:var(--room-focus-offset);
+}
+@media (forced-colors:active) {
+  [data-room-pager] > button:focus-visible, .room-page-results[tabindex]:focus {
+    outline-color:Highlight;
+  }
+}
+
 @media(min-width:1600px) { .workshop-cards { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 
 .balance-summary{margin:0 0 8px}
@@ -1492,7 +1521,8 @@ footer a {
 .composed-gallery .creation-preview img { max-height:400px; width:100%; object-fit:contain; }
 .composed-gallery :is(.creation-card > p,.creation-card > span,.creation-card > a,.creation-preview figcaption) { color:#e0d3b0; }
 .composed-gallery .creation-action { display:inline-block; padding:12px 0; }
-.composed-gallery .workshop-pages { justify-content:center; flex-wrap:wrap; }
+.composed-gallery { --room-focus-color:#f5be5d; }
+.composed-gallery .workshop-pages { justify-content:center; }
 .composed-gallery .workshop-pages button { color:#ede0ba; border-color:#baa776; }
 .composed-gallery .workshop-pages .small { color:#e0d3b0; }
 .composed-gallery > .room-shelf-link { color:#ede0ba; }

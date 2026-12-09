@@ -38,7 +38,7 @@
     }
     filter.value=state.status;
     filter.addEventListener("change",()=>{state.status=filter.value;state.page=0;renderPage();});
-    const trail=html("section","study-comparison",undefined,panel);
+    const trail=html("section","study-comparison room-page-results",undefined,panel);
     trail.id="archive-trail";trail.tabIndex=-1;trail.setAttribute("aria-label","Lesson history");
     trail.setAttribute("style","scroll-margin:120px 0");
     function drawTrail() {
@@ -82,20 +82,24 @@
         visit.disabled=change.sequence===frame.seq;
       }
       const pages=html("div","workshop-pages",undefined,trail);
+      pages.setAttribute("data-room-pager","");
+      pages.setAttribute("role","group");pages.setAttribute("aria-label","Lesson history pages");
       const turn=delta=>{state.trailPage+=delta;drawTrail();workshopFocus(trail.id,true);};
       const newer=workshopButton(pages,"Newer views",()=>turn(-1));newer.id="archive-trail-newer";newer.disabled=start===0;
       html("span","small",`${start+1}–${Math.min(start+size,newest.length)} of ${newest.length} changed views · newest first`,pages).setAttribute("role","status");
       const older=workshopButton(pages,"Older views",()=>turn(1));older.id="archive-trail-older";older.disabled=start+size>=newest.length;
-      pages.hidden=newest.length<=size;pages.setAttribute("style",pages.hidden?"display:none":"");
+      for(const button of [newer,older])button.setAttribute("aria-controls",trail.id);
+      pages.hidden=newest.length<=size;
       addClose();
     }
     const comparison=html("section","study-comparison",undefined,panel);
     comparison.id="archive-comparison";comparison.tabIndex=-1;
     comparison.setAttribute("aria-label","Lesson comparison");
     const results=html("p","small",undefined,panel);results.id="archive-results";results.setAttribute("role","status");
-    const box=html("div","lessons",undefined,panel);box.id="archive-lessons";box.tabIndex=-1;
+    const box=html("div","lessons room-page-results",undefined,panel);box.id="archive-lessons";box.tabIndex=-1;
     box.setAttribute("role","region");box.setAttribute("aria-label","Matching lessons");
     const pages=html("div","workshop-pages",undefined,panel);
+    pages.setAttribute("data-room-pager","");
     pages.setAttribute("role","group");pages.setAttribute("aria-label","Lesson pages");
     function turnPage(delta) {
       state.page+=delta;renderPage();box.focus({preventScroll:true});box.scrollIntoView?.({block:"nearest"});
