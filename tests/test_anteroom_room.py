@@ -50,6 +50,25 @@ class WaitingProjectionTests(HouseCase):
         self.life("help-resolved", actor="watch-keeper", request="done", reason="Answered.")
         self.assertEqual([item["id"] for item in self.latest_waiting()], ["live"])
 
+    def test_assignment_names_the_helper_only_when_the_record_knows_them(self):
+        self.record.append("arrive", "watch-keeper", {"name": "Watch keeper"})
+        self.life("help", request="needs-help", reason="Check the handoff.")
+        self.life("run-start", actor="watch-keeper", run="helper", resident="resident-helper",
+                  agent="codex", model="gpt-6.1-sol", source_head="a" * 40,
+                  workspace="residents/helper", policy_revision="baseline", mode="work",
+                  help_request="needs-help")
+        self.record.append("arrive", "resident-helper", {"name": "Raven"})
+        self.life("run-finish", actor="watch-keeper", run="helper", outcome="interrupted",
+                  exit_code=None, usage={}, elapsed_seconds=1)
+
+        frames = export(self.record)["frames"][-4:]
+        pending, admitted, arrived, requeued = (frame["waiting"][0] for frame in frames)
+        self.assertEqual([item["status"] for item in (pending, admitted, arrived, requeued)],
+                         ["pending", "assigned", "assigned", "pending"])
+        self.assertEqual(arrived["assigned_resident"], "resident-helper")
+        for item in (pending, admitted, requeued):
+            self.assertNotIn("assigned_resident", item)
+
     def test_reason_preview_is_bounded_and_single_line(self):
         self.life("help", actor="alice", request="long", reason="  word " + "x" * 500 + " end  ")
         item = self.latest_waiting()[0]
@@ -154,7 +173,7 @@ frame = {
   tasks: [{id: 'small-work', title: 'Repair the latch', status: 'open'}],
   waiting: [
     {id: 'source-review-old', resident: 'r-alice', status: 'pending', at: 1796817000 - 7200, reason: 'Review my stopped contribution.', review_run: 'run-old'},
-    {id: 'task-ask', resident: 'r-bob', status: 'assigned', at: 1796817000 - 600, reason: 'Take my small task.', task: 'small-work', target_resident: 'r-alice'},
+    {id: 'task-ask', resident: 'r-bob', status: 'assigned', at: 1796817000 - 600, reason: 'Take my small task.', task: 'small-work', target_resident: 'r-alice', assigned_resident: 'r-alice'},
   ],
 };
 renderAnteroomRoom(root);
@@ -168,7 +187,8 @@ assert.equal(rows.length, 2, 'two rows expected');
 assert.equal(rows[0].id, 'anteroom-source-review-old', 'oldest first: ' + rows.map(r => r.id).join(','));
 assert.equal(rows[1].id, 'anteroom-task-ask', 'oldest first: ' + rows.map(r => r.id).join(','));
 assert.match(rows[0].textContent, /Awaiting assignment/);
-assert.match(rows[1].textContent, /Assigned/);
+assert.match(rows[1].textContent, /Assigned to Alice/);
+assert.doesNotMatch(rows[1].textContent, /Asked of Alice/);
 assert(body.includes('Alice'), 'asker name missing');
 assert(body.includes('Review my stopped contribution.'), 'reason missing');
 assert(body.includes('2h'), 'wait duration missing');
@@ -206,6 +226,14 @@ assert.match(root.textContent, /No requests match this filter/);
 refreshedFilter.value = 'all';
 refreshedFilter.dispatchEvent('change');
 assert.match(root.textContent, /Showing 1 of 1 listed request/);
+run(`
+delete frame.waiting[0].assigned_resident;
+root.replaceChildren();
+renderAnteroomRoom(root);
+`);
+assert.match(root.textContent, /Assigned/);
+assert.doesNotMatch(root.textContent, /Assigned to/);
+assert.match(root.textContent, /Asked of Alice/);
 """
         run_stage(scenario)
 

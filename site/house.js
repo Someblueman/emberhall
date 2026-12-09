@@ -5263,10 +5263,11 @@ function renderAnteroomRoom(content) {
     rows.push({row,status});
     html("strong","",item.reason||item.id,row);
     const waited=formatRunDuration(Math.max(0,observationTime()-(item.at||observationTime())));
-    const assignment=status==="assigned"?"Assigned":"Awaiting assignment";
+    const assignee=status==="assigned"?item.assigned_resident:null;
+    const assignment=status==="pending"?"Awaiting assignment":assignee?`Assigned to ${residentName(assignee)}`:"Assigned";
     html("p","small",`${residentName(item.resident)} asked ${clock(item.at)} · open for ${waited||"under a minute"} · ${assignment}`,row);
     if(item.review_run)html("p","small",`Contribution: ${item.review_run}`,row);
-    if(item.target_resident)html("p","small",`Asked of ${residentName(item.target_resident)}`,row);
+    if(item.target_resident&&item.target_resident!==assignee)html("p","small",`Asked of ${residentName(item.target_resident)}`,row);
     if(item.review_run&&openRoomIds.has("assay")) {
       const link=html("a","room-shelf-link","See the contribution path in the Assay Room",row);
       link.id=`anteroom-${item.id}-assay`;

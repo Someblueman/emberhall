@@ -286,7 +286,9 @@ def waiting_view(state: dict, _sequence: int) -> list[dict] | None:
     """
     from .life import note
 
-    requests = state.get("life", {}).get("requests", {})
+    life = state.get("life", {})
+    requests = life.get("requests", {})
+    runs = life.get("runs", {})
     tasks = state.get("tasks", {})
     open_requests = sorted(
         ((key, request) for key, request in requests.items()
@@ -308,6 +310,10 @@ def waiting_view(state: dict, _sequence: int) -> list[dict] | None:
         for field in ("task", "review_run", "target_resident"):
             if field in request:
                 item[field] = label(request[field], 120)
+        if request["status"] == "assigned":
+            assignee = runs.get(request.get("run"), {}).get("resident")
+            if assignee in state["residents"]:
+                item["assigned_resident"] = assignee
         items.append(item)
     return items
 
