@@ -101,10 +101,9 @@ def _stream_fingerprint(source, destination=None) -> tuple[int, str]:
     return size, digest.hexdigest()
 
 
-def file_fingerprint(path: Path) -> tuple[int, str]:
-    """Read a file in chunks and return its byte count and SHA-256."""
-    with path.open("rb") as source:
-        return _stream_fingerprint(source)
+def file_fingerprint(path: Path | run_transcripts.Transcript) -> tuple[int, str]:
+    """Return the byte count and SHA-256 of a file or a decoded transcript."""
+    return _source_fingerprint(path)
 
 
 def _fsync_dir(path: Path) -> None:

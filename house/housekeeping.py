@@ -37,7 +37,7 @@ import sys
 import tempfile
 import time
 
-from . import home_work, providers
+from . import home_work, providers, run_transcripts
 from .files import workspace_path
 from .record import Record
 
@@ -50,7 +50,8 @@ RECORDS_KEPT = "records-kept.json"
 SPENT = ("mailbox.tar.gz", "prompt.txt", "launch.json", "agy.log", "final.txt", "opencode.db", "opencode.db-wal",
          "opencode.db-shm", "opencode.db-journal", "xdg_data_home", "opencode-config", "opencode-settings")
 # Receipts and waits stay readable from the run's verified cold-records archive, so the originals can go.
-PACKED = ("mailbox", "logs", "stdout.jsonl", "stderr.log")
+PACKED_TRANSCRIPTS = tuple(run_transcripts.packed_path(Path(name)).name for name in run_transcripts.NAMES)
+PACKED = ("mailbox", "logs", *run_transcripts.NAMES, *PACKED_TRANSCRIPTS)
 RETIRED_MAILBOX = ".mailbox-retired"
 BACKFILL_LIMIT = 4
 FINAL = {"integrated", "rejected", "conflict", "tests-failed"}
@@ -924,19 +925,26 @@ def _archive_covers(folder: Path, archive: Path) -> bool:
         return False
     verify_archive(archive)
     entries = {entry["name"]: entry for entry in list_entries(archive)}
-    files = []
+    files: list[tuple[Path | run_transcripts.Transcript, str]] = []
     for name, prefix in (("mailbox", "mailbox"), (RETIRED_MAILBOX, "mailbox"), ("logs", "logs")):
         directory = folder / name
         if directory.is_dir():
             files.extend((path, f"{prefix}/{path.relative_to(directory).as_posix()}")
                          for path in sorted(directory.rglob("*")) if path.is_symlink() or path.is_file())
-    # A finished run's top-level logs are archived as logs/<name>; if logs/ has its own copy, both must agree.
-    files += [(folder / name, "logs/" + name) for name in ("stdout.jsonl", "stderr.log") if (folder / name).exists()]
-    for path, name in files:
+    # All copies of a top-level stream must agree with the same decoded archive entry.
+    for name in run_transcripts.NAMES:
+        plain = folder / name
+        blocks = run_transcripts.packed_path(plain)
+        if plain.exists():
+            files.append((plain, "logs/" + name))
+        if blocks.exists():
+            files.append((run_transcripts.Transcript(blocks, packed=True), "logs/" + name))
+    for source, name in files:
+        path = source if isinstance(source, Path) else source.path
         if path.is_symlink():
             return False
         entry = entries.get(name)
-        if entry is None or file_fingerprint(path) != (entry["bytes"], entry["sha256"]):
+        if entry is None or file_fingerprint(source) != (entry["bytes"], entry["sha256"]):
             return False
     return True
 
@@ -974,6 +982,10 @@ def tidy_records(state: dict, private: Path, now: float, report: dict, *, apply:
         verified = False
         try:
             if any(name in covered_names for name in names):
+                for name in PACKED_TRANSCRIPTS:
+                    path = folder / name
+                    if name in names and (path.is_symlink() or not path.is_file()):
+                        raise ValueError("packed transcript is not a regular file")
                 published = (archive / LOCATOR_NAME).is_file() or archive.is_symlink()
                 if not published and RETIRED_MAILBOX in names:
                     raise ValueError("retired mailbox has no published archive")

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from house import housekeeping, mailbox, mailbox_archive, providers, work_metrics
+from house import housekeeping, mailbox, mailbox_archive, providers, run_transcripts, work_metrics
 from house.maintenance import FAILED_ATTEMPTS
 
 NOW = 10_000_000.0
@@ -42,6 +42,20 @@ class RecordRetentionTests(unittest.TestCase):
         housekeeping.tidy_records(self.state, self.private, NOW, report, apply=apply)
         return report
 
+    def pack_transcripts(self, folder, *, seal=True):
+        run_transcripts.initialize(folder)
+        contents = {}
+        for name in run_transcripts.NAMES:
+            plain = folder / name
+            contents[name] = plain.read_bytes()
+            with run_transcripts.packed_path(plain).open("ab") as output:
+                writer = run_transcripts.BlockWriter(output)
+                writer.write(contents[name], 1)
+                if seal:
+                    writer.write(b"", 0)
+            plain.unlink()
+        return contents
+
     def test_old_run_is_packed_then_spent_files_removed_and_kept_files_stay(self):
         folder = self.run_folder()
         report = self.tidy()
@@ -54,6 +68,70 @@ class RecordRetentionTests(unittest.TestCase):
         self.assertEqual(mailbox_archive.lookup_receipt(archive, format(1, "064x"))["response"], {"ok": True})
         self.assertIn("logs/stdout.jsonl", {e["name"] for e in mailbox_archive.list_entries(archive)})
         self.assertEqual(self.tidy()["records"]["runs"], 0)    # nothing left to do
+
+    def test_packed_only_logs_are_archived_and_retirement_can_resume(self):
+        folder = self.run_folder()
+        contents = self.pack_transcripts(folder)
+        shutil.rmtree(folder / "mailbox")
+        stdout, stderr = (run_transcripts.packed_path(folder / name) for name in run_transcripts.NAMES)
+        unlink = Path.unlink
+
+        def interrupt(path, *args, **kwargs):
+            if path == stderr:
+                raise PermissionError("interrupted log retirement")
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", interrupt):
+            self.assertEqual(self.tidy()["kept"], {"records only partly removed": 1})
+
+        self.assertFalse(stdout.exists())
+        self.assertTrue(stderr.is_file())
+        archive = mailbox_archive.archive_dir_for(folder)
+        for name, data in contents.items():
+            self.assertEqual(mailbox_archive.read_entry(archive, "logs/" + name), data)
+        self.assertEqual(self.tidy()["records"]["runs"], 1)
+        self.assertFalse(stderr.exists())
+        self.assertEqual(self.tidy()["records"]["runs"], 0)
+
+    def test_unsealed_packed_logs_are_kept(self):
+        folder = self.run_folder()
+        self.pack_transcripts(folder, seal=False)
+        logs = [run_transcripts.packed_path(folder / name) for name in run_transcripts.NAMES]
+        before = [path.read_bytes() for path in logs]
+
+        self.tidy()
+
+        self.assertEqual([path.read_bytes() for path in logs], before)
+        self.assertTrue((folder / "mailbox").is_dir())
+        self.assertTrue((folder / housekeeping.RECORDS_KEPT).is_file())
+        self.assertFalse((mailbox_archive.archive_dir_for(folder) / mailbox_archive.LOCATOR_NAME).exists())
+
+    def test_packed_log_differs_from_verified_archive(self):
+        folder = self.run_folder()
+        mailbox_archive.migrate_closed_run(folder)
+        (folder / "stdout.jsonl").write_bytes(b"a distinct complete stream\n")
+        self.pack_transcripts(folder)
+        stdout = run_transcripts.packed_path(folder / "stdout.jsonl")
+        before = stdout.read_bytes()
+
+        self.tidy()
+
+        self.assertEqual(stdout.read_bytes(), before)
+        self.assertTrue((folder / housekeeping.RECORDS_KEPT).is_file())
+
+    def test_linked_packed_log_is_kept_without_being_archived(self):
+        folder = self.run_folder()
+        self.pack_transcripts(folder)
+        stdout = run_transcripts.packed_path(folder / "stdout.jsonl")
+        outside = self.private / "elsewhere.blocks"
+        stdout.rename(outside)
+        stdout.symlink_to(outside)
+
+        self.tidy()
+
+        self.assertTrue(stdout.is_symlink())
+        self.assertTrue((folder / housekeeping.RECORDS_KEPT).is_file())
+        self.assertFalse((mailbox_archive.archive_dir_for(folder) / mailbox_archive.LOCATOR_NAME).exists())
 
     def test_receipts_remain_readable_during_retirement_and_after_retry(self):
         folder = self.run_folder()
