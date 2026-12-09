@@ -27,6 +27,33 @@ draw();
 class CouncilRoomLinksTests(unittest.TestCase):
     run_renderer = council.CouncilRoomAndFiltersTests.run_renderer
 
+    def test_rules_in_force_opens_the_charter_at_the_viewed_moment(self):
+        self.run_renderer(SETUP + r"""
+assert.equal(link('council-rules-in-force'),undefined);
+const charter={id:'charter',name:'The Charter Room',status:'closed'};
+frame.rooms.push(charter);
+draw();
+assert.equal(link('council-rules-in-force'),undefined);
+charter.status='open';
+frame.voting.proposals.push({...proposal('active','Rule in force here'),status:'enacted'});
+data.frames[1].voting.proposals[0].status='enacted';
+drawHouse=dormControls=()=>{};
+roomPanel=()=>{
+  nodes['room-content'].replaceChildren();
+  renderCharterRoom(nodes['room-content']);
+};
+draw();
+link('council-rules-in-force').dispatch('click');
+assert.equal(selected,'charter');
+assert.equal(window.location.hash,'#room/charter');
+assert.equal(frame.seq,2);
+assert.equal(current,false);
+assert.equal(document.activeElement,link('charter-rules-heading'));
+assert.match(text(nodes['room-content']),/Rules in force at event 2/);
+assert.match(text(nodes['room-content']),/Rule in force here/);
+assert.doesNotMatch(text(nodes['room-content']),/Future secret/);
+""")
+
     def test_live_record_link_works_as_a_direct_address(self):
         self.run_renderer("const routeToView=showViewForHash;\n" + SETUP + r"""
 current=true;
