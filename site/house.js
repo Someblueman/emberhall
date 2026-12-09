@@ -2333,10 +2333,10 @@ function visibleScars() {
   effectiveTasks().filter(t=>t.expired).forEach(t=>{const id=`lease:${t.id}:${t.generation}`;if(!marks.some(s=>s.id===id))marks.push({id,room:"workshop",kind:"expired",title:"A lease ran out",detail:t.title,task:t.id,sequence:frame.seq,basis:"Inferred from the observation clock; fate unconfirmed",mended:false});});
   return marks;
 }
-function choose(room) {
+function choose(room,address) {
   if(room==="bench")clearRepairLinkScope();
   if(typeof window!=="undefined") {
-    const fragment=room?`#room/${encodeURIComponent(room)}`:"#house-view";
+    const fragment=address||(room?`#room/${encodeURIComponent(room)}`:"#house-view");
     if(window.location?.hash!==fragment)window.history?.pushState(null,"",fragment);
   }
   const destination=frame.rooms.find(entry=>entry.id===room);
@@ -2905,7 +2905,7 @@ function boundedRoomReturn(content,trail,room,label,id,restore) {
     restore();selectedFloor=frame.rooms?.find(item=>item.id===room)?.floor??0;
     // The successful selection already painted the event; choose repaints the
     // restored room state. Avoid a third full page paint before restoring focus.
-    choose(room);workshopFocus(trail.target,true);
+    choose(room,trail.address);workshopFocus(trail.target,true);
   }));
   back.id=id;
   html("p","small",`Return to your place at event ${trail.sequence}.`,content);
@@ -5479,7 +5479,7 @@ function renderChronicleReturn(detail) {
     index=sourceIndex;frame=data.frames[index];
     current=trail.current&&index===data.frames.length-1;
     chronicleState={...trail.state,opened:new Set(trail.state.opened)};
-    selectedFloor=room.floor??0;choose("chronicle");
+    selectedFloor=room.floor??0;choose("chronicle",trail.address);
     // Update the clock and other views as well as the room card.
     render();workshopFocus(trail.target,true);
   });
@@ -5503,6 +5503,11 @@ function renderChronicleRoom(content) {
     .filter(chronicleEventVisible)
     .map(event=>({...event,roomId:room.id,roomName:event.name||room.name})))
     .sort((a,b)=>a.sequence-b.sequence||a.roomId.localeCompare(b.roomId));
+  if(entries.length) {
+    const checklist=html("a","room-shelf-link","Keyboard checklist for the three rooms",panel);
+    checklist.id="chronicle-keyboard-checklist";
+    checklist.href="chronicle/index.html#keyboard-checklist";
+  }
   const construction=new Map();
   for(const event of entries) {
     if(event.kind==="room-plan"||event.kind==="room-repurpose") {
@@ -5522,18 +5527,20 @@ function renderChronicleRoom(content) {
     const browse=html("a","room-shelf-link","See all room changes",html("p","small",undefined,panel));
     browse.href="#room/chronicle";
   }
-  const filters=html("div","",undefined,panel);
+  const filters=html("div","workshop-explorer",undefined,panel);
+  filters.setAttribute("role","search");
+  filters.setAttribute("aria-label","Recorded room changes");
   filters.hidden=Boolean(linkedEvent);
   const searchRow=html("div","workshop-search",undefined,filters);
   const searchLabel=html("label","small","Find a room change",searchRow);
   const search=html("input","",undefined,searchLabel);search.id="chronicle-search";search.type="search";
-  searchLabel.setAttribute("for",search.id);search.placeholder="Event number, room, or words from the record";
+  searchLabel.setAttribute("for",search.id);search.placeholder="Event number, room or keywords";
   search.value=chronicleState.query;search.setAttribute("aria-describedby","chronicle-results");
   search.addEventListener("input",()=>{chronicleState.query=search.value;chronicleState.page=0;draw();});
   const clear=workshopButton(searchRow,"Clear search",()=>{
     chronicleState.query="";search.value="";chronicleState.page=0;draw();search.focus({preventScroll:true});
   });clear.id="chronicle-clear";
-  const controls=html("div","counting-controls",undefined,filters);
+  const controls=html("div","workshop-filters",undefined,filters);
   const roomLabel=html("label","small","Room",controls);
   const filter=html("select","",undefined,roomLabel);filter.id="chronicle-room";
   roomLabel.htmlFor=filter.id;
@@ -5566,7 +5573,7 @@ function renderChronicleRoom(content) {
   });
   reset.id="chronicle-reset-filters";
   const results=html("p","small",undefined,panel);results.id="chronicle-results";results.setAttribute("role","status");
-  const list=html("div","chronicle-entries",undefined,panel);list.id="chronicle-entries";list.tabIndex=-1;
+  const list=html("div","chronicle-entries room-page-results",undefined,panel);list.id="chronicle-entries";list.tabIndex=-1;
   list.setAttribute("role","region");list.setAttribute("aria-label","Recorded room changes");
   list.setAttribute("aria-describedby",results.id);
   search.addEventListener("keydown",event=>{
@@ -5576,9 +5583,12 @@ function renderChronicleRoom(content) {
     list.scrollIntoView({block:"start"});
   });
   const pages=html("div","workshop-pages",undefined,panel);
-  const previous=html("button","quiet-button","Previous changes",pages);previous.id="chronicle-previous";previous.type="button";
-  const next=html("button","quiet-button","Next changes",pages);next.id="chronicle-next";next.type="button";
-  for(const button of [previous,next])button.setAttribute("aria-controls",list.id);
+  pages.setAttribute("data-room-pager","");
+  pages.setAttribute("role","group");pages.setAttribute("aria-label","Room change pages");
+  const previous=html("button","workshop-button","Previous changes",pages);previous.id="chronicle-previous";previous.type="button";
+  const pagePosition=html("span","small",undefined,pages);
+  const next=html("button","workshop-button","Next changes",pages);next.id="chronicle-next";next.type="button";
+  for(const control of [filter,kind,order,clear,reset,previous,next])control.setAttribute("aria-controls",list.id);
   function draw() {
     const query=workshopSearchText(chronicleState.query);
     const reference=/^(?:event )?([0-9]+)$/.exec(query);
@@ -5597,10 +5607,12 @@ function renderChronicleRoom(content) {
       return queryWords.every(word=>searchable.includes(word));
     });
     if(chronicleState.order==="newest")matches.reverse();
-    if(!linkedEvent)chronicleState.page=Math.max(0,Math.min(chronicleState.page,Math.ceil(matches.length/CHRONICLE_PAGE_SIZE)-1));
+    const pageCount=Math.ceil(matches.length/CHRONICLE_PAGE_SIZE);
+    if(!linkedEvent)chronicleState.page=Math.max(0,Math.min(chronicleState.page,pageCount-1));
     const start=linkedEvent?0:chronicleState.page*CHRONICLE_PAGE_SIZE;
     results.textContent=linkedEvent?`Room change at event ${linkedEvent}`:
       `${matches.length} of ${entries.length} recorded changes · ${matches.length?`${start+1}–${Math.min(start+CHRONICLE_PAGE_SIZE,matches.length)}`:"0"} shown · ${chronicleState.order==="newest"?"latest":"first"} change first`;
+    for(const reason of list.querySelectorAll?.("details")||[])rememberChronicleReason(reason);
     list.replaceChildren();
     if(!matches.length)html("p","empty-note",linkedEvent?"This room change is not recorded at the selected moment.":
       "No room changes match this selection at this moment. Clear search or choose All rooms; choose All changes to look again. No opening date is guessed.",list);
@@ -5626,8 +5638,10 @@ function renderChronicleRoom(content) {
             const follow=workshopButton(entry,"Follow the building work →",()=>{
               countingWorkTrail=null;
               chronicleWorkTrail={task:task.id,sequence:frame.seq,identity:boundedNavigation?publicationIdentity(data):null,current,target:follow.id,
+                address:linkedEvent?`#room/chronicle/event/${linkedEvent}`:undefined,
                 state:{...chronicleState,opened:new Set(chronicleState.opened)}};
               workshopState.selectedId=task.id;
+              openRoomReaders.add("workshop");
               selectedFloor=workshop.floor??0;choose("workshop");workshopFocus("workshop-detail",true);
             },"quiet-button");
             follow.id=`chronicle-work-${encodeURIComponent(event.roomId)}-${event.sequence}`;
@@ -5636,13 +5650,15 @@ function renderChronicleRoom(content) {
         } else html("p","small","The building task is named in this change, but its details are absent from this published moment.",entry);
       } else html("p","small","No building task was recorded on this change.",entry);
       if(event.reason) {
-        const reason=html("details","record-details",undefined,entry);
+        const reason=html("details","record-details room-marks",undefined,entry);
         const key=`${encodeURIComponent(event.roomId)}-${event.sequence}`;
         reason.dataset.chronicleReason=key;
         reason.open=chronicleState.opened.has(key);
         // Published openings carry the builder's evidence in the reason field.
         const label=event.kind==="room-open"?"Read what was built":"Read the recorded reason";
-        html("summary","",label,reason).id=`chronicle-reason-${key}`;
+        const summary=html("summary","",label,reason);
+        summary.id=`chronicle-reason-${key}`;
+        summary.setAttribute("aria-label",`${label}: ${event.roomName}, event ${event.sequence}`);
         reason.addEventListener("toggle",()=>rememberChronicleReason(reason));
         html("p","small",event.reason,reason);
       }
@@ -5681,7 +5697,8 @@ function renderChronicleRoom(content) {
       } else html("p","small","This event has no visitable frame in this publication; its recorded change is kept here.",entry);
     });
     previous.disabled=start===0;next.disabled=start+CHRONICLE_PAGE_SIZE>=matches.length;
-    pages.hidden=matches.length<=CHRONICLE_PAGE_SIZE;pages.setAttribute("style",pages.hidden?"display:none":"");
+    pages.hidden=pageCount<2;
+    pagePosition.textContent=pages.hidden?"":`Page ${chronicleState.page+1} of ${pageCount}`;
   }
   filter.addEventListener("change",()=>{chronicleState.room=filter.value;chronicleState.page=0;draw();});
   kind.addEventListener("change",()=>{chronicleState.kind=kind.value;chronicleState.page=0;draw();});

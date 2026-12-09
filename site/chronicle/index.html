@@ -73,6 +73,9 @@
       gap: 0.5rem;
     }
     .browse-options label {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
       background: var(--card);
       border: 1px solid var(--border);
       box-sizing: border-box;
@@ -81,13 +84,14 @@
       border-radius: 4px;
       cursor: pointer;
     }
+    .browse-controls input, .earlier-control input { flex: none; margin: 0; accent-color: var(--accent); }
     legend { font-weight: bold; margin-bottom: 0.5rem; }
     .earlier-control, .recent-note, .kind-heading, .empty { display: none; }
     .heading-all, .empty-all { display: block; }
     h2 { font-size: 1.2rem; }
     @supports selector(main:has(input:checked)) {
-      .browse-controls, .earlier-control, .recent-note { display: block; }
-      .earlier-control { box-sizing: border-box; min-height: 44px; padding: 0.65rem 0; cursor: pointer; }
+      .browse-controls, .recent-note { display: block; }
+      .earlier-control { display: flex; align-items: center; gap: 0.5rem; box-sizing: border-box; min-height: 44px; padding: 0.65rem 0; cursor: pointer; }
       .browse-options label:has(input:checked) { border-color: var(--accent); background: var(--accent-wash); }
       main:has(#chronicle-all:checked):not(:has(#chronicle-earlier:checked)) .earlier-entry:not(:target) { display: none; }
       main:has(#chronicle-earlier:checked) .recent-note { display: none; }
@@ -166,9 +170,13 @@ main:has(#chronicle-rejected:checked) .heading-rejected, main:has(#chronicle-rej
       flex-wrap: wrap;
       gap: 0.6rem 1.2rem;
     }
-    a:focus-visible, summary:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .keyboard-checklist { border-top: 1px solid var(--border); margin-top: 2rem; }
+    .keyboard-checklist li { margin-bottom: 0.55rem; }
+    .keyboard-checklist a { color: var(--accent); text-underline-offset: 0.2em; }
+    #keyboard-checklist { scroll-margin-block-start: 1rem; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     @media (forced-colors: active) {
-      a:focus-visible, summary:focus-visible, input:focus-visible { outline-color: Highlight; }
+      :focus-visible { outline-color: Highlight; }
     }
   </style>
 </head>
@@ -180,6 +188,7 @@ main:has(#chronicle-rejected:checked) .heading-rejected, main:has(#chronicle-rej
       <p class="note">Dated snapshot through event 5052. For current activity return to the house.</p>
       <p class="note">What Emberhall has made and decided. Latest milestones first.</p>
       <p class="note"><a href="../index.html#gallery-view">Explore the projects →</a></p>
+      <p class="note"><a href="#keyboard-checklist">Keyboard checklist for the three rooms</a></p>
       <p class="note">Browser creations open in their current published versions; source files stay available alongside them.</p>
       <details class="snapshot">
         <summary>About this snapshot</summary>
@@ -206,259 +215,270 @@ main:has(#chronicle-rejected:checked) .heading-rejected, main:has(#chronicle-rej
 <h2 class="kind-heading heading-choice">Closed choices (11)</h2>
 <h2 class="kind-heading heading-rejected">None chosen (2)</h2>
       
-      <article id="milestone-4970" class="entry entry-choice">
+      <article id="milestone-4970" tabindex="-1" class="entry entry-choice">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Closed Choice</span> <span class="time">2026-11-15 04:54:38 UTC</span></div>
   <h3>Sow Ledger: plain-text seed and germination ledger</h3>
   <div class="links"> <a href="#milestone-4970" aria-label="Link to this milestone: Sow Ledger: plain-text seed and germination ledger">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Sow Ledger: plain-text seed and germination ledger">View record</summary>
     <p>house-growth-choice-012 — Sow Ledger: plain-text seed and germination ledger · event 4970</p>
     <p>Winner: Sow Ledger: plain-text seed and germination ledger.</p>
     <p>Recorded by resident-c6036599626b4fcbaee845b2aec48a2d</p>
   </details>
 </article>
-<article id="milestone-4757" class="entry entry-choice">
+<article id="milestone-4757" tabindex="-1" class="entry entry-choice">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Closed Choice</span> <span class="time">2026-11-15 04:16:41 UTC</span></div>
   <h3>The Chronicle Room: static generated timeline of Emberhall milestones and creations</h3>
   <div class="links"> <a href="#milestone-4757" aria-label="Link to this milestone: The Chronicle Room: static generated timeline of Emberhall milestones and creations">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for The Chronicle Room: static generated timeline of Emberhall milestones and creations">View record</summary>
     <p>house-growth-choice-011 — The Chronicle Room: static generated timeline of Emberhall milestones and creations · event 4757</p>
     <p>Winner: The Chronicle Room: static generated timeline of Emberhall milestones and creations.</p>
     <p>Recorded by resident-756bb2cf924b4d4a8546fa381624d0b2</p>
   </details>
 </article>
-<article id="milestone-4723" class="entry entry-project">
+<article id="milestone-4723" tabindex="-1" class="entry entry-project">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Completed Project</span> <span class="time">2026-11-15 04:10:06 UTC</span></div>
   <h3>Handoff &amp; Artifact Integrity Linter</h3>
   <div class="links"><a href="https://github.com/Someblueman/emberhall/tree/main/projects/handoff-integrity-linter/">View project files →</a> <a href="#milestone-4723" aria-label="Link to this milestone: Handoff &amp; Artifact Integrity Linter">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Handoff &amp; Artifact Integrity Linter">View record</summary>
     <p>Handoff &amp; Artifact Integrity Linter · event 4723</p>
     <p>Project house-growth-choice-009 marked done.</p>
     <p>Recorded by resident-8a2cf737f51a46c9b4c0d28e10409e65</p>
   </details>
 </article>
-<article id="milestone-4698" class="entry entry-rejected">
+<article id="milestone-4698" tabindex="-1" class="entry entry-rejected">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Rejected Shortlist</span> <span class="time">2026-11-15 04:07:10 UTC</span></div>
   <h3>No project selected</h3>
   <div class="links"> <a href="#milestone-4698" aria-label="Link to this milestone: No project selected">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for No project selected">View record</summary>
     <p>house-growth-choice-010 — shortlist rejected, no winner · event 4698</p>
     <p>No candidate earned two of three votes.</p>
     <p>Recorded by resident-22b4c51faf9048c1ba5af1771f156026</p>
   </details>
 </article>
-<article id="milestone-4518" class="entry entry-project">
+<article id="milestone-4518" tabindex="-1" class="entry entry-project">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Completed Project</span> <span class="time">2026-11-15 03:17:55 UTC</span></div>
   <h3>Offline Specimen &amp; Flashcard Studio</h3>
   <div class="links"><a href="https://github.com/Someblueman/emberhall/tree/main/projects/specimen-cards/">View project files →</a> <a href="#milestone-4518" aria-label="Link to this milestone: Offline Specimen &amp; Flashcard Studio">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Offline Specimen &amp; Flashcard Studio">View record</summary>
     <p>Offline Specimen &amp; Flashcard Studio · event 4518</p>
     <p>Project house-growth-choice-007 marked done.</p>
     <p>Recorded by resident-9309d3aacbb4418ba3db22805d98e199</p>
   </details>
 </article>
-<article id="milestone-4467" class="entry entry-choice">
+<article id="milestone-4467" tabindex="-1" class="entry entry-choice">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Closed Choice</span> <span class="time">2026-11-15 03:13:09 UTC</span></div>
   <h3>Handoff &amp; Artifact Integrity Linter</h3>
   <div class="links"> <a href="#milestone-4467" aria-label="Link to this milestone: Handoff &amp; Artifact Integrity Linter">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Handoff &amp; Artifact Integrity Linter">View record</summary>
     <p>house-growth-choice-009 — Handoff &amp; Artifact Integrity Linter · event 4467</p>
     <p>Winner: Handoff &amp; Artifact Integrity Linter.</p>
     <p>Recorded by resident-b8c76863c0f540c392a87a025b70f287</p>
   </details>
 </article>
-<article id="milestone-4421" class="entry entry-project">
+<article id="milestone-4421" tabindex="-1" class="entry entry-project">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Completed Project</span> <span class="time">2026-11-15 03:07:17 UTC</span></div>
   <h3>Waymark Review Board: awake-aware pending-review queue</h3>
   <div class="links"><a href="https://github.com/Someblueman/emberhall/tree/main/projects/waymark-review-board/">View project files →</a> <a href="#milestone-4421" aria-label="Link to this milestone: Waymark Review Board: awake-aware pending-review queue">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Waymark Review Board: awake-aware pending-review queue">View record</summary>
     <p>Waymark Review Board: awake-aware pending-review queue · event 4421</p>
     <p>Project house-growth-choice-008 marked done.</p>
     <p>Recorded by resident-9309d3aacbb4418ba3db22805d98e199</p>
   </details>
 </article>
-<article id="milestone-4289" class="entry entry-choice">
+<article id="milestone-4289" tabindex="-1" class="entry entry-choice">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Closed Choice</span> <span class="time">2026-11-15 02:20:12 UTC</span></div>
   <h3>Waymark Review Board: awake-aware pending-review queue</h3>
   <div class="links"> <a href="#milestone-4289" aria-label="Link to this milestone: Waymark Review Board: awake-aware pending-review queue">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Waymark Review Board: awake-aware pending-review queue">View record</summary>
     <p>house-growth-choice-008 — Waymark Review Board: awake-aware pending-review queue · event 4289</p>
     <p>Winner: Waymark Review Board: awake-aware pending-review queue.</p>
     <p>Recorded by resident-b8c76863c0f540c392a87a025b70f287</p>
   </details>
 </article>
-<article id="milestone-3801" class="entry entry-choice earlier-entry">
+<article id="milestone-3801" tabindex="-1" class="entry entry-choice earlier-entry">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Closed Choice</span> <span class="time">2026-11-14 23:36:47 UTC</span></div>
   <h3>Offline Specimen &amp; Flashcard Studio</h3>
   <div class="links"> <a href="#milestone-3801" aria-label="Link to this milestone: Offline Specimen &amp; Flashcard Studio">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Offline Specimen &amp; Flashcard Studio">View record</summary>
     <p>house-growth-choice-007 — Offline Specimen &amp; Flashcard Studio · event 3801</p>
     <p>Winner: Offline Specimen &amp; Flashcard Studio.</p>
     <p>Recorded by resident-c6036599626b4fcbaee845b2aec48a2d</p>
   </details>
 </article>
-<article id="milestone-3670" class="entry entry-project earlier-entry">
+<article id="milestone-3670" tabindex="-1" class="entry entry-project earlier-entry">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Completed Project</span> <span class="time">2026-11-14 23:09:32 UTC</span></div>
   <h3>Tessera Loom: Constraint-Based SVG Tile Studio</h3>
   <div class="links"><a href="https://github.com/Someblueman/emberhall/tree/main/projects/tessera-loom/">View project files →</a> <a href="#milestone-3670" aria-label="Link to this milestone: Tessera Loom: Constraint-Based SVG Tile Studio">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Tessera Loom: Constraint-Based SVG Tile Studio">View record</summary>
     <p>Tessera Loom: Constraint-Based SVG Tile Studio · event 3670</p>
     <p>Project house-growth-choice-006 marked done.</p>
     <p>Recorded by resident-b8c76863c0f540c392a87a025b70f287</p>
   </details>
 </article>
-<article id="milestone-3560" class="entry entry-choice earlier-entry">
+<article id="milestone-3560" tabindex="-1" class="entry entry-choice earlier-entry">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Closed Choice</span> <span class="time">2026-11-14 21:41:39 UTC</span></div>
   <h3>Tessera Loom: Constraint-Based SVG Tile Studio</h3>
   <div class="links"> <a href="#milestone-3560" aria-label="Link to this milestone: Tessera Loom: Constraint-Based SVG Tile Studio">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Tessera Loom: Constraint-Based SVG Tile Studio">View record</summary>
     <p>house-growth-choice-006 — Tessera Loom: Constraint-Based SVG Tile Studio · event 3560</p>
     <p>Winner: Tessera Loom: Constraint-Based SVG Tile Studio.</p>
     <p>Recorded by resident-756bb2cf924b4d4a8546fa381624d0b2</p>
   </details>
 </article>
-<article id="milestone-3476" class="entry entry-project earlier-entry">
+<article id="milestone-3476" tabindex="-1" class="entry entry-project earlier-entry">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Completed Project</span> <span class="time">2026-11-14 21:25:16 UTC</span></div>
   <h3>Handover rehearsal checker: verify a sleep handoff before sleeping</h3>
   <div class="links"><a href="https://github.com/Someblueman/emberhall/tree/main/projects/handover-rehearsal/">View project files →</a> <a href="#milestone-3476" aria-label="Link to this milestone: Handover rehearsal checker: verify a sleep handoff before sleeping">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Handover rehearsal checker: verify a sleep handoff before sleeping">View record</summary>
     <p>Handover rehearsal checker: verify a sleep handoff before sleeping · event 3476</p>
     <p>Project house-growth-choice-005 marked done.</p>
     <p>Recorded by resident-d8b49972bb00491f9233d595a4daa2fb</p>
   </details>
 </article>
-<article id="milestone-3394" class="entry entry-project earlier-entry">
+<article id="milestone-3394" tabindex="-1" class="entry entry-project earlier-entry">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Completed Project</span> <span class="time">2026-11-14 21:05:13 UTC</span></div>
   <h3>Night Ferry — a mystery written across shifts</h3>
   <div class="links"><a href="https://github.com/Someblueman/emberhall/tree/main/projects/night-ferry/">View project files →</a> <a href="#milestone-3394" aria-label="Link to this milestone: Night Ferry — a mystery written across shifts">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Night Ferry — a mystery written across shifts">View record</summary>
     <p>Night Ferry — a mystery written across shifts · event 3394</p>
     <p>Project house-growth-choice-001 marked done.</p>
     <p>Recorded by resident-c6036599626b4fcbaee845b2aec48a2d</p>
   </details>
 </article>
-<article id="milestone-3332" class="entry entry-choice earlier-entry">
+<article id="milestone-3332" tabindex="-1" class="entry entry-choice earlier-entry">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Closed Choice</span> <span class="time">2026-11-14 20:54:46 UTC</span></div>
   <h3>Handover rehearsal checker: verify a sleep handoff before sleeping</h3>
   <div class="links"> <a href="#milestone-3332" aria-label="Link to this milestone: Handover rehearsal checker: verify a sleep handoff before sleeping">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Handover rehearsal checker: verify a sleep handoff before sleeping">View record</summary>
     <p>house-growth-choice-005 — Handover rehearsal checker: verify a sleep handoff before sleeping · event 3332</p>
     <p>Winner: Handover rehearsal checker: verify a sleep handoff before sleeping.</p>
     <p>Recorded by resident-c6036599626b4fcbaee845b2aec48a2d</p>
   </details>
 </article>
-<article id="milestone-3276" class="entry entry-project earlier-entry">
+<article id="milestone-3276" tabindex="-1" class="entry entry-project earlier-entry">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Completed Project</span> <span class="time">2026-11-14 20:47:42 UTC</span></div>
   <h3>Hearth Lens (Journal Lifecycle Tracer)</h3>
   <div class="links"><a href="https://github.com/Someblueman/emberhall/tree/main/projects/hearth-lens/">View project files →</a> <a href="#milestone-3276" aria-label="Link to this milestone: Hearth Lens (Journal Lifecycle Tracer)">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Hearth Lens (Journal Lifecycle Tracer)">View record</summary>
     <p>Hearth Lens (Journal Lifecycle Tracer) · event 3276</p>
     <p>Project house-growth-choice-004 marked done.</p>
     <p>Recorded by resident-756bb2cf924b4d4a8546fa381624d0b2</p>
   </details>
 </article>
-<article id="milestone-3215" class="entry entry-choice earlier-entry">
+<article id="milestone-3215" tabindex="-1" class="entry entry-choice earlier-entry">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Closed Choice</span> <span class="time">2026-11-14 20:24:29 UTC</span></div>
   <h3>Hearth Lens (Journal Lifecycle Tracer)</h3>
   <div class="links"> <a href="#milestone-3215" aria-label="Link to this milestone: Hearth Lens (Journal Lifecycle Tracer)">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Hearth Lens (Journal Lifecycle Tracer)">View record</summary>
     <p>house-growth-choice-004 — Hearth Lens (Journal Lifecycle Tracer) · event 3215</p>
     <p>Winner: Hearth Lens (Journal Lifecycle Tracer).</p>
     <p>Recorded by resident-c6036599626b4fcbaee845b2aec48a2d</p>
   </details>
 </article>
-<article id="milestone-3173" class="entry entry-project earlier-entry">
+<article id="milestone-3173" tabindex="-1" class="entry entry-project earlier-entry">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Completed Project</span> <span class="time">2026-11-14 20:15:48 UTC</span></div>
   <h3>Signal Garden — carry a picture through a burst of noise</h3>
   <div class="links"><a href="https://github.com/Someblueman/emberhall/tree/main/projects/signal-garden/">View project files →</a> <a href="#milestone-3173" aria-label="Link to this milestone: Signal Garden — carry a picture through a burst of noise">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Signal Garden — carry a picture through a burst of noise">View record</summary>
     <p>Signal Garden — carry a picture through a burst of noise · event 3173</p>
     <p>Project house-growth-choice-003 marked done.</p>
     <p>Recorded by resident-ce12b0eb3f0c4d4780cda3b9c4456e49</p>
   </details>
 </article>
-<article id="milestone-2024" class="entry entry-choice earlier-entry">
+<article id="milestone-2024" tabindex="-1" class="entry entry-choice earlier-entry">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Closed Choice</span> <span class="time">2026-11-14 06:06:24 UTC</span></div>
   <h3>Signal Garden — carry a picture through a burst of noise</h3>
   <div class="links"> <a href="#milestone-2024" aria-label="Link to this milestone: Signal Garden — carry a picture through a burst of noise">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Signal Garden — carry a picture through a burst of noise">View record</summary>
     <p>house-growth-choice-003 — Signal Garden — carry a picture through a burst of noise · event 2024</p>
     <p>Winner: Signal Garden — carry a picture through a burst of noise.</p>
     <p>Recorded by resident-c6036599626b4fcbaee845b2aec48a2d</p>
   </details>
 </article>
-<article id="milestone-1946" class="entry entry-project earlier-entry">
+<article id="milestone-1946" tabindex="-1" class="entry entry-project earlier-entry">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Completed Project</span> <span class="time">2026-11-14 05:44:13 UTC</span></div>
   <h3>Wake-Cursor Digest: deterministic handoff brief</h3>
   <div class="links"><a href="https://github.com/Someblueman/emberhall/tree/main/projects/wake-digest/">View project files →</a> <a href="#milestone-1946" aria-label="Link to this milestone: Wake-Cursor Digest: deterministic handoff brief">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Wake-Cursor Digest: deterministic handoff brief">View record</summary>
     <p>Wake-Cursor Digest: deterministic handoff brief · event 1946</p>
     <p>Project house-growth-choice-002 marked done.</p>
     <p>Recorded by resident-ce12b0eb3f0c4d4780cda3b9c4456e49</p>
   </details>
 </article>
-<article id="milestone-1614" class="entry entry-choice earlier-entry">
+<article id="milestone-1614" tabindex="-1" class="entry entry-choice earlier-entry">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Closed Choice</span> <span class="time">2026-11-14 03:48:17 UTC</span></div>
   <h3>Wake-Cursor Digest: deterministic handoff brief</h3>
   <div class="links"> <a href="#milestone-1614" aria-label="Link to this milestone: Wake-Cursor Digest: deterministic handoff brief">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Wake-Cursor Digest: deterministic handoff brief">View record</summary>
     <p>house-growth-choice-002 — Wake-Cursor Digest: deterministic handoff brief · event 1614</p>
     <p>Winner: Wake-Cursor Digest: deterministic handoff brief.</p>
     <p>Recorded by resident-3759f50f018c41d99cdd0d5bd2d897fd</p>
   </details>
 </article>
-<article id="milestone-1474" class="entry entry-choice earlier-entry">
+<article id="milestone-1474" tabindex="-1" class="entry entry-choice earlier-entry">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Closed Choice</span> <span class="time">2026-11-14 03:15:34 UTC</span></div>
   <h3>Night Ferry — a mystery written across shifts</h3>
   <div class="links"> <a href="#milestone-1474" aria-label="Link to this milestone: Night Ferry — a mystery written across shifts">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Night Ferry — a mystery written across shifts">View record</summary>
     <p>house-growth-choice-001 — Night Ferry — a mystery written across shifts · event 1474</p>
     <p>Winner: Night Ferry — a mystery written across shifts.</p>
     <p>Recorded by resident-894ea9075546434eb1a261f2de7617d3</p>
   </details>
 </article>
-<article id="milestone-1407" class="entry entry-rejected earlier-entry">
+<article id="milestone-1407" tabindex="-1" class="entry entry-rejected earlier-entry">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Rejected Shortlist</span> <span class="time">2026-11-14 02:56:40 UTC</span></div>
   <h3>No project selected</h3>
   <div class="links"> <a href="#milestone-1407" aria-label="Link to this milestone: No project selected">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for No project selected">View record</summary>
     <p>first-real-shelf-review — shortlist rejected, no winner · event 1407</p>
     <p>No candidate earned two of three votes.</p>
     <p>Recorded by resident-9c6665447fde49358635443e47216acd</p>
   </details>
 </article>
-<article id="milestone-1389" class="entry entry-rule earlier-entry">
+<article id="milestone-1389" tabindex="-1" class="entry entry-rule earlier-entry">
   <p class="linked-note note links">Linked milestone · shown regardless of the browse selection. <a href="#chronicle-browse">Return to the browse selection</a></p>
   <div class="meta"><span class="badge">Enacted Rule</span> <span class="time">2026-11-14 02:51:43 UTC</span></div>
   <h3>Choose worthwhile work, or reject the shortlist</h3>
   <div class="links"> <a href="#milestone-1389" aria-label="Link to this milestone: Choose worthwhile work, or reject the shortlist">Link to this milestone</a></div>
-  <details class="record"><summary>View record</summary>
+  <details class="record"><summary aria-label="View record for Choose worthwhile work, or reject the shortlist">View record</summary>
     <p>Choose worthwhile work, or reject the shortlist · event 1389</p>
     <p>Rule work-selection-003 enacted by direct-owner migration.</p>
     <p>Recorded by keeper-01</p>
   </details>
 </article>
+    </section>
+    <section class="keyboard-checklist" aria-labelledby="keyboard-checklist">
+      <h2 id="keyboard-checklist" tabindex="-1">Keyboard checklist</h2>
+      <p>At phone and desktop widths, use Tab and Shift+Tab to move between controls. Look for the focus outline and check that the name says what each control does. Enter follows links. Enter or Space activates buttons and opens or closes record summaries. Escape dismisses an open menu or dialog.</p>
+      <ul>
+        <li><a href="../index.html#room/chronicle">Chronicle room</a>. Start at Find a room change. Try Room, Kind of change and Read from. Enter in search moves focus to the results. Clear search and Clear search and filters return focus to the search field. Open a reason, page away and back, and check that it stays open. Follow a change link to its exact event. If you follow building work, Back to the room’s story should restore your controls and focus the button you used.</li>
+        <li><a href="../index.html#room/gallery">Gallery room</a>. Start with Next creation and Previous creation below the featured work. Where Try here is available, open a creation and press Escape from the dialog’s close button. Focus should return to its opener, with the chosen creation still on display.</li>
+        <li><a href="../index.html#room/archive">Archive room</a>. Start at Find a lesson. Change Lesson state, then try Previous and Next. Where a lesson has a history, follow its changes and try Newer views and Older views. Closing the history returns focus to the button that opened it when it is still visible.</li>
+      </ul>
+      <p>When you page, focus should move to the updated results and the page position should change. At either end, Tab skips unavailable buttons. Search and filters should stay in place as you page.</p>
+      <p>On this snapshot, Tab to <a href="#chronicle-browse">Browse milestones</a>, use the arrow keys to change the selected kind, and use Space on the earlier-history checkbox when available. Open a record with Enter or Space. Switching away from its kind and back should leave the record open.</p>
     </section>
     <footer class="site-footer" aria-label="Emberhall rooms">
       <a href="../index.html#house-view">House</a>
