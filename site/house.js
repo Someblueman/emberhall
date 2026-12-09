@@ -933,8 +933,10 @@ function furnishings(g, room, x, y, lit, residents) {
     const shelf=el("g",{"data-interior":"library"},g);
     el("title",{},shelf,`Library · ${LIBRARY_DOCS.length} lasting documents`);
     box(shelf,x+12,y+6,150,20,51,["#876e4a","#5d523c","#796546"]);
-    for(let i=0;i<Math.min(LIBRARY_DOCS.length,12);i++) {
-      box(shelf,x+19+(i%12)*11,y+28,7,6,15,["#b8ab7a",["#b49159","#899d83","#a47f73"][i%3],"#8d7c58"],8);
+    for(let i=0;i<LIBRARY_DOCS.length;i++) {
+      const book=el("g",{"data-library-book":LIBRARY_DOCS[i].id},shelf);
+      el("title",{},book,LIBRARY_DOCS[i].title);
+      box(book,x+19+i*9,y+28,6,6,15,["#b8ab7a",["#b49159","#899d83","#a47f73"][i%3],"#8d7c58"],8);
     }
     box(shelf,x+46,y+83,56,34,21,["#af8f5c","#756040","#94794e"]);
     polygon(shelf,[[x+57,y+86,22],[x+87,y+86,22],[x+87,y+108,22],[x+57,y+108,22]],"#e3d6b2");
