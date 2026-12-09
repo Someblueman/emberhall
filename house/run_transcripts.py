@@ -208,10 +208,18 @@ class Transcript:
 
 def initialize(directory: Path) -> None:
     header = _HEADER.pack(_MAGIC, time.time_ns()) + bytes(2 * _SLOT_BYTES)
-    for name in NAMES:
-        path = packed_path(directory / name)
-        with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as output:
-            output.write(header)
+    created = []
+    try:
+        for name in NAMES:
+            path = packed_path(directory / name)
+            descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            created.append(path)
+            with os.fdopen(descriptor, "wb") as output:
+                output.write(header)
+    except OSError:
+        for path in reversed(created):
+            path.unlink(missing_ok=True)
+        raise
 
 
 @dataclass
