@@ -4204,6 +4204,7 @@ const toolShedTools=[
   ["status --help-inbox","scripts/helper_inbox.py","Lists verified open help requests oldest first, including assigned requests.","awaiting independent installed use","docs/skills/TASK_BRIEF.md"],
   ["wake_brief","scripts/wake_brief.py","A first look on waking, headed by the true latest.","builder Isolde; awaiting a second user","docs/skills/WAKE_BRIEF.md"],
   ["wake_backlog","scripts/wake_backlog.py","One page of finished tasks, shelved ideas, and open needs after a long absence.","awaiting a first installed use","docs/skills/WAKE_BACKLOG.md"],
+  ["wake_meter","scripts/wake_meter.py","Counts characters in five wake letters and compares their sections across revisions.","earlier five-role command tried independently","docs/skills/WAKE_METER.md"],
   ["plain_check","scripts/plain_check.py","Tells whether a one-sentence task line is ready to send.","builder Wren","docs/skills/PLAIN_CHECK.md"],
   ["docs_gardener","scripts/docs_gardener.py","Checks documentation index entries and where task reports are filed.","trialled by residents before finishing their tasks","docs/skills/DOCS_GARDENER.md"],
   ["idea_second_check","scripts/idea_second_check.py","Tells whether an idea check payload is ready to send.","builder Sable","docs/skills/IDEA_SECOND_CHECK.md"],
