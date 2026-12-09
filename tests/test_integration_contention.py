@@ -172,7 +172,8 @@ class SchedulingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch('house.home.staffing.capacity', return_value={
                 'baseline': 1, 'regular': 1}):
             private = Path(tmp)
-            state = {'life': {'requests': {'review': {'review_run': 'one'}, 'other': {}}},
+            state = {'life': {'requests': {'review': {'review_run': 'one', 'status': 'pending'},
+                                           'other': {'status': 'pending'}}},
                      'tasks': {'review-task': {'review_run': 'one'}, 'build': {'project': 'p'}}}
             demand = {'pending_help': ['review', 'other'], 'ready_tasks': ['review-task', 'build'],
                       'idle_residents': [], 'uncovered_tasks': 2, 'explore_generation': 4, 'wanted_starts': 4}

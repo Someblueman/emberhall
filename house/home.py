@@ -220,18 +220,23 @@ def pending_contributions(private: Path, *, requests: dict | None = None,
 
 def review_demand(state: dict, demand: dict, private: Path, busy: bool, deferred=()) -> dict:
     """Filter review demand before choosing a help request or other work."""
-    from .source_delivery import review_result
+    from .source_delivery import active_reviewers, review_result, review_target
     from .providers import routes_changed
     # Since the Steward's migration of 30 November a reviewer may start while another review integrates: its
     # own integration waits its turn for the integration lock.
     holding = busy and not routes_changed(state)
+    tasks = state["tasks"]
+    reviewers = active_reviewers(state)
+
     def blocked(item):
         target = item.get("review_run")
-        return target is not None and (holding or review_result(private, target))
+        return (review_target(item, tasks) in reviewers
+                or (target is not None and (holding or review_result(private, target))))
+
     demand["pending_help"] = [key for key in demand["pending_help"]
         if key not in deferred and not blocked(state["life"]["requests"][key])]
     demand["ready_tasks"] = [key for key in demand["ready_tasks"]
-        if not blocked(state["tasks"][key])]
+        if not blocked(tasks[key])]
     from . import ballot_work
     demand["uncovered_task_ids"] = ballot_work.uncovered(state, demand["ready_tasks"], demand["idle_residents"])
     demand["uncovered_tasks"] = len(demand["uncovered_task_ids"])
@@ -2187,22 +2192,14 @@ class Coordinator:
                     assignment += "After your assigned work, or if it is unavailable, use your house focus.\n"
             assignment += focus_prompt(state, self.focus, at=max(time.time(), state["at"]), slim=slim)
         assignment += public_hearth
-        from .source_delivery import integration_inflight
+        from .source_delivery import active_reviewers, integration_inflight
         requests = None
         if providers.review_queue_changed(state):
             requests = state.get("life", {}).get("requests", {})
         candidates = []
         if not integration_inflight(self.record, self.private):
-            assigned_elsewhere = set()
-            if requests:
-                life = state.get("life", {})
-                runs = life.get("runs", {})
-                assigned_elsewhere = {
-                    request["review_run"] for request in requests.values()
-                    if "review_run" in request and request["status"] == "assigned"
-                    and (reviewer := runs.get(request.get("run"), {})).get("status") == "active"
-                    and reviewer.get("resident") != resident
-                }
+            assigned_elsewhere = {target for target, reviewer in active_reviewers(state).items()
+                                  if reviewer != resident} if requests else set()
             candidates = pending_contributions(self.private, requests=requests,
                                                skip_unreadable=providers.help_backoff_changed(state))
             candidates = [candidate for candidate in candidates if candidate["run"] not in assigned_elsewhere]

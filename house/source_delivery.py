@@ -80,23 +80,35 @@ def source_prerequisite_pending(record, state: dict, run: str) -> bool:
         return True
 
 
+def review_target(item: dict, tasks: dict) -> str | None:
+    """Find the stopped contribution named directly or by an unfinished review task."""
+    if "review_run" in item:
+        return item["review_run"]
+    task = tasks.get(item.get("task"), {})
+    if task.get("status") in {"open", "claimed"}:
+        return task.get("review_run")
+    return None
+
+
 def active_reviewers(state: dict) -> dict[str, str]:
     """Return each contribution's earliest active assigned reviewer."""
     life = state.get("life", {})
     runs = life.get("runs", {})
-    first = {}
-    for request in life.get("requests", {}).values():
-        target = request.get("review_run")
-        if target is None or request["status"] != "assigned":
-            continue
-        run = request.get("run")
-        if run is None:
-            continue  # A legacy request with no reviewer run proves no standing reviewer.
-        run = runs.get(run)
-        if run is None or run["status"] != "active":
-            continue
+    tasks = state.get("tasks", {})
+    first: dict[str, dict] = {}
+
+    def remember(target: str | None, run: dict) -> None:
+        if target is None or run.get("status") != "active":
+            return
         if target not in first or run["started_sequence"] < first[target]["started_sequence"]:
             first[target] = run
+
+    for request in life.get("requests", {}).values():
+        if request["status"] == "assigned":
+            remember(review_target(request, tasks), runs.get(request.get("run"), {}))
+    for run in runs.values():
+        if run["status"] == "active" and "task" in run:
+            remember(review_target(run, tasks), run)
     return {target: run["resident"] for target, run in first.items()}
 
 
