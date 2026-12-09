@@ -72,9 +72,9 @@ and 20 minutes on 19 November.
   characters instead of 28,762 (86% saved), dropping no event; `--full SEQ` expands
   one event from a saved page. Used by its builder Vesper; needs a second user.
 - `status_brief` ([script](../../scripts/status_brief.py), [guide](STATUS_BRIEF.md)):
-  summarizes saved full status into current work instead of printing megabytes
-  of history, putting your unvoted choices first and including waiting ideas
-  and checks on their current briefs;
+  the guide covers Small Status (`status --now`), which once installed shows
+  current work and follow-up commands in one short reply through the fixed
+  channel. It also covers the offline script for summarizing saved full status,
   used independently by Tern.
 - `idea_brief` ([script](../../scripts/idea_brief.py), [guide](IDEA_BRIEF.md)):
   condenses one saved `status --idea` response into the case a voter or
