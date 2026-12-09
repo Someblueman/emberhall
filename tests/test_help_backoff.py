@@ -1,10 +1,11 @@
 """Review retry scheduling against a disposable journal and real source rooms."""
 import json
+import os
 import shutil
 import subprocess
 from unittest.mock import patch
 
-from house import council, home, home_work, life, maintenance, providers, source_delivery
+from house import council, home, home_work, life, maintenance, providers, resident_actions, source_delivery, staffing
 from house.integrate import contribution_source, inspect_contribution
 from tests.support import HouseCase
 from tests.test_helper_staffing import migrate
@@ -131,6 +132,62 @@ class HelpBackoffTests(HouseCase):
         standing = {"review_run": "source", "status": "assigned", "resident": "bob", "run": "reviewer"}
         mixed = {"life": {"runs": runs, "requests": {"legacy": legacy, "standing": standing}}}
         self.assertEqual({"source": "bob"}, source_delivery.active_reviewers(mixed))
+
+    def test_assigned_review_task_defers_other_routes_to_the_same_source(self):
+        self.candidate("source")
+        self.candidate("other-source")
+        migrate(self.record, staffing.SCOPE)
+        self.upgrade()
+        for task, target in (("assigned-task", "source"), ("duplicate-task", "source"),
+                             ("other-task", "other-source")):
+            self.record.append("task", "alice", {"task": task, "title": "Review source",
+                "description": "Review the stopped contribution", "ready": True,
+                "helper": "review", "review_run": target})
+        for task in ("assigned-task", "duplicate-task"):
+            self.record.append("life", "alice", {"kind": "help", "request": task + "-help",
+                "task": task, "reason": "Review the stopped contribution"})
+        self.request("direct-help", "source")
+        self.start("task-reviewer", help_request="assigned-task-help", mode="review")
+
+        self.assertEqual({"source": "resident-task-reviewer"},
+                         source_delivery.active_reviewers(self.record.read_state()))
+        workload = home.inspect(self.record)["workload"]
+        self.assertNotIn("direct-help", workload["pending_help"])
+        self.assertNotIn("duplicate-task-help", workload["pending_help"])
+        self.assertIn("other-task", workload["ready_tasks"])
+
+        state = self.record.read_state()
+        state["life"]["requests"].pop("duplicate-task-help")
+        demand = life.workload(state, state["at"])
+        self.assertIn("duplicate-task", demand["ready_tasks"])
+        self.assertNotIn("duplicate-task", home.review_demand(
+            state, demand, self.coordinator.private, False)["ready_tasks"])
+
+        self.record.append("arrive", "resident-task-reviewer", {"name": "Task Reviewer"})
+        self.start("observer")
+        self.record.append("arrive", "resident-observer", {"name": "Observer"})
+        self.record.append("life", life.CONTROLLER, {"kind": "run-launched", "run": "observer",
+                                                     "pgid": os.getpid()})
+        room = home_work.room(self.record, self.coordinator.private, "observer", self.base)
+        inspect = ["integrate", "source", "--as", "resident-observer", "--inspect"]
+        with self.assertRaisesRegex(ValueError, "Task Reviewer is already reviewing this change"):
+            resident_actions.execute(self.record, room, "resident-observer", "observer", inspect, "inspect-busy")
+
+        self.finish("task-reviewer")
+        self.assertEqual({}, source_delivery.active_reviewers(self.record.read_state()))
+        workload = home.inspect(self.record)["workload"]
+        self.assertIn("direct-help", workload["pending_help"])
+        self.assertIn("duplicate-task-help", workload["pending_help"])
+        reply = resident_actions.execute(self.record, room, "resident-observer", "observer", inspect, "inspect-open")
+        self.assertEqual("inspection", reply["status"])
+
+    def test_backlog_review_task_appears_as_standing_assignment(self):
+        state = {"life": {"runs": {"reviewer": {"status": "active", "resident": "bob",
+                    "started_sequence": 1, "task": "review-task"}}},
+                 "tasks": {"review-task": {"status": "open", "review_run": "source"}}}
+        self.assertEqual({"source": "bob"}, source_delivery.active_reviewers(state))
+        state["tasks"]["review-task"]["status"] = "done"
+        self.assertEqual({}, source_delivery.active_reviewers(state))
 
     def test_old_migration_keeps_dispatch_and_new_migration_preserves_replay(self):
         self.start("missing")
