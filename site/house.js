@@ -5357,6 +5357,7 @@ function renderSalvageRoom(content) {
   const result=html("p","salvage-result","",bench);result.id="salvage-result";result.setAttribute("role","status");
   const controls=html("div","salvage-controls",undefined,bench);
   const next=html("button","quiet-button","Next file →",controls);next.id="salvage-next";next.type="button";
+  const retry=html("button","quiet-button",undefined,controls);retry.id="salvage-retry";retry.type="button";
   const reset=html("button","quiet-button","Start again",controls);reset.id="salvage-reset";reset.type="button";
   const links=html("p","small",undefined,bench);
   const worksheet=html("a","room-shelf-link","Read the complete recovery worksheet ↗",links);
@@ -5383,6 +5384,14 @@ function renderSalvageRoom(content) {
   record.setAttribute("aria-labelledby",recordTitle.id);
   html("p","small","Your latest decision for each practice file, kept only while this page stays open. Review a file to change your answer. A matching fingerprint does not establish where a copy came from.",record);
   const decisions=html("ol","salvage-decisions",undefined,record);
+  let fileToRetry=-1;
+  function visitFile(index) {
+    salvagePractice.index=index;
+    draw();
+    const target=$(`salvage-file-${index}`);
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView?.({block:"nearest"});
+  }
   function draw(fingerprintsOpen=detail.querySelector?.("#salvage-fingerprints")?.open??salvagePractice.fingerprintsOpen) {
     salvagePractice.fingerprintsOpen=fingerprintsOpen;
     const item=salvageCases[salvagePractice.index],answer=salvagePractice.answers[item.target];
@@ -5390,6 +5399,9 @@ function renderSalvageRoom(content) {
     const tried=salvageCases.filter(c=>salvagePractice.answers[c.target]).length;
     progress.textContent=tried?`Your practice: ${completed} of 6 decisions right${tried>completed?` · ${tried-completed} to look at again`:""} · 3 other files already intact`
       :"Your turn: 6 practice files are waiting for your decision · 3 other files already intact";
+    fileToRetry=salvageCases.findIndex(entry=>salvagePractice.answers[entry.target]?.correct===false);
+    retry.hidden=fileToRetry<0;
+    retry.textContent=retry.hidden?"":`Try file ${fileToRetry+1} again`;
     strip.replaceChildren();detail.replaceChildren();
     salvageCases.forEach((entry,i)=>{
       const done=salvagePractice.answers[entry.target]?.correct;
@@ -5438,18 +5450,12 @@ function renderSalvageRoom(content) {
       const review=html("button","quiet-button",`Review file ${i+1}`,row);
       review.id=`salvage-review-${i}`;review.type="button";
       review.setAttribute("aria-label",`Review ${entry.target}, practice file ${i+1}`);
-      review.addEventListener("click",()=>{
-        salvagePractice.index=i;draw();const target=$("salvage-file-"+i);
-        target?.focus({preventScroll:true});target?.scrollIntoView?.({block:"nearest"});
-      });
+      review.addEventListener("click",()=>visitFile(i));
     });
   }
-  next.addEventListener("click",()=>{
-    salvagePractice.index=(salvagePractice.index+1)%salvageCases.length;
-    draw();
-    const target=$("salvage-file-"+salvagePractice.index);
-    target?.focus({preventScroll:true});
-    target?.scrollIntoView?.({block:"nearest"});
+  next.addEventListener("click",()=>visitFile((salvagePractice.index+1)%salvageCases.length));
+  retry.addEventListener("click",()=>{
+    if(fileToRetry>=0)visitFile(fileToRetry);
   });
   reset.addEventListener("click",()=>{salvagePractice={index:0,answers:{},fingerprintsOpen:false};draw(false);reset.focus({preventScroll:true});});
   draw();

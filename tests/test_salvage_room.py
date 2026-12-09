@@ -75,6 +75,36 @@ for(const status of ['open','closed','construction',null]) {
 }
 ''')
 
+    def test_retry_visits_only_incorrect_choices_in_file_order(self):
+        self.run_js(r'''
+renderSalvageRoom(root);
+const retry=find('salvage-retry');
+assert.equal(retry.hidden,true);
+click('salvage-file-2');
+click('salvage-choice-3'); // A matching copy survives.
+click('salvage-file-0');
+click('salvage-choice-2'); // A matching copy survives here, too.
+click('salvage-file-1'); // Leave this file unanswered.
+assert.equal(retry.textContent,'Try file 1 again');
+assert.equal(retry.hidden,false);
+click(retry.id);
+assert.equal(document.activeElement,find('salvage-file-0'));
+assert.equal(find('salvage-choice-2').attrs['aria-pressed'],'true');
+click('salvage-choice-0');
+assert.equal(retry.textContent,'Try file 3 again');
+click(retry.id);
+assert.equal(document.activeElement,find('salvage-file-2'));
+assert.equal(find('salvage-choice-3').attrs['aria-pressed'],'true');
+click('salvage-choice-0');
+assert.equal(retry.hidden,true);
+assert.match(text(find('salvage-progress')),/2 of 6 decisions right/);
+click('salvage-choice-3');
+assert.equal(retry.hidden,false);
+click('salvage-reset');
+assert.equal(retry.hidden,true);
+assert.equal(document.activeElement,find('salvage-reset'));
+''')
+
     def test_full_fingerprint_comparison_persists_without_answering(self):
         self.run_js(r''' 
 renderSalvageRoom(root);
