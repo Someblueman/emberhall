@@ -4858,11 +4858,24 @@ function renderRestoreRoom(content, current) {
     const result=html("p","small",undefined,panel);
     result.id="restore-saved-event-result";
     result.setAttribute("role","status");
+    let firstOmitted=null;
+    const visit=workshopButton(panel,"",()=>{
+      if(firstOmitted===null)return;
+      jumpToSequence(firstOmitted,()=>{
+        $("event-label")?.setAttribute("tabindex","-1");
+        workshopFocus("event-label",true);
+      });
+    });
+    visit.id="restore-first-omitted-event";
     function compare() {
       const value=input.value.trim();
       const savedEvent=Number(value);
+      const valid=/^\d+$/.test(value)&&Number.isSafeInteger(savedEvent)&&savedEvent>0;
+      firstOmitted=valid&&savedEvent<publishedEvent&&hasPublishedSequence(savedEvent+1)?savedEvent+1:null;
+      visit.hidden=firstOmitted===null;
+      if(firstOmitted!==null)visit.textContent=`Open the first missing event (${firstOmitted})`;
       if(!value)result.textContent="Enter the event count from the saved copy record to see what a restore would leave out.";
-      else if(!/^\d+$/.test(value)||!Number.isSafeInteger(savedEvent)||savedEvent<1)
+      else if(!valid)
         result.textContent="Enter a positive whole event number using digits only.";
       else if(savedEvent>publishedEvent)
         result.textContent=`The saved copy ends at event ${savedEvent}, after the latest published event.`;

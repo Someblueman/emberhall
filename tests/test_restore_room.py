@@ -114,33 +114,51 @@ for(const status of ['open','closed','construction',null]) {
 redraw(`
 const restoreRoom={id:'restore',name:'The Restore Room',status:'open'};
 const moment=seq=>({seq,at:1000+seq,rooms:[restoreRoom],residents:[],tasks:[],scars:[],runs:[]});
-frame=moment(100);data={frames:[frame]};index=0;current=true;selected='restore';
+frame=moment(100);data={frames:[moment(91),frame]};index=1;current=true;selected='restore';
 roomPanel=()=>{const host=$('room-content');host.replaceChildren();renderRestoreRoom(host,current);};
-render=()=>{frame=data.frames[index];roomPanel();};
+render=()=>{frame=data.frames[index];$('event-label').textContent=String(frame.seq);roomPanel();};
 roomPanel();
 `);
 const field=()=>document.getElementById('restore-saved-event');
 const result=()=>document.getElementById('restore-saved-event-result');
+const visit=()=>document.getElementById('restore-first-omitted-event');
 const enter=value=>{field().value=value;field().dispatchEvent('input');return result().textContent;};
 assert.equal(result().getAttribute('role'),'status');
 assert.match(result().textContent,/event count from the saved copy record/);
+assert.equal(visit().hidden,true);
 assert.match(enter(' 90 '),/10 published events, from 91 through 100/);
+assert.equal(visit().hidden,false);
+assert.equal(visit().textContent,'Open the first missing event (91)');
+visit().dispatchEvent('click');
+const eventLabel=document.getElementById('event-label');
+assert.equal(eventLabel.textContent,'91');
+assert.equal(eventLabel.getAttribute('tabindex'),'-1');
+assert.equal(document.activeElement,eventLabel);
+assert.equal(visit(),null);
+redraw('showLatestMoment();');
+assert.equal(field().value,' 90 ');
 assert.match(enter('99'),/leave out published event 100/);
+assert.equal(visit().textContent,'Open the first missing event (100)');
+assert.match(enter('98'),/2 published events, from 99 through 100/);
+assert.equal(visit().hidden,true,'a missing frame cannot be opened');
 assert.match(enter('100'),/Both end at the same event/);
+assert.equal(visit().hidden,true);
 assert.match(enter('105'),/event 105, after the latest published event/);
+assert.equal(visit().hidden,true);
 for(const invalid of ['0','-1','1e2','99.5','9007199254740993']) {
   assert.match(enter(invalid),/positive whole event number/);
+  assert.equal(visit().hidden,true);
 }
 enter('90');
 const before=field();
 before.focus();before.setSelectionRange(1,1);
-redraw('data.frames.push(moment(102));index=1;refreshView(true);');
+redraw('data.frames.push(moment(102));index=data.frames.length-1;refreshView(true);');
 assert.notEqual(field(),before);
 assert.equal(field().value,'90');
 assert.equal(document.activeElement,field());
 assert.equal(field().selectionStart,1);
 assert.match(result().textContent,/12 published events, from 91 through 102/);
-redraw('data.frames.push(moment(7002));index=2;refreshView(true);');
+redraw('data.frames.push(moment(6993),moment(7002));index=data.frames.length-1;refreshView(true);');
 const portable=()=>document.getElementById('restore-compare-portable');
 const button=portable();
 assert.match(button.textContent,/portable copy \(event 6992\)/);
@@ -148,7 +166,8 @@ button.focus();
 button.dispatchEvent('click');
 assert.equal(field().value,'6992');
 assert.match(result().textContent,/10 published events, from 6993 through 7002/);
-redraw('data.frames.push(moment(7003));index=3;refreshView(true);');
+assert.equal(visit().textContent,'Open the first missing event (6993)');
+redraw('data.frames.push(moment(7003));index=data.frames.length-1;refreshView(true);');
 assert.equal(document.activeElement,portable());
 assert.equal(field().value,'6992');
 assert.match(result().textContent,/11 published events, from 6993 through 7003/);
@@ -156,8 +175,9 @@ assert.match(enter('7000'),/3 published events, from 7001 through 7003/);
 redraw('current=false;index=0;render();');
 assert.equal(field(),null);
 assert.equal(portable(),null);
+assert.equal(visit(),null);
 assert(document.getElementById('restore-recovery-guide'));
-''', mount=('room-content',))
+''', mount=('room-content', 'event-label'))
 
 
 class RestoreRoomCheckTests(unittest.TestCase):
