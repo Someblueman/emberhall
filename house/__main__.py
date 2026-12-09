@@ -51,7 +51,7 @@ def parser() -> argparse.ArgumentParser:
     idea_view.add_argument("--raw", dest="idea_view", action="store_const", const="raw",
                            help="with --idea, print the complete stored idea")
     status.add_argument("--as", dest="actor", default=argparse.SUPPRESS,
-                        help="resident for --idea, --queue, --help-inbox, --wake-backlog, "
+                        help="resident for --shelf, --idea, --queue, --help-inbox, --wake-backlog, "
                              "--morning-round, --now or --finished-task")
     status.add_argument("--limit", type=int, help="task, shelf, queue or inbox page size, 1..50 (default 10)")
     status.add_argument("--offset", type=int, help="task, queue, inbox or --now section offset (default 0)")
@@ -408,14 +408,15 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                                   limit=10 if args.limit is None else args.limit,
                                   offset=0 if args.offset is None else args.offset,
                                   record=record)
-        if hasattr(args, "actor"):
-            raise ValueError("status --as requires --idea, --queue, --wake-backlog, --morning-round, --now or --finished-task")
         if args.shelf:
             if args.tasks or args.offset is not None:
                 raise ValueError("status --shelf cannot be combined with --tasks or --offset")
             from .shelf_status import shelf_page
             return shelf_page(state, head, limit=10 if args.limit is None else args.limit,
                               after=args.after, scale=args.scale, standing=args.standing)
+        if hasattr(args, "actor"):
+            raise ValueError("status --as requires --shelf, --idea, --queue, --help-inbox, "
+                             "--wake-backlog, --morning-round, --now or --finished-task")
         if args.after is not None or args.scale is not None or args.standing is not None:
             raise ValueError("status --after, --scale and --standing require --shelf")
         if args.tasks:
@@ -430,8 +431,16 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         return {"valid": True, "events": state["sequence"], "head": head,
                 "house": state["house_id"], "rule_revision": state["rule_revision"]}
     if command == "rules":
+        from . import shelf_gate
+
         state = record.read_state()
         result = {"revision": state["rule_revision"], "text": state["rules"]}
+        if shelf_gate.enabled(state) and shelf_gate.policy(state) is not None:
+            result["shelf_guide"] = {
+                "command": "status --shelf --as YOUR-ID",
+                "note": "Read current shelf conditions through your journal channel before starting research "
+                        "or opening a choice. The charter text records the work-selection rule as enacted.",
+            }
         if "council" in state:
             from .council import veto_window
 
