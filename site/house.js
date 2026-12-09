@@ -1086,16 +1086,9 @@ function roomRecord(room,content) {
       if(event.builder)html("span","small",`Builder: ${residentName(event.builder)}`,row);
       if(event.task)html("span","small",`Task: ${event.task}`,row);
       if(chronicle&&chronicleEventVisible(event)) {
-        const button=html("button","quiet-button",`Read event ${event.sequence} in the Chronicle`,row);
-        button.type="button";
-        button.id=`room-reader-chronicle-${encodeURIComponent(room.id)}-${event.sequence}`;
-        button.addEventListener("click",()=>{
-          Object.assign(chronicleState,{room:room.id,kind:"all",query:`Event ${event.sequence}`,page:0});
-          choose(chronicle.id);
-          const results=$("chronicle-entries");
-          results?.focus({preventScroll:true});
-          results?.scrollIntoView({block:"nearest"});
-        });
+        const link=html("a","room-shelf-link",`Read event ${event.sequence} in the Chronicle`,row);
+        link.id=`room-reader-chronicle-${encodeURIComponent(room.id)}-${event.sequence}`;
+        link.href=`#room/chronicle/event/${event.sequence}`;
       }
     });
   }
