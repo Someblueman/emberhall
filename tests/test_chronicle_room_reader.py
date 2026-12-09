@@ -208,29 +208,39 @@ draw();assert.doesNotMatch(text(row(7)),/after construction began/);
 
     def test_room_history_opens_exact_event_in_the_same_moment(self):
         self.run_js(r'''
-rooms[2].history.push(event(24));
-frame.seq=24;
+rooms[2].history.push(event(40));
+frame.seq=40;
+const window={location:{hash:'#room/archive'}};
+nodes['house-view']=new Element('section');
+document.querySelectorAll=()=>[];
+render=()=>{selected=linkedRoom();draw();};
 roomRecord(rooms[2],root);
-const button=get('room-reader-chronicle-archive-4');
-assert.equal(button.textContent,'Read event 4 in the Chronicle');
-Object.assign(chronicleState,{room:'study',kind:'room-close',query:'old',page:3});
-choose=id=>{visitedRoom=id;draw();};
-button.listeners.click();
-assert.equal(visitedRoom,'chronicle');assert.equal(visitedSequence,null);
-assert.equal(frame.seq,24);
-assert.equal(get('chronicle-search').value,'Event 4');
-assert.equal(get('chronicle-room').value,'archive');
-assert.equal(get('chronicle-kind').value,'all');
-assert.equal(document.activeElement,get('chronicle-entries'));
+const link=get('room-reader-chronicle-archive-4');
+assert.equal(link.tag,'a');
+assert.equal(link.textContent,'Read event 4 in the Chronicle');
+assert.equal(link.href,'#room/chronicle/event/4');
+Object.assign(chronicleState,{room:'study',kind:'room-close',query:'Build',page:0});
+const navigate=hash=>{window.location.hash=hash;showViewForHash(hash,true);};
+navigate(link.href);
+assert.equal(selected,'chronicle');assert.equal(visitedSequence,null);
+assert.equal(frame.seq,40);
+assert.equal(all(root).filter(node=>node.tag==='article').length,1);
+assert.equal(get('chronicle-event-40'),null);
+assert.equal(document.activeElement,get('chronicle-event-4'));
+navigate('#room/chronicle');
+assert.equal(get('chronicle-search').value,'Build');
+assert.equal(get('chronicle-room').value,'study');
+assert.equal(get('chronicle-kind').value,'room-close');
+change('chronicle-room','archive');change('chronicle-kind','all');
 const search=value=>{get('chronicle-search').value=value;get('chronicle-search').listeners.input();};
 for(const value of ['4',' EVENT   4 ']){
  search(value);
  assert.match(text(root),/1 of 9 recorded changes/);
- assert.match(text(root),/Room opened · Room 4/);assert.doesNotMatch(text(root),/Room opened · Room 24/);
+ assert(get('chronicle-event-4'));assert.equal(get('chronicle-event-40'),null);
 }
-frame.seq=8;draw();search('Event 24');assert.match(text(root),/0 of 7 recorded changes/);
+frame.seq=8;draw();search('Event 40');assert.match(text(root),/0 of 7 recorded changes/);
 root.replaceChildren();roomRecord(rooms[2],root);
-assert(!get('room-reader-chronicle-archive-24'));
+assert(!get('room-reader-chronicle-archive-40'));
 rooms[0].status='closed';root.replaceChildren();roomRecord(rooms[2],root);
 assert(!get('room-reader-chronicle-archive-4'));
 ''')
