@@ -13,6 +13,38 @@ MAX_REPLY_BYTES = 1024
 # The 29 November storage report observed about 1 GB a day before mailbox packing.
 MAILBOX_GROWTH_BYTES_PER_DAY = 1_000_000_000
 STORAGE_BUFFER_DAYS = 7
+# House Pulse: the median input weight of this many finished sessions.
+SESSION_WINDOW = 20
+
+
+def _session_cost(state: dict) -> tuple[int | None, int]:
+    """Median input tokens over the newest finished sessions that reported usage."""
+    runs = state.get("life", {}).get("runs", {})
+    done = []
+    for run in runs.values():
+        if run.get("status") != "completed":
+            continue
+        amount = (run.get("usage") or {}).get("input_tokens")
+        if type(amount) in (int, float) and amount > 0:
+            done.append((run.get("ended_sequence") or 0, amount))
+    done.sort(key=lambda item: item[0], reverse=True)
+    window = sorted(amount for _, amount in done[:SESSION_WINDOW])
+    if not window:
+        return None, 0
+    middle = len(window) // 2
+    median = window[middle] if len(window) % 2 else (window[middle - 1] + window[middle]) // 2
+    return int(median), len(window)
+
+
+def _waiting_reviews(state: dict, observed: float) -> tuple[int, int | None]:
+    """Open requests for an independent source review, with the oldest wait in seconds."""
+    requests = state.get("life", {}).get("requests", {})
+    waiting = [request for request in requests.values()
+               if request.get("status") in ("pending", "assigned") and "review_run" in request]
+    if not waiting:
+        return 0, None
+    oldest = max(0, int(observed - min((item.get("at") or observed) for item in waiting)))
+    return len(waiting), oldest
 
 
 def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict:
@@ -29,6 +61,9 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
         free = None
     tasks = state["tasks"].values()
     shelf = state.get("shelf")
+    median, session_runs = _session_cost(state)
+    reviews, oldest_review_wait = _waiting_reviews(state, observed)
+    review_install = state.get("maintenance", {}).get("review_install")
     return {
         "observed_at": observed,
         "journal_head": head,
@@ -42,6 +77,11 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
         "open_choices": (sum(choice["status"] == "open" for choice in shelf["choices"].values())
                          if shelf is not None else None),
         "active_projects": len(active_projects(shelf)) if shelf is not None else None,
+        "session_median": median,
+        "session_runs": session_runs,
+        "install_queued": 1 if isinstance(review_install, dict) and review_install else 0,
+        "waiting_reviews": reviews,
+        "oldest_review_wait": oldest_review_wait,
     }
 
 
@@ -113,5 +153,18 @@ def report(snapshot: dict | None, mailbox: str, *, checked_at: float | None = No
     work = f"Ready tasks {display_count(ready)}. Expired claims {display_count(expired)}. {shelf}"
     if expired:
         work = "Waiting work needs attention. " + work
+    if any(field in snapshot for field in ("session_median", "install_queued", "waiting_reviews")):
+        median, runs = count(snapshot.get("session_median")), count(snapshot.get("session_runs"))
+        queued, reviews, oldest = (count(snapshot.get(field))
+                                   for field in ("install_queued", "waiting_reviews", "oldest_review_wait"))
+        if median is None or None in (runs, queued, reviews):
+            pulse = "Recent session cost, install queue and waiting reviews unknown."
+        elif reviews:
+            pulse = (f"Recent session median input {median:,} tokens over {runs} runs. "
+                     f"Install queue {queued}. Reviews waiting {reviews}, oldest {display_count(oldest)} seconds.")
+        else:
+            pulse = (f"Recent session median input {median:,} tokens over {runs} runs. "
+                     f"Install queue {queued}. Reviews waiting {reviews}.")
+        work = work + " " + pulse
     work_attention = bool(expired) or None in (ready, expired, shelved, choices, projects)
     return [record, mailbox, disk, work], disk_attention or incomplete_record or work_attention

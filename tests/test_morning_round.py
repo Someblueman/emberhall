@@ -64,6 +64,39 @@ class MorningRoundTests(unittest.TestCase):
         self.assertIn("below the warning floor", lines[2])
         self.assertIn("Ready tasks 1. Expired claims 1.", lines[3])
 
+    def test_pulse_numbers_come_from_runs_install_queue_and_review_requests(self):
+        state = snapshot_fixture()
+        del state["tasks"]["expired"]
+        state["life"] = {
+            "runs": {
+                "old": {"status": "completed", "ended_sequence": 1, "usage": {"input_tokens": 100}},
+                "mid": {"status": "completed", "ended_sequence": 2, "usage": {"input_tokens": 300}},
+                "new": {"status": "completed", "ended_sequence": 3, "usage": {"input_tokens": 200}},
+                "launched": {"status": "launched", "ended_sequence": 4, "usage": {"input_tokens": 99999}},
+                "quiet": {"status": "completed", "ended_sequence": 5, "usage": {}},
+            },
+            "requests": {
+                "review-a": {"status": "pending", "review_run": "run-a", "at": 120},
+                "review-b": {"status": "assigned", "review_run": "run-b", "at": 170},
+                "note": {"status": "pending", "target_resident": "resident", "at": 130},
+                "resolved": {"status": "resolved", "review_run": "run-c", "at": 110},
+            },
+        }
+        state["maintenance"] = {"review_install": {"request": "review-install:run-a"}}
+        with patch("house.morning_round.time.time", return_value=200), \
+                patch("house.morning_round.shutil.disk_usage") as usage:
+            usage.return_value.free = LOW_DISK_BYTES + 7_000_000_000
+            result = health_snapshot(state, "a" * 40, "resident", Path("."))
+        self.assertEqual((200, 3, 1, 2, 80),
+                         (result["session_median"], result["session_runs"], result["install_queued"],
+                          result["waiting_reviews"], result["oldest_review_wait"]))
+        body = (json.dumps(result, indent=2) + "\n").encode()
+        self.assertLessEqual(len(body), MAX_REPLY_BYTES)
+        lines, attention = report(result, "One probe.")
+        self.assertFalse(attention)
+        self.assertIn("Recent session median input 200 tokens over 3 runs.", lines[3])
+        self.assertIn("Install queue 1. Reviews waiting 2, oldest 80 seconds.", lines[3])
+
     def test_resident_binding_and_status_mode_validation(self):
         root = Path.cwd()
         with self.assertRaisesRegex(ValueError, "another resident"):
