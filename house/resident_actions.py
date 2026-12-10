@@ -12,7 +12,7 @@ from .providers import install_after_review
 from .record import Record
 
 ACTIONS = frozenset({"council", "integrate", "runtime-test", "runtime-refresh", "checkpoint", "review-complete",
-                     "view", "read-site", "reedbank"})
+                     "view", "read-site", "reedbank", "study-copy"})
 
 
 def parser():
@@ -48,6 +48,8 @@ def parser():
             # The one supervised wake in the daughter house (house/daughter.py); no Emberhall journal event.
             from .daughter import arguments
             arguments(command)
+        elif name == "study-copy":
+            continue  # Only the fixed resident and request ID are accepted.
         elif name.startswith("runtime-") or name in {"checkpoint", "review-complete"}:
             command.add_argument("--task", required=True)
             if name in {"runtime-test", "checkpoint", "review-complete"}:
@@ -81,10 +83,10 @@ def parse(argv: list[str], resident: str):
 def known_result(record: Record, resident: str, run: str, argv: list[str], requestid: str):
     """Recognize accepted effects after a lost worker reply; never execute here."""
     args = parse(argv, resident)
-    if (args.command in {"view", "read-site", "reedbank"}
+    if (args.command in {"view", "read-site", "reedbank", "study-copy"}
             or (args.command == "integrate" and (args.inspect or args.export_patch))
             or (args.command == "council" and args.action in {"status", "wake-prompt"})):
-        return None     # read-only actions write no journal receipt to replay
+        return None     # These actions have no journal receipt to replay.
     if args.command == "checkpoint":
         from .checkpoint import known_result as checkpoint_result
         return checkpoint_result(record, resident, run, args.task, args.token, requestid)
@@ -143,6 +145,9 @@ def execute(record: Record, workspace: Path, resident: str, run: str, argv: list
     if args.command == "reedbank":
         from .daughter import act
         return act(record, resident, run, args, requestid)
+    if args.command == "study-copy":
+        from .study_copy_command import provision
+        return provision(record, resident, run)
     if args.command == "checkpoint":
         from .checkpoint import create
         return create(record, workspace, resident, run, args.task, args.token, requestid)
