@@ -141,6 +141,37 @@ class WarmInspectionTests(HouseCase):
                 self.assertEqual(cold, self.output(job))
                 self.assertIn("retained", self.metadata(job))
 
+    def test_repeated_receipt_reuses_verified_state_without_warming_history_trace(self):
+        self.upgrade(providers.WARM_WORKERS)
+        event = self.record.append("say", self.resident, {"text": "Receipt body"}, "receipt-target")
+
+        def enqueue_receipt(name):
+            return mailbox_jobs.enqueue(self.record, self.run, ["receipt", "receipt-target"], name)
+
+        with patch("house.mailbox_jobs.warm_workers_changed", return_value=False):
+            cold = enqueue_receipt("receipt-cold")
+            expected = self.output(cold)
+        self.assertIn(b"Receipt body", expected)
+        self.assertEqual(self.applies(cold), event["sequence"])
+
+        first = enqueue_receipt("receipt-first")
+        self.assertEqual(expected, self.output(first))
+        self.assertIn("retained", self.metadata(first))
+
+        repeated = enqueue_receipt("receipt-repeat")
+        self.assertEqual(expected, self.output(repeated))
+        self.assertEqual(self.applies(repeated), 0)
+
+        self.record.append("say", self.resident, {"text": "One more event"})
+        advanced = enqueue_receipt("receipt-after-append")
+        self.assertEqual(expected, self.output(advanced))
+        self.assertEqual(self.applies(advanced), 1)
+        self.assertEqual(self.metadata(first)["pgid"], self.metadata(advanced)["pgid"])
+
+        trace = mailbox_jobs.enqueue(self.record, self.run, ["lens", "--resident", self.resident], "cold-trace")
+        self.assertIn(b"Receipt body", self.output(trace))
+        self.assertNotIn("retained", self.metadata(trace))
+
     def test_rewritten_journal_replays_in_a_fresh_worker(self):
         self.upgrade(providers.WARM_WORKERS)
         parent = self.record.ref(REF)

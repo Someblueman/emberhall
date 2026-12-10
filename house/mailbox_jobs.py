@@ -403,6 +403,11 @@ def action_lane(args) -> str:
     return "worker"
 
 
+def retained_inspection(args) -> bool:
+    # Lens materializes the entire history. Receipt looks up one verified event.
+    return action_lane(args) == "inspection" and args.command != "lens"
+
+
 def unfinished_changes(record: Record, run: str) -> list[dict]:
     changes = []
     for item in jobs(record):
@@ -551,10 +556,7 @@ def _tick(record: Record, root: Path, *, launch_new: bool) -> None:
             complete(record, item, {"ok": False, "error": "trusted action runtime bytes changed before launch"})
             continue
         current = getattr(record, "_mailbox_runtime", runtime)
-        # Journal reads use the cold slots. In particular, lens materializes
-        # the full event history, which the retained readers keep event-free.
-        inspection = (name == "inspection" and args.command not in JOURNAL_READ_JOBS
-                      and warm_workers_changed(state))
+        inspection = retained_inspection(args) and warm_workers_changed(state)
         active = None
         if inspection:
             try:
@@ -905,10 +907,7 @@ def run_job(record: Record, job: str, *, reader=None) -> int:
             raise ValueError("trusted action runtime bytes changed")
         runtime_verified = True
         if reader is not None:
-            args = parse_action(item["argv"], item["resident"])
             if inspection:
-                if action_lane(args) != "inspection":
-                    raise ValueError("retained inspection worker accepts only inspection reads")
                 try:
                     active = installed_runtime(record)
                 except ERRORS as error:
@@ -916,13 +915,22 @@ def run_job(record: Record, job: str, *, reader=None) -> int:
                 if active is not None and (active["entry"], active["runtime_sha256"]) != reader[1:]:
                     raise ColdInspection
                 record.inspection = True
-            elif not retained_read(args):
+                # Journal command parsing resolves the room using journal state.
+                # Do that only after enabling extension-only verification.
+                if item["argv"][0] in JOURNAL_READ_JOBS:
+                    args = action_args(record, item)
+                else:
+                    args = parse_action(item["argv"], item["resident"])
+                if not retained_inspection(args):
+                    raise ValueError("retained inspection worker accepts only inspection reads")
+            elif not retained_read(parse_action(item["argv"], item["resident"])):
                 raise ValueError("retained worker accepts only council reads")
         os.environ["EMBERHALL_ACTION_JOB"] = item["id"]
         if item["argv"][0] in JOURNAL_READ_JOBS:
             # Admission checks the fixed active, launched room. These reads
             # remain available before arrival and after a journal sleep.
-            args = action_args(record, item)
+            if reader is None:
+                args = action_args(record, item)
             if args.command == "receipt":
                 value = mailbox.journal_receipt(record, item["run"], args.request)
             else:
