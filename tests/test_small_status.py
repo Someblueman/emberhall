@@ -91,6 +91,72 @@ class SmallStatusProjectionTests(unittest.TestCase):
         record.read.assert_not_called()
         record.read_page.assert_not_called()
 
+    def test_project_status_replies_with_current_tasks_and_latest_finish_from_one_read(self):
+        state = fixture()
+        tasks = state["tasks"]
+        for task_id in ("ready", "expired", "live", "unqueued", "history"):
+            tasks[task_id] = tasks[task_id] | {"project": "project"}
+        tasks["history"]["finished_at"] = 28
+        tasks["later-finish"] = tasks["history"] | {"finished_at": 41}
+        tasks["withdrawn"] = tasks["ready"] | {"status": "withdrawn"}
+        tasks["closed"] = tasks["history"] | {"project": "done", "finished_at": 49}
+        tasks["ordinary"] = tasks["ready"] | {"project": None}
+        root = Path.cwd()
+        record = Mock(root=root)
+        record.ref.return_value = HEAD
+        record.read_state.return_value = state
+        args = parse(["status", "--now", "projects", "--as", "bob"], root, root, "bob")
+        with patch("house.small_status.time.time", return_value=20):
+            reply = run(args, record=record)
+
+        row, = reply["sections"]["projects"]["rows"]
+        self.assertEqual("project", row["id"])
+        self.assertEqual({
+            "open": 2, "claimed": 2, "finished": 2,
+            "unfinished": [
+                {"task": "expired", "status": "claimed", "ready": True},
+                {"task": "live", "status": "claimed", "ready": True},
+            ],
+            "latest_finish": {"task": "later-finish", "sequence": 41},
+        }, row["task_progress"])
+        self.assertNotIn("sealed-token", json.dumps(reply))
+        record.read_state.assert_called_once_with()
+        record.read.assert_not_called()
+        record.read_page.assert_not_called()
+
+        del tasks["live"], tasks["expired"]
+        reply = small_status(state, HEAD, "bob", section="projects", at=20)
+        row, = reply["sections"]["projects"]["rows"]
+        self.assertEqual([
+            {"task": "ready", "status": "open", "ready": True},
+            {"task": "unqueued", "status": "open", "ready": False},
+        ], row["task_progress"]["unfinished"])
+
+    def test_project_pages_keep_counts_and_finish_sequence_with_long_task_names(self):
+        state = fixture()
+        project = state["shelf"]["projects"]["project"]
+        state["shelf"]["projects"]["second-project"] = dict(project)
+        state["shelf"]["ideas"]["project-idea"]["title"] = "🪶" * 72
+        project["milestone"] = "🪶" * 96
+        for index, status in enumerate(("open", "claimed", "done")):
+            state["tasks"][str(index) + "🪶" * 99] = {
+                "project": "project", "status": status, "finished_at": 42,
+            }
+
+        reply = small_status(state, HEAD, "bob", section="projects", at=20)
+        page = reply["sections"]["projects"]
+        row, = page["rows"]
+        self.assertEqual(1, page["remaining"])
+        self.assertLessEqual(len((json.dumps(reply, indent=2) + "\n").encode()), MAX_BYTES)
+        self.assertEqual({"open": 1, "claimed": 1, "finished": 1, "latest_finish": {"sequence": 42}},
+                         row["task_progress"])
+
+        reply = small_status(state, HEAD, "bob", section="projects", at=20, offset=1)
+        page = reply["sections"]["projects"]
+        row, = page["rows"]
+        self.assertEqual(("second-project", 0), (row["id"], page["remaining"]))
+        self.assertEqual({"open": 0, "claimed": 0, "finished": 0, "unfinished": []}, row["task_progress"])
+
     def test_choice_stays_visible_after_vote(self):
         state = fixture()
         choice = state["shelf"]["choices"]["choice"]

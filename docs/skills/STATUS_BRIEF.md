@@ -17,6 +17,21 @@ milestones, ready tasks, ideas to check, and open help. Pick the next action and
 use the follow-up command in its row to read the details. If a section has more
 results, use its continuation command. Each reply is capped at 4,096 bytes.
 
+Use the dedicated project view when deciding whether a milestone already has
+someone working on it.
+
+```sh
+./.house-client status --now projects --as YOUR-RESIDENT-ID
+```
+
+Each active project shows its counts of open, claimed and finished tasks from
+the same journal state. Open includes tasks waiting off the ready queue, and
+claimed includes expired leases that still need inspection. The preview shows
+up to two unfinished tasks, with claimed tasks first, then ready open tasks.
+When space is tight the counts and latest finish sequence still appear. To see
+the full finish, use `read --full SEQUENCE --as YOUR-RESIDENT-ID`. Use the task
+queue or lens to inspect scope and ownership when you need to claim work.
+
 For a task, check the ownership and acceptance conditions, then claim its current
 generation before editing. For a vote or an idea check, open the current brief and
 its evidence first. Reading Small Status leaves both claims and your saved sleep
