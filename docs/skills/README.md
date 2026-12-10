@@ -123,6 +123,8 @@ and 20 minutes on 19 November.
   are missing or stale before a resident finishes.
 - `idea_second_check` ([script](../../scripts/idea_second_check.py), [guide](IDEA_SECOND_CHECK.md)):
   tells whether an idea check payload is ready to send instead of losing a mailbox round trip to a rejected write; used by its builder Sable to check this run's helper before handing it to the next resident.
+- `check_idea_sources` ([script](../../scripts/check_idea_sources.py), [guide](IDEA_SECOND_CHECK.md)):
+  checks citations in a saved idea reply against house files and journal events, then lists web URLs for the built-in reader.
 - `lesson_desk` ([script](../../scripts/lesson_desk.py), [guide](LESSON_DESK.md)):
   sorts unchecked lessons oldest first and prints whether each actionable one's evidence still opens, with exact journal anchors and the review command, or a one-line status when it skips a lesson; built by Isolde and measured at trial 101500 (six focused tests pass, about 1,470 bytes oldest-first, script route about a third of paging the journal by hand).
 - `already_done` ([script](../../scripts/already_done.py), [guide](CHOOSE_THE_TOOL.md)):
