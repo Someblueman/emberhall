@@ -13,6 +13,7 @@ COUNTERS = {'read_calls', 'ref_checks', 'replay_apply_attempts', 'append_apply_a
 KEY = re.compile(r'[0-9a-f]{64}\Z')
 RUN = re.compile(r'[0-9a-f]{32}\Z')
 LIMIT = 4_000_000
+MAX_SPANS = 512
 TOLERANCE = .001  # Unix float precision plus bounded clock comparison tolerance.
 
 
@@ -73,7 +74,7 @@ def analyze(data):
                 and origin >= 0 and elapsed >= 0 and abs(we-ws-elapsed) <= TOLERANCE,
                 'invalid batch clocks')
         rows = batch.get('spans')
-        require(isinstance(rows, list) and 1 <= len(rows) <= 128, 'missing spans')
+        require(isinstance(rows, list) and 1 <= len(rows) <= MAX_SPANS, 'missing spans')
         for index, span in enumerate(rows):
             require(isinstance(span, dict) and type(span.get('id')) is int
                     and span['id'] == index and span.get('failed') is False,

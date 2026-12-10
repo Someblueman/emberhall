@@ -12,9 +12,9 @@ import stat
 import time
 from . import record_work
 
-MAX_SPANS = 128
+MAX_SPANS = 512
 SLOTS = 16
-MAX_BYTES = 65_536
+MAX_BYTES = 262_144
 RUNTIME_MAX_BYTES = 64 * 1024 * 1024
 RUNTIME_BINDINGS = ("executing-archive", "configured-runtime")
 

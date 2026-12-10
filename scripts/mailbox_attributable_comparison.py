@@ -46,7 +46,7 @@ def validate_batches(batches):
                 and 0 <= ws <= we and origin >= 0 and elapsed >= 0
                 and abs(we-ws-elapsed) <= counter.TOLERANCE, 'invalid batch clock')
         rows = batch.get('spans')
-        require(isinstance(rows, list) and 1 <= len(rows) <= 128, 'missing spans')
+        require(isinstance(rows, list) and 1 <= len(rows) <= counter.MAX_SPANS, 'missing spans')
         depths, tainted = [], []
         for index, span in enumerate(rows):
             require(type(span.get('id')) is int and span['id'] == index

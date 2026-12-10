@@ -13,7 +13,8 @@ SPEC = importlib.util.spec_from_file_location('mailbox_counter_witness',
 counter = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(counter)
 PHASES = frozenset(('tick', 'reap', 'help', 'mailbox.service', 'service_mailboxes',
-    'admission', 'admission.start', 'action_workers', 'renovation', 'source_review',
+    'service_mailboxes.cheap', 'service_mailboxes.full', 'service_mailboxes.light',
+    'admission', 'admission.start', 'action_workers', 'renovation', 'allowance', 'source_review',
     'poll_and_publication_target', 'source_delivery', 'inbox', 'publication', 'housekeeping'))
 
 

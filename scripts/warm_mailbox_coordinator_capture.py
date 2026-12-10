@@ -27,6 +27,7 @@ import stat
 import statistics
 
 LIMIT = 4_000_000
+MAX_SPANS = 512
 WORKER_OBSERVATION_LIMIT = 4096
 COUNTER_LIMIT = (1 << 63) - 1
 TOLERANCE = 0.001
@@ -43,14 +44,14 @@ OBSERVATION_FIELDS = frozenset(
     ("format", "job", "pid", "started_at", "runtime_sha256", "runtime_verified", "action_ok", "record_work")
 )
 
-# Complete installed phase vocabulary from house/home.py.
+MAILBOX_PHASES = frozenset(("mailbox.service", "service_mailboxes", "service_mailboxes.cheap",
+                           "service_mailboxes.full", "service_mailboxes.light"))
+# Complete coordinator phase vocabulary from house/home.py.
 PHASES = frozenset(
     (
         "tick",
         "reap",
         "help",
-        "mailbox.service",
-        "service_mailboxes",
         "admission",
         "admission.start",
         "action_workers",
@@ -63,10 +64,9 @@ PHASES = frozenset(
         "publication",
         "housekeeping",
     )
-)
+) | MAILBOX_PHASES
 
 CONTAINER_PHASES = frozenset(("tick", "reap", "admission", "poll_and_publication_target"))
-MAILBOX_PHASES = frozenset(("service_mailboxes", "mailbox.service"))
 LEAF_WORK_PHASES = PHASES - CONTAINER_PHASES - MAILBOX_PHASES
 
 ACTIONS = frozenset(
@@ -321,7 +321,7 @@ def validate_batches(batches: object):
             "invalid batch clocks",
         )
         rows = batch.get("spans")
-        require(isinstance(rows, list) and 1 <= len(rows) <= 128, "missing or oversized spans")
+        require(isinstance(rows, list) and 1 <= len(rows) <= MAX_SPANS, "missing or oversized spans")
         parsed.append(batch)
 
     ordered = sorted(parsed, key=lambda b: (b["wall_start"], b["tick"]))

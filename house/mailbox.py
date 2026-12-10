@@ -1,8 +1,9 @@
 """Bounded per-room journal requests, executed only by the existing coordinator."""
 from __future__ import annotations
 
-from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from argparse import ArgumentParser
+from collections import deque
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
@@ -24,6 +25,8 @@ ALLOWED = frozenset({"status", "rules", "verify", "read", "digest", "lens", "wai
                     "review", "supersede", "life", "shelf"}) | ACTIONS
 MUTATIONS = ALLOWED - {"status", "rules", "verify", "read", "digest", "lens", "wait", "receipt", "lesson", "handoff"}
 READ_ONLY = ALLOWED - MUTATIONS
+LIGHT_COMMANDS = frozenset({"status", "read", "digest"})
+CHEAP_COMMANDS = LIGHT_COMMANDS | {"wake", "claim", "task", "wait"}
 
 
 def thin_response(command: str, response: dict, full_size: int) -> dict:
@@ -282,9 +285,72 @@ def _read_events_from(record: Record, resident: str, start: int, end: int) -> li
 
 def release(record: Record, run: str) -> None:
     scans = getattr(record, "_mailbox_scans", {})
-    previous = scans.pop(run, None)
-    if previous:
-        previous[1].close()
+    for scan in scans.pop(run, {}).values():
+        scan.close()
+
+
+def scan_requests(record: Record, private: Path, run: str) -> dict:
+    # Probe both layouts without replay. Only verified state can choose the
+    # workspace to serve. Names alone also preserve errors for malformed files.
+    scans = getattr(record, "_mailbox_scans", {})
+    room_scans = scans.get(run, {})
+    for root, parts in ((record.root, (".house-residents", run)), (private, ("residents", run))):
+        location = (root, parts)
+        scan = room_scans.get(location)
+        try:
+            with directory(root, *parts, ".house-mailbox", "requests") as requests:
+                info = os.fstat(requests)
+                identity = (info.st_dev, info.st_ino)
+                if scan is None or scan.identity != identity:
+                    if scan is not None:
+                        scan.close()
+                    scan = room_scans[location] = RequestScan(requests, identity)
+                scan.fill()
+                if not scan.names and scan.entries is None:
+                    del room_scans[location]
+        except OSError:
+            scan = room_scans.pop(location, None)
+            if scan is not None:
+                scan.close()
+    if room_scans:
+        scans[run] = room_scans
+        record._mailbox_scans = scans
+    else:
+        scans.pop(run, None)
+    return room_scans
+
+
+def request_command(request: object) -> str | None:
+    if isinstance(request, dict) and type(request.get("version")) is int and request["version"] == 1:
+        argv = request.get("argv")
+        if isinstance(argv, list) and argv and isinstance(argv[0], str):
+            return argv[0]
+    return None
+
+
+class RequestScan:
+    def __init__(self, requests: int, identity: tuple[int, int]):
+        self.identity = identity
+        self.entries = os.scandir(requests)
+        self.names = deque()
+
+    def close(self) -> None:
+        if self.entries is not None:
+            self.entries.close()
+            self.entries = None
+
+    def fill(self) -> None:
+        if self.names or self.entries is None:
+            return
+        for _ in range(512):
+            entry = next(self.entries, None)
+            if entry is None:
+                self.entries = None  # scandir closes the iterator at EOF.
+                break
+            if entry.name.endswith(".json") and ID.fullmatch(entry.name[:-5]):
+                self.names.append(entry.name)
+                if len(self.names) >= 32:
+                    break
 
 
 def process(record: Record, workspace: Path, resident: str, run: str, key: str,
@@ -494,10 +560,19 @@ def batch_request(record: Record, private: Path, workspace: Path, resident: str,
     return reply
 
 
-def service(record: Record, private: Path, run: str) -> int:
-    """Service at most 32 requests for one accepted active run, without waiting."""
+def service(record: Record, private: Path, run: str, *, commands: frozenset[str] | None = None,
+            sweep: set[str] | None = None) -> int:
+    """Service one bounded page, sharing it across passes when given a sweep."""
     if private != record.common / "house-home" or RUN.fullmatch(run) is None:
         raise ValueError("invalid coordinator mailbox root or run")
+    if sweep is not None and run in sweep:
+        room_scans = getattr(record, "_mailbox_scans", {}).get(run, {})
+    else:
+        room_scans = scan_requests(record, private, run)
+        if sweep is not None and room_scans:
+            sweep.add(run)
+    if not any(scan.names for scan in room_scans.values()):
+        return 0
     state = state_snapshot(record)[0]
     item = state.get("life", {}).get("runs", {}).get(run)
     if not item or item["status"] != "active" or "launched_sequence" not in item:
@@ -506,34 +581,37 @@ def service(record: Record, private: Path, run: str) -> int:
     if item["workspace"] != "residents/" + run:
         raise ValueError("run workspace does not match its mailbox")
     root, parts = workspace_location(record, run, state)
+    scan = room_scans.get((root, parts))
+    if scan is None or not scan.names:
+        return 0
     workspace = root.joinpath(*parts)
     served = 0
     try:
         with directory(root, *parts, ".house-mailbox", "requests") as requests, \
              directory(root, *parts, ".house-mailbox", "responses") as responses, \
              directory(private, run, "mailbox", create=True) as receipts:
-            scans = getattr(record, "_mailbox_scans", {})
-            identity = (os.fstat(requests).st_dev, os.fstat(requests).st_ino)
-            if run not in scans or scans[run][0] != identity:
-                release(record, run)
-                scans[run] = (identity, os.scandir(requests))
-                record._mailbox_scans = scans
-            names = []
-            for _ in range(512):
-                entry = next(scans[run][1], None)
-                if entry is None:
-                    release(record, run)
-                    break
-                if entry.name.endswith(".json") and ID.fullmatch(entry.name[:-5]):
-                    names.append(entry.name)
-                    if len(names) >= 32:
-                        break
+            info = os.fstat(requests)
+            if scan.identity != (info.st_dev, info.st_ino):
+                return 0
+            names = scan.names
             served_batch = False
-            for name in names:
+            while names:
+                name = names[0]
+                # Keep the unprocessed suffix for the next pass. Re-read the
+                # envelope there in case the room replaced it in the meantime.
+                if commands is not None:
+                    try:
+                        request = read_json(requests, name, MAX_REQUEST)
+                    except ERRORS:
+                        break
+                    if request_command(request) not in commands:
+                        break
+                names.popleft()
                 key = name[:-5]
                 is_batch = False
                 try:
-                    request = read_json(requests, name, MAX_REQUEST)
+                    if commands is None:
+                        request = read_json(requests, name, MAX_REQUEST)
                     queued_at = os.stat(name, dir_fd=requests, follow_symlinks=False).st_mtime
                     is_batch = isinstance(request, dict) and request.get("version") == 2
                     if is_batch:
@@ -560,6 +638,10 @@ def service(record: Record, private: Path, run: str) -> int:
                     served += 1
                 except ERRORS:
                     pass
+            if not names and scan.entries is None:
+                del room_scans[root, parts]
+                if not room_scans:
+                    release(record, run)
     except ERRORS:
         return served
     return served

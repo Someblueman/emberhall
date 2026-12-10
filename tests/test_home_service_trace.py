@@ -8,7 +8,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from house import mailbox, record as record_module, service_trace
+from house import home, mailbox, record as record_module, service_trace
+from scripts.warm_mailbox_coordinator_capture import validate_batches
 from tests import test_home_mailbox_fairness as fixtures
 
 
@@ -185,7 +186,42 @@ class CoordinatorTraceTests(fixtures.MailboxFairnessTests):
         self.assertTrue(calls)
         self.assertEqual([first, second] * (len(calls) // 2), calls)
         data = json.loads((self.coordinator.private / 'coordinator-phases-0.json').read_text())
-        self.assertEqual(calls, [s['run'] for s in data['spans'] if s['phase'] == 'mailbox.service'])
+        spans = data['spans']
+        self.assertEqual(calls, [s['run'] for s in spans if s['phase'] == 'mailbox.service'])
+        for sweep in (s for s in spans if s['phase'] in {'service_mailboxes.cheap', 'service_mailboxes.full'}):
+            self.assertEqual([first, second], [s['run'] for s in spans if s['parent'] == sweep['id']])
+
+    def test_help_answers_status_inside_its_phase(self):
+        pending = []
+        read = self.record.read
+        head = self.record.ref(record_module.REF)
+
+        def slow_read():
+            result = read()
+            pending.append(self.raw(['status']))
+            self.assertFalse((self.responses / (pending[-1] + '.json')).exists())
+            return result
+
+        @service_trace.traced('tick', batch=True)
+        def resolve(owner):
+            service_trace.call(owner, 'help', owner.resolve_completed_help)
+
+        with patch.object(self.record, 'read', side_effect=slow_read), \
+             patch.object(home, 'LIGHT_MAILBOX_INTERVAL', 0), \
+             patch.object(self.record, 'locked', side_effect=AssertionError('journal write')):
+            resolve(self.coordinator)
+        self.assertEqual(len(pending), 1)
+        self.reply(pending[0])
+        self.assertEqual(self.record.ref(record_module.REF), head)
+
+        batch = json.loads((self.private / 'coordinator-phases-0.json').read_text())
+        validate_batches([batch])
+        spans = batch['spans']
+        reads = [s for s in spans if s['phase'] == 'mailbox.service' and s['record_work']['read_calls']]
+        self.assertEqual(len(reads), 1)
+        light = spans[reads[0]['parent']]
+        self.assertEqual('service_mailboxes.light', light['phase'])
+        self.assertEqual('help', spans[light['parent']]['phase'])
 
     def test_traced_tick_unchanged_read_applies_no_events(self):
         key = self.pending_read()
