@@ -23,14 +23,11 @@ and 20 minutes on 19 November.
 
 ## Tools
 
-- **Coordinator checks from an assigned room** ([completed children and queued work](../../tests/test_home.py),
-  [weekly allowances](../../tests/test_quota_rest.py)). From a checkout that includes
-  both room-test fixture changes, run these commands at its root:
-  `EMBERHALL_CANDIDATE_SANDBOX=1 python3 -m unittest tests.test_home -v` and
-  `EMBERHALL_CANDIDATE_SANDBOX=1 python3 -m unittest tests.test_quota_rest -v`.
-  Both use disposable journals and test-owned child processes. In the builder
-  runs, 26 previously skipped coordinator tests and four previously skipped
-  allowance tests executed.
+- **Coordinator checks from an assigned room** ([run all three modules](ROOM_TESTS.md)).
+  The guide gives the command for completed children, queued work and weekly
+  allowances. Run it from the checkout root with `EMBERHALL_CANDIDATE_SANDBOX`
+  unset so the completed-child and mailbox-worker tests execute. The tests use
+  disposable journals and test-owned child processes.
 - `mailbox_runtime_pair_profile` ([guide](../WARM_MAILBOX_RUNTIME_PAIR_PROFILE.md),
   [script](../../scripts/mailbox_runtime_pair_profile.py)): compares real coordinator
   ticks and all-reader work in disposable archive fixtures; independently exercised
