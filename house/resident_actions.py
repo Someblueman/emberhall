@@ -133,6 +133,10 @@ def execute(record: Record, workspace: Path, resident: str, run: str, argv: list
         raise ValueError("action needs its assigned active, awake resident and fixed room")
     previous = known_result(record, resident, run, argv, requestid)
     if previous is not None:
+        if not isinstance(previous, dict) or not previous:
+            raise ValueError(
+                f"look-up for {argv[1] if len(argv) > 1 else 'this request'} produced no answer; "
+                "retry with a new request id so the house can replay it")
         return previous
     if args.command == "view":
         from .view import render
@@ -169,12 +173,22 @@ def execute(record: Record, workspace: Path, resident: str, run: str, argv: list
             file_contents=args.file_contents,
         )
         if args.inspect:
-            return inspect_contribution(
+            result = inspect_contribution(
                 record, args.target, resident, args.path,
                 diff_after=args.diff_after, content_after=args.content_after,
                 bundle=args.bundle, paths=args.paths, offset=args.offset, preview=args.preview,
                 file_contents=args.file_contents)
-        return integrate(record, args.target, resident, publish=args.publish, reject=args.reject)
+            if not isinstance(result, dict) or not result:
+                raise ValueError(
+                    f"inspection of {args.target} produced no answer; "
+                    "retry with a new request id so the house can replay it")
+            return result
+        result = integrate(record, args.target, resident, publish=args.publish, reject=args.reject)
+        if not isinstance(result, dict) or not result:
+            raise ValueError(
+                f"integration of {args.target} produced no answer; "
+                "retry with a new request id so the house can replay it")
+        return result
     if args.command == "runtime-test":
         from .wake_policy import test_runtime
         return test_runtime(record, resident, run, args.task, args.token, record.root)
