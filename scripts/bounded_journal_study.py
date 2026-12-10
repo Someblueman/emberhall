@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import NamedTuple
 from unittest.mock import patch
 import uuid
 import zipfile
@@ -74,14 +75,43 @@ def files(root: Path):
             raise ValueError("run copies must contain only regular files and directories")
 
 
-def fingerprint(root: Path) -> tuple[int, str]:
-    digest = sha256()
+class RunTreeFingerprint(NamedTuple):
+    total_bytes: int
+    file_sha256: str
+    tree_sha256: str
+
+
+def fingerprint_run_tree(root: Path) -> RunTreeFingerprint:
+    tree_digest = sha256()
+    file_rows: list[tuple[Path, int, str]] = []
     total = 0
-    for path in files(root):
-        size, checksum = archive.file_fingerprint(path)
-        digest.update(canonical([path.relative_to(root).as_posix(), size, checksum]) + b"\n")
-        total += size
-    return total, digest.hexdigest()
+    pending = [root]
+    while pending:
+        for path in sorted(pending.pop().iterdir()):
+            relative = path.relative_to(root)
+            mode = path.lstat().st_mode
+            if stat.S_ISDIR(mode):
+                row = [relative.as_posix(), "directory"]
+                pending.append(path)
+            elif stat.S_ISREG(mode):
+                size, checksum = archive.file_fingerprint(path)
+                row = [relative.as_posix(), "file", size, checksum]
+                file_rows.append((relative, size, checksum))
+                total += size
+            else:
+                raise ValueError("run copies must contain only regular files and directories")
+            tree_digest.update(canonical(row) + b"\n")
+
+    # The existing study and receipt digests use different row orders.
+    file_digest = sha256()
+    for relative, size, checksum in sorted(file_rows):
+        file_digest.update(canonical([relative.as_posix(), size, checksum]) + b"\n")
+    return RunTreeFingerprint(total, file_digest.hexdigest(), tree_digest.hexdigest())
+
+
+def fingerprint(root: Path) -> tuple[int, str]:
+    result = fingerprint_run_tree(root)
+    return result.total_bytes, result.file_sha256
 
 
 def copy_tree(source: Path, dest: Path):
@@ -468,13 +498,12 @@ def read_manifest(source: Path) -> dict:
 
 
 def study_runs(scratch: Scratch, source: Path, manifest: dict, state: dict | None,
-               observed_at: float, since: float | None) -> dict:
+               observed_at: float, since: float | None, input_fingerprint: RunTreeFingerprint) -> dict:
     labels = ("stock", "candidate")
     sizes = {label: {"hot": 0, "cold": 0} for label in labels}
     hot_by_kind: dict[str, Counter[str]] = {label: Counter() for label in labels}
     additions = {label: {"hot": 0, "cold": 0} for label in labels}
-    input_bytes, source_hash = fingerprint(source)
-    scratch.reserve(2 * input_bytes)
+    scratch.reserve(2 * input_fingerprint.total_bytes)
     copies = source / "copies"
     if copies.exists() and not copies.is_dir():
         raise ValueError("additional retained copies must be in a directory")
@@ -586,10 +615,11 @@ def study_runs(scratch: Scratch, source: Path, manifest: dict, state: dict | Non
                 occupied += amount
                 if in_window:
                     additions[label][group] += amount
-    if fingerprint(source) != (input_bytes, source_hash):
+    if fingerprint_run_tree(source) != input_fingerprint:
         raise ValueError("closed-run source changed during the trial")
     scratch.observe()
-    return {"source": {"sha256": source_hash, "bytes": input_bytes, "scope": manifest["scope"],
+    return {"source": {"sha256": input_fingerprint.file_sha256, "bytes": input_fingerprint.total_bytes,
+                       "tree_sha256": input_fingerprint.tree_sha256, "scope": manifest["scope"],
                        "sampled_at": date(observed_at), "declared_journal_head": manifest.get("journal_head")},
             "bytes": sizes,
             "hot_bytes_by_kind": {label: dict(hot_by_kind[label]) for label in labels},
@@ -723,7 +753,7 @@ def summarize(journal: dict | None, runs: dict | None, days: float | None,
 
 def run_study(root: Path, *, bundle: Path | None, anchor: str | None, head: str | None,
               runs: Path | None, observed_at: float | None, since: float | None,
-              fixture_input: bool = False) -> dict:
+              fixture_input: bool = False, expected_runs_tree: str | None = None) -> dict:
     scratch = Scratch(root)
     if fixture_input:
         bundle, anchor, head, runs, observed_at, since = fixture(root / "fixture")
@@ -739,11 +769,14 @@ def run_study(root: Path, *, bundle: Path | None, anchor: str | None, head: str 
     if observed_at is None or (since is not None and since >= observed_at):
         raise ValueError("provide a sample date later than the start of the measured window")
     scratch.reserve(0)
+    run_input = fingerprint_run_tree(runs) if runs is not None else None
+    if expected_runs_tree is not None and (run_input is None or run_input.tree_sha256 != expected_runs_tree):
+        raise ValueError("closed-run tree differs from the expected receipt")
     journal = state = closed_runs = None
     if bundle is not None:
         journal, state = study_journal(scratch, bundle, anchor, head, observed_at, since)
-    if runs is not None:
-        closed_runs = study_runs(scratch, runs, manifest, state, observed_at, since)
+    if runs is not None and run_input is not None:
+        closed_runs = study_runs(scratch, runs, manifest, state, observed_at, since, run_input)
     days = (observed_at - since) / DAY if since is not None else None
     report = summarize(journal, closed_runs, days, fixture_input, scratch.peak)
     report["window"] = {"sampled_at": date(observed_at), "since": date(since) if since is not None else None,
@@ -764,10 +797,11 @@ def main() -> int:
     parser.add_argument("--anchor", help="independently recorded foundation SHA-1")
     parser.add_argument("--head", help="independently recorded journal head SHA-1")
     parser.add_argument("--runs", type=Path, help="approved standalone closed-run copies with manifest.json")
+    parser.add_argument("--expect-runs-tree", help="expected closed-run tree SHA-256 from the approved receipt")
     parser.add_argument("--sampled-at", help="ISO-8601 timestamp with timezone; required for journal-only")
     parser.add_argument("--since", help="earlier ISO-8601 timestamp for the growth observation")
     args = parser.parse_args()
-    copied = (args.journal, args.runs, args.anchor, args.head, args.sampled_at, args.since)
+    copied = (args.journal, args.runs, args.anchor, args.head, args.sampled_at, args.since, args.expect_runs_tree)
     if (args.fixture and any(copied)) or (not args.fixture and not (args.journal or args.runs)):
         parser.error("choose --fixture or one or both kinds of approved copies")
     if args.journal is not None:
@@ -777,6 +811,8 @@ def main() -> int:
             parser.error("--journal without --runs requires --sampled-at")
     elif args.anchor is not None or args.head is not None:
         parser.error("--anchor and --head require --journal")
+    if args.expect_runs_tree is not None and (args.runs is None or not re.fullmatch(r"[0-9a-f]{64}", args.expect_runs_tree)):
+        parser.error("--expect-runs-tree requires --runs and a full SHA-256")
     try:
         scratch_dir = external(Path(tempfile.gettempdir()).resolve())
         bundle = external(args.journal) if args.journal is not None else None
@@ -784,7 +820,8 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="bounded-journal-", dir=scratch_dir) as directory:
             report = run_study(Path(directory), bundle=bundle, anchor=args.anchor, head=args.head,
                                runs=runs, observed_at=utc(args.sampled_at) if args.sampled_at else None,
-                               since=utc(args.since) if args.since else None, fixture_input=args.fixture)
+                               since=utc(args.since) if args.since else None, fixture_input=args.fixture,
+                               expected_runs_tree=args.expect_runs_tree)
     except (OSError, ValueError, OverflowError, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
         replay = "fail" if isinstance(error, ReplayFailure) else "unverified"
         print_report({"checks": {"coverage": "fail", "replay": replay, "size": "unverified"},

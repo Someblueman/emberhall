@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -45,24 +44,8 @@ def bundle_foundation(bundle: Path, head: str) -> str:
 
 def runs_fingerprint(runs: Path) -> tuple[int, str]:
     """Hash the tree shape as well as file bytes, including empty directories."""
-    digest = sha256()
-    total = 0
-    pending = [runs]
-    while pending:
-        for path in sorted(pending.pop().iterdir()):
-            name = path.relative_to(runs).as_posix()
-            mode = path.lstat().st_mode
-            if stat.S_ISDIR(mode):
-                row = [name, "directory"]
-                pending.append(path)
-            elif stat.S_ISREG(mode):
-                size, checksum = file_fingerprint(path)
-                row = [name, "file", size, checksum]
-                total += size
-            else:
-                raise ValueError("run copy must contain only regular files and directories")
-            digest.update(canonical(row) + b"\n")
-    return total, digest.hexdigest()
+    result = study.fingerprint_run_tree(runs)
+    return result.total_bytes, result.tree_sha256
 
 
 def input_receipt(source: Path) -> dict:
