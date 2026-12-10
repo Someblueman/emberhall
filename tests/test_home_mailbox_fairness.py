@@ -6,6 +6,7 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+import zipfile
 
 from house import home, housekeeping, mailbox, mailbox_archive, mailbox_jobs, providers
 from house.record import REF
@@ -59,12 +60,7 @@ class MailboxFairnessTests(fixtures.MailboxCase):
         self.assertTrue(response['ok'], response)
         return response
 
-    def test_cheap_sweep_respects_room_order_and_prioritizes_other_rooms(self):
-        self.raw(['status'])
-        self.raw(['status'])
-        heavy, blocked = (path.stem for path in self.requests.iterdir())
-        self.raw(['say', '--as', self.resident, 'Ordinary mail'], key=heavy)
-
+    def second_room(self):
         run, resident = 'second-run', 'second-resident'
         self.coordinator.life('run-start', run, resident=resident, agent='codex', model='gpt-6.1-sol',
                               source_head=self.base, workspace='residents/' + run,
@@ -74,6 +70,15 @@ class MailboxFairnessTests(fixtures.MailboxCase):
         workspace = fixtures.room(self.record, self.private, run, self.base)
         fixtures.client(self.record, workspace, resident, self.runtime)
         self.coordinator.running[run] = None
+        return run, workspace
+
+    def test_cheap_sweep_respects_room_order_and_prioritizes_other_rooms(self):
+        self.raw(['status'])
+        self.raw(['status'])
+        heavy, blocked = (path.stem for path in self.requests.iterdir())
+        self.raw(['say', '--as', self.resident, 'Ordinary mail'], key=heavy)
+
+        _, workspace = self.second_room()
         other = mailbox.alias_id('other-room')
         (workspace / '.house-mailbox/requests' / (other + '.json')).write_text(
             json.dumps({'version': 1, 'id': other, 'argv': ['status']}))
@@ -85,6 +90,58 @@ class MailboxFairnessTests(fixtures.MailboxCase):
         self.reply(blocked)
         response = workspace / '.house-mailbox/responses' / (other + '.json')
         self.assertTrue(json.loads(response.read_text())['ok'])
+
+    def test_tick_answers_another_room_while_lens_is_running(self):
+        other, workspace = self.second_room()
+        entered, release = self.root / "lens-entered", self.root / "lens-release"
+        runtime = self.private / "slow-lens.pyz"
+        with zipfile.ZipFile(self.runtime) as base, zipfile.ZipFile(runtime, "w") as fixture:
+            for name in base.namelist():
+                source = base.read(name)
+                if name == "house/hearth_lens.py":
+                    source += ("\n\ntrace = build_trace\n"
+                               "def build_trace(*args, **kwargs):\n"
+                               "    from pathlib import Path\n"
+                               "    import time\n"
+                               f"    Path({str(entered)!r}).touch()\n"
+                               "    deadline = time.monotonic() + 15\n"
+                               f"    while not Path({str(release)!r}).exists():\n"
+                               "        if time.monotonic() > deadline:\n"
+                               "            raise ValueError('test did not release lens')\n"
+                               "        time.sleep(0.02)\n"
+                               "    return trace(*args, **kwargs)\n").encode()
+                fixture.writestr(name, source)
+        self.record._mailbox_runtime = runtime
+        for run in (self.run, other):
+            self.coordinator.running[run] = SimpleNamespace(
+                process=Mock(poll=Mock(return_value=None)), sizes=(), last_activity=time.monotonic())
+        self.coordinator.publish = False
+        self.coordinator.next_housekeeping = float("inf")
+        lens = self.raw(["lens", "--resident", self.resident])
+        with patch.object(home, "transcript_activity", return_value=((), None)):
+            self.coordinator.tick(start=False, poll=False)
+            worker, = self.record._mailbox_processes.values()
+            try:
+                deadline = time.monotonic() + 5
+                while not entered.exists():
+                    self.assertIsNone(worker.poll())
+                    self.assertLess(time.monotonic(), deadline, "lens worker did not start")
+                    time.sleep(0.02)
+                status = mailbox.alias_id("status-during-lens")
+                (workspace / ".house-mailbox/requests" / (status + ".json")).write_text(
+                    json.dumps({"version": 1, "id": status, "argv": ["status"]}))
+                self.coordinator.tick(start=False, poll=False)
+                response = workspace / ".house-mailbox/responses" / (status + ".json")
+                self.assertTrue(json.loads(response.read_text())["ok"])
+                self.assertIsNone(worker.poll())
+                self.assertFalse((self.responses / (lens + ".json")).exists())
+            finally:
+                release.touch()
+                self.assertEqual(0, worker.wait(timeout=10))
+            with patch.object(mailbox_jobs, "group_members", return_value=[]), \
+                 patch.object(mailbox_jobs, "group_stopped", return_value=True):
+                self.coordinator.tick(start=False, poll=False)
+        self.reply(lens)
 
     def test_light_sweep_only_serves_status_read_and_digest(self):
         head = self.record.ref(REF)

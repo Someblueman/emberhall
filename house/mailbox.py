@@ -20,10 +20,12 @@ from .record import REF, Record
 from .resident_actions import ACTIONS
 from .files import workspace_location
 
-ALLOWED = frozenset({"status", "rules", "verify", "read", "digest", "lens", "wait", "receipt", "lesson", "handoff", "arrive", "rename", "wake",
+JOURNAL_READ_JOBS = frozenset({"lens", "receipt"})
+
+ALLOWED = frozenset({"status", "rules", "verify", "read", "digest", "wait", "lesson", "handoff", "arrive", "rename", "wake",
                     "sleep", "say", "task", "ready", "withdraw", "claim", "renew", "release", "finish", "learn",
-                    "review", "supersede", "life", "shelf"}) | ACTIONS
-MUTATIONS = ALLOWED - {"status", "rules", "verify", "read", "digest", "lens", "wait", "receipt", "lesson", "handoff"}
+                    "review", "supersede", "life", "shelf"}) | ACTIONS | JOURNAL_READ_JOBS
+MUTATIONS = ALLOWED - ({"status", "rules", "verify", "read", "digest", "wait", "lesson", "handoff"} | JOURNAL_READ_JOBS)
 READ_ONLY = ALLOWED - MUTATIONS
 LIGHT_COMMANDS = frozenset({"status", "read", "digest"})
 CHEAP_COMMANDS = LIGHT_COMMANDS | {"wake", "claim", "task", "wait"}
@@ -353,8 +355,27 @@ class RequestScan:
                     break
 
 
+def journal_receipt(record: Record, run: str, request: str) -> dict:
+    _, sequence, event = record.read_receipt(request)
+    if sequence is None:
+        alias = alias_id(request)
+        try:
+            with directory(record.common / "house-home", run, "mailbox") as receipts:
+                local = read_json(receipts, alias + ".json", MAX_RESPONSE + MAX_REQUEST)
+        except FileNotFoundError:
+            pass
+        else:
+            if local["request"]["argv"][0] in MUTATIONS:
+                request = "mailbox-" + run + "-" + alias
+                _, sequence, event = record.read_receipt(request)
+    if sequence is None:
+        raise KeyError(request)
+    return {"sequence": sequence, "event": event}
+
+
 def process(record: Record, workspace: Path, resident: str, run: str, key: str,
-            request: dict, receipts: int, *, queued_at: float | None = None) -> dict | None:
+            request: dict, receipts: int, *, queued_at: float | None = None,
+            in_batch: bool = False) -> dict | None:
     if (not isinstance(request, dict) or set(request) != {"version", "id", "argv"} or
             type(request["version"]) is not int or request["version"] != 1 or request["id"] != key):
         raise ValueError("invalid mailbox request schema")
@@ -380,22 +401,27 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
             return current
     state, head = state_snapshot(record)
     try:
-        if args.command in ACTIONS:
-            from . import mailbox_jobs
+        from . import mailbox_jobs
+        # Batch receipt slots can depend on a write in the same pass. Keep
+        # them ordered and use the verified single-event reader inline.
+        journal_job = (not in_batch and getattr(record, "_mailbox_runtime", None) is not None
+                       and args.command in getattr(mailbox_jobs, "JOURNAL_READ_JOBS", ()))
+        answer = {"ok": True}
+        if args.command in ACTIONS or journal_job:
             job = mailbox_jobs.enqueue(record, run, request["argv"], "mailbox-" + run + "-" + key)
             answer = mailbox_jobs.result(record, job)
             if answer is None:
                 return None
-            if not answer["ok"]:
+            if not answer["ok"] and not journal_job:
                 raise ValueError(answer["error"])
-            result = answer["result"]
         elif args.command == "wait":
             if resident not in state["residents"] or not 0 <= args.after <= state["sequence"]:
                 raise ValueError("invalid waiting resident or cursor")
             if state["sequence"] <= args.after and time.time() < saved["deadline"]:
                 return None
-            result = {"changed": state["sequence"] > args.after, "through": state["sequence"], "head": head,
-                      "note": "Resident waited through its coordinator mailbox; no model call was required."}
+            answer["result"] = {"changed": state["sequence"] > args.after,
+                                "through": state["sequence"], "head": head,
+                                "note": "Resident waited through its coordinator mailbox; no model call was required."}
         elif args.command in MUTATIONS:
             args.request = "mailbox-" + run + "-" + key
             if args.request in state["receipts"]:
@@ -404,7 +430,7 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
                 previous = page["events"][0]
                 if previous["actor"] != resident or previous["op"] != args.command:
                     raise ValueError("mailbox receipt does not match its assigned command")
-                result = {"request": args.request, "sequence": sequence, "replayed": True}
+                answer["result"] = {"request": args.request, "sequence": sequence, "replayed": True}
             else:
                 if args.command == "life":
                     data = json.loads(args.data)
@@ -438,17 +464,12 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
                                              "started is cancelled when you leave. Stay with wait, then send "
                                              "the same request again (same --request) to read its result, then "
                                              "sleep with a new request")
-                result = dispatch(args, record=record)
+                answer["result"] = dispatch(args, record=record)
+        elif args.command == "receipt":
+            answer["result"] = journal_receipt(record, run, args.request)
         else:
-            if args.command == "receipt" and args.request not in state["receipts"]:
-                try:
-                    local = read_json(receipts, alias_id(args.request) + ".json", MAX_RESPONSE + MAX_REQUEST)
-                    if local["request"]["argv"][0] in MUTATIONS:
-                        args.request = "mailbox-" + run + "-" + alias_id(args.request)
-                except FileNotFoundError:
-                    pass
-            result = dispatch(args, record=record)
-        response = {"id": key, "sha256": signature, "ok": True, "result": result}
+            answer["result"] = dispatch(args, record=record)
+        response = {"id": key, "sha256": signature, **answer}
         full_size = len(json.dumps(response).encode())
         if full_size > MAX_RESPONSE:
             raise ValueError("response exceeds mailbox bound; request a smaller read")
@@ -536,7 +557,7 @@ def batch_request(record: Record, private: Path, workspace: Path, resident: str,
                 operation = {"version": 1, "id": slot_id, "argv": call["argv"]}
                 try:
                     result = process(record, workspace, resident, run, slot_id, operation,
-                                     receipts, queued_at=queued_at)
+                                     receipts, queued_at=queued_at, in_batch=True)
                 except ValueError as error:
                     result = {"id": slot_id, "ok": False, "error": str(error)[:300]}
                 if result is None:
@@ -664,7 +685,10 @@ def submit(workspace: Path, resident: str, argv: list[str], *, timeout: float = 
     alias = args.request if args.command in MUTATIONS else None
     key = alias_id(alias) if alias else hashlib.sha256(os.urandom(32)).hexdigest()
     request = {"version": 1, "id": key, "argv": argv}
-    timeout = (max(timeout, 1800) if args.command in ACTIONS else timeout) + (args.seconds if args.command == "wait" else 0)
+    if args.command in ACTIONS | JOURNAL_READ_JOBS:
+        timeout = max(timeout, 1800)
+    if args.command == "wait":
+        timeout += args.seconds
     return exchange(workspace, request, fingerprint(argv), timeout)
 
 

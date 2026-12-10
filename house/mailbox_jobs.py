@@ -17,7 +17,7 @@ import time
 
 from .mailbox import directory, read_json, write_json, parse, MAX_RESPONSE, ERRORS, ID
 from .record import Record
-from . import record_work
+from . import mailbox, record_work
 from .providers import install_after_review, review_load_changed, review_queue_changed, warm_workers_changed
 from .resident_actions import ACTIONS, execute, known_result, parse as parse_action
 from .files import workspace_path
@@ -27,6 +27,7 @@ LIMIT = MAX_RESPONSE + 300_000
 JOB_CACHE_ENTRIES = 65_536
 JOB_CACHE_BYTES = 64_000_000
 RETAINED_READS = {"status", "wake-prompt"}
+JOURNAL_READ_JOBS = getattr(mailbox, "JOURNAL_READ_JOBS", frozenset())
 RETAINED_MARKER = "--retained-read-worker"
 RETAIN_READS_ENV = "EMBERHALL_RETAIN_MAILBOX_READS"
 READER_SLOTS = ("reader.lock", "reader-1.lock")
@@ -336,7 +337,9 @@ def _finish_interrupted(record: Record, item: dict, *, retry_retained: bool = Fa
         retry_inspection(path.parent, item)
         return
     else:
-        previous = known_result(record, item["resident"], item["run"], item["argv"], item["requestid"])
+        previous = None
+        if item["argv"][0] not in JOURNAL_READ_JOBS:
+            previous = known_result(record, item["resident"], item["run"], item["argv"], item["requestid"])
         response = ({"ok": True, "result": previous} if previous is not None else
                     {"ok": False, "error": "action interrupted without a durable result; inspect preserved state before a new request"})
     complete(record, item, response)
@@ -373,7 +376,7 @@ def stop(record: Record, run: str, *, running: bool = True):
 
 def action_args(record: Record, item: dict):
     args = parse(item["argv"], record.root, workspace_path(record, item["run"]), item["resident"])
-    if args.command not in ACTIONS:
+    if args.command not in ACTIONS | JOURNAL_READ_JOBS:
         raise ValueError("not a trusted action command")
     return args
 
@@ -390,12 +393,14 @@ def lane(record: Record, item: dict) -> str:
 def action_lane(args) -> str:
     if args.command == "checkpoint":
         return "checkpoint"
-    # Looking at a page or reading the house's public site changes nothing, so both share the read-only lane
-    # and never wait behind an integration.
     if args.command == "reedbank":
         from .daughter import READ_ONLY
         return "inspection" if args.door in READ_ONLY else "worker"
-    return "inspection" if args.command in {"view", "read-site"} or (args.command == "integrate" and args.inspect) else "worker"
+    if args.command in {"view", "read-site"} | JOURNAL_READ_JOBS:
+        return "inspection"
+    if args.command == "integrate" and args.inspect:
+        return "inspection"
+    return "worker"
 
 
 def unfinished_changes(record: Record, run: str) -> list[dict]:
@@ -538,12 +543,18 @@ def _tick(record: Record, root: Path, *, launch_new: bool) -> None:
         if run.get("status") != "active" or run.get("resident") != item["resident"]:
             complete(record, item, {"ok": False, "error": "requesting resident has stopped"})
             continue
+        if args.command in JOURNAL_READ_JOBS and "launched_sequence" not in run:
+            complete(record, item, {"ok": False, "error": "requesting resident has not launched"})
+            continue
         runtime = Path(item["runtime"])
         if not runtime_matches(runtime, item["runtime_sha256"]):
             complete(record, item, {"ok": False, "error": "trusted action runtime bytes changed before launch"})
             continue
         current = getattr(record, "_mailbox_runtime", runtime)
-        inspection = name == "inspection" and warm_workers_changed(state)
+        # Journal reads use the cold slots. In particular, lens materializes
+        # the full event history, which the retained readers keep event-free.
+        inspection = (name == "inspection" and args.command not in JOURNAL_READ_JOBS
+                      and warm_workers_changed(state))
         active = None
         if inspection:
             try:
@@ -908,8 +919,19 @@ def run_job(record: Record, job: str, *, reader=None) -> int:
             elif not retained_read(args):
                 raise ValueError("retained worker accepts only council reads")
         os.environ["EMBERHALL_ACTION_JOB"] = item["id"]
-        value = execute(record, workspace_path(record, item["run"]),
-                        item["resident"], item["run"], item["argv"], item["requestid"])
+        if item["argv"][0] in JOURNAL_READ_JOBS:
+            # Admission checks the fixed active, launched room. These reads
+            # remain available before arrival and after a journal sleep.
+            args = action_args(record, item)
+            if args.command == "receipt":
+                value = mailbox.journal_receipt(record, item["run"], args.request)
+            else:
+                value = mailbox.dispatch(args, record=record)
+            if len(json.dumps(value).encode()) > MAX_RESPONSE:
+                raise ValueError("response exceeds mailbox bound; request a smaller read")
+        else:
+            value = execute(record, workspace_path(record, item["run"]),
+                            item["resident"], item["run"], item["argv"], item["requestid"])
         response = {"ok": True, "result": value}
     except ColdInspection:
         return 2

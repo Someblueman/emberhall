@@ -4,7 +4,7 @@ import json
 import time
 from unittest.mock import patch
 
-from house import mailbox
+from house import mailbox, mailbox_jobs
 from scripts.mailbox_single_trip_baseline import Trial
 from tests.test_mailbox import MailboxCase
 
@@ -22,11 +22,13 @@ class MailboxBatchTests(MailboxCase):
                           "--data", json.dumps(self.calls if calls is None else calls))
 
     def test_one_client_exchange_preserves_order_and_normal_finish_receipt(self):
+        self.record._mailbox_runtime = self.runtime
         result = self.collect(self.batch())
         self.assertEqual([slot["status"] for slot in result["slots"]], ["ok"] * 10)
         finish = result["slots"][5]["response"]["result"]
         receipt = result["slots"][6]["response"]["result"]
         self.assertEqual(receipt["sequence"], finish["sequence"])
+        self.assertEqual([], mailbox_jobs.jobs(self.record))
         self.assertEqual(len(list(self.responses.glob("*.json"))), 1)
         before = self.record.read()[2]
         self.assertEqual(self.collect(self.batch()), result)

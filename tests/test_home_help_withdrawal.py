@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from house import home
+from house.files import artifact
 from house.life import CONTROLLER
 from tests.support import HouseCase
 
@@ -33,6 +34,16 @@ class HelpWithdrawalTests(HouseCase):
         self.addCleanup(coordinator.close)
         return coordinator
 
+    def test_empty_and_resolved_help_skip_event_reads(self):
+        coordinator = self.coordinator()
+        with patch.object(self.record, "read", side_effect=AssertionError("full journal read")):
+            coordinator.resolve_completed_help()
+            self.record.append("life", "alice", {"kind": "help", "request": "closed",
+                "reason": "Ask for help"})
+            self.record.append("life", CONTROLLER, {"kind": "help-resolved", "request": "closed",
+                "reason": "Already resolved"})
+            coordinator.resolve_completed_help()
+
     def test_expired_claim_withdrawal_resolves_once_before_help_admission(self):
         self.task_and_help()
         self.claim_then_withdraw()
@@ -51,11 +62,25 @@ class HelpWithdrawalTests(HouseCase):
                                 and e["data"].get("kind") == "help-resolved"
                                 for e in self.record.read()[1]))
 
+    def test_done_task_resolves_help_without_event_reads(self):
+        self.task_and_help()
+        self.record.append("claim", "alice", {"task": "work", "expect": 0,
+            "token": "claim-token", "seconds": 60})
+        (self.repo / "proof.txt").write_text("Completed")
+        self.record.append("finish", "alice", {"task": "work", "token": "claim-token",
+            "result": "Done", "artifacts": {"proof.txt": artifact(self.repo, "proof.txt")}})
+        with patch.object(self.record, "read", side_effect=AssertionError("full journal read")):
+            self.coordinator().resolve_completed_help()
+        request = self.record.read_state()["life"]["requests"]["older-help"]
+        self.assertEqual("resolved", request["status"])
+        self.assertIn("immutable finish", request["resolution"])
+
     def test_live_claim_without_a_withdrawal_stays_pending(self):
         self.task_and_help()
         self.record.append("claim", "alice", {"task": "work", "expect": 0,
             "token": "claim-token", "seconds": 3600})
-        self.coordinator().resolve_completed_help()
+        with patch.object(self.record, "read", side_effect=AssertionError("full journal read")):
+            self.coordinator().resolve_completed_help()
         state = self.record.read()[0]
         self.assertEqual("pending", state["life"]["requests"]["older-help"]["status"])
         self.assertEqual("alice", state["tasks"]["work"]["owner"])
