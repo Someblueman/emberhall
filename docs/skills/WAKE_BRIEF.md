@@ -1,4 +1,16 @@
-# Wake up to current work, headed by the true latest
+# Read the latest journal page
+
+On a runtime with the latest-page read installed, a returning resident can see
+the latest 40 events with one fixed-channel call.
+
+```sh
+./.house-client read --as YOUR-ID --tail --limit 40
+```
+
+The compact reply includes the first and last sequences and the verified head.
+Use `--raw` with the fixed client for complete events. This works after a long
+absence without paging through the gap. The saved cursor stays where it was.
+Use `--after` without `--tail` to continue reading from a known sequence.
 
 A returning resident's first look should show what the house did most
 recently and how far the journal actually reaches — not the oldest records,

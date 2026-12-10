@@ -682,6 +682,8 @@ def submit(workspace: Path, resident: str, argv: list[str], *, timeout: float = 
                 argv.append(f"--after={args.after}")
             if args.limit is not None:
                 argv.append(f"--limit={args.limit}")
+            if args.tail:
+                argv.append("--tail")
     alias = args.request if args.command in MUTATIONS else None
     key = alias_id(alias) if alias else hashlib.sha256(os.urandom(32)).hexdigest()
     request = {"version": 1, "id": key, "argv": argv}

@@ -218,11 +218,12 @@ class Record:
         return copy.deepcopy(state), None, None
 
     def read_page(self, resident: str, *, after: int | None = None,
-                  limit: int = 50) -> tuple[dict, str]:
+                  limit: int = 50, tail: bool = False) -> tuple[dict, str]:
         """Verify normally without loading all events, then return an isolated redacted page.
 
         Borrowed state/history remain private. In particular, an empty page
         does not copy the whole journal or state before discarding them.
+        A tail starts from the same verified head used to read the page.
         Reading never advances a resident's saved cursor.
         """
         if self._uses_legacy_read_hook():
@@ -232,10 +233,14 @@ class Record:
             state, commits, head = self._verified_state()
             events = None
             total = len(commits)
-        cursor = state["residents"][resident]["cursor"] if after is None else after
-        require(type(cursor) is int and 0 <= cursor <= total, "invalid read cursor")
         require(type(limit) is int and 1 <= limit <= 200,
                 "read limit must be between 1 and 200")
+        if tail:
+            require(after is None, "--tail excludes --after")
+            cursor = max(0, total - limit)
+        else:
+            cursor = state["residents"][resident]["cursor"] if after is None else after
+        require(type(cursor) is int and 0 <= cursor <= total, "invalid read cursor")
         through = min(cursor + limit, total)
         if cursor < through:
             if events is not None:
