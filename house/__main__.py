@@ -179,6 +179,8 @@ def parser() -> argparse.ArgumentParser:
         read.add_argument("--after", type=int)
         read.add_argument("--limit", type=int)
         if name == "read":
+            read.add_argument("--tail", action="store_true",
+                              help="read the latest page at one verified head")
             mode = read.add_mutually_exclusive_group()
             mode.add_argument("--slim", action="store_true",
                               help="server-side skim: short lines per event, exact sequences and cursor")
@@ -269,6 +271,8 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         return complete(record, args.task, args.actor, args.token, args.request or f"review-complete-{args.task}-{args.actor}")
     if command in {"read", "digest"}:
         if command == "read" and args.full is not None:
+            if args.tail:
+                raise ValueError("--full excludes --tail")
             if args.after is not None or args.limit is not None:
                 raise ValueError("--full excludes --after and --limit")
             page, head = record.read_page(args.actor, after=args.full - 1, limit=1)
@@ -276,7 +280,8 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                 raise ValueError("invalid full-event sequence")
             return {"sequence": args.full, "event": page["events"][0], "journal_head": head}
         limit = 50 if args.limit is None else args.limit
-        page, head = record.read_page(args.actor, after=args.after, limit=limit)
+        page, head = record.read_page(args.actor, after=args.after, limit=limit,
+                                      tail=command == "read" and args.tail)
         if command == "read" and args.slim:
             from .digest import slim_lines
 

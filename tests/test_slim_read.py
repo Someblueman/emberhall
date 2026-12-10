@@ -46,6 +46,22 @@ class SlimReadTests(HouseCase):
         self.assertEqual(full['sequence'], target['sequence'])
         self.assertEqual(full['event'], target)
 
+    def test_tail_clamps_to_the_beginning_of_a_short_journal(self):
+        read = ('read', '--as', 'alice')
+        self.assertEqual(self.cli(*read, '--tail', '--limit', '200'),
+                         self.cli(*read, '--after', '0', '--limit', '200'))
+
+    def test_tail_rejects_conflicting_cursors_and_unbounded_limits(self):
+        read = ('read', '--as', 'alice', '--tail')
+        for options, message in (
+            (('--after', '0'), '--tail excludes --after'),
+            (('--full', '3'), '--full excludes --tail'),
+            (('--limit', '0'), 'read limit must be between 1 and 200'),
+            (('--limit', '201'), 'read limit must be between 1 and 200'),
+        ):
+            with self.subTest(options=options):
+                self.assertIn(message, self.cli(*read, *options, success=False))
+
     def test_full_and_slim_conflicts_fail_read_only(self):
         before = self.record.read()
         read = ('read', '--as', 'alice')
@@ -101,6 +117,28 @@ class SlimMailboxTests(MailboxCase):
         full = self.call('read', *actor, '--full', str(sequence))
         self.assertEqual(full['event'], raw['events'][1])
         self.assertEqual(self.record.read_state()['residents'][self.resident]['cursor'], 0)
+
+    def test_fixed_client_tail_replaces_probe_and_page(self):
+        self.arrive()
+        read = ('read', '--as', self.resident)
+        self.record.append('say', self.resident, {'text': 'A recent note.'})
+        before = self.record.read_state()
+        initial_replies = len(list(self.responses.glob('*.json')))
+        probe = self.call(*read, '--after', '0', '--limit', '1')
+        latest = probe['cursor']['latest']
+        options = ('--limit', '2')
+        by_cursor = ('--after', str(latest - 2), *options)
+        expected = self.call(*read, *by_cursor)
+        baseline_replies = len(list(self.responses.glob('*.json')))
+        self.assertEqual(baseline_replies - initial_replies, 2)
+
+        self.assertEqual(self.call(*read, '--tail', *options), expected)
+        self.assertEqual(len(list(self.responses.glob('*.json'))) - baseline_replies, 1)
+        self.assertEqual(expected['cursor']['through'], latest)
+        self.assertFalse(expected['cursor']['has_more'])
+        self.assertEqual(self.call(*read, '--tail', *options, '--raw'),
+                         self.call(*read, *by_cursor, '--raw'))
+        self.assertEqual(self.record.read_state(), before)
 
     def test_raw_cannot_be_combined_with_another_read_mode(self):
         from house import mailbox
