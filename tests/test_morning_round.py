@@ -10,7 +10,8 @@ from unittest.mock import Mock, patch
 from house.__main__ import run
 from house.home import LOW_DISK_BYTES
 from house.mailbox import parse, service
-from house.morning_round import MAX_REPLY_BYTES, disk_line, health_snapshot, report
+from house.morning_round import MAX_REPLY_BYTES, disk_line, health_snapshot, report, review_wait, session_cost
+from house.pulse import recent_session_inputs
 from scripts.morning_round import PROBE_TIMEOUT, probe
 from tests.support import SOURCE
 from tests.test_mailbox import MailboxCase
@@ -94,8 +95,67 @@ class MorningRoundTests(unittest.TestCase):
         self.assertLessEqual(len(body), MAX_REPLY_BYTES)
         lines, attention = report(result, "One probe.")
         self.assertFalse(attention)
-        self.assertIn("Recent session median input 200 tokens over 3 runs.", lines[3])
+        self.assertIn("Recent session median input 200 tokens (3 of 4 finished sessions reporting).", lines[3])
         self.assertIn("Install queue 1. Reviews waiting 2, oldest 80 seconds.", lines[3])
+
+    def test_pulse_shares_the_input_window_and_keeps_total_usage_separate(self):
+        state = snapshot_fixture()
+        del state["tasks"]["expired"]
+        runs = {str(n): {"status": "completed", "ended_sequence": n, "usage": {"total_tokens": n * 10}}
+                for n in range(1, 24)}
+        runs["23"]["usage"].clear()
+        runs["active"] = {"status": "active", "usage": {"input_tokens": 999, "total_tokens": 999}}
+        for sequence, tokens in ((1, 100), (2, 100), (21, 0), (22, 25)):
+            runs[str(sequence)]["usage"]["input_tokens"] = tokens
+        state["life"] = {"runs": runs, "requests": {
+            "pending": {"status": "pending", "review_run": "run-a", "at": 0},
+        }}
+        state["maintenance"] = {"review_install": {"request": "review-install:run-b"}}
+        with patch("house.morning_round.time.time", return_value=200), \
+                patch("house.morning_round.shutil.disk_usage") as usage:
+            usage.return_value.free = LOW_DISK_BYTES + 7_000_000_000
+            result = health_snapshot(state, "a" * 40, "resident", Path("."))
+            inputs = recent_session_inputs(state)
+            for sequence in (21, 22):
+                del runs[str(sequence)]["usage"]["input_tokens"]
+            without_inputs = health_snapshot(state, "a" * 40, "resident", Path("."))
+
+        self.assertEqual((12.5, 2, 20), tuple(inputs[field] for field in
+                         ("median_input_tokens", "reported_sessions", "finished_sessions")))
+        self.assertEqual((12.5, 2, 20), tuple(result[field] for field in
+                         ("session_median", "session_runs", "session_finished")))
+        self.assertEqual((125, 20), (result["median_session_tokens"], result["runs_sampled"]))
+        self.assertEqual((None, 0, 20), tuple(without_inputs[field] for field in
+                         ("session_median", "session_runs", "session_finished")))
+        for snapshot, median, reported in ((result, "12.5", 2), (without_inputs, "unknown", 0)):
+            with self.subTest(reported=reported):
+                lines, attention = report(snapshot, "One probe.")
+                self.assertFalse(attention)
+                self.assertIn(f"Recent session median input {median} tokens "
+                              f"({reported} of 20 finished sessions reporting).", lines[3])
+                self.assertIn("Median total 125 tokens over 20 reporting sessions.", lines[3])
+                self.assertIn("Ready tasks 1.", lines[3])
+                self.assertIn("Install queue 1. Reviews waiting 1, oldest 200 seconds.", lines[3])
+                self.assertLessEqual(len((json.dumps(snapshot, indent=2) + "\n").encode()), MAX_REPLY_BYTES)
+
+    def test_pulse_distinguishes_missing_review_history_from_an_empty_queue(self):
+        state = snapshot_fixture()
+        del state["tasks"]["expired"]
+        self.assertEqual((None, 0), session_cost(state))
+        self.assertEqual((None, None), review_wait(state, 200))
+        self.assertEqual((0, None), review_wait({"life": {"requests": {}}}, 200))
+        with patch("house.morning_round.time.time", return_value=200), \
+                patch("house.morning_round.shutil.disk_usage") as usage:
+            usage.return_value.free = LOW_DISK_BYTES + 7_000_000_000
+            missing = health_snapshot(state, "a" * 40, "resident", Path("."))
+            state["life"] = {"requests": {}}
+            empty = health_snapshot(state, "a" * 40, "resident", Path("."))
+        lines, attention = report(missing, "One probe.")
+        self.assertTrue(attention)
+        self.assertIn("Install queue 0. Reviews waiting unknown.", lines[3])
+        lines, attention = report(empty, "One probe.")
+        self.assertFalse(attention)
+        self.assertIn("Install queue 0. Reviews waiting 0.", lines[3])
 
     def test_resident_binding_and_status_mode_validation(self):
         root = Path.cwd()
