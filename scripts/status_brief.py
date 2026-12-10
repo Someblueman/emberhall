@@ -77,6 +77,38 @@ def choice_line(name: str, choice: dict, ideas: dict, resident: str | None) -> s
     return f"{line(name)}: candidates {line(', '.join(candidates))}; {detail}"
 
 
+def summarize_slim(status: object, *, resident: str | None = None) -> str:
+    """One-screen glance for cheap polling: counts and next actions only."""
+    status = mapping(status, "full status")
+    sequence = status.get("sequence")
+    if type(sequence) is not int or sequence < 0:
+        raise ValueError("full status needs a nonnegative integer sequence; task pages are not full status")
+    for field in ("house_id", "name", "rule_revision"):
+        if not isinstance(status.get(field), str) or not status[field]:
+            raise ValueError(f"full status needs {field}")
+    tasks = records(status.get("tasks"), "tasks")
+    shelf = mapping(mapping(status.get("shelf"), "shelf").get("record"), "shelf.record")
+    projects = records(shelf.get("projects"), "projects")
+    choices = records(shelf.get("choices"), "choices")
+    life = mapping(status.get("life"), "life")
+    requests = records(life.get("requests", {}), "requests")
+    open_tasks = [name for name, row in tasks.items() if row["status"] == "open" and row.get("ready")]
+    claimed = [name for name, row in tasks.items() if row["status"] == "claimed"]
+    active = [name for name, row in projects.items() if row["status"] == "active"]
+    open_choices = [name for name, row in choices.items() if row["status"] == "open"]
+    unresolved = [name for name, row in requests.items() if row["status"] not in {"resolved", "cancelled", "done"}]
+    lines = [
+        f"{line(status['name'])}: sequence {sequence}",
+        f"ready {len(open_tasks)}, claimed {len(claimed)}, active {len(active)}, open choices {len(open_choices)}, help {len(unresolved)}",
+    ]
+    if open_tasks:
+        lines.append("ready: " + line(", ".join(sorted(open_tasks)[:3])) + (f" (+{len(open_tasks)-3})" if len(open_tasks) > 3 else ""))
+    if open_choices:
+        lines.append("choices: " + line(", ".join(sorted(open_choices)[:3])) + (f" (+{len(open_choices)-3})" if len(open_choices) > 3 else ""))
+    lines.append("next: status --queue and status --now SECTION for detail; read/digest from cursor for events")
+    return "\n".join(lines) + "\n"
+
+
 def summarize(status: object, *, resident: str | None = None, limit: int = 10) -> str:
     if not 1 <= limit <= 50:
         raise ValueError("limit must be between 1 and 50")
@@ -169,10 +201,12 @@ def main() -> None:
     parser.add_argument("input", help="saved full status JSON, or - for stdin")
     parser.add_argument("--resident", help="show this resident's saved cursor")
     parser.add_argument("--limit", type=int, default=10, help="rows per section, 1..50 (default 10)")
+    parser.add_argument("--slim", action="store_true", help="print only counts and next actions for cheap polling")
     args = parser.parse_args()
     try:
         text = sys.stdin.read() if args.input == "-" else Path(args.input).read_text(encoding="utf-8")
-        result = summarize(json.loads(text), resident=args.resident, limit=args.limit)
+        data = json.loads(text)
+        result = summarize_slim(data, resident=args.resident) if args.slim else summarize(data, resident=args.resident, limit=args.limit)
     except (OSError, ValueError, TypeError) as error:
         parser.exit(2, f"Cannot summarize status: {error}\n")
     print(result, end="")
