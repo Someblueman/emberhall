@@ -1939,6 +1939,10 @@ class Coordinator:
                                self.record, self.private, run, trace_run=run)
             if item.get("pgid"):
                 members = group_members(item["pgid"])
+                # The launch shim can be execing the native command while ps samples its argv.
+                if members and not any(run in command for command in members):
+                    time.sleep(0.05)
+                    members = group_members(item["pgid"])
                 if members and not any(run in command for command in members):
                     if not reconnect:
                         raise ValueError("unidentified resident process group; no signal sent")
@@ -2652,11 +2656,18 @@ class Coordinator:
             # residents are handled, so no queued action outlives its resident.
             self.poll_action_workers(launch_new=False)
         runs = tuple(self.running)
+        cheap_commands = getattr(mailbox, "CHEAP_COMMANDS", None)
+        if cheap_commands is None:
+            # Cold runtime fixtures can pair this coordinator with the older service API.
+            for run in runs:
+                service_trace.call(self, "mailbox.service", mailbox.service,
+                                   self.record, self.private, run, trace_run=run)
+            return
         sweep = set()
         with service_trace.phase(self, "service_mailboxes.cheap"):
             for run in runs:
                 service_trace.call(self, "mailbox.service", mailbox.service, self.record,
-                                   self.private, run, commands=mailbox.CHEAP_COMMANDS,
+                                   self.private, run, commands=cheap_commands,
                                    sweep=sweep, trace_run=run)
         with service_trace.phase(self, "service_mailboxes.full"):
             for run in runs:
@@ -2668,11 +2679,14 @@ class Coordinator:
         now = time.monotonic()
         if not self.running or now < self.next_light_mailbox:
             return
+        light_commands = getattr(mailbox, "LIGHT_COMMANDS", None)
+        if light_commands is None:
+            return
         self.next_light_mailbox = now + LIGHT_MAILBOX_INTERVAL
         with service_trace.phase(self, "service_mailboxes.light"):
             for run in tuple(self.running):
                 service_trace.call(self, "mailbox.service", mailbox.service, self.record,
-                                   self.private, run, commands=mailbox.LIGHT_COMMANDS, trace_run=run)
+                                   self.private, run, commands=light_commands, trace_run=run)
 
     def reap(self) -> list[str]:
         ended = []
