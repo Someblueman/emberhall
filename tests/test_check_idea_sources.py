@@ -104,6 +104,78 @@ class CheckIdeaSourcesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "matching revision"):
             self.findings(dict(idea(), brief_revision=43))
 
+    def test_web_observation_has_one_opening_and_a_verdict_per_citation(self):
+        url = "https://example.org/source"
+        brief = idea([(url, "The first passage."), (url, "ends. The second"),
+                      (url, "The second starts.")], [url])
+        with patch.object(verifier, "open_source") as opened:
+            rows, count = verifier.check(brief, self.root, "fern", {url: {
+                "status": "opened",
+                "evidence": "Built-in reader returned excerpts",
+                "excerpts": ["The first\npassage. It ends.", "The second starts."],
+            }})
+        opened.assert_not_called()
+        self.assertEqual(count, 1)
+        self.assertEqual([status for _, status, _ in rows],
+                         ["verified", "quote inconclusive", "verified", "opened"])
+
+    def test_complete_text_can_establish_a_web_quote_mismatch(self):
+        url = "https://example.org/source"
+        brief = idea([(url, "A different quote")])
+        rows, _ = verifier.check(brief, self.root, "fern", {url: {
+            "status": "opened", "evidence": "Built-in reader opened full body",
+            "excerpts": ["The entire body is readable."], "complete": True,
+        }})
+        self.assertEqual(rows[0][1], "quote not found")
+
+    def test_web_move_missing_and_inconclusive_stay_distinct(self):
+        urls = [f"https://example.org/{part}" for part in ("moved", "gone", "blocked", "pending")]
+        move, gone, blocked, pending = urls
+        brief = idea([(move, "The quote"), (gone, "A quote"), (blocked, "A quote")], [pending])
+        final_url = "https://example.org/new"
+        rows, count = verifier.check(brief, self.root, "fern", {
+            move: {"status": "moved", "evidence": "Reader observed redirect", "final_url": final_url,
+                   "excerpts": ["The quote is at the destination."]},
+            gone: {"status": "missing", "evidence": "Reader reported 404"},
+            blocked: {"status": "inconclusive", "evidence": "Reader could not access the page"},
+        })
+        self.assertEqual(count, 4)
+        self.assertEqual([status for _, status, _ in rows],
+                         ["moved", "missing", "inconclusive", "web check needed"])
+        self.assertIn(final_url, rows[0][2])
+        self.assertIn("verified", rows[0][2])
+
+    def test_malformed_observations_are_rejected(self):
+        url = "https://example.org/source"
+        brief = idea(sources=[url])
+        opened = {"status": "opened", "evidence": "Built-in reader returned the page"}
+        for observation in (
+            {**opened, "complete": True},
+            {**opened, "complete": True, "excerpts": ["First", "Second"]},
+            {**opened, "complete": "false"},
+            {**opened, "evidence": " "},
+            {**opened, "final_url": "https://example.org/elsewhere"},
+            {**opened, "status": "moved", "final_url": url},
+            {**opened, "status": "moved", "final_url": "file:///tmp/test"},
+            {**opened, "status": "inconclusive", "excerpts": ["Unverified words"]},
+        ):
+            with self.subTest(observation=observation), self.assertRaises(ValueError):
+                verifier.check(brief, self.root, "fern", {url: observation})
+        with self.assertRaisesRegex(ValueError, "uncited web location"):
+            verifier.check(brief, self.root, "fern", {"https://example.org/elsewhere": opened})
+
+    def test_plan_lists_verbatim_quotes_and_unique_web_urls(self):
+        url = "https://example.org/source"
+        command = [sys.executable, str(verifier.ROOT / "scripts/check_idea_sources.py"),
+                   "-", "--as", "fern", "--plan"]
+        brief = idea([(url, "A long quote with\nwrapping and [`formatting`].")], [url, "seq:19"])
+        result = subprocess.run(command, input=json.dumps(brief), capture_output=True, text=True, check=True)
+        plan = json.loads(result.stdout)
+        self.assertEqual(plan["brief_revision"], 42)
+        self.assertEqual(plan["web_urls"], [url])
+        self.assertEqual([row["where"] for row in plan["citations"]], [url, url, "seq:19"])
+        self.assertEqual(plan["citations"][0]["quote"], brief["idea"]["brief"]["asked"][0]["said"])
+
     def test_cli_exit_codes(self):
         command = [sys.executable, str(verifier.ROOT / "scripts/check_idea_sources.py"), "-", "--as", "fern"]
         cases = [
