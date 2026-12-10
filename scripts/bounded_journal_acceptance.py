@@ -54,6 +54,7 @@ def main() -> int:
         "--journal", str(source / "journal.bundle"), "--anchor", receipt["foundation"],
         "--head", receipt["journal_head"], "--runs", str(source / "runs"), "--since", args.since,
         "--expect-runs-tree", receipt["runs"]["tree_sha256"],
+        "--expect-bundle-sha256", receipt["journal_bundle"]["sha256"],
     ], stdout=subprocess.PIPE, text=True)
     sys.stdout.write(trial.stdout)
     if trial.returncode:
