@@ -330,6 +330,22 @@ def build_digest(payloads: list[Any]) -> dict[str, Any]:
     }
 
 
+SLIM_DETAIL_LIMIT = 90
+
+
+def _slim_detail(detail: str, sequence: int) -> str:
+    """Collapse one detail to one short line, capping at about 90 characters.
+
+    Truncation keeps a visible marker and a pointer to the full event, so a
+    reader can fetch the exact text without re-reading the raw page.
+    """
+    flat = " ".join(detail.split())
+    if len(flat) <= SLIM_DETAIL_LIMIT:
+        return flat
+    clipped = flat[:SLIM_DETAIL_LIMIT].rstrip()
+    return f"{clipped}... (+more; read --full {sequence})"
+
+
 def slim_lines(payload: Any) -> dict[str, Any]:
     """One short line per event for a single read page, preserving every sequence.
 
@@ -347,7 +363,7 @@ def slim_lines(payload: Any) -> dict[str, Any]:
             if summary.get(key):
                 parts.append(f"{key}={summary[key]}")
         if summary.get("detail"):
-            parts.append(" ".join(summary["detail"].split()))
+            parts.append(_slim_detail(summary["detail"], summary["sequence"]))
         lines.append(" | ".join(parts))
     return {
         "cursor": cursor,
