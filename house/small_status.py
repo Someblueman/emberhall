@@ -41,13 +41,44 @@ def _choices(state: dict, shelf: dict, resident: str) -> list[dict]:
     return sorted(rows, key=lambda row: (not row["can_vote"], row["id"]))
 
 
-def _projects(shelf: dict, resident: str) -> list[dict]:
+def _project_task_progress(tasks: list[tuple[str, dict]]) -> dict:
+    open_tasks = []
+    claimed = []
+    finished = []
+    for task_id, task in tasks:
+        if task["status"] == "open":
+            open_tasks.append((task_id, task))
+        elif task["status"] == "claimed":
+            claimed.append((task_id, task))
+        elif task["status"] == "done":
+            finished.append((task["finished_at"], task_id))
+
+    unfinished = sorted(claimed) + sorted(open_tasks, key=lambda item: (not item[1].get("ready"), item[0]))
+    progress = {
+        "open": len(open_tasks), "claimed": len(claimed), "finished": len(finished),
+        "unfinished": [{"task": task_id, "status": task["status"], "ready": bool(task.get("ready"))}
+                       for task_id, task in unfinished[:2]],
+    }
+    if finished:
+        sequence, task_id = max(finished)
+        progress["latest_finish"] = {"task": task_id, "sequence": sequence}
+    return progress
+
+
+def _projects(shelf: dict, resident: str, *, tasks: dict | None = None) -> list[dict]:
     needs = {}
     for key, need in sorted(shelf.get("needs", {}).items()):
         if need["status"] == "open":
             needs.setdefault(need["for"], key)
+    projects = sorted(shelf_model.active_projects(shelf))
+    project_tasks = {key: [] for key in projects}
+    if tasks is not None:
+        for task_id, task in tasks.items():
+            project = task.get("project")
+            if project in project_tasks:
+                project_tasks[project].append((task_id, task))
     rows = []
-    for key in sorted(shelf_model.active_projects(shelf)):
+    for key in projects:
         project = shelf["projects"][key]
         idea = project["idea"]
         title = shelf.get("ideas", {}).get(idea, {}).get("title", idea)
@@ -58,6 +89,8 @@ def _projects(shelf: dict, resident: str) -> list[dict]:
         }
         if key in needs:
             row["waiting_on_need"] = needs[key]
+        if tasks is not None:
+            row["task_progress"] = _project_task_progress(project_tasks[key])
         rows.append(row)
     return rows
 
@@ -112,7 +145,7 @@ def small_status(state: dict, head: str, resident: str, *, section: str = "all",
     shelf = state.get("shelf", shelf_model.empty())
     readers = {
         "choices": lambda: _choices(state, shelf, resident),
-        "projects": lambda: _projects(shelf, resident),
+        "projects": lambda: _projects(shelf, resident, tasks=state["tasks"] if section == "projects" else None),
         "ready": lambda: _ready(state, shelf, resident, at),
         "checks": lambda: _checks(state, resident),
         "help": lambda: _help(state, resident),
@@ -146,6 +179,16 @@ def small_status(state: dict, head: str, resident: str, *, section: str = "all",
                 if section == "ready" and index == 0:
                     # The lens command can repeat a historically valid long task ID.
                     page["rows"][0] = {key: row[key] for key in ("id", "generation", "owner")}
+                    if len(json.dumps(result, indent=2).encode("utf-8")) + 1 <= MAX_BYTES:
+                        continue
+                if section == "projects" and index == 0:
+                    # Exact task IDs can be long. Retain counts and the finish receipt
+                    # so a wide row still advances the continuation.
+                    progress = row["task_progress"]
+                    compact = {key: progress[key] for key in ("open", "claimed", "finished")}
+                    if "latest_finish" in progress:
+                        compact["latest_finish"] = {"sequence": progress["latest_finish"]["sequence"]}
+                    page["rows"][0] = row | {"task_progress": compact}
                     if len(json.dumps(result, indent=2).encode("utf-8")) + 1 <= MAX_BYTES:
                         continue
                 page["rows"].pop()
