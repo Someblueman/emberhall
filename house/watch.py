@@ -157,9 +157,80 @@ def admit(record: Record, run: str, seconds: float, prompt: Path, codex: str,
         return {"kind": kind, "run": run, **fields}
 
 
+_LIBPROC = None
+
+
+def _libproc():
+    global _LIBPROC
+    if _LIBPROC is None:
+        import ctypes
+        library = ctypes.CDLL("/usr/lib/libproc.dylib")
+        library.proc_listpids.argtypes = [ctypes.c_int, ctypes.c_int,
+                                          ctypes.c_void_p, ctypes.c_int]
+        library.proc_listpids.restype = ctypes.c_int
+        _LIBPROC = (library, ctypes)
+    return _LIBPROC
+
+
+def _room_members(pgid: int) -> list[str]:
+    """Group liveness without the host ps binary, for a resident room.
+
+    The room sandbox refuses the setuid host ps, so coordinator tests run
+    here with test-owned processes. Enumerate pids and read each group
+    with getpgid: a zombie has no group, exactly like ps excludes it, so
+    a killed worker reads stopped before its parent reaps it. Command
+    text is not available here; a live group stays unidentified, so it is
+    never signalled.
+    """
+    if sys.platform != "darwin":
+        raise OSError("room listing needs macOS process enumeration")
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return []
+    except (PermissionError, OSError):
+        pass  # the group exists but cannot be signalled; enumerate anyway
+    library, ctypes = _libproc()
+    size = 4096
+    while True:
+        buffer = ctypes.create_string_buffer(size)
+        written = library.proc_listpids(1, 0, buffer, size)
+        if written < 0:
+            raise OSError("process enumeration failed")
+        if written < size:
+            break
+        size *= 2
+    raw = buffer.raw[:written]
+    for index in range(0, written - 3, 4):
+        pid = int.from_bytes(raw[index:index + 4], "little")
+        if not pid:
+            continue
+        try:
+            group = os.getpgid(pid)
+        except ProcessLookupError:
+            continue  # zombie or gone; ps excludes zombies too
+        except PermissionError:
+            return ["<unidentified process group>"]
+        if group == pgid:
+            return ["<unidentified process group>"]
+    return []
+
+
 def group_members(pgid: int) -> list[str]:
-    result = subprocess.run(["ps", "-axo", "pgid=,stat=,command="],
-                            capture_output=True, text=True, check=True)
+    try:
+        result = subprocess.run(["ps", "-axo", "pgid=,stat=,command="],
+                                capture_output=True, text=True, check=True)
+    except (OSError, subprocess.SubprocessError):
+        try:
+            return _room_members(pgid)
+        except (OSError, ValueError, OverflowError):
+            try:
+                os.killpg(pgid, 0)
+            except ProcessLookupError:
+                return []
+            except (PermissionError, OSError):
+                return ["<unidentified process group>"]
+            return ["<unidentified process group>"]
     members = []
     for line in result.stdout.splitlines():
         parts = line.strip().split(None, 2)
