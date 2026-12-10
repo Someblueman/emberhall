@@ -106,6 +106,24 @@ class BoundedJournalStudyTests(unittest.TestCase):
                              {"coverage": "unverified", "replay": "unverified", "size": "unverified"})
             self.assertEqual(only_runs["closed_runs"]["checks"]["removed_diagnostic_bytes"], 0)
 
+    def test_missing_mailbox_is_classified_as_export_gap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runs = root / "copies"
+            shutil.copytree(self.runs, runs)
+            shutil.rmtree(runs / format(4, "032x") / "mailbox")
+            scratch = root / "scratch"
+            scratch.mkdir()
+            report = self.run_copy(scratch, journal=False, runs=runs)
+            gaps = report["closed_runs"]["export_gaps"]
+            self.assertEqual(gaps, {"declared_runs": 4, "copied_mailbox_paths": 3,
+                                    "missing_run_directories": 0, "missing_mailboxes": 1})
+            self.assertEqual(report["export_gaps"], gaps)
+            # The trial counts match the export snapshot: nothing was lost in the trial.
+            self.assertEqual(report["closed_runs"]["checks"]["missing_mailboxes"],
+                             gaps["missing_mailboxes"])
+            self.assertEqual(report["checks"]["size"], "unverified")
+
     def test_missing_mailbox_and_corrupt_archive_are_distinct(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

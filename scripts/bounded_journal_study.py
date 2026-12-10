@@ -511,6 +511,29 @@ def read_manifest(source: Path) -> dict:
     return doc
 
 
+def export_mailbox_gaps(source: Path, manifest: dict) -> dict:
+    """Snapshot mailbox presence in the export before any trial copies.
+
+    Classifies each manifest run the way scripts/bounded_journal_mailbox_gaps.py
+    inventory does, so a rerun can tell whether a missing mailbox was already
+    absent at export time instead of lost during the trial.
+    """
+    missing_directories = missing_mailboxes = copied = 0
+    for run in sorted(manifest["runs"]):
+        run_source = source / run
+        if not run_source.is_dir():
+            missing_directories += 1
+            continue
+        has_raw = (run_source / "mailbox").is_dir()
+        has_archive = archive.archive_dir_for(run_source).is_dir()
+        if has_raw or has_archive:
+            copied += 1
+        else:
+            missing_mailboxes += 1
+    return {"declared_runs": len(manifest["runs"]), "copied_mailbox_paths": copied,
+            "missing_run_directories": missing_directories, "missing_mailboxes": missing_mailboxes}
+
+
 def study_runs(scratch: Scratch, source: Path, manifest: dict, state: dict | None,
                observed_at: float, since: float | None, input_fingerprint: RunTreeFingerprint) -> dict:
     labels = ("stock", "candidate")
@@ -518,6 +541,7 @@ def study_runs(scratch: Scratch, source: Path, manifest: dict, state: dict | Non
     hot_by_kind: dict[str, Counter[str]] = {label: Counter() for label in labels}
     additions = {label: {"hot": 0, "cold": 0} for label in labels}
     scratch.reserve(2 * input_fingerprint.total_bytes)
+    export_gaps = export_mailbox_gaps(source, manifest)
     copies = source / "copies"
     if copies.exists() and not copies.is_dir():
         raise ValueError("additional retained copies must be in a directory")
@@ -641,6 +665,7 @@ def study_runs(scratch: Scratch, source: Path, manifest: dict, state: dict | Non
             "additional_retained_copies": {"count": len(copied_sizes), "bytes": sum(copied_sizes.values()),
                                            "added_in_window_bytes": retained_copy_window},
             "archive_verification_s": {label: round(seconds, 6) for label, seconds in times.items()},
+            "export_gaps": export_gaps,
             "checks": checks}
 
 
@@ -761,6 +786,7 @@ def summarize(journal: dict | None, runs: dict | None, days: float | None,
         "scratch_peak_observed_bytes": peak,
         "journal": journal,
         "closed_runs": runs,
+        "export_gaps": runs["export_gaps"] if runs else None,
         **stock_and_candidate,
     }
 
