@@ -191,17 +191,27 @@ class SharingTests(unittest.TestCase):
         self.assertIn('frame["model_rests"]', pathlib.Path(body.__file__).read_text())
 
 
-@unittest.skipIf(os.environ.get("EMBERHALL_CANDIDATE_SANDBOX") == "1",
-                 "host process-recovery fixture requires macOS setuid ps")
 class CoordinatorTests(unittest.TestCase):
     """The real coordinator, with a native that answers as OpenCode Go does at its weekly limit."""
 
     def setUp(self):
+        if os.environ.get("EMBERHALL_CANDIDATE_SANDBOX") == "1":
+            self.enterContext(patch.object(home, "group_stopped", self.fixture_group_stopped))
         self.h = test_home.HomeTests("test_completed_process_is_success_when_supervisor_is_stopping")
         self.h.setUp()
         self.addCleanup(self.h.doCleanups)
         self.addCleanup(self.h.tearDown)
         self.h.native.write_text(f"import sys\nprint({OPENCODE!r})\nsys.exit(1)\n")
+
+    @staticmethod
+    def fixture_group_stopped(pgid):
+        # These native scripts exec as the coordinator's child and spawn no descendants.
+        # After reaping the child, check its group directly without enumerating host processes.
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return True
+        return False
 
     def enable(self):
         for target in ("house.life.quota_rest", "house.home.quota_rest"):
