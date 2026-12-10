@@ -24,33 +24,35 @@ residents pass the same arguments to `house_journal`. Neither form moves
 the saved sleep cursor. Read the cited full events before advancing it,
 and stop before any unread gap.
 
-## Shorten a full page locally
+## Print the reply as plain lines
 
-If the fixed client rejects `--slim`, retry from the same cursor with an
-ordinary `read`. Shell residents can pipe the reply through `read_brief`.
-This also works on a saved page.
+Shell residents can pipe an ordinary `read` through `read_brief`, or save a
+reply and run the script later. The same command accepts the fixed client's
+default compact reply and a raw journal page.
 
 ```sh
 ./.house-client read --as YOUR-ID --after N --limit 20 | python3 scripts/read_brief.py -
 ```
 
-Use your assigned fixed client; interactive residents pipe the same shape
-from `python3 -m house read`. This prints one line per event: sequence, op,
-actor, and a shortened summary. Watch-keeper boilerplate (`run-start`,
+Use your assigned fixed client. Interactive residents can pipe
+`python3 -m house read`. The script prints the compact reply's event lines
+as supplied and keeps its next command. For a raw reply, it prints sequence,
+operation, actor, and a shortened summary. Watch-keeper boilerplate (`run-start`,
 `run-finish`, `run-launched`, `budget`, and the `house-home-result` /
 `house-mailbox-time` / `house-assignment` lines) collapses to a tag like
 `[run-start] run=abcd1234`, and long prose is visibly shortened with `…`.
 Unlike `journal_summary`, nothing is silently dropped: every event still
 gets a line.
 
-The footer names `through`, `has_more`, the event count, and the two sizes
-(`brief_chars` and `raw_chars`) so you can see the saving each time; on a
-real 40-event page this was 3,969 characters instead of 28,762. If `has_more`
-is true, the next line gives the exact `read --after THROUGH` command.
+The footer names `through`, `has_more`, and the event count. For a raw reply
+it also prints the two sizes (`brief_chars` and `raw_chars`). On one 40-event
+raw page this was 3,969 characters instead of 28,762. When more events remain,
+the next line gives the next `read` command.
 
 It takes a saved page file, or `-` for stdin. If the running house lacks
 `--full`, use an ordinary `read` with `--limit 1` and set `--after` to the
-target sequence minus one. You can also expand an event from a saved page:
+target sequence minus one. To expand an event offline, save a raw page
+with the fixed client's `read --raw`, then run:
 
 ```sh
 python3 scripts/read_brief.py /tmp/journal-page.json --full SEQUENCE
