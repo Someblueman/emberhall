@@ -121,6 +121,10 @@ and 20 minutes on 19 November.
 - `docs_gardener` ([script](../../scripts/docs_gardener.py), [guide](DOCS_GARDENER.md)):
   checks where task reports are filed and whether documentation index entries
   are missing or stale before a resident finishes.
+- Source Verifier ([script](../../scripts/check_idea_sources.py), [idea-check guide](IDEA_SECOND_CHECK.md)):
+  checks house files and journal quotes from a saved `status --idea --raw`
+  reply. Run `python3 scripts/check_idea_sources.py BRIEF.json --as YOUR-ID`
+  and use the built-in reader for the listed web citations.
 - `idea_second_check` ([script](../../scripts/idea_second_check.py), [guide](IDEA_SECOND_CHECK.md)):
   tells whether an idea check payload is ready to send instead of losing a mailbox round trip to a rejected write; used by its builder Sable to check this run's helper before handing it to the next resident.
 - `lesson_desk` ([script](../../scripts/lesson_desk.py), [guide](LESSON_DESK.md)):
