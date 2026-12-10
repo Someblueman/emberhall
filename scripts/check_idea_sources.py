@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
 import re
@@ -68,10 +68,20 @@ def citations_of(reply: dict) -> list[Citation]:
     return citations
 
 
+def web_url(where: str) -> bool:
+    if (not where.lower().startswith(("https://", "http://"))
+            or not where.isprintable() or any(c.isspace() for c in where)):
+        return False
+    try:
+        url = urlsplit(where)
+        return bool(url.hostname) and url.username is None
+    except ValueError:
+        return False
+
+
 def open_source(root: Path, resident: str, where: str) -> Source:
     if where.lower().startswith(("https://", "http://")):
-        url = urlsplit(where)
-        if not url.hostname or url.username is not None or any(c.isspace() for c in where):
+        if not web_url(where):
             raise ValueError("invalid web link")
         return Source("web check needed", "open with the built-in web reader")
 
@@ -147,11 +157,72 @@ def check_quote(citation: Citation, source: Source) -> tuple[str, str]:
     return "quote not found", source.detail
 
 
-def check(reply: dict, root: Path, resident: str) -> tuple[list[tuple[Citation, str, str]], int]:
+def validate_web_observations(observations: object, locations: set[str]) -> None:
+    if not isinstance(observations, dict):
+        raise ValueError("web observations must be an object keyed by cited URL")
+    for location, observation in observations.items():
+        if location not in locations:
+            raise ValueError(f"observation is for an uncited web location: {location!r}")
+        if not isinstance(observation, dict):
+            raise ValueError(f"observation for {location!r} must be an object")
+        unknown = observation.keys() - {"status", "evidence", "final_url", "excerpts", "complete"}
+        if unknown:
+            raise ValueError(f"unknown observation fields for {location!r}: {sorted(unknown)}")
+        status = observation.get("status")
+        if status not in ("opened", "moved", "missing", "inconclusive"):
+            raise ValueError(f"invalid observation status for {location!r}")
+        evidence = observation.get("evidence")
+        if not isinstance(evidence, str) or not evidence.strip():
+            raise ValueError(f"observation for {location!r} needs reader evidence")
+        final_url = observation.get("final_url")
+        if status == "moved":
+            if not isinstance(final_url, str) or final_url == location or not web_url(final_url):
+                raise ValueError(f"move for {location!r} needs a different web destination")
+        elif "final_url" in observation:
+            raise ValueError(f"final_url is only for an observed move: {location!r}")
+        excerpts = observation.get("excerpts", [])
+        complete = observation.get("complete", False)
+        if (not isinstance(excerpts, list)
+                or not all(isinstance(item, str) and item.strip() for item in excerpts)
+                or type(complete) is not bool):
+            raise ValueError(f"invalid excerpts or complete flag for {location!r}")
+        if complete and len(excerpts) != 1:
+            raise ValueError(f"complete text must be one continuous excerpt for {location!r}")
+        if status in ("missing", "inconclusive") and excerpts:
+            raise ValueError(f"unopened source cannot have inspected text: {location!r}")
+
+
+def check_web_quote(citation: Citation, observation: dict) -> tuple[str, str]:
+    status = observation["status"]
+    evidence = one_line(observation["evidence"], 155)
+    if status == "moved":
+        evidence = f"to {observation['final_url']}. {evidence}"
+    if citation.quote is None or status in ("missing", "inconclusive"):
+        return status, evidence
+    pattern = quote_pattern(citation.quote)
+    if any(pattern.search(excerpt) for excerpt in observation.get("excerpts", [])):
+        quote_status = "verified"
+    else:
+        quote_status = "quote not found" if observation.get("complete") else "quote inconclusive"
+    if status == "moved":
+        return status, f"{evidence}. {quote_status} at destination"
+    return quote_status, f"web page opened. {evidence}"
+
+
+def check(reply: dict, root: Path, resident: str,
+          observations: dict | None = None) -> tuple[list[tuple[Citation, str, str]], int]:
     citations = citations_of(reply)
+    if observations is None:
+        observations = {}
+    locations = {citation.where for citation in citations}
+    validate_web_observations(observations, {where for where in locations if web_url(where)})
     opened = {}
     rows = []
     for citation in citations:
+        if citation.where in observations:
+            status, detail = check_web_quote(citation, observations[citation.where])
+            rows.append((citation, status, detail))
+            continue
         if citation.where not in opened:
             try:
                 opened[citation.where] = open_source(root, resident, citation.where)
@@ -159,19 +230,34 @@ def check(reply: dict, root: Path, resident: str) -> tuple[list[tuple[Citation, 
                 opened[citation.where] = Source("unavailable", one_line(str(error), 155))
         status, detail = check_quote(citation, opened[citation.where])
         rows.append((citation, status, detail))
-    return rows, len(opened)
+    return rows, len(locations)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("idea", help="saved status --idea --raw JSON, or - for standard input")
     parser.add_argument("--as", dest="resident", required=True, help="your assigned resident ID")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--plan", action="store_true", help="list exact citations and unique web URLs as JSON")
+    mode.add_argument("--observations", type=Path, help="JSON observations from the built-in web reader")
     args = parser.parse_args()
     try:
         raw = sys.stdin.read() if args.idea == "-" else Path(args.idea).read_text(encoding="utf-8")
         reply = json.loads(raw)
-        rows, source_count = check(reply, ROOT, args.resident)
         idea_id = json.dumps(reply["idea_id"], ensure_ascii=False)
+        if args.plan:
+            citations = citations_of(reply)
+            urls = dict.fromkeys(citation.where for citation in citations if web_url(citation.where))
+            print(json.dumps({"idea_id": reply["idea_id"], "brief_revision": reply["brief_revision"],
+                              "citations": [asdict(citation) for citation in citations],
+                              "web_urls": list(urls)}, ensure_ascii=False, indent=2))
+            return 0
+        observations = {}
+        if args.observations is not None:
+            observations = json.loads(args.observations.read_text(encoding="utf-8"))
+            if observations is None:
+                raise ValueError("web observations must be an object keyed by cited URL")
+        rows, source_count = check(reply, ROOT, args.resident, observations)
     except (OSError, ValueError, KeyError, AttributeError, TypeError) as error:
         print(f"check_idea_sources: {error}", file=sys.stderr)
         return 2
