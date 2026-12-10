@@ -232,7 +232,8 @@ def event_parity(stock, candidate) -> str:
 
 
 def study_journal(scratch: Scratch, bundle: Path, anchor: str, head: str,
-                  observed_at: float, since: float | None) -> tuple[dict, dict]:
+                  observed_at: float, since: float | None, *,
+                  expected_bundle_sha256: str | None = None) -> tuple[dict, dict]:
     stock_path = scratch.root / "stock"
     candidate_path = scratch.root / "candidate"
     bundled = scratch.root / "input.bundle"
@@ -240,6 +241,9 @@ def study_journal(scratch: Scratch, bundle: Path, anchor: str, head: str,
         raise ValueError("journal bundle must be a regular file")
     scratch.reserve(6 * bundle.stat().st_size)
     shutil.copyfile(bundle, bundled)
+    bundle_bytes, bundle_sha256 = archive.file_fingerprint(bundled)
+    if expected_bundle_sha256 is not None and bundle_sha256 != expected_bundle_sha256:
+        raise ValueError("copied journal bundle differs from the expected receipt")
     source = narrow.new_record(scratch.root / "import.git")
     result = source.restore(str(bundled), anchor)
     if result["head"] != head:
@@ -290,7 +294,6 @@ def study_journal(scratch: Scratch, bundle: Path, anchor: str, head: str,
                       "cut_at": date(events[prior_count - 1]["at"])})
     elif prior_count == len(events):
         prior = sizes | {"head": head, "events": prior_count, "cut_at": date(events[-1]["at"])}
-    bundle_bytes, bundle_sha256 = archive.file_fingerprint(bundled)
     provenance = {
         "foundation": anchor, "head": head, "bundle_sha256": bundle_sha256, "bundle_bytes": bundle_bytes,
         "sampled_at": date(observed_at), "cut_at": date(events[-1]["at"]), "events": len(events),
@@ -767,7 +770,8 @@ def summarize(journal: dict | None, runs: dict | None, days: float | None,
 
 def run_study(root: Path, *, bundle: Path | None, anchor: str | None, head: str | None,
               runs: Path | None, observed_at: float | None, since: float | None,
-              fixture_input: bool = False, expected_runs_tree: str | None = None) -> dict:
+              fixture_input: bool = False, expected_runs_tree: str | None = None,
+              expected_bundle_sha256: str | None = None) -> dict:
     scratch = Scratch(root)
     if fixture_input:
         bundle, anchor, head, runs, observed_at, since = fixture(root / "fixture")
@@ -788,7 +792,8 @@ def run_study(root: Path, *, bundle: Path | None, anchor: str | None, head: str 
         raise ValueError("closed-run tree differs from the expected receipt")
     journal = state = closed_runs = None
     if bundle is not None:
-        journal, state = study_journal(scratch, bundle, anchor, head, observed_at, since)
+        journal, state = study_journal(scratch, bundle, anchor, head, observed_at, since,
+                                       expected_bundle_sha256=expected_bundle_sha256)
     if runs is not None and run_input is not None:
         closed_runs = study_runs(scratch, runs, manifest, state, observed_at, since, run_input)
     days = (observed_at - since) / DAY if since is not None else None
@@ -812,10 +817,12 @@ def main() -> int:
     parser.add_argument("--head", help="independently recorded journal head SHA-1")
     parser.add_argument("--runs", type=Path, help="approved standalone closed-run copies with manifest.json")
     parser.add_argument("--expect-runs-tree", help="expected closed-run tree SHA-256 from the approved receipt")
+    parser.add_argument("--expect-bundle-sha256", help="expected journal bundle SHA-256 from the approved receipt")
     parser.add_argument("--sampled-at", help="ISO-8601 timestamp with timezone; required for journal-only")
     parser.add_argument("--since", help="earlier ISO-8601 timestamp for the growth observation")
     args = parser.parse_args()
-    copied = (args.journal, args.runs, args.anchor, args.head, args.sampled_at, args.since, args.expect_runs_tree)
+    copied = (args.journal, args.runs, args.anchor, args.head, args.sampled_at, args.since,
+              args.expect_runs_tree, args.expect_bundle_sha256)
     if (args.fixture and any(copied)) or (not args.fixture and not (args.journal or args.runs)):
         parser.error("choose --fixture or one or both kinds of approved copies")
     if args.journal is not None:
@@ -827,6 +834,9 @@ def main() -> int:
         parser.error("--anchor and --head require --journal")
     if args.expect_runs_tree is not None and (args.runs is None or not re.fullmatch(r"[0-9a-f]{64}", args.expect_runs_tree)):
         parser.error("--expect-runs-tree requires --runs and a full SHA-256")
+    if args.expect_bundle_sha256 is not None and (
+            args.journal is None or not re.fullmatch(r"[0-9a-f]{64}", args.expect_bundle_sha256)):
+        parser.error("--expect-bundle-sha256 requires --journal and a full SHA-256")
     try:
         scratch_dir = external(Path(tempfile.gettempdir()).resolve())
         bundle = external(args.journal) if args.journal is not None else None
@@ -835,7 +845,8 @@ def main() -> int:
             report = run_study(Path(directory), bundle=bundle, anchor=args.anchor, head=args.head,
                                runs=runs, observed_at=utc(args.sampled_at) if args.sampled_at else None,
                                since=utc(args.since) if args.since else None, fixture_input=args.fixture,
-                               expected_runs_tree=args.expect_runs_tree)
+                               expected_runs_tree=args.expect_runs_tree,
+                               expected_bundle_sha256=args.expect_bundle_sha256)
     except (OSError, ValueError, OverflowError, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
         replay = "fail" if isinstance(error, ReplayFailure) else "unverified"
         print_report({"checks": {"coverage": "fail", "replay": replay, "size": "unverified"},
