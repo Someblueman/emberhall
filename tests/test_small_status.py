@@ -8,7 +8,7 @@ import uuid
 
 from house import council, shelf_gate
 from house.__main__ import run
-from house.mailbox import parse
+from house.mailbox import parse, submit
 from house.record import Record
 from house.shelf import WHO_ASKED, empty
 from house.small_status import MAX_BYTES, small_status
@@ -63,6 +63,19 @@ def fixture():
 
 
 class SmallStatusProjectionTests(unittest.TestCase):
+    def test_incompatible_status_options_do_not_queue_a_mailbox_request(self):
+        for mode, operands, diagnostic in (
+            ("--now", [], "accepts only"),
+            ("--finished-task", ["instrument"], "cannot be combined"),
+        ):
+            with self.subTest(mode=mode), patch("house.mailbox.exchange") as exchange:
+                argv = ["status", mode, *operands, "--as", "bob"]
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    submit(Path.cwd(), "bob", [*argv, "--limit", "3"])
+                exchange.assert_not_called()
+                submit(Path.cwd(), "bob", argv)
+                exchange.assert_called_once()
+
     def test_fixed_dispatch_reads_state_once_and_includes_current_work(self):
         state = fixture()
         root = Path.cwd()
