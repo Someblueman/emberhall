@@ -24,6 +24,9 @@ from .files import workspace_path
 from .watch import group_members, group_stopped, kill_group
 
 LIMIT = MAX_RESPONSE + 300_000
+# A responsive coordinator gives source reviewers a retryable answer even when
+# the inspection lane is saturated or an inspector is still running.
+INSPECT_REPLY_SECONDS = 30
 JOB_CACHE_ENTRIES = 65_536
 JOB_CACHE_BYTES = 64_000_000
 RETAINED_READS = {"status", "wake-prompt"}
@@ -249,7 +252,17 @@ def enqueue(record: Record, run: str, argv: list[str], requestid: str) -> str:
 def result(record: Record, job: str):
     path = record.common / "house-home" / "jobs" / job
     metadata = read(path / "job.json")
-    return read(path / "result.json") if metadata["status"] == "done" else None
+    if metadata["status"] == "done":
+        return read(path / "result.json")
+    if (metadata["argv"][0] == "integrate" and "--inspect" in metadata["argv"] and
+            time.time() - metadata["created_at"] >= INSPECT_REPLY_SECONDS):
+        args = action_args(record, metadata)
+        if args.command == "integrate" and args.inspect:
+            status = "queue-wait" if metadata["status"] == "queued" else "timeout"
+            return {"ok": True, "result": {"run": args.target, "status": status,
+                    "retryable": True, "detail": ("Inspection remains queued." if status == "queue-wait"
+                    else "Inspection is still running; its result is not yet available.")}}
+    return None
 
 
 def jobs(record: Record):
