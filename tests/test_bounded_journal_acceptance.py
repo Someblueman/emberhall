@@ -1,4 +1,6 @@
 """Exercise the complete-copy acceptance command on disposable inputs."""
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 import shutil
@@ -34,11 +36,14 @@ class BoundedJournalAcceptanceTests(unittest.TestCase):
         self.copy = Path(scratch.name) / "copy"
         shutil.copytree(self.export, self.copy)
 
-    def command(self, since=None):
-        return subprocess.run([
-            sys.executable, str(Path(acceptance.__file__).resolve()), str(self.copy),
+    def arguments(self, since=None):
+        return [
+            str(Path(acceptance.__file__).resolve()), str(self.copy),
             "--expect", str(self.expected), "--since", study.date(self.since if since is None else since),
-        ], capture_output=True, text=True)
+        ]
+
+    def command(self, since=None):
+        return subprocess.run([sys.executable, *self.arguments(since)], capture_output=True, text=True)
 
     def test_complete_copy_passes_without_changing_inputs(self):
         before = receipt.input_receipt(self.copy)
@@ -47,6 +52,7 @@ class BoundedJournalAcceptanceTests(unittest.TestCase):
         report = json.loads(result.stdout)
         self.assertEqual(report["checks"], {"replay": "pass", "coverage": "pass", "size": "pass"})
         self.assertEqual(report["closed_runs"]["checks"]["measured_empty_mailboxes"], 1)
+        self.assertEqual(report["closed_runs"]["source"]["tree_sha256"], before["runs"]["tree_sha256"])
         self.assertEqual(receipt.input_receipt(self.copy), before)
 
     def test_missing_mailbox_stops_before_replay(self):
@@ -63,6 +69,32 @@ class BoundedJournalAcceptanceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("receipt differs", result.stderr)
         self.assertEqual(result.stdout, "")
+
+    def assert_rejects_change_after_preflight(self, change):
+        preflight = acceptance.preflight
+
+        def preflight_then_change(source, expected):
+            approved = preflight(source, expected)
+            change()
+            return approved
+
+        stdout = StringIO()
+        with (patch.object(acceptance, "preflight", side_effect=preflight_then_change),
+              patch.object(sys, "argv", self.arguments()), redirect_stdout(stdout)):
+            result = acceptance.main()
+
+        self.assertEqual(result, 1)
+        report = json.loads(stdout.getvalue())
+        self.assertIn("closed-run tree differs from the expected receipt", report["error"])
+        self.assertNotIn("journal", report)
+
+    def test_file_changed_after_preflight_stops_before_replay(self):
+        retained = self.copy / "runs" / "copies" / "retained-copy"
+        self.assert_rejects_change_after_preflight(lambda: retained.write_bytes(b"x" * retained.stat().st_size))
+
+    def test_empty_directory_added_after_preflight_stops_before_replay(self):
+        mailbox = self.copy / "runs" / format(4, "032x") / "mailbox"
+        self.assert_rejects_change_after_preflight((mailbox / "late-empty-directory").mkdir)
 
     def test_unverified_projection_is_not_acceptance(self):
         result = self.command(since=self.since - 30 * study.DAY)

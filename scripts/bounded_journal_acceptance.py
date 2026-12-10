@@ -53,6 +53,7 @@ def main() -> int:
         sys.executable, str(Path(study.__file__).resolve()),
         "--journal", str(source / "journal.bundle"), "--anchor", receipt["foundation"],
         "--head", receipt["journal_head"], "--runs", str(source / "runs"), "--since", args.since,
+        "--expect-runs-tree", receipt["runs"]["tree_sha256"],
     ], stdout=subprocess.PIPE, text=True)
     sys.stdout.write(trial.stdout)
     if trial.returncode:
@@ -64,6 +65,8 @@ def main() -> int:
             parser.exit(1, "journal acceptance: the study did not pass every check\n")
         if report["journal"]["source"]["bundle_sha256"] != receipt["journal_bundle"]["sha256"]:
             parser.exit(1, "journal acceptance: the replayed bundle differs from the expected receipt\n")
+        if report["closed_runs"]["source"]["tree_sha256"] != receipt["runs"]["tree_sha256"]:
+            parser.exit(1, "journal acceptance: the studied closed-run tree differs from the expected receipt\n")
     except (ValueError, KeyError, TypeError):
         parser.exit(1, "journal acceptance: invalid study report\n")
     return 0
