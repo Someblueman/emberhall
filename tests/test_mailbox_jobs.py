@@ -1,4 +1,5 @@
 """Real trusted worker processes; synthetic house fixtures, never live approvals."""
+import contextlib
 import fcntl
 import json
 import os
@@ -18,6 +19,53 @@ from house.record import REF, Record
 from tests.support import HouseCase, SOURCE
 from tests.test_council import approval
 from tests.test_mailbox import MailboxCase
+
+
+def _ps_available() -> bool:
+    try:
+        subprocess.run(["ps", "-o", "pid="], capture_output=True, check=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
+def _sandbox_apply_available() -> bool:
+    try:
+        return subprocess.run(["/usr/bin/sandbox-exec", "-p",
+                               "(version 1)(allow default)", "/usr/bin/true"],
+                              capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+PS_AVAILABLE = _ps_available()
+SANDBOX_APPLY_AVAILABLE = _sandbox_apply_available()
+
+
+def _owned_member_listing(label: str):
+    """A process listing served from the test's own records, not ps.
+
+    A room sandbox refuses the host ps binary. When a test owns the worker
+    it spawned, identification comes from the test: a live group names the
+    label the test knows it carries. Liveness itself stays real (killpg).
+    """
+    def listing(pgid: int) -> list[str]:
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return []
+        return [f"action worker {label}"]
+    return listing
+
+
+@contextlib.contextmanager
+def owned_members(label: str):
+    if PS_AVAILABLE:
+        yield
+    else:
+        with patch("house.mailbox_jobs.group_members",
+                   side_effect=_owned_member_listing(label)):
+            yield
 
 
 class RetainedInspectionReplayTests(HouseCase):
@@ -141,7 +189,8 @@ class JobTests(MailboxCase):
         self.assertLess(time.monotonic() - before, 2)
         self.assertTrue(self.call("verify")["valid"])
         fresh = Record(self.repo)  # Lost coordinator memory, same durable job.
-        mailbox_jobs.recover(fresh)
+        with owned_members(job):
+            mailbox_jobs.recover(fresh)
         response = mailbox_jobs.result(fresh, job)
         self.assertFalse(response["ok"])
         self.assertIn("interrupted", response["error"])
@@ -189,6 +238,8 @@ class JobTests(MailboxCase):
             kill.assert_not_called()
 
     @unittest.skipIf(os.environ.get("EMBERHALL_CANDIDATE_SANDBOX") == "1", "host sandbox fixture cannot nest")
+    @unittest.skipIf(not SANDBOX_APPLY_AVAILABLE,
+                     "nested sandbox cannot apply in this room; the coordinator host runs this")
     def test_worker_death_during_sandbox_test_keeps_descendant_identifiable(self):
         self.fixture_runtime("\ndef execute(record, workspace, *args):\n"
             " import sys\n from house.test_sandbox import run\n"
@@ -219,6 +270,8 @@ class JobTests(MailboxCase):
             time.sleep(0.03)
         self.assertTrue(mailbox_jobs.result(fresh, following)["ok"])
 
+    @unittest.skipIf(not SANDBOX_APPLY_AVAILABLE,
+                     "nested sandbox cannot apply in this room; the coordinator host runs this")
     def test_sandbox_timeout_stops_descendants_and_next_action_runs(self):
         self.fixture_runtime("\ndef execute(record, workspace, *args):\n"
             " import sys\n from house.test_sandbox import run\n"
@@ -247,6 +300,8 @@ class JobTests(MailboxCase):
         mailbox_jobs.tick(self.record)
         self.assertTrue(mailbox_jobs.result(self.record, following)['ok'])
 
+    @unittest.skipIf(not SANDBOX_APPLY_AVAILABLE,
+                     "nested sandbox cannot apply in this room; the coordinator host runs this")
     def test_guardian_survives_worker_death_after_candidate_exits(self):
         self.fixture_runtime("\ndef execute(record, workspace, *args):\n"
             " import sys,time\n from house import test_sandbox\n"

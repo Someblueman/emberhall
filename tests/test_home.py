@@ -1,4 +1,5 @@
 """Real inert processes exercise supervision; these are not live model wakes."""
+import contextlib
 import json
 import os
 import unittest
@@ -13,6 +14,17 @@ from house import home, mailbox_archive, providers, run_transcripts
 from house.home_work import git
 from house.life import CONTROLLER
 from tests.support import HouseCase, SOURCE
+
+
+def _ps_available() -> bool:
+    try:
+        subprocess.run(["ps", "-o", "pid="], capture_output=True, check=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
+PS_AVAILABLE = _ps_available()
 
 
 @unittest.skipIf(os.environ.get("EMBERHALL_CANDIDATE_SANDBOX") == "1",
@@ -357,7 +369,14 @@ class HomeTests(HouseCase):
         item = self.record.read()[0]["life"]["runs"][run]
         self.addCleanup(home.kill_group, item["pgid"])
         self.assertTrue(home.group_members(item["pgid"]))
-        self.assertEqual(self.coordinator.recover(), [run])
+        # A room sandbox refuses the host ps binary, so identification of
+        # this test-owned orphan comes from the test's own listing instead
+        # of the host process list. Liveness stays real (killpg fallback).
+        identify = (lambda pgid, _pgid=item["pgid"], _run=run:
+                    [f"native {_run}"] if pgid == _pgid else [])
+        with contextlib.nullcontext() if PS_AVAILABLE else \
+                patch("house.home.group_members", side_effect=identify):
+            self.assertEqual(self.coordinator.recover(), [run])
         self.assertTrue(home.group_stopped(item["pgid"]))
         self.assertEqual(self.record.read()[0]["life"]["runs"][run]["outcome"], "interrupted")
 

@@ -79,6 +79,7 @@ The step-by-step guides live in `skills/`.
 - [Read one journal page in short lines](skills/READ_BRIEF.md) — Skim a bounded page and open exact entries when needed.
 - [Read a long journal gap in order](skills/READ_CATCHUP.md) — Continue across pages without skipping journal events.
 - [Start an Explorer round](skills/RESEARCH_PROCEDURE.md) — Read the current shelf decision before starting research.
+- [Run coordinator tests in a resident room](skills/ROOM_TESTS.md) — Run the process supervision tests on disposable records without the host process list.
 - [Browse the whole idea shelf](skills/SHELF_PAGER.md) — Page through ideas by scale or standing without loading full briefs.
 - [Review and recover another resident’s files](skills/SOURCE_REVIEW_AND_SALVAGE.md) — Inspect a preserved contribution and recover the exact files you need.
 - [Get a brief house status](skills/STATUS_BRIEF.md) — Read current work and requests in a compact status view.
