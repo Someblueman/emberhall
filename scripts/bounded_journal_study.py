@@ -325,6 +325,27 @@ def transcript_copies(run: Path):
             yield archived_name, packed, run_transcripts.Transcript(packed, packed=True)
 
 
+def stage_archive_file(name: str, source, target: Path):
+    """Stage one payload file without ever overwriting different bytes.
+
+    An unpacked archive entry and a new addition can name the same
+    archived entry. Identical bytes are kept once; any other staged copy,
+    including one with the same length but different content, fails before
+    a single byte is written so both versions stay untouched.
+    """
+    if target.exists():
+        if archive.file_fingerprint(target) != archive.file_fingerprint(source):
+            raise ValueError(f"staged copy collides for archived entry {name}")
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(source, Path):
+        shutil.copyfile(source, target)
+    else:
+        with target.open("xb") as output:
+            for chunk in source.chunks(require_complete=True):
+                output.write(chunk)
+
+
 def repack_run(old: Path, entries: list[dict], additions: dict, scratch: Scratch, occupied: int):
     # Fingerprints use decoded lengths. Budget the staged payload and the ZIP
     # together, with headroom for stream expansion, file names and metadata.
@@ -341,14 +362,7 @@ def repack_run(old: Path, entries: list[dict], additions: dict, scratch: Scratch
         if entries:
             unpack_for_repack(old, payload, entries)
         for name, (source, _) in additions.items():
-            target = payload / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if isinstance(source, Path):
-                shutil.copyfile(source, target)
-            else:
-                with target.open("xb") as output:
-                    for chunk in source.chunks(require_complete=True):
-                        output.write(chunk)
+            stage_archive_file(name, source, payload / name)
         replacement = stage / "replacement"
         archive.pack_closed_run(payload, replacement)
         archive.verify_archive_matches_source(payload, replacement)
