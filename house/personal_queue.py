@@ -172,11 +172,13 @@ def _help_items(state: dict, resident: str) -> tuple[list[dict], dict]:
         if not targeted and review_run is None and not live:
             # Untargeted, non-review help is not addressed to this resident.
             continue
+        from .already_done import label
+
         item = {
             "kind": "help",
             "id": name,
             "status": request.get("status"),
-            "reason": request.get("reason", ""),
+            "reason": label(str(request.get("reason", "")), 180),
             "at": request.get("at"),
             "from": request.get("resident"),
             "targeted": bool(targeted),
