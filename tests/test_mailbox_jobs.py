@@ -124,6 +124,26 @@ class JobTests(MailboxCase):
                 archive.writestr("house/" + file.name, content)
         self.record._mailbox_runtime = path
 
+    def test_inspect_queue_reply_reaches_fixed_mailbox_and_running_is_distinct(self):
+        argv = ["integrate", "old-review", "--as", self.resident, "--inspect"]
+        key = self.raw(argv)
+        mailbox.service(self.record, self.private, self.run)
+        job = mailbox_jobs.jobs(self.record)[0]
+        self.assertEqual(job["status"], "queued")
+        self.assertIsNone(mailbox_jobs.result(self.record, job["id"]))
+        job["created_at"] -= mailbox_jobs.INSPECT_REPLY_SECONDS + 1
+        path = self.private / "jobs" / job["id"]
+        mailbox_jobs.write(path / "job.json", job)
+        mailbox.service(self.record, self.private, self.run)
+        reply = json.loads((self.responses / (key + ".json")).read_text())
+        self.assertEqual(reply["result"]["status"], "queue-wait")
+        self.assertTrue(reply["result"]["retryable"])
+        job["status"] = "running"
+        mailbox_jobs.write(path / "job.json", job)
+        self.assertEqual(mailbox_jobs.result(self.record, job["id"])["result"]["status"], "timeout")
+        mailbox_jobs.complete(self.record, job, {"ok": True, "result": {"status": "inspection", "diff": "x"}})
+        self.assertEqual(mailbox_jobs.result(self.record, job["id"])["result"]["diff"], "x")
+
     def test_jobs_use_pinned_code_and_client_ignores_workspace_module_shadows(self):
         for name in ("pathlib.py", "json.py"):
             (self.workspace / name).write_text("raise RuntimeError('workspace module must never load')\n")
