@@ -34,6 +34,33 @@ class MailboxBatchTests(MailboxCase):
         self.assertEqual(self.collect(self.batch()), result)
         self.assertEqual(self.record.read()[2], before)
 
+    def test_returning_resident_can_wake_and_read_in_one_exchange(self):
+        cursor = self.trial.cursor
+        self.record.append("sleep", self.resident, {"through": cursor, "note": "Returning later."})
+        wake = ["wake", "--as", self.resident, "--request", "123abc-wake"]
+        read = ["read", "--as", self.resident, "--limit", "5"]
+        calls = [
+            {"label": "123abc-wake", "argv": wake},
+            {"label": "123abc-context", "argv": [*read, "--slim"]},
+        ]
+
+        result = self.collect(self.batch(calls))
+        self.assertEqual(len(list(self.responses.glob("*.json"))), 1)
+        self.assertEqual([slot["status"] for slot in result["slots"]], ["ok", "ok"])
+        wake_reply, page = [slot["response"]["result"] for slot in result["slots"]]
+        self.assertEqual(page["source"]["after"], cursor)
+        self.assertEqual(page["cursor"]["through"], wake_reply["sequence"])
+        self.assertTrue(page["lines"][-1].startswith(f"{wake_reply['sequence']} | wake | "))
+
+        self.assertEqual(self.call(*wake), wake_reply)
+        self.assertEqual(self.call(*read), page)
+        self.assertEqual(len(list(self.responses.glob("*.json"))), 3)
+        self.assertEqual(self.collect(self.batch(calls)), result)
+        state, events, _ = self.record.read()
+        self.assertTrue(state["residents"][self.resident]["awake"])
+        self.assertEqual(state["residents"][self.resident]["cursor"], cursor)
+        self.assertEqual(sum(event["op"] == "wake" for event in events), 1)
+
     def test_rejection_stops_suffix_and_pins_batch_payload(self):
         self.calls[7]["argv"][3] = "42"
         result = self.collect(self.batch())

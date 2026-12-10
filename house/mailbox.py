@@ -53,7 +53,7 @@ ID = re.compile(r"[0-9a-f]{64}")
 RUN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 ERRORS = (OSError, ValueError, KeyError, TypeError, RecursionError)
-BATCH_COMMANDS = frozenset({"read", "receipt", "claim", "renew", "say", "finish", "release"})
+BATCH_COMMANDS = frozenset({"wake", "read", "receipt", "claim", "renew", "say", "finish", "release"})
 BATCH_LABEL = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
 MAX_BATCH_CALLS = 16
 
