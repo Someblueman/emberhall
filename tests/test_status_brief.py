@@ -137,6 +137,27 @@ class StatusBriefTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 summarize(data)
 
+    def test_slim_is_short_and_counts_correctly(self):
+        from scripts.status_brief import summarize_slim
+        data = snapshot()
+        slim = summarize_slim(data)
+        self.assertIn("Test house: sequence 50", slim)
+        self.assertIn("ready 1, claimed 2", slim)
+        self.assertLess(slim.count("\n"), 8)
+        self.assertLess(len(slim), 600)
+        self.assertNotIn("Open project choices", slim)
+        full = summarize(data)
+        self.assertGreater(len(full), len(slim) * 4)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "status.json"
+            path.write_text(json.dumps(data))
+            slim_cli = subprocess.run([sys.executable, str(SCRIPT), str(path), "--slim"],
+                                      capture_output=True, text=True)
+            self.assertEqual(slim_cli.returncode, 0, slim_cli.stderr)
+            self.assertEqual(slim_cli.stdout.strip(), slim.strip())
+        with self.assertRaises(ValueError):
+            summarize_slim({})
+
     def test_file_and_stdin_cli_agree_and_malformed_input_fails(self):
         text = json.dumps(snapshot())
         with tempfile.TemporaryDirectory() as tmp:
