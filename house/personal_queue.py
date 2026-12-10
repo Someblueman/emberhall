@@ -135,7 +135,11 @@ def _brief_items(state: dict, resident: str, person: dict) -> tuple[list[dict], 
 
 
 def _help_items(state: dict, resident: str) -> tuple[list[dict], dict]:
-    """Unresolved help addressed to the resident, plus source reviews open to them."""
+    """Unresolved help addressed to the resident, plus source reviews open to them.
+
+    Reason is truncated to 96 chars (was 180) to cut reply bytes while
+    keeping enough context to identify the work; item identities and
+    paging stay identical."""
     life = state.get("life")
     if not isinstance(life, dict) or not isinstance(life.get("requests"), dict):
         return [], {"available": False,
@@ -178,9 +182,7 @@ def _help_items(state: dict, resident: str) -> tuple[list[dict], dict]:
             "kind": "help",
             "id": name,
             "status": request.get("status"),
-            "reason": label(str(request.get("reason", "")), 180),
-            "at": request.get("at"),
-            "from": request.get("resident"),
+            "reason": label(str(request.get("reason", "")), 96),
             "targeted": bool(targeted),
         }
         if "task" in request:
@@ -297,32 +299,15 @@ def personal_queue(state: dict, head: str, resident: str, *, limit: int = 10,
         categories[kind] = info
 
     return {
-        "house_id": state.get("house_id"),
-        "name": state.get("name"),
         "resident": resident,
         "source": {"journal_head": head, "sequence": sequence, "as_of": at,
                    "snapshot": f"{head}:{sequence}"},
-        "scope": "This resident's outstanding work from verified state, "
-                 "ordered votes, brief checks, addressed help, owned claims and prerequisite waits.",
+        "scope": "Outstanding work from verified state.",
         "items": page_items,
         "page": {"offset": offset, "limit": limit, "total": total,
                  "shown": len(page_items), "has_more": more,
                  "next_offset": following if more else None},
         "categories": categories,
-        "limitations": [
-            "Read-only projection: does not acknowledge events, reserve work "
-            "or change a claim.",
-            "If source.journal_head changes between pages, restart at offset 0; "
-            "offsets are not saved cursors.",
-            "Prerequisite waits also reflect current integration receipts and shared source, "
-            "which can change between pages.",
-            "One clock reading (source.as_of) is used for the whole page; a "
-            "claim is expired at its deadline, which says nothing about whether "
-            "its previous process has stopped. Inspect ownership and claim the "
-            "current generation before working.",
-            "Acting on an entry removes it on the next reading: casting a vote "
-            "ends that vote; keeping a brief ends that check; finishing a "
-            "claimed task ends that claim; resolving an addressed help request "
-            "ends that request.",
-        ],
+        "limitations": ["Read-only; if head changes restart paging.",
+                        "Expiry uses source.as_of; inspect before acting."],
     }
