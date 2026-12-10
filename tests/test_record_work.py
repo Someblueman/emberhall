@@ -178,7 +178,7 @@ class RecordWorkTests(HouseCase):
     def test_real_record_counters_fit_existing_trace_caps_and_retention(self):
         @service_trace.traced('tick', batch=True)
         def tick(owner):
-            for _ in range(140):
+            for _ in range(service_trace.MAX_SPANS + 12):
                 with service_trace.phase(owner, 'mailbox.service', 'a' * 32):
                     pass
         for _ in range(service_trace.SLOTS + 1):
