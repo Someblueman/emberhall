@@ -25,7 +25,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from house import mailbox, mailbox_archive as archive, work_metrics
+from house import mailbox, mailbox_archive as archive, run_transcripts, work_metrics
 from house.governance import canonical
 from house.housekeeping import OPENCODE_FILES
 from house.life import CONTROLLER
@@ -42,6 +42,8 @@ DIAGNOSTICS = ("stdout.jsonl", *OPENCODE_FILES)
 ARCHIVE_FILES = (archive.ARCHIVE_NAME, archive.MANIFEST_NAME, archive.LOCATOR_NAME)
 HOT_RUN_KINDS = {"mailbox": "mailbox", "logs": "logs", "jobs": "jobs",
                  "stdout.jsonl": "stdout", "stderr.log": "stderr"}
+HOT_RUN_KINDS.update({name + run_transcripts.SUFFIX: HOT_RUN_KINDS[name]
+                      for name in run_transcripts.NAMES})
 LIMITS = {"hot_bytes": HOT_CAP, "projected_total_bytes": TOTAL_BUDGET,
           "horizon_days": HORIZON, "diagnostic_days": DIAGNOSTIC_DAYS, "tail_events": TAIL}
 FREE_RESERVE = 512 * 1024 ** 2
@@ -269,21 +271,80 @@ def study_journal(scratch: Scratch, bundle: Path, anchor: str, head: str,
             "timings": {"stock": stock[4], "candidate": candidate[4]}}, stock[1]
 
 
-def unpack_for_repack(old: Path, stage: Path, entries: list[dict], expired: bool):
+def unpack_for_repack(old: Path, stage: Path, entries: list[dict]):
     """Stream an already verified archive into a new staging directory."""
     with zipfile.ZipFile(old / archive.ARCHIVE_NAME) as zipped:
         for entry in entries:
             name = entry["name"]
-            if expired and name == "logs/stdout.jsonl":
-                continue
             target = stage / name
             target.parent.mkdir(parents=True, exist_ok=True)
             with zipped.open(name) as source, target.open("xb") as output:
                 shutil.copyfileobj(source, output)
 
 
+def transcript_copies(run: Path):
+    """List each physical copy, including ones the archive's precedence would hide."""
+    for name in run_transcripts.NAMES:
+        logical = run / name
+        archived_name = "logs/" + name
+        for path in (logical, run / archived_name):
+            if path.is_file():
+                yield archived_name, path, path
+        packed = run_transcripts.packed_path(logical)
+        if packed.is_file():
+            yield archived_name, packed, run_transcripts.Transcript(packed, packed=True)
+
+
+def repack_run(old: Path, entries: list[dict], additions: dict, scratch: Scratch, occupied: int):
+    # Fingerprints use decoded lengths. Budget the staged payload and the ZIP
+    # together, with headroom for stream expansion, file names and metadata.
+    names = [(entry["name"], entry["bytes"]) for entry in entries]
+    names.extend((name, size) for name, (_, size) in additions.items())
+    block = os.statvfs(scratch.root).f_frsize
+    payload_bytes = sum(((size + block - 1) // block + 1) * block for _, size in names)
+    archive_bytes = sum(2 * size + 256 + 8 * len(name.encode("utf-8")) for name, size in names)
+    scratch.reserve(payload_bytes + archive_bytes + 768 * 1024)
+    with tempfile.TemporaryDirectory(dir=scratch.root) as staged:
+        stage = Path(staged)
+        payload = stage / "payload"
+        payload.mkdir()
+        if entries:
+            unpack_for_repack(old, payload, entries)
+        for name, (source, _) in additions.items():
+            target = payload / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(source, Path):
+                shutil.copyfile(source, target)
+            else:
+                with target.open("xb") as output:
+                    for chunk in source.chunks(require_complete=True):
+                        output.write(chunk)
+        replacement = stage / "replacement"
+        archive.pack_closed_run(payload, replacement)
+        archive.verify_archive_matches_source(payload, replacement)
+        scratch.record(occupied + narrow.store_bytes(stage))
+        if not old.exists():
+            replacement.rename(old)
+            return
+        # Keep any other files in the archive directory. Restore the verified
+        # files if publishing their replacements raises an I/O error.
+        previous = stage / "previous"
+        previous.mkdir()
+        for name in ARCHIVE_FILES:
+            os.link(old / name, previous / name)
+        replaced = []
+        try:
+            for name in ARCHIVE_FILES:
+                (replacement / name).replace(old / name)
+                replaced.append(name)
+        except OSError:
+            for name in replaced:
+                (previous / name).replace(old / name)
+            raise
+
+
 def install_archive(run: Path, scratch: Scratch, occupied: int, expired: bool) -> tuple[int, int]:
-    """Build and verify the replacement before retiring any copied bytes."""
+    """Verify every effective archive name before retiring any copied bytes."""
     old = archive.archive_dir_for(run)
     raw = run / "mailbox"
     entries = []
@@ -292,43 +353,43 @@ def install_archive(run: Path, scratch: Scratch, occupied: int, expired: bool) -
         entries = archive.list_entries(old)
     if raw.exists() and not raw.is_dir():
         raise ValueError("raw mailbox must be a directory")
-    old_stdout = next((entry["bytes"] for entry in entries
-                       if expired and entry["name"] == "logs/stdout.jsonl"), None)
-    if not raw.is_dir() and old_stdout is None:
+    if not raw.is_dir() and not entries:
+        # A transcript-only archive must not make a missing mailbox look like
+        # an observed one on a later read of these copies.
         return 0, 0
+    raw_files = list(files(raw))
+    transcripts = list(transcript_copies(run))
+    sources = [(path.relative_to(run).as_posix(), path) for path in raw_files]
+    sources.extend((name, source) for name, _, source in transcripts)
+    expired_name = "logs/stdout.jsonl" if expired else None
+    fingerprints = {entry["name"]: (entry["bytes"], entry["sha256"]) for entry in entries}
+    additions = {}
+    for name, source in sources:
+        seen = fingerprints.get(name)
+        actual = archive.file_fingerprint(source)
+        if seen is not None and seen != actual:
+            raise ValueError(f"copies disagree for archived entry {name}")
+        if seen is None and name != expired_name:
+            additions[name] = (source, actual[0])
+        fingerprints[name] = actual
 
-    with tempfile.TemporaryDirectory(dir=scratch.root) as staged:
-        stage = Path(staged)
-        payload = stage / "payload"
-        payload.mkdir()
-        raw_bytes = narrow.store_bytes(raw) if raw.is_dir() else 0
-        scratch.reserve(3 * (raw_bytes + sum(entry["bytes"] for entry in entries) + 256 * 1024))
-        if entries:
-            unpack_for_repack(old, payload, entries, expired)
-        if raw.is_dir():
-            for path in files(raw):
-                target = payload / "mailbox" / path.relative_to(raw)
-                if target.exists():
-                    if archive.file_fingerprint(target) != archive.file_fingerprint(path):
-                        raise ValueError("raw and archived mailbox files disagree")
-                else:
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(path, target)
-
-        if not archive.has_sources(payload):
-            # Keep an explicitly empty mailbox readable as empty.
-            scratch.record(occupied + narrow.store_bytes(stage))
-            return 0, 0
-        replacement = stage / "replacement"
-        archive.pack_closed_run(payload, replacement)
-        archive.verify_archive_matches_source(payload, replacement)
-        scratch.record(occupied + narrow.store_bytes(stage))
-        old.mkdir(exist_ok=True)
-        for name in ARCHIVE_FILES:
-            (replacement / name).replace(old / name)
-        if raw.is_dir():
-            shutil.rmtree(raw)
-        return 1, old_stdout or 0
+    kept_entries = [entry for entry in entries if entry["name"] != expired_name]
+    archived_expiry = len(entries) != len(kept_entries)
+    # When expiry would empty an existing archive, keep its witness of a
+    # previously observed mailbox. The ordinary packer requires a payload.
+    built = bool(additions or (kept_entries and archived_expiry))
+    if built:
+        repack_run(old, kept_entries, additions, scratch, occupied)
+    if raw_files:
+        shutil.rmtree(raw)
+    removed = 0
+    if built and archived_expiry:
+        removed = next(entry["bytes"] for entry in entries if entry["name"] == expired_name)
+    for name, path, _ in transcripts:
+        if name == expired_name:
+            removed += path.stat().st_size
+        path.unlink()
+    return int(built), removed
 
 
 def receipt_ids(run: Path) -> set[str]:

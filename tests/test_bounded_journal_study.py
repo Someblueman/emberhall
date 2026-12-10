@@ -4,6 +4,7 @@ import json
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts import bounded_journal_study as study
 
@@ -47,9 +48,12 @@ class BoundedJournalStudyTests(unittest.TestCase):
                              {"mailbox/" + format(i, "064x") + ".json" for i in (1, 2)}
                              | {"jobs/result.json"})
             for run in (held, recent, empty):
-                self.assertTrue((run / "stdout.jsonl").is_file())
+                self.assertFalse((run / "stdout.jsonl").exists())
+                self.assertEqual(study.archive.read_entry(run / "archive", "logs/stdout.jsonl"),
+                                 b"diagnostic for completed run\n" * 500)
                 self.assertTrue((run / "opencode.db").is_file())
                 self.assertTrue((run / "jobs" / "result.json").is_file())
+            self.assertTrue((empty / "mailbox").is_dir())
 
             for label in ("stock", "candidate"):
                 sizes = report[label]["included_bytes"]
@@ -60,11 +64,11 @@ class BoundedJournalStudyTests(unittest.TestCase):
                 self.assertTrue((run_root / "copies" / "retained-copy").is_file())
                 expected = {
                     "manifest": (run_root / "manifest.json").stat().st_size,
-                    "stdout": sum(p.stat().st_size for p in run_root.glob("*/stdout.jsonl")),
                     "opencode_database": sum(p.stat().st_size for p in run_root.glob("*/opencode.db")),
                     "jobs": sum(p.stat().st_size for p in run_root.glob("*/jobs/result.json")),
                 }
                 if label == "stock":
+                    expected["stdout"] = sum(p.stat().st_size for p in run_root.glob("*/stdout.jsonl"))
                     expected["mailbox"] = sum(p.stat().st_size for p in run_root.glob("*/mailbox/*.json"))
                 by_kind = report["closed_runs"]["hot_bytes_by_kind"][label]
                 self.assertEqual(by_kind, expected)
@@ -113,6 +117,9 @@ class BoundedJournalStudyTests(unittest.TestCase):
             counts = self.run_copy(scratch, journal=False, runs=runs)["closed_runs"]["checks"]
             self.assertEqual(counts["missing_mailboxes"], 1)
             self.assertEqual(counts["measured_empty_mailboxes"], 0)
+            missing = scratch / "candidate" / "runs" / format(4, "032x")
+            self.assertFalse((missing / "archive").exists())
+            self.assertTrue((missing / "stdout.jsonl").is_file())
             damaged = runs / format(1, "032x") / "archive" / study.archive.ARCHIVE_NAME
             with damaged.open("ab") as output:
                 output.write(b"damaged")
@@ -120,6 +127,125 @@ class BoundedJournalStudyTests(unittest.TestCase):
             scratch.mkdir()
             with self.assertRaises(study.archive.ArchiveCorruptionError):
                 self.run_copy(scratch, journal=False, runs=runs)
+
+    def save_packed(self, run, name, data):
+        transcripts = study.run_transcripts
+        transcripts.initialize(run)
+        for logical in transcripts.NAMES:
+            path = transcripts.packed_path(run / logical)
+            if logical != name:
+                path.unlink()
+                continue
+            with path.open("ab") as stream:
+                writer = transcripts.BlockWriter(stream)
+                for offset in range(0, len(data), transcripts.BLOCK_BYTES):
+                    writer.write(data[offset:offset + transcripts.BLOCK_BYTES], 1)
+                writer.write(b"", 0)
+        return transcripts.packed_path(run / name)
+
+    def test_plain_and_packed_conflicts_precede_retirement(self):
+        for name in study.run_transcripts.NAMES:
+            for packed in (False, True):
+                with self.subTest(name=name, packed=packed), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    run = root / "run"
+                    (run / "mailbox").mkdir(parents=True)
+                    (run / "mailbox" / "saved.json").write_bytes(b"receipt")
+                    path = run / name
+                    path.write_bytes(b"older archive")
+                    study.archive.pack_closed_run(run, run / "archive")
+                    if packed:
+                        path.unlink()
+                        self.save_packed(run, name, b"different raw transcript")
+                    else:
+                        path.write_bytes(b"different raw transcript")
+                    before = study.fingerprint(root)
+                    with self.assertRaisesRegex(ValueError, "copies disagree for archived entry logs/"):
+                        study.install_archive(run, study.Scratch(root), before[0], expired=True)
+                    self.assertEqual(study.fingerprint(root), before)
+
+    def test_matching_copies_retire_and_archive_remains_readable_on_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = root / "run"
+            (run / "mailbox").mkdir(parents=True)
+            (run / "stderr.log").write_bytes(b"saved error")
+            study.archive.pack_closed_run(run, run / "archive")
+            packed = self.save_packed(run, "stderr.log", b"saved error")
+            (run / "stdout.jsonl").write_bytes(b"another saved transcript")
+            (run / "logs").mkdir()
+            (run / "logs" / "stderr.log").write_bytes(b"saved error")
+            (run / "logs" / "unknown.log").write_bytes(b"unrelated log")
+            scratch = study.Scratch(root)
+            self.assertEqual(study.install_archive(run, scratch, study.narrow.store_bytes(root), False), (1, 0))
+            for path in (packed, run / "stderr.log", run / "logs" / "stderr.log", run / "stdout.jsonl"):
+                self.assertFalse(path.exists())
+            self.assertEqual(study.archive.read_entry(run / "archive", "logs/stderr.log"), b"saved error")
+            self.assertEqual(study.archive.read_entry(run / "archive", "logs/stdout.jsonl"),
+                             b"another saved transcript")
+            self.assertEqual((run / "logs" / "unknown.log").read_bytes(), b"unrelated log")
+            self.assertTrue((run / "mailbox").is_dir())
+            before = study.fingerprint(root)
+            self.assertEqual(study.install_archive(run, scratch, before[0], False), (0, 0))
+            self.assertEqual(study.fingerprint(root), before)
+
+    def test_scratch_reserve_accounts_for_plain_and_decoded_packed_bytes(self):
+        for packed in (False, True):
+            with self.subTest(packed=packed), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                run = root / "run"
+                (run / "mailbox").mkdir(parents=True)
+                data = b"x" * (2 * 1024 * 1024)
+                if packed:
+                    path = self.save_packed(run, "stderr.log", data)
+                    self.assertLess(path.stat().st_size, 8 * 1024)
+                else:
+                    (run / "stderr.log").write_bytes(data)
+                before = study.fingerprint(root)
+                usage = shutil.disk_usage(root)._replace(free=study.FREE_RESERVE + 1024 * 1024)
+                with patch.object(study.shutil, "disk_usage", return_value=usage):
+                    with self.assertRaisesRegex(ValueError, "insufficient scratch space"):
+                        study.install_archive(run, study.Scratch(root), before[0], False)
+                self.assertEqual(study.fingerprint(root), before)
+
+    def test_packed_stdout_survives_archiving_and_expires_when_eligible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = root / "run"
+            (run / "mailbox").mkdir(parents=True)
+            data = b"saved stdout\n" * 20_000
+            packed = self.save_packed(run, "stdout.jsonl", data)
+            (run / "stderr.log").write_bytes(b"keep stderr")
+            scratch = study.Scratch(root)
+            self.assertEqual(study.install_archive(run, scratch, study.narrow.store_bytes(root), False), (1, 0))
+            self.assertFalse(packed.exists())
+            self.assertEqual(study.archive.read_entry(run / "archive", "logs/stdout.jsonl"), data)
+            self.assertEqual(study.install_archive(run, scratch, study.narrow.store_bytes(root), True),
+                             (1, len(data)))
+            self.assertEqual({row["name"] for row in study.archive.list_entries(run / "archive")},
+                             {"logs/stderr.log"})
+
+    def test_failed_publication_preserves_old_archive_and_raw_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = root / "run"
+            run.mkdir()
+            (run / "stderr.log").write_bytes(b"saved error")
+            study.archive.pack_closed_run(run, run / "archive")
+            (run / "stdout.jsonl").write_bytes(b"new transcript")
+            before = study.fingerprint(root)
+            replace = Path.replace
+
+            def fail_second_replace(source, target):
+                if source.parent.name == "replacement" and source.name == study.archive.MANIFEST_NAME:
+                    raise OSError("test publication failure")
+                return replace(source, target)
+
+            with patch.object(Path, "replace", fail_second_replace):
+                with self.assertRaisesRegex(OSError, "test publication failure"):
+                    study.install_archive(run, study.Scratch(root), before[0], False)
+            self.assertEqual(study.fingerprint(root), before)
+            study.archive.verify_archive(run / "archive")
 
     def test_same_head_and_count_cannot_hide_different_ordered_events(self):
         stock = None, {}, [{"id": "a"}, {"id": "b"}], "head", {}
