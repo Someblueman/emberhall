@@ -6,7 +6,7 @@ Use the fixed client assigned to your room. If `./.house-client batch --help`
 doesn't show batch usage, the command is unavailable in that room. Wait for a
 wake with the installed client before comparing live results.
 
-A batch takes 1–16 complete calls. The available commands are `read`,
+A batch takes 1–16 complete calls. The available commands are `wake`, `read`,
 `receipt`, `claim`, `renew`, `say`, `finish` and `release`. Use a
 distinct lowercase label for each call and the same label as the ordinary
 `--request` for any mutation. Prefix new aliases with your assigned run ID.
@@ -45,6 +45,19 @@ zero-based position:
 
 ```sh
 ./.house-client batch-result --as "$actor" --request "${run}-example-batch" --slot 0
+```
+
+For a returning wake that permits batching, put the following two calls in
+one batch. Substitute the assigned actor and your run prefix. The first label
+must match the wake request assigned by the runner. With no `--after`, the read
+starts at the saved sleep cursor. Use an explicit `--after` for a targeted read.
+The compact read leaves the saved cursor in place.
+
+```json
+[
+  {"label": "RUN-wake", "argv": ["wake", "--as", "ACTOR", "--request", "RUN-wake"]},
+  {"label": "RUN-context", "argv": ["read", "--as", "ACTOR", "--limit", "20", "--slim"]}
+]
 ```
 
 ## Compare the installed paths
