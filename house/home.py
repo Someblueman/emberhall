@@ -1688,6 +1688,7 @@ PUBLISH_CHECK_SECONDS = 5
 HOUSEKEEPING_SECONDS = 600
 ACTION_POLL_SECONDS = 2
 ACTION_POLLS_PER_PASS = 3
+LIGHT_MAILBOX_INTERVAL = 2
 
 @dataclass
 class Running:
@@ -1732,6 +1733,7 @@ class Coordinator:
         self.next_housekeeping = 0.0
         self.record_sweep_worker: Thread | None = None
         self.next_action_poll = 0.0
+        self.next_light_mailbox = 0.0
         self.action_polls_left = ACTION_POLLS_PER_PASS
         self.focus = None
         self.stopping = False
@@ -1771,7 +1773,9 @@ class Coordinator:
     def resolve_completed_help(self) -> None:
         """A typed task binding names a durable deliverable, not a native exit."""
         from .source_delivery import review_result
+        self.service_light_mailboxes()
         state, events, _ = self.record.read()
+        self.service_light_mailboxes()
         requests_created = {}
         withdrawals = {}
         for sequence, event in enumerate(events, start=1):
@@ -1780,8 +1784,11 @@ class Coordinator:
                 requests_created[data["request"]] = sequence
             elif event["op"] == "ready" and not data["ready"]:
                 withdrawals.setdefault(data["task"], []).append(sequence)
+            if sequence % 1024 == 0:
+                self.service_light_mailboxes()
         at = max(time.time(), state["at"])
         for key, request in state.get("life", {}).get("requests", {}).items():
+            self.service_light_mailboxes()
             task_id = request.get("task")
             task = state["tasks"].get(task_id, {})
             run = state["life"]["runs"].get(request.get("run"), {})
@@ -1828,6 +1835,7 @@ class Coordinator:
             self.record.append("life", CONTROLLER, {"kind": "help-resolved", "request": key,
                 "reason": f"Bound task {task_id} was withdrawn after this help request and has no live lease."},
                 f"home-help-{key}-task-withdrawn")
+        self.service_light_mailboxes()
 
     def finish(self, run: str, result: dict) -> dict:
         # A submitted action has its own bounded worker and durable result. A
@@ -2339,9 +2347,12 @@ class Coordinator:
               planning_project: str | None = None,
               task_parity: TaskParity | None = None) -> str | None:
         self.focus = focus
+        self.service_light_mailboxes()
         self.refresh_runtime()
         service_trace.call(self, "help", self.resolve_completed_help)
+        self.service_light_mailboxes()
         state = self.record.read_state()
+        self.service_light_mailboxes()
         request = state.get("life", {}).get("requests", {}).get(help_id, {})
         if help_id is not None and request.get("status") == "resolved":
             return None
@@ -2480,6 +2491,7 @@ class Coordinator:
             self.focus = None
         if planning_project is not None:
             mode = "work"
+        self.service_light_mailboxes()
         try:
             admission = self.life("run-start", run, resident=resident, agent=kind, model=model,
                                   source_head=base, workspace="residents/" + run, policy_revision=policy["revision"],
@@ -2513,12 +2525,14 @@ class Coordinator:
                     "three residents are already home"}:
                 clean = True
             path.rmdir()  # This unadmitted run has no files, process or journal entry.
+            self.service_light_mailboxes()
             if not clean:
                 raise
             return None
         child = None
         gate_read = gate_write = -1
         try:
+            self.service_light_mailboxes()
             if self.focus and (repairing or self.focus == COUNCIL_FOCUS):
                 self.record_focus(run, self.focus)
             selected_lane = "explore" if explore_generation is not None else "review" if "review_run" in request else "work"
@@ -2537,14 +2551,19 @@ class Coordinator:
                                    tied_families=task_parity.families)
             self.record.append("say", CONTROLLER, {"text": work_metrics.ASSIGNMENT_PREFIX +
                                json.dumps(observation, sort_keys=True)}, f"home-{run}-assignment")
+            self.service_light_mailboxes()
             workspace = home_work.room(self.record, self.private, run, base)
+            self.service_light_mailboxes()
             client = home_work.client(self.record, workspace, resident, self.runtime)
+            self.service_light_mailboxes()
             request = state.get("life", {}).get("requests", {}).get(help_id)
             prompt = self.prompt(state, run, resident, workspace, client, request)
+            self.service_light_mailboxes()
             for key, _ in waiting_notes(state, resident):
                 self.record.append("life", CONTROLLER, {"kind": "help-resolved", "request": key,
                     "reason": f"Delivered as a note in the prompt of run {run}; a note wakes nobody."},
                     f"home-help-{key}-note-{run}")
+                self.service_light_mailboxes()
             if kind == "opencode":
                 prompt += "\nUse house_journal({argv: [...]}) for the fixed resident commands; shell execution is unavailable.\n"
             prompt_bytes = prompt.encode("utf-8")
@@ -2553,6 +2572,7 @@ class Coordinator:
             if "candidate_wake" in extra:
                 self.life("candidate-wake-prompt", run, prompt_sha256=hashlib.sha256(prompt_bytes).hexdigest(),
                           prompt_bytes=len(prompt_bytes), envelope_sha256=policy["envelope_sha256"])
+            self.service_light_mailboxes()
             from .windows import enabled as web_enabled
             argv, env = providers.command(kind, model, workspace, path, client,
                                           runtime=self.runtime, resident=resident, web=web_enabled(state))
@@ -2561,6 +2581,8 @@ class Coordinator:
             if packed:
                 launch["transcript"] = run_transcripts.FORMAT
             write_private(path / "launch.json", launch)
+            # Keep the child launch, journal receipt and gate handoff together.
+            self.service_light_mailboxes()
             gate_read, gate_write = os.pipe()
             with ExitStack() as capture:
                 source = capture.enter_context((path / "prompt.txt").open("rb"))
@@ -2602,6 +2624,7 @@ class Coordinator:
             for descriptor in (gate_read, gate_write):
                 if descriptor >= 0:
                     os.close(descriptor)
+        self.service_light_mailboxes()
         return run
 
     def poll_action_workers(self, *, launch_new: bool = True) -> None:
@@ -2615,7 +2638,7 @@ class Coordinator:
 
     @service_trace.traced("service_mailboxes")
     def service_mailboxes(self, *, poll_workers: bool = True) -> None:
-        """One bounded pass between coordinator jobs; never drain until idle.
+        """One bounded sweep between coordinator jobs; never drain until idle.
 
         Each active room gets the existing service limit (32 requests / 512
         directory entries). This runs on the coordinator thread, so journal
@@ -2628,20 +2651,41 @@ class Coordinator:
             # Collect finished work only. New jobs start in reap, after exited
             # residents are handled, so no queued action outlives its resident.
             self.poll_action_workers(launch_new=False)
-        for run in tuple(self.running):
-            service_trace.call(self, "mailbox.service", mailbox.service,
-                               self.record, self.private, run, trace_run=run)
+        runs = tuple(self.running)
+        sweep = set()
+        with service_trace.phase(self, "service_mailboxes.cheap"):
+            for run in runs:
+                service_trace.call(self, "mailbox.service", mailbox.service, self.record,
+                                   self.private, run, commands=mailbox.CHEAP_COMMANDS,
+                                   sweep=sweep, trace_run=run)
+        with service_trace.phase(self, "service_mailboxes.full"):
+            for run in runs:
+                service_trace.call(self, "mailbox.service", mailbox.service, self.record,
+                                   self.private, run, sweep=sweep, trace_run=run)
+
+    def service_light_mailboxes(self) -> None:
+        """Answer journal reads at lock-free checkpoints without polling workers."""
+        now = time.monotonic()
+        if not self.running or now < self.next_light_mailbox:
+            return
+        self.next_light_mailbox = now + LIGHT_MAILBOX_INTERVAL
+        with service_trace.phase(self, "service_mailboxes.light"):
+            for run in tuple(self.running):
+                service_trace.call(self, "mailbox.service", mailbox.service, self.record,
+                                   self.private, run, commands=mailbox.LIGHT_COMMANDS, trace_run=run)
 
     def reap(self) -> list[str]:
         ended = []
         self.action_polls_left = ACTION_POLLS_PER_PASS
         self.service_mailboxes(poll_workers=False)
         for run, running in list(self.running.items()):
+            self.service_light_mailboxes()
             # Deliver final finish/sleep before stopping and preserving the room.
             service_trace.call(self, "mailbox.service", mailbox.service,
                                self.record, self.private, run, trace_run=run)
             path = self.private / run
             sizes, _ = transcript_activity(path)
+            self.service_light_mailboxes()
             if sizes != running.sizes:
                 running.last_activity, running.sizes = time.monotonic(), sizes
             inactive = time.monotonic() - running.last_activity >= self.inactivity_seconds
@@ -2667,23 +2711,29 @@ class Coordinator:
                 if interrupted:
                     kill_group(process.pid)
                     code = process.wait()
+            self.service_light_mailboxes()
             item = self.record.read_state()["life"]["runs"][run]
+            self.service_light_mailboxes()
             if running.result is None:
                 running.result = self.run_result(run, item, code, reconnected=process is None,
                                                  interrupted=interrupted)
             result = running.result
+            self.service_light_mailboxes()
             self.observed(run, result)
             if process is not None:
                 kill_group(process.pid)
                 if not group_stopped(process.pid):
                     raise ValueError("cleanup pending; observed result retained before terminal receipt")
+            self.service_light_mailboxes()
             self.finish(run, result)
             del self.running[run]
             ended.append(run)
             self.service_mailboxes(poll_workers=False)
         # Reap residents first so their queued actions cannot start after exit.
         # Also poll when no residents remain, to finish or time out their worker.
+        self.service_light_mailboxes()
         self.poll_action_workers()
+        self.service_light_mailboxes()
         self.service_mailboxes(poll_workers=False)
         return ended
 

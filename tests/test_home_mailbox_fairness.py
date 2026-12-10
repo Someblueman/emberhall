@@ -59,6 +59,71 @@ class MailboxFairnessTests(fixtures.MailboxCase):
         self.assertTrue(response['ok'], response)
         return response
 
+    def test_cheap_sweep_respects_room_order_and_prioritizes_other_rooms(self):
+        self.raw(['status'])
+        self.raw(['status'])
+        heavy, blocked = (path.stem for path in self.requests.iterdir())
+        self.raw(['say', '--as', self.resident, 'Ordinary mail'], key=heavy)
+
+        run, resident = 'second-run', 'second-resident'
+        self.coordinator.life('run-start', run, resident=resident, agent='codex', model='gpt-6.1-sol',
+                              source_head=self.base, workspace='residents/' + run,
+                              policy_revision='synthetic-test-policy', mode='work')
+        self.coordinator.life('run-launched', run, pgid=2)
+        self.record.append('arrive', resident, {'name': 'Second fixture'})
+        workspace = fixtures.room(self.record, self.private, run, self.base)
+        fixtures.client(self.record, workspace, resident, self.runtime)
+        self.coordinator.running[run] = None
+        other = mailbox.alias_id('other-room')
+        (workspace / '.house-mailbox/requests' / (other + '.json')).write_text(
+            json.dumps({'version': 1, 'id': other, 'argv': ['status']}))
+
+        with patch.object(mailbox, 'process', wraps=mailbox.process) as process:
+            self.coordinator.service_mailboxes(poll_workers=False)
+        self.assertEqual([call.args[4] for call in process.call_args_list], [other, heavy, blocked])
+        self.reply(heavy)
+        self.reply(blocked)
+        response = workspace / '.house-mailbox/responses' / (other + '.json')
+        self.assertTrue(json.loads(response.read_text())['ok'])
+
+    def test_light_sweep_only_serves_status_read_and_digest(self):
+        head = self.record.ref(REF)
+        key = mailbox.alias_id('light-sweep')
+        path = self.requests / (key + '.json')
+        with patch.object(home, 'LIGHT_MAILBOX_INTERVAL', 0), patch.object(mailbox_jobs, 'tick') as tick:
+            for command in ('status', 'read', 'digest'):
+                argv = [command] if command == 'status' else [command, '--as', self.resident, '--limit', '1']
+                with self.subTest(command=command):
+                    request = self.raw(argv)
+                    self.coordinator.service_light_mailboxes()
+                    self.reply(request)
+            for argv in (['task', '--as', self.resident, 'task-id', '--title', 'Title', '--description', 'Description'],
+                         ['verify'], ['wait', '--as', self.resident, '--after', '0', '--seconds', '1']):
+                with self.subTest(command=argv[0]):
+                    self.raw(argv, key=key)
+                    self.coordinator.service_light_mailboxes()
+                    self.assertTrue(path.exists())
+                    self.assertFalse((self.responses / path.name).exists())
+                    path.unlink()
+            path.write_text(json.dumps({'version': 2, 'id': key, 'calls': [
+                {'label': 'read', 'argv': ['read', '--as', self.resident, '--limit', '1']}]}))
+            self.coordinator.service_light_mailboxes()
+            self.assertTrue(path.exists())
+            self.assertFalse((self.responses / path.name).exists())
+        tick.assert_not_called()
+        self.assertEqual(self.record.ref(REF), head)
+
+    def test_light_sweeps_are_spaced(self):
+        with patch.object(home.time, 'monotonic', return_value=100) as now:
+            self.coordinator.service_light_mailboxes()
+            key = self.raw(['status'])
+            now.return_value = 101
+            self.coordinator.service_light_mailboxes()
+            self.assertFalse((self.responses / (key + '.json')).exists())
+            now.return_value = 102
+            self.coordinator.service_light_mailboxes()
+        self.reply(key)
+
     def test_reads_arriving_in_background_phases_finish_before_next_phase(self):
         phases, pending = [], []
 
@@ -370,13 +435,15 @@ class MailboxFairnessTests(fixtures.MailboxCase):
                 self.coordinator.service_mailboxes()
         self.assertEqual(home.ACTION_POLLS_PER_PASS, tick.call_count)
 
-    def test_each_room_gets_one_turn_even_when_first_has_more_mail(self):
+    def test_each_mailbox_pass_visits_every_room_in_order(self):
         self.coordinator.running.clear()
         self.coordinator.running.update(dict.fromkeys(['first', 'second', 'third']))
         with patch('house.mailbox.service', return_value=32) as service:
             self.coordinator.service_mailboxes()
         self.assertEqual([call.args[2] for call in service.call_args_list],
-                         ['first', 'second', 'third'])
+                         ['first', 'second', 'third'] * 2)
+        self.assertEqual([call.kwargs.get('commands') for call in service.call_args_list],
+                         [mailbox.CHEAP_COMMANDS] * 3 + [None] * 3)
 
     def test_interphase_service_keeps_the_fixed_resident_identity(self):
         key = self.raw(['say', '--as', 'alice', 'Wrong resident'])

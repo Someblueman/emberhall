@@ -79,6 +79,14 @@ class MailboxCase(HouseCase):
 
 
 class MailboxTests(MailboxCase):
+    def test_empty_or_junk_only_room_does_not_read_state(self):
+        with patch.object(mailbox, 'state_snapshot', side_effect=AssertionError('idle state read')):
+            self.assertEqual(mailbox.service(self.record, self.private, self.run), 0)
+            for index in range(513):
+                (self.requests / f'.tmp-{index}').touch()
+            for _ in range(2):
+                self.assertEqual(mailbox.service(self.record, self.private, self.run), 0)
+
     def test_local_help_requires_no_server(self):
         before = self.record.read()[2]
         for args in (("--help",), ("arrive", "--help")):
