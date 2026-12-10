@@ -55,7 +55,20 @@ class BoundedJournalStudyTests(unittest.TestCase):
                 sizes = report[label]["included_bytes"]
                 self.assertEqual(sizes["total"], study.narrow.store_bytes(scratch / label))
                 self.assertEqual(sizes["total"], sizes["hot"] + sizes["cold"])
-                self.assertTrue((scratch / label / "runs" / "copies" / "retained-copy").is_file())
+                self.assertEqual(report[label]["hot_bytes_over_cap"], 0)
+                run_root = scratch / label / "runs"
+                self.assertTrue((run_root / "copies" / "retained-copy").is_file())
+                expected = {
+                    "manifest": (run_root / "manifest.json").stat().st_size,
+                    "stdout": sum(p.stat().st_size for p in run_root.glob("*/stdout.jsonl")),
+                    "opencode_database": sum(p.stat().st_size for p in run_root.glob("*/opencode.db")),
+                    "jobs": sum(p.stat().st_size for p in run_root.glob("*/jobs/result.json")),
+                }
+                if label == "stock":
+                    expected["mailbox"] = sum(p.stat().st_size for p in run_root.glob("*/mailbox/*.json"))
+                by_kind = report["closed_runs"]["hot_bytes_by_kind"][label]
+                self.assertEqual(by_kind, expected)
+                self.assertEqual(sum(by_kind.values()), report["closed_runs"]["bytes"][label]["hot"])
             self.assertGreaterEqual(report["scratch_peak_observed_bytes"],
                                     study.narrow.store_bytes(scratch))
 
@@ -64,9 +77,11 @@ class BoundedJournalStudyTests(unittest.TestCase):
             partial = study.summarize(report["journal"], report["closed_runs"], 7, False, 0)
             self.assertIsNone(partial["candidate"]["projected_total_bytes"])
             self.assertEqual(partial["checks"]["size"], "unverified")
-            report["journal"]["bytes"]["candidate"]["hot"] = study.HOT_CAP + 1
+            run_hot = report["closed_runs"]["bytes"]["candidate"]["hot"]
+            report["journal"]["bytes"]["candidate"]["hot"] = study.HOT_CAP - run_hot + 1
             oversized = study.summarize(report["journal"], report["closed_runs"], 7, False, 0)
             self.assertEqual(oversized["checks"]["size"], "fail")
+            self.assertEqual(oversized["candidate"]["hot_bytes_over_cap"], 1)
 
     def test_independent_inputs_show_missing_and_undated_as_unverified(self):
         with tempfile.TemporaryDirectory() as directory:

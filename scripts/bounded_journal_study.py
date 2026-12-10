@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from bisect import bisect_right
+from collections import Counter
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -39,6 +40,8 @@ TOTAL_BUDGET = 32 * 1024 ** 3
 HORIZON = 30
 DIAGNOSTICS = ("stdout.jsonl", *OPENCODE_FILES)
 ARCHIVE_FILES = (archive.ARCHIVE_NAME, archive.MANIFEST_NAME, archive.LOCATOR_NAME)
+HOT_RUN_KINDS = {"mailbox": "mailbox", "logs": "logs", "jobs": "jobs",
+                 "stdout.jsonl": "stdout", "stderr.log": "stderr"}
 LIMITS = {"hot_bytes": HOT_CAP, "projected_total_bytes": TOTAL_BUDGET,
           "horizon_days": HORIZON, "diagnostic_days": DIAGNOSTIC_DAYS, "tail_events": TAIL}
 FREE_RESERVE = 512 * 1024 ** 2
@@ -366,10 +369,21 @@ def lookup_witness(stock: Path, candidate: Path, keys: set[str]) -> bool:
     return checked
 
 
-def run_bytes(run: Path) -> dict:
-    packed = archive.archive_dir_for(run)
-    cold = narrow.store_bytes(packed) if packed.is_dir() else 0
-    return {"hot": narrow.store_bytes(run) - cold, "cold": cold}
+def run_storage(run: Path) -> tuple[dict[str, int], Counter[str]]:
+    """Account for every copied file using fixed categories safe to report."""
+    archive_name = archive.archive_dir_for(run).name
+    hot: Counter[str] = Counter()
+    cold = 0
+    for path in files(run):
+        size = path.stat().st_size
+        top = path.relative_to(run).parts[0]
+        if top == archive_name:
+            cold += size
+        elif path.parent == run and top in OPENCODE_FILES:
+            hot["opencode_database"] += size
+        else:
+            hot[HOT_RUN_KINDS.get(top, "other")] += size
+    return {"hot": sum(hot.values()), "cold": cold}, hot
 
 
 def read_manifest(source: Path) -> dict:
@@ -396,6 +410,7 @@ def study_runs(scratch: Scratch, source: Path, manifest: dict, state: dict | Non
                observed_at: float, since: float | None) -> dict:
     labels = ("stock", "candidate")
     sizes = {label: {"hot": 0, "cold": 0} for label in labels}
+    hot_by_kind: dict[str, Counter[str]] = {label: Counter() for label in labels}
     additions = {label: {"hot": 0, "cold": 0} for label in labels}
     input_bytes, source_hash = fingerprint(source)
     scratch.reserve(2 * input_bytes)
@@ -428,7 +443,9 @@ def study_runs(scratch: Scratch, source: Path, manifest: dict, state: dict | Non
         dest = scratch.root / label / "runs"
         dest.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / "manifest.json", dest / "manifest.json")
-        sizes[label]["hot"] += (dest / "manifest.json").stat().st_size
+        manifest_bytes = (dest / "manifest.json").stat().st_size
+        sizes[label]["hot"] += manifest_bytes
+        hot_by_kind[label]["manifest"] = manifest_bytes
         if copies.is_dir():
             copy_tree(copies, dest / "copies")
             sizes[label]["cold"] += sum(copied_sizes.values())
@@ -501,7 +518,9 @@ def study_runs(scratch: Scratch, source: Path, manifest: dict, state: dict | Non
         in_window = since is not None and end > since
         checks["runs_in_window"] += in_window
         for label, dest in zip(labels, (stock, candidate)):
-            for group, amount in run_bytes(dest).items():
+            retained, hot = run_storage(dest)
+            hot_by_kind[label].update(hot)
+            for group, amount in retained.items():
                 sizes[label][group] += amount
                 occupied += amount
                 if in_window:
@@ -511,7 +530,9 @@ def study_runs(scratch: Scratch, source: Path, manifest: dict, state: dict | Non
     scratch.observe()
     return {"source": {"sha256": source_hash, "bytes": input_bytes, "scope": manifest["scope"],
                        "sampled_at": date(observed_at), "declared_journal_head": manifest.get("journal_head")},
-            "bytes": sizes, "closed_in_window_bytes": additions if since is not None else None,
+            "bytes": sizes,
+            "hot_bytes_by_kind": {label: dict(hot_by_kind[label]) for label in labels},
+            "closed_in_window_bytes": additions if since is not None else None,
             "additional_retained_copies": {"count": len(copied_sizes), "bytes": sum(copied_sizes.values()),
                                            "added_in_window_bytes": retained_copy_window},
             "archive_verification_s": {label: round(seconds, 6) for label, seconds in times.items()},
@@ -604,6 +625,7 @@ def summarize(journal: dict | None, runs: dict | None, days: float | None,
             projected = math.ceil(included["total"] + HORIZON * daily)
         stock_and_candidate[label] = {
             "included_bytes": included,
+            "hot_bytes_over_cap": max(0, included["hot"] - HOT_CAP),
             "net_journal_bytes_per_day": {k: round(v, 2) for k, v in journal_rate.items()}
             if journal_rate is not None else None,
             "closed_cohort_bytes_per_day": {k: round(v, 2) for k, v in run_rate.items()}
@@ -618,7 +640,7 @@ def summarize(journal: dict | None, runs: dict | None, days: float | None,
                and not runs["checks"]["nonempty_unwitnessed_mailboxes"])
     candidate = stock_and_candidate["candidate"]
     projected = candidate["projected_total_bytes"]
-    if (candidate["included_bytes"]["hot"] > HOT_CAP
+    if (candidate["hot_bytes_over_cap"]
             or candidate["included_bytes"]["total"] > TOTAL_BUDGET
             or (size_complete and projected is not None and projected > TOTAL_BUDGET)):
         size = "fail"
