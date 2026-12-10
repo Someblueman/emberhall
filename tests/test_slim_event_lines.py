@@ -1,6 +1,6 @@
 import unittest
 
-from house.digest import slim_lines
+from house.digest import SLIM_DETAIL_LIMIT, slim_lines
 from tests.support import HouseCase
 
 
@@ -44,7 +44,19 @@ class SlimEventExpansionTests(HouseCase):
         line, = page["lines"]
         self.assertEqual(line.splitlines(), [line])
         self.assertTrue(line.startswith(f"{sequence} | say | alice | First line. Second line. Third line."))
-        self.assertTrue(line.endswith("..."))
+        self.assertIn(f"... (+more; read --full {sequence})", line)
         self.assertIn("omit fields and may clip text", page["note"])
         self.assertEqual(page["cursor"]["through"], sequence)
         self.assertEqual(full["event"]["data"]["text"], message)
+
+    def test_long_detail_capped_with_pointer_and_cursor_unchanged(self):
+        events = [{"sequence": 42, "op": "finish", "actor": "bob", "data": {"task": "t", "result": "R" * 300}}]
+        reply = slim_lines({"events": events, "through": 42, "latest": 42, "has_more": False})
+        line, = reply["lines"]
+        detail = line.rsplit(" | ", 1)[-1]
+        self.assertLessEqual(detail.index("..."), SLIM_DETAIL_LIMIT + 5)
+        self.assertIn("read --full 42", detail)
+        self.assertNotIn("R" * 100, detail)
+        self.assertEqual(reply["cursor"]["through"], 42)
+        self.assertEqual(reply["cursor"]["latest"], 42)
+        self.assertFalse(reply["cursor"]["has_more"])
