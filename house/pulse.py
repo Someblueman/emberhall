@@ -41,6 +41,18 @@ def resource_readings(state: dict, health: dict) -> dict:
             "journal_growth_reason": "Comparable journal allocation readings 30 days apart are needed.",
         },
         "recent_session_inputs": recent_session_inputs(state),
+        "queued_work": {
+            "ready_tasks": health.get("ready"),
+            "install_queued": health.get("install_queued"),
+            "source": ("Open ready tasks and review-install queue depth counted in the verified "
+                       "task and maintenance state (1 when a review install is queued)."),
+        },
+        "waiting_reviews": {
+            "waiting": health.get("waiting_reviews"),
+            "oldest_wait_seconds": health.get("oldest_review_wait"),
+            "source": ("Open source-review requests (pending or assigned) in the verified life "
+                       "request set, with the oldest wait in seconds at observation time."),
+        },
     }
 
 
