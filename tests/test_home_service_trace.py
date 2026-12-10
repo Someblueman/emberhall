@@ -192,6 +192,9 @@ class CoordinatorTraceTests(fixtures.MailboxFairnessTests):
             self.assertEqual([first, second], [s['run'] for s in spans if s['parent'] == sweep['id']])
 
     def test_help_answers_status_inside_its_phase(self):
+        self.task()
+        self.record.append("life", "alice", {"kind": "help", "request": "trace-help",
+            "reason": "Check withdrawal history", "task": "work"})
         pending = []
         read = self.record.read
         head = self.record.ref(record_module.REF)

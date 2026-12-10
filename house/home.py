@@ -1773,21 +1773,42 @@ class Coordinator:
     def resolve_completed_help(self) -> None:
         """A typed task binding names a durable deliverable, not a native exit."""
         from .source_delivery import review_result
+
+        def pending_requests(state):
+            return {key: request for key, request in state.get("life", {}).get("requests", {}).items()
+                    if request["status"] in {"pending", "assigned"}}
+
+        def needs_withdrawal_history(request, task, run, at):
+            return ("task" in request and "review_run" not in request
+                    and "review_run" not in task and task.get("helper") != "review"
+                    and task.get("status") not in {"done", "withdrawn"}
+                    and task["until"] <= at and run.get("status") != "active")
+
         self.service_light_mailboxes()
-        state, events, _ = self.record.read()
+        state = self.record.read_state()
+        requests = pending_requests(state)
+        if not requests:
+            return
+        at = max(time.time(), state["at"])
         self.service_light_mailboxes()
         requests_created = {}
         withdrawals = {}
-        for sequence, event in enumerate(events, start=1):
-            data = event["data"]
-            if event["op"] == "life" and data.get("kind") == "help":
-                requests_created[data["request"]] = sequence
-            elif event["op"] == "ready" and not data["ready"]:
-                withdrawals.setdefault(data["task"], []).append(sequence)
-            if sequence % 1024 == 0:
-                self.service_light_mailboxes()
-        at = max(time.time(), state["at"])
-        for key, request in state.get("life", {}).get("requests", {}).items():
+        if any(needs_withdrawal_history(request, state["tasks"].get(request.get("task"), {}),
+                                       state["life"]["runs"].get(request.get("run"), {}), at)
+               for request in requests.values()):
+            state, events, _ = self.record.read()
+            requests = pending_requests(state)
+            self.service_light_mailboxes()
+            for sequence, event in enumerate(events, start=1):
+                data = event["data"]
+                if event["op"] == "life" and data.get("kind") == "help":
+                    requests_created[data["request"]] = sequence
+                elif event["op"] == "ready" and not data["ready"]:
+                    withdrawals.setdefault(data["task"], []).append(sequence)
+                if sequence % 1024 == 0:
+                    self.service_light_mailboxes()
+            at = max(time.time(), state["at"])
+        for key, request in requests.items():
             self.service_light_mailboxes()
             task_id = request.get("task")
             task = state["tasks"].get(task_id, {})
@@ -1804,20 +1825,18 @@ class Coordinator:
                     "reason": "The single rehearsal admission was consumed. See the recorded run outcome."},
                     f"home-help-{key}-candidate-completed")
                 continue
-            if (request["status"] in {"pending", "assigned"} and task.get("status") == "withdrawn"
-                    and "review_run" not in request and run.get("status") != "active"):
+            if (task.get("status") == "withdrawn" and "review_run" not in request
+                    and run.get("status") != "active"):
                 self.record.append("life", CONTROLLER, {"kind": "help-resolved", "request": key,
                     "reason": f"Bound task {task_id} was withdrawn."},
                     f"home-help-{key}-task-withdrawn")
                 continue
-            if (request["status"] in {"pending", "assigned"} and "review_run" in request
-                    and review_result(self.private, request["review_run"])):
+            if "review_run" in request and review_result(self.private, request["review_run"]):
                 self.record.append("life", CONTROLLER, {"kind": "help-resolved", "request": key,
                     "reason": "The contribution has a terminal integration receipt."},
                     f"home-help-{key}-review-completed")
                 continue
-            if (request["status"] in {"pending", "assigned"} and "task" in request
-                    and state["tasks"][request["task"]]["status"] == "done"
+            if (task.get("status") == "done"
                     and ("review_run" not in request or review_result(self.private, request["review_run"]))):
                 self.record.append("life", CONTROLLER, {"kind": "help-resolved",
                     "request": key, "reason": f"Bound task {request['task']} has an immutable finish; "
@@ -1825,12 +1844,8 @@ class Coordinator:
                     f"home-help-{key}-task-completed")
                 continue
             task_withdrawals = withdrawals.get(task_id, ())
-            if (request["status"] not in {"pending", "assigned"} or task_id is None
-                    or "review_run" in request or "review_run" in task or task.get("helper") == "review"
-                    or task.get("status") in {"done", "withdrawn"} or not task_withdrawals
-                    or task_withdrawals[-1] <= requests_created.get(key, 0) or task["until"] > at):
-                continue
-            if run.get("status") == "active":
+            if (not task_withdrawals or task_withdrawals[-1] <= requests_created.get(key, 0)
+                    or not needs_withdrawal_history(request, task, run, at)):
                 continue
             self.record.append("life", CONTROLLER, {"kind": "help-resolved", "request": key,
                 "reason": f"Bound task {task_id} was withdrawn after this help request and has no live lease."},
@@ -2649,8 +2664,9 @@ class Coordinator:
         writers and action-worker lifecycle ownership remain serialized.
         A single blocking job is still indivisible; there is no time bound.
         """
-        if (poll_workers and not self.stopping and self.action_polls_left
-                and time.monotonic() >= self.next_action_poll and mailbox_jobs.poll_needed(self.record)):
+        poll_needed = getattr(mailbox_jobs, "poll_needed", None)
+        if (poll_workers and not self.stopping and self.action_polls_left and poll_needed is not None
+                and time.monotonic() >= self.next_action_poll and poll_needed(self.record)):
             self.action_polls_left -= 1
             # Collect finished work only. New jobs start in reap, after exited
             # residents are handled, so no queued action outlives its resident.
