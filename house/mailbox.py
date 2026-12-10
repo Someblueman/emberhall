@@ -15,7 +15,7 @@ import sys
 import time
 import uuid
 
-from .__main__ import parser, read_state_head, run as dispatch
+from .__main__ import parser, read_state_head, run as dispatch, validate_status_options
 from .record import REF, Record
 from .resident_actions import ACTIONS
 from .files import workspace_location
@@ -671,6 +671,8 @@ def service(record: Record, private: Path, run: str, *, commands: frozenset[str]
 def submit(workspace: Path, resident: str, argv: list[str], *, timeout: float = 120) -> dict:
     """Client side: only local room reads/writes, never a canonical Record."""
     args = parse(argv, workspace, workspace, resident)
+    if args.command == "status":
+        validate_status_options(args)
     if args.command == "read":
         # Select the format on the client so already pinned residents keep
         # their reply shape when the coordinator changes runtimes.

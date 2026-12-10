@@ -33,7 +33,7 @@ def parser() -> argparse.ArgumentParser:
     status.add_argument("--tasks", action="store_true",
                         help="page through queued open and claimed tasks, without finished history")
     status.add_argument("--finished-task", metavar="WORDS",
-                        help="find possible overlaps with verified finished tasks")
+                        help="find possible overlaps with verified finished tasks (only --as may be added)")
     status.add_argument("--queue", action="store_true",
                         help="page through one resident's outstanding work from verified state")
     status.add_argument("--help-inbox", action="store_true",
@@ -43,7 +43,8 @@ def parser() -> argparse.ArgumentParser:
     status.add_argument("--morning-round", action="store_true",
                         help="read a short house health snapshot for the resident named by --as")
     status.add_argument("--now", nargs="?", const="all", metavar="SECTION",
-                        help="show one short page of current work for --as (choices, projects, ready, checks, help)")
+                        help="show current work for --as (choices, projects, ready, checks, help). "
+                             "Use --offset with a named section")
     status.add_argument("--idea", help="read one idea and its current brief revision")
     idea_view = status.add_mutually_exclusive_group()
     idea_view.add_argument("--slim", dest="idea_view", action="store_const", const="slim",
@@ -243,6 +244,28 @@ def read_state_head(record: Record, *, allow_event_fallback: bool = True) -> tup
     return state, head
 
 
+def validate_status_options(args: argparse.Namespace) -> None:
+    """Check status options that can be rejected without reading the journal."""
+    if args.idea_view is not None and args.idea is None and args.now is None:
+        raise ValueError(f"status --{args.idea_view} requires --idea")
+    if args.now is not None:
+        if (args.tasks or args.queue or args.shelf or args.morning_round or args.help_inbox
+                or args.idea_view is not None
+                or any(value is not None for value in (
+                    args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
+                    args.finished_task, args.wake_backlog, args.limit,
+                    args.after, args.scale, args.standing))):
+            raise ValueError("status --now accepts only its section, --as and section --offset")
+        if not hasattr(args, "actor"):
+            raise ValueError("status --now requires --as with a known resident")
+    elif args.finished_task is not None and not (args.help_inbox or args.morning_round):
+        if (args.tasks or args.queue or args.shelf
+                or any(value is not None for value in (
+                    args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
+                    args.wake_backlog, args.limit, args.offset, args.after, args.scale, args.standing))):
+            raise ValueError("status --finished-task cannot be combined with other status options")
+
+
 def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
     # Mailbox dispatch shares the coordinator's verified incremental replay.
     # Readers return caller-owned projections; append() uses locked validation.
@@ -318,18 +341,8 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         return {"changed": state["sequence"] > args.after, "through": state["sequence"],
                 "head": head, "note": "Resident process waited; no model call was required."}
     if command == "status":
-        if args.idea_view is not None and args.idea is None and args.now is None:
-            raise ValueError(f"status --{args.idea_view} requires --idea")
+        validate_status_options(args)
         if args.now is not None:
-            if (args.tasks or args.queue or args.shelf or args.morning_round or args.help_inbox
-                    or args.idea_view is not None
-                    or any(value is not None for value in (
-                        args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
-                        args.finished_task, args.wake_backlog, args.limit,
-                        args.after, args.scale, args.standing))):
-                raise ValueError("status --now accepts only its section, --as and section --offset")
-            if not hasattr(args, "actor"):
-                raise ValueError("status --now requires --as with a known resident")
             from .small_status import small_status
             state, head = read_state_head(record, allow_event_fallback=False)
             return small_status(state, head, args.actor, section=args.now, offset=args.offset)
@@ -358,11 +371,6 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             state, head = read_state_head(record, allow_event_fallback=False)
             return health_snapshot(state, head, args.actor, record.common)
         if args.finished_task is not None:
-            if (args.tasks or args.queue or args.shelf
-                    or any(value is not None for value in (
-                        args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
-                        args.wake_backlog, args.limit, args.offset, args.after, args.scale, args.standing))):
-                raise ValueError("status --finished-task cannot be combined with other status options")
             from .already_done import finished_task_search
             state, head = read_state_head(record, allow_event_fallback=False)
             return finished_task_search(state, head, args.finished_task)
