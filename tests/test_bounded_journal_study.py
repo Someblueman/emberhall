@@ -164,6 +164,30 @@ class BoundedJournalStudyTests(unittest.TestCase):
                         study.install_archive(run, study.Scratch(root), before[0], expired=True)
                     self.assertEqual(study.fingerprint(root), before)
 
+    def test_staged_copy_collision_keeps_both_versions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = root / "run"
+            (run / "mailbox").mkdir(parents=True)
+            source = root / "source"
+            source.mkdir()
+            (source / "stderr.log").write_bytes(b"saved error")
+            study.archive.pack_closed_run(source, run / "archive")
+            entries = study.archive.list_entries(run / "archive")
+            other = root / "other.log"
+            other.write_bytes(b"saved Error")
+            self.assertEqual(len(b"saved error"), other.stat().st_size)
+            before = study.fingerprint(root)
+            with self.assertRaisesRegex(ValueError, "staged copy collides for archived entry logs/stderr.log"):
+                study.repack_run(run / "archive", entries,
+                                 {"logs/stderr.log": (other, other.stat().st_size)},
+                                 study.Scratch(root), before[0])
+            # Both versions survive: the new file is untouched and the
+            # archive still holds the entry it had before the collision.
+            self.assertEqual(study.fingerprint(root), before)
+            self.assertEqual(study.archive.read_entry(run / "archive", "logs/stderr.log"),
+                             b"saved error")
+
     def test_matching_copies_retire_and_archive_remains_readable_on_retry(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
