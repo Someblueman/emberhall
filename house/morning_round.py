@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+import heapq
 from pathlib import Path
 import shutil
+import statistics
 import time
 
 from .shelf import active_projects, shelf_ids
@@ -13,37 +15,31 @@ MAX_REPLY_BYTES = 1024
 # The 29 November storage report observed about 1 GB a day before mailbox packing.
 MAILBOX_GROWTH_BYTES_PER_DAY = 1_000_000_000
 STORAGE_BUFFER_DAYS = 7
-# House Pulse: the median input weight of this many finished sessions.
-SESSION_WINDOW = 20
 
 
-def _session_cost(state: dict) -> tuple[int | None, int]:
-    """Median input tokens over the newest finished sessions that reported usage."""
-    runs = state.get("life", {}).get("runs", {})
-    done = []
-    for run in runs.values():
-        if run.get("status") != "completed":
-            continue
-        amount = (run.get("usage") or {}).get("input_tokens")
-        if type(amount) in (int, float) and amount > 0:
-            done.append((run.get("ended_sequence") or 0, amount))
-    done.sort(key=lambda item: item[0], reverse=True)
-    window = sorted(amount for _, amount in done[:SESSION_WINDOW])
-    if not window:
+def session_cost(state: dict) -> tuple[int | float | None, int]:
+    """Median total tokens over the newest finished sessions with recorded totals."""
+    from .pulse import SESSION_WINDOW
+
+    runs = state.get("life", {}).get("runs", {}).values()
+    reporting = (run for run in runs if run["status"] == "completed"
+                 and "total_tokens" in run.get("usage", {}))
+    recent = heapq.nlargest(SESSION_WINDOW, reporting, key=lambda run: run["ended_sequence"])
+    if not recent:
         return None, 0
-    middle = len(window) // 2
-    median = window[middle] if len(window) % 2 else (window[middle - 1] + window[middle]) // 2
-    return int(median), len(window)
+    return statistics.median(run["usage"]["total_tokens"] for run in recent), len(recent)
 
 
-def _waiting_reviews(state: dict, observed: float) -> tuple[int, int | None]:
-    """Open requests for an independent source review, with the oldest wait in seconds."""
-    requests = state.get("life", {}).get("requests", {})
+def review_wait(state: dict, observed: float) -> tuple[int | None, int | None]:
+    """Open independent source reviews and the oldest wait in seconds."""
+    requests = state.get("life", {}).get("requests")
+    if requests is None:
+        return None, None
     waiting = [request for request in requests.values()
                if request.get("status") in ("pending", "assigned") and "review_run" in request]
     if not waiting:
         return 0, None
-    oldest = max(0, int(observed - min((item.get("at") or observed) for item in waiting)))
+    oldest = max(0, int(observed - min(item["at"] for item in waiting)))
     return len(waiting), oldest
 
 
@@ -53,6 +49,7 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
 
     # Use the coordinator's existing warning floor and the volume it measures.
     from .home import LOW_DISK_BYTES
+    from .pulse import recent_session_inputs
 
     observed = time.time()
     try:
@@ -61,8 +58,9 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
         free = None
     tasks = state["tasks"].values()
     shelf = state.get("shelf")
-    median, session_runs = _session_cost(state)
-    reviews, oldest_review_wait = _waiting_reviews(state, observed)
+    inputs = recent_session_inputs(state)
+    median_total, runs_sampled = session_cost(state)
+    reviews, oldest_review_wait = review_wait(state, observed)
     review_install = state.get("maintenance", {}).get("review_install")
     return {
         "observed_at": observed,
@@ -77,8 +75,11 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
         "open_choices": (sum(choice["status"] == "open" for choice in shelf["choices"].values())
                          if shelf is not None else None),
         "active_projects": len(active_projects(shelf)) if shelf is not None else None,
-        "session_median": median,
-        "session_runs": session_runs,
+        "session_median": inputs["median_input_tokens"],
+        "session_runs": inputs["reported_sessions"],
+        "session_finished": inputs["finished_sessions"],
+        "median_session_tokens": median_total,
+        "runs_sampled": runs_sampled,
         "install_queued": 1 if isinstance(review_install, dict) and review_install else 0,
         "waiting_reviews": reviews,
         "oldest_review_wait": oldest_review_wait,
@@ -98,8 +99,10 @@ def count(value: object) -> int | None:
     return value if type(value) is int and value >= 0 else None
 
 
-def display_count(value: int | None) -> str:
-    return "unknown" if value is None else f"{value:,}"
+def display_count(value: int | float | None) -> str:
+    if type(value) is float and value.is_integer():
+        value = int(value)
+    return "unknown" if type(value) not in (int, float) or not value >= 0 else f"{value:,}"
 
 
 def disk_line(snapshot: dict) -> tuple[str, bool]:
@@ -153,18 +156,21 @@ def report(snapshot: dict | None, mailbox: str, *, checked_at: float | None = No
     work = f"Ready tasks {display_count(ready)}. Expired claims {display_count(expired)}. {shelf}"
     if expired:
         work = "Waiting work needs attention. " + work
+    review_read_missing = "waiting_reviews" in snapshot and count(snapshot["waiting_reviews"]) is None
     if any(field in snapshot for field in ("session_median", "install_queued", "waiting_reviews")):
-        median, runs = count(snapshot.get("session_median")), count(snapshot.get("session_runs"))
+        median = display_count(snapshot.get("session_median"))
+        runs, finished = (count(snapshot.get(field)) for field in ("session_runs", "session_finished"))
         queued, reviews, oldest = (count(snapshot.get(field))
                                    for field in ("install_queued", "waiting_reviews", "oldest_review_wait"))
-        if median is None or None in (runs, queued, reviews):
-            pulse = "Recent session cost, install queue and waiting reviews unknown."
-        elif reviews:
-            pulse = (f"Recent session median input {median:,} tokens over {runs} runs. "
-                     f"Install queue {queued}. Reviews waiting {reviews}, oldest {display_count(oldest)} seconds.")
-        else:
-            pulse = (f"Recent session median input {median:,} tokens over {runs} runs. "
-                     f"Install queue {queued}. Reviews waiting {reviews}.")
-        work = work + " " + pulse
-    work_attention = bool(expired) or None in (ready, expired, shelved, choices, projects)
+        coverage = f"{display_count(runs)} runs"
+        if finished is not None:
+            coverage = f"{display_count(runs)} of {finished} finished sessions reporting"
+        work += f" Recent session median input {median} tokens ({coverage})."
+        if "median_session_tokens" in snapshot:
+            total = display_count(snapshot["median_session_tokens"])
+            sampled = display_count(count(snapshot.get("runs_sampled")))
+            work += f" Median total {total} tokens over {sampled} reporting sessions."
+        age = f", oldest {display_count(oldest)} seconds" if reviews else ""
+        work += f" Install queue {display_count(queued)}. Reviews waiting {display_count(reviews)}{age}."
+    work_attention = bool(expired) or review_read_missing or None in (ready, expired, shelved, choices, projects)
     return [record, mailbox, disk, work], disk_attention or incomplete_record or work_attention
