@@ -1022,22 +1022,34 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
             scope, commands = check_plan(candidate, head, receipt["candidate_head"])
             receipt.update(test_scope=scope, test_commands=commands)
             test_exit = 0
+            timed_out = False
             log = candidate.parent / (candidate.name + ".tests.log")
-            with log.open("w") as output:
-                output.write("Acceptance scope: " + scope + "\n")
-                for command in commands:
-                    output.write(json.dumps(command) + "\n"); output.flush()
-                    tested = test_sandbox.run(command, cwd=candidate, stdout=output, timeout=900,
-                                              terminals=test_sandbox.terminals(scope, command))
-                    test_exit = tested.returncode
-                    if test_exit:
-                        break
+            try:
+                with log.open("w") as output:
+                    output.write("Acceptance scope: " + scope + "\n")
+                    for command in commands:
+                        output.write(json.dumps(command) + "\n"); output.flush()
+                        tested = test_sandbox.run(command, cwd=candidate, stdout=output, timeout=900,
+                                                  terminals=test_sandbox.terminals(scope, command))
+                        test_exit = tested.returncode
+                        if test_exit:
+                            break
+            except subprocess.TimeoutExpired:
+                # A stalled acceptance run is a decided outcome, not a silent
+                # error: record it so the review ends and can be retried.
+                timed_out = True
+                test_exit = 124
             actual_head = git(candidate, "rev-parse", "HEAD")
             dirty = bool(git(candidate, "status", "--porcelain", "--untracked-files=all"))
             unchanged = actual_head == receipt["candidate_head"] and not dirty
             receipt.update(status="reviewed" if test_exit == 0 and unchanged else "tests-failed",
                            test_exit=test_exit)
-            if test_exit:
+            if timed_out:
+                receipt["timed_out"] = True
+                diagnostics = failure_diagnostics(log, test_exit)
+                diagnostics.update(kind="timeout", timeout_seconds=900, scope=scope)
+                receipt["diagnostics"] = diagnostics
+            elif test_exit:
                 # The exact retained log is the only diagnostic source; no
                 # path lookup or re-run is offered.
                 receipt["diagnostics"] = failure_diagnostics(log, test_exit)
