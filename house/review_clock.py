@@ -84,6 +84,11 @@ class ReviewLedger:
         share = round(without_decision / total, 4) if total else 0.0
         hours = sorted((e.decided_at - e.assigned_at) / 3600.0 for e in decided if e.decided_at is not None)
         median_hours: float | None = round(statistics.median(hours), 4) if hours else None
+        builder_wait_seconds = 0.0
+        for entry in entries:
+            terminal_at = entry.decided_at if entry.decided_at is not None else entry.expired_at
+            wait_until = now if terminal_at is None else terminal_at
+            builder_wait_seconds += wait_until - entry.assigned_at
         return {
             "total": total,
             "decided": len(decided),
@@ -91,6 +96,7 @@ class ReviewLedger:
             "pending": len(pending),
             "share_without_decision": share,
             "median_hours_to_decision": median_hours,
+            "builder_wait_hours": round(builder_wait_seconds / 3600.0, 4),
         }
 
 

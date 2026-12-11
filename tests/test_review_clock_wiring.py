@@ -78,6 +78,35 @@ class ReviewClockTrialTest(unittest.TestCase):
         self.assertEqual(m["share_without_decision"], 0.3333)
         self.assertEqual(m["median_hours_to_decision"], 0.3333)
 
+    def test_builder_wait_accrues_only_for_pending_reviews(self):
+        ledger = ReviewLedger()
+        ledger.assign("decided", 0.0)
+        ledger.assign("expired", 0.0)
+        ledger.assign("pending", 3600.0, lease_seconds=7200.0)
+        ledger.decide("decided", 600.0, "accept")
+        self.assertEqual(ledger.sweep(4500.0), ["expired"])
+
+        # Expiry releases the builder when it is recorded, at 4500 seconds.
+        self.assertEqual(ledger.measure(5400.0)["builder_wait_hours"], 1.9167)
+        self.assertEqual(ledger.measure(7200.0)["builder_wait_hours"], 2.4167)
+        ledger.decide("pending", 7200.0, "reject")
+        self.assertEqual(ledger.measure(10800.0)["builder_wait_hours"], 2.4167)
+
+    def test_empty_ledger_has_zero_builder_wait(self):
+        self.assertEqual(ReviewLedger().measure(3600.0)["builder_wait_hours"], 0.0)
+
+    def test_earlier_decisions_reduce_total_builder_wait(self):
+        totals = []
+        for decision_time in (1800.0, 600.0):
+            ledger = ReviewLedger()
+            ledger.assign("decided", 0.0)
+            ledger.assign("expired", 0.0)
+            ledger.decide("decided", decision_time, "accept")
+            ledger.sweep(3600.0)
+            totals.append(ledger.measure(7200.0)["builder_wait_hours"])
+
+        self.assertEqual(totals, [1.5, 1.1667])
+
 
 class ReviewClockDeadlineTest(unittest.TestCase):
     def test_expiry_wins_at_and_after_deadline_in_both_orders(self):
