@@ -43,6 +43,13 @@ def review_wait(state: dict, observed: float) -> tuple[int | None, int | None]:
     return len(waiting), oldest
 
 
+def expired_reviews(state: dict) -> int:
+    """Recorded review expiries: builders freed to repair or reclaim."""
+    requests = state.get("life", {}).get("requests", {})
+    return sum(1 for request in requests.values()
+               if request.get("status") == "expired" and "review_run" in request)
+
+
 def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict:
     if resident not in state["residents"]:
         raise ValueError("status --morning-round requires --as with a known resident")
@@ -61,6 +68,7 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
     inputs = recent_session_inputs(state)
     median_total, runs_sampled = session_cost(state)
     reviews, oldest_review_wait = review_wait(state, observed)
+    expired_review_count = expired_reviews(state)
     review_install = state.get("maintenance", {}).get("review_install")
     return {
         "observed_at": observed,
@@ -83,6 +91,7 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
         "install_queued": 1 if isinstance(review_install, dict) and review_install else 0,
         "waiting_reviews": reviews,
         "oldest_review_wait": oldest_review_wait,
+        "expired_reviews": expired_review_count,
     }
 
 
@@ -157,7 +166,8 @@ def report(snapshot: dict | None, mailbox: str, *, checked_at: float | None = No
     if expired:
         work = "Waiting work needs attention. " + work
     review_read_missing = "waiting_reviews" in snapshot and count(snapshot["waiting_reviews"]) is None
-    if any(field in snapshot for field in ("session_median", "install_queued", "waiting_reviews")):
+    if any(field in snapshot for field in ("session_median", "install_queued", "waiting_reviews",
+                                             "expired_reviews")):
         median = display_count(snapshot.get("session_median"))
         runs, finished = (count(snapshot.get(field)) for field in ("session_runs", "session_finished"))
         queued, reviews, oldest = (count(snapshot.get(field))
@@ -172,5 +182,9 @@ def report(snapshot: dict | None, mailbox: str, *, checked_at: float | None = No
             work += f" Median total {total} tokens over {sampled} reporting sessions."
         age = f", oldest {display_count(oldest)} seconds" if reviews else ""
         work += f" Install queue {display_count(queued)}. Reviews waiting {display_count(reviews)}{age}."
+        expired_review_count = count(snapshot.get("expired_reviews"))
+        if expired_review_count is None:
+            expired_review_count = 0
+        work += f" Reviews expired {display_count(expired_review_count)}."
     work_attention = bool(expired) or review_read_missing or None in (ready, expired, shelved, choices, projects)
     return [record, mailbox, disk, work], disk_attention or incomplete_record or work_attention
