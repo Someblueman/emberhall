@@ -10,6 +10,7 @@ import time
 
 from .life import CONTROLLER
 from .model import require
+from .review_clock import DEFAULT_REVIEW_LEASE_SECONDS, pending_review
 
 SOURCE_REPOSITORY = "Someblueman/emberhall"  # Current source URL; council history retains the former name.
 
@@ -35,6 +36,48 @@ def review_result(private: Path, run: str) -> dict | None:
             and result.get("run") == run and result.get("contribution") == commit
             and result.get("status") in {"integrated", "rejected", "conflict", "tests-failed"}):
         return result
+    return None
+
+
+def sweep_expired_reviews(record, private: Path, *, state: dict | None = None) -> int:
+    def due(state):
+        observed = max(time.time(), state.get("at", 0))
+        return [run_id for run_id, item in state["life"]["runs"].items()
+                if (review := pending_review(item)) is not None and review["deadline"] <= observed]
+
+    if not due(record.read_state() if state is None else state):
+        return 0
+    with (private / "integration.lock").open("a+b") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        expired = 0
+        for assignment in due(record.read_state()):
+            try:
+                receipt = record.append("life", CONTROLLER, {"kind": "review-expired", "run": assignment},
+                                        f"home-review-{assignment}-expired")
+            except ValueError as error:
+                if str(error) != "source review already ended":
+                    raise
+                continue  # A run-finish could record expiry before this sweep writes.
+            expired += not receipt["replayed"]
+        return expired
+
+
+def require_review_before_deadline(state: dict, target: str, actor: str) -> str | None:
+    now = max(time.time(), state["at"])
+    marked = False
+    for assignment, run in state["life"]["runs"].items():
+        if run.get("review", {}).get("target") != target:
+            continue
+        marked = True
+        review = pending_review(run)
+        if (review is not None and run["status"] == "active" and now < review["deadline"]
+                and run["resident"] == actor):
+            return assignment
+    if marked:
+        raise ValueError("source review deadline reached or reviewer has no live assignment")
     return None
 
 
@@ -96,10 +139,15 @@ def active_reviewers(state: dict) -> dict[str, str]:
     runs = life.get("runs", {})
     tasks = state.get("tasks", {})
     first: dict[str, dict] = {}
+    now = max(time.time(), state.get("at", 0))
 
     def remember(target: str | None, run: dict) -> None:
         if target is None or run.get("status") != "active":
             return
+        if "review" in run:
+            review = pending_review(run)
+            if review is None or now >= review["deadline"]:
+                return
         if target not in first or run["started_sequence"] < first[target]["started_sequence"]:
             first[target] = run
 
@@ -107,7 +155,11 @@ def active_reviewers(state: dict) -> dict[str, str]:
         if request["status"] == "assigned":
             remember(review_target(request, tasks), runs.get(request.get("run"), {}))
     for run in runs.values():
-        if run["status"] == "active" and "task" in run:
+        if run["status"] != "active":
+            continue
+        if "review" in run:
+            remember(run["review"]["target"], run)
+        elif "task" in run:
             remember(review_target(run, tasks), run)
     return {target: run["resident"] for target, run in first.items()}
 
@@ -178,6 +230,7 @@ STALE_REVIEW_BATCH = 10
 STALE_REVIEW_PENDING = "stale-review-pending.json"
 STALE_REASON = "Went unreviewed for 72 hours. Resubmit on current main if it still matters."
 ALREADY_IN_MAIN = "Already in shared source."
+REVIEW_RETRY_PREFIX = "source-review-retry-"
 
 
 def under_review(requests: dict, run: str) -> bool:
@@ -208,7 +261,7 @@ def close_review(record, private: Path, candidate: dict, head: str, reason: str)
         already_present = receipt["reason"] == ALREADY_IN_MAIN
 
         def check(state: dict) -> None:
-            if under_review(state["life"]["requests"], run):
+            if under_review(state["life"]["requests"], run) or run in active_reviewers(state):
                 raise ReviewClosureChanged
             if already_present and git(record.root, "rev-parse", "refs/heads/main") != receipt["base"]:
                 raise ReviewClosureChanged
@@ -256,11 +309,83 @@ def unchanged_main(record, state: dict, candidate: dict) -> str | None:
     return None
 
 
+def automatic_reviews(requests: dict) -> dict:
+    """Find the latest coordinator request for each source contribution."""
+    latest = {}
+    order = {}
+    for key, request in requests.items():
+        target = request.get("review_run")
+        if target is None or request.get("resident") != CONTROLLER:
+            continue
+        if key == "source-review-" + target:
+            attempt = 0
+        elif key.startswith(REVIEW_RETRY_PREFIX) and key[len(REVIEW_RETRY_PREFIX):].isdecimal():
+            attempt = int(key[len(REVIEW_RETRY_PREFIX):])
+        else:
+            continue
+        if attempt > order.get(target, -1):
+            latest[target] = request
+            order[target] = attempt
+    return latest
+
+
+def automatic_review_key(record, private: Path, state: dict, candidate: dict,
+                         previous: dict | None) -> str | None:
+    """Keep old outcomes and open a fresh request when a review can be retried."""
+    if previous and previous["status"] in {"pending", "assigned"}:
+        return None
+    run = candidate["run"]
+    runs = state["life"]["runs"]
+    folder = private / run
+    approved = prepared_approval(state, candidate, folder / "integration.json")
+    if approved:
+        from .integrate import prepared_is_stale
+        try:
+            stale = prepared_is_stale(record, approved, git(record.root, "rev-parse", "HEAD"))
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if not stale:
+            return None  # Its tested checkout can still finish the same approval.
+    if previous and previous["status"] == "expired":
+        expired = runs.get(previous.get("review_assignment"), {})
+        if expired.get("status") != "completed":
+            return None
+        return REVIEW_RETRY_PREFIX + str(expired["started_sequence"])
+    if approved:
+        return REVIEW_RETRY_PREFIX + str(runs[approved["review_assignment"]]["started_sequence"])
+    # A fresh reviewer can stop after archiving the obsolete receipt and
+    # before writing a new one. The old approval still explains the retry.
+    archived = [runs[receipt["review_assignment"]]["started_sequence"]
+                for path in folder.glob("integration-stale-*.json")
+                if (receipt := prepared_approval(state, candidate, path))]
+    if archived:
+        return REVIEW_RETRY_PREFIX + str(max(archived))
+    return "source-review-" + run if previous is None else None
+
+
+def prepared_approval(state: dict, candidate: dict, path: Path) -> dict | None:
+    from .integrate import review_decision_recorded
+
+    try:
+        receipt = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if (isinstance(receipt, dict) and receipt.get("status") == "prepared"
+            and receipt.get("run") == candidate["run"] and receipt.get("contribution") == candidate["commit"]
+            and all(isinstance(receipt.get(key), str) for key in
+                    ("base", "candidate_head", "review_assignment"))
+            and review_decision_recorded(state, receipt, "approved")):
+        return receipt
+    return None
+
+
 def queue_review(record, private: Path) -> None:
     from .home import pending_contributions
     state = record.read_state()
     if not enabled(state):
         return
+    if sweep_expired_reviews(record, private, state=state):
+        state = record.read_state()
     from .providers import help_backoff_changed, review_queue_changed
     from .home import write_private
     from .staffing import review_slots
@@ -281,6 +406,8 @@ def queue_review(record, private: Path) -> None:
                    for key, r in requests.items())
 
     requests = state["life"]["requests"]
+    automatic = automatic_reviews(requests)
+    reviewers = active_reviewers(state)
     limit = max(1, slots)
     if not changed and opened(requests) >= limit:
         return  # Before the Steward's migration of 30 November, one review assignment at a time.
@@ -308,7 +435,8 @@ def queue_review(record, private: Path) -> None:
                 closing[run] = candidate
             # The completion time is not the age of a review that had to wait for a prerequisite.
             elif ("source_prerequisite" not in item and item.get("ended_at", cutoff) < cutoff
-                  and not under_review(requests, run)):
+                  and not under_review(requests, run) and run not in reviewers
+                  and automatic.get(run, {}).get("status") != "expired"):
                 closing[run] = candidate
         if closing:
             expire_stale_reviews(record, private, list(closing.values()))
@@ -323,8 +451,10 @@ def queue_review(record, private: Path) -> None:
         item = state["life"]["runs"].get(run)
         if not item or item["status"] != "completed" or review_result(private, run):
             continue
-        key = "source-review-" + run
-        if key in requests or ((keeping_up or backoff) and under_review(requests, run)):
+        if run in reviewers or ((keeping_up or backoff) and under_review(requests, run)):
+            continue
+        key = automatic_review_key(record, private, state, candidate, automatic.get(run))
+        if key is None or key in requests:
             continue
         if source_prerequisite_pending(record, state, run):
             continue
@@ -367,9 +497,12 @@ def queue_review(record, private: Path) -> None:
             "report concrete blockers and request bounded repairs with exclusive file ownership. "
             "If another reviewer already accepted it, replay the receipt rather than repeat tests. "
             "Leave a brief journal handoff and sleep after this bounded review; no redundant report file.")
+        if key.startswith(REVIEW_RETRY_PREFIX) and key != "source-review-" + run:
+            sequence = key[len(REVIEW_RETRY_PREFIX):]
+            reason = f"Fresh review after the assignment at journal sequence {sequence}. " + reason
         try:
             record.append("life", CONTROLLER, {"kind": "help", "request": key,
-                "review_run": run, "reason": reason}, key)
+                "review_run": run, "reason": reason, "lease_seconds": DEFAULT_REVIEW_LEASE_SECONDS}, key)
         except ValueError as error:
             if not keeping_up:
                 raise

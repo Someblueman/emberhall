@@ -437,7 +437,7 @@ def apply(state, event):
         run["source_prerequisite"] = {"run": prerequisite, "source": source}
     elif kind == "help":
         fields(data, {"kind", "request", "reason"},
-               {"task", "agent", "model", "review_run", "target_resident", "candidate_wake"})
+               {"task", "agent", "model", "review_run", "target_resident", "candidate_wake", "lease_seconds"})
         key = identifier(data, "request")
         require(key not in life["requests"], "help request exists")
         string(data, "reason")
@@ -451,6 +451,10 @@ def apply(state, event):
             require(enabled(state), "source delivery is not enabled")
             source = life["runs"].get(identifier(data, "review_run"), {})
             require(source.get("status") == "completed", "source review requires a stopped contribution")
+        if "lease_seconds" in data:
+            require(actor == CONTROLLER and "review_run" in data,
+                    "only the supervisor can set a source review lease")
+            number(data["lease_seconds"], "source review lease", 1)
         if "task" in data:
             require(data["task"] in state["tasks"], "unknown help task")
             require(state["tasks"][data["task"]]["status"] != "withdrawn", "task is withdrawn")
@@ -493,7 +497,7 @@ def apply(state, event):
             from .providers import review_loop_changed, validate_model
             review_loop = review_loop_changed(state)
             optional = {"help_request", "backlog", "explore_generation", "task", "task_generation", "ballot_open",
-                        "candidate_wake"}
+                        "candidate_wake", "review_lease_seconds"}
             if review_loop:
                 optional.add("planning_project")
             fields(data, {"kind", "run", "resident", "agent", "model", "source_head",
@@ -524,6 +528,10 @@ def apply(state, event):
                         "Explorer demand changed")
             from . import ballot_work, project_work
             request = life["requests"].get(data.get("help_request"), {})
+            if "review_lease_seconds" in data:
+                require("lease_seconds" not in request,
+                        "invalid source review lease admission")
+                number(data["review_lease_seconds"], "source review lease", 1)
             require(data.get("candidate_wake") == request.get("candidate_wake") and
                     ("candidate_wake" not in data or "candidate_wake" in request),
                     "candidate wake admission mismatch")
@@ -540,6 +548,14 @@ def apply(state, event):
             task_id = data.get("task", request_task)
             task = state["tasks"].get(task_id, {})
             requested_task = state["tasks"].get(request_task, {})
+            lease = request.get("lease_seconds", data.get("review_lease_seconds"))
+            if lease is not None:
+                from .source_delivery import review_target
+
+                review_source = review_target(request, state["tasks"]) or review_target(data, state["tasks"])
+                source = life["runs"].get(review_source, {})
+                require(source.get("status") == "completed", "invalid source review lease admission")
+                require(resident != source["resident"], "source reviewer must be independent")
             if "planning_project" in data:
                 project = identifier(data, "planning_project")
                 require(data["mode"] == "work" and data.keys().isdisjoint(optional - {"planning_project"}),
@@ -603,6 +619,10 @@ def apply(state, event):
                 if "review_run" in request:
                     require(resident != life["runs"][request["review_run"]]["resident"],
                             "source reviewer must be independent")
+                if lease is not None:
+                    request.update(review_assignment=run, review_assigned_at=at, review_deadline=at + lease)
+                else:
+                    require("review_assignment" not in request, "source review assignment needs a lease")
                 request.update(status="assigned", run=run)
             from .maintenance import retry_permit
             permit = retry_permit(state, data["agent"], at)
@@ -610,7 +630,10 @@ def apply(state, event):
                 permit.update(consumed_run=run, consumed_sequence=seq, consumed_at=at)
             life["runs"][run] = {**data, "status": "active", "started_at": at,
                                  "started_sequence": seq}
-            if review_loop and data["mode"] == "work" and "review_run" not in request:
+            # Old admissions carry neither lease field and replay without enrollment.
+            if lease is not None:
+                life["runs"][run]["review"] = {"target": review_source, "deadline": at + lease}
+            if review_loop and data["mode"] == "work" and "review_run" not in request and lease is None:
                 project = data.get("planning_project")
                 if task.get("helper") != "review" and "review_run" not in task:
                     project = project or task.get("project")
@@ -675,6 +698,10 @@ def apply(state, event):
                     task.update(status="open", owner=None, token=None, until=0,
                                 interrupted_run=data["run"])
             run["released_tasks"] = released
+            from .review_clock import pending_review
+
+            if (review := pending_review(run)) is not None:
+                review.update(expired_at=at, expiry_reason="reviewer stopped")
             # Native exit success alone does not prove a help request was handled.
             # The supervisor separately records an accepted handoff as resolved.
             if "help_request" in run:
@@ -711,6 +738,48 @@ def apply(state, event):
             request = life["requests"][data["request"]]
             string(data, "reason")
             require(request["status"] != "resolved", "request already resolved")
+            require(request["status"] != "expired", "source review already expired")
+            require("review_assignment" not in request, "assigned source review needs its own decision")
             request.update(status="resolved", resolution=data["reason"], resolved_at=at)
+        elif kind == "review-expired":
+            from .review_clock import pending_review
+
+            fields(data, {"kind", "run"})
+            run = life["runs"][identifier(data, "run")]
+            review = pending_review(run)
+            require(review is not None, "source review already ended")
+            require(at >= review["deadline"], "source review is not due to expire")
+            review.update(expired_at=at, expiry_reason="deadline reached")
+            request = life["requests"].get(run.get("help_request"), {})
+            if request.get("status") == "assigned" and request.get("run") == data["run"]:
+                request.update(status="expired", expired_at=at)
+        elif kind == "review-decided":
+            from .review_clock import pending_review
+            from .source_delivery import review_target
+
+            fields(data, {"kind", "run", "reviewer", "target", "outcome"})
+            run = life["runs"][identifier(data, "run")]
+            review = pending_review(run)
+            require(review is not None and run["status"] == "active" and run["resident"] == data["reviewer"]
+                    and review["target"] == data["target"]
+                    and at < review.get("deadline", 0), "source review needs a live assignment before its deadline")
+            require(data["outcome"] in {"approved", "rejected", "conflict", "tests-failed"},
+                    "invalid source review outcome")
+            review.update(outcome=data["outcome"], decided_at=at)
+            # Close all outstanding assignments for these bytes and retain
+            # the expiry on each run, including reviewers assigned by task alone.
+            for other_run in life["runs"].values():
+                other_review = pending_review(other_run)
+                if other_review is not None and other_review["target"] == data["target"]:
+                    other_review.update(expired_at=at, expiry_reason="another assignment decided")
+            for key, request in life["requests"].items():
+                if request["status"] not in {"pending", "assigned"}:
+                    continue
+                assignment = life["runs"].get(request.get("review_assignment"), {}).get("review", {})
+                target = assignment.get("target") or review_target(request, state["tasks"])
+                if target == data["target"]:
+                    resolution = ("Source review decision recorded." if key == run.get("help_request")
+                                  else "Another assignment decided this review.")
+                    request.update(status="resolved", resolved_at=at, resolution=resolution)
         else:
             raise ValueError("unknown life operation")
