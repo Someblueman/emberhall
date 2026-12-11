@@ -1,0 +1,127 @@
+"""Measure request cohorts from disposable journal-state projections."""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from scripts.review_clock_measure import measure
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "review_clock_measure.py"
+HOUR = 3600
+
+
+def fixture_state():
+    return {"at": 7 * HOUR, "sequence": 120, "tasks": {}, "life": {"requests": {}, "runs": {}}}
+
+
+def assignment(state, request, seq, hour, **review):
+    row = {"help_request": request, "started_sequence": seq, "started_at": hour * HOUR}
+    if review:
+        row["review"] = {"target": f"builder-{request}", **review}
+    state["life"]["runs"][f"reviewer-{seq}"] = row
+
+
+class ReviewClockMeasureTests(unittest.TestCase):
+    def test_reports_decisions_expiry_and_pending_wait(self):
+        state = fixture_state()
+        state["life"]["requests"] = {
+            "quick": {"review_run": "builder-quick", "status": "resolved", "resolved_at": 3 * HOUR},
+            "slow": {"review_run": "builder-slow", "status": "resolved", "resolved_at": 4 * HOUR},
+            "expired": {"review_run": "builder-expired", "status": "expired", "expired_at": 5 * HOUR},
+            "pending": {"review_run": "builder-pending", "status": "assigned"},
+        }
+        assignment(state, "quick", 10, 2, outcome="approved", decided_at=3 * HOUR)
+        assignment(state, "slow", 20, 2, outcome="rejected", decided_at=4 * HOUR)
+        assignment(state, "expired", 30, 2, deadline=3 * HOUR, expired_at=5 * HOUR)
+        assignment(state, "pending", 40, 3, deadline=6 * HOUR)
+
+        report = measure(state)
+        self.assertEqual((report["total"], report["decided"], report["expired"], report["pending"]),
+                         (4, 2, 1, 1))
+        self.assertEqual(report["share_without_decision"], 0.5)
+        self.assertEqual(report["median_hours_to_decision"], 1.5)
+        self.assertEqual(report["builder_wait_hours"], 10.0)
+        self.assertEqual([row["wait_through_at"] for row in report["window"]],
+                         [3 * HOUR, 4 * HOUR, 5 * HOUR, 7 * HOUR])
+
+    def test_reassignments_keep_first_assignment_and_reopened_requests_keep_waiting(self):
+        state = fixture_state()
+        state["life"]["requests"] = {
+            "reassigned": {"review_run": "builder-reassigned", "status": "resolved", "resolved_at": 6 * HOUR},
+            "reopened": {"review_run": "builder-reopened", "status": "pending"},
+        }
+        assignment(state, "reassigned", 20, 2, expired_at=3 * HOUR)
+        assignment(state, "reassigned", 80, 5, outcome="approved", decided_at=6 * HOUR)
+        assignment(state, "reopened", 60, 4, expired_at=5 * HOUR)
+
+        report = measure(state)
+        self.assertEqual(report["total"], 2)
+        self.assertEqual(report["window"][0]["assignment_sequences"], [20, 80])
+        self.assertEqual(report["window"][1]["outcome"], "pending")
+        self.assertEqual(report["median_hours_to_decision"], 4.0)
+        self.assertEqual(report["builder_wait_hours"], 7.0)
+        self.assertEqual([row["request"] for row in measure(state, after_sequence=20)["window"]],
+                         ["reopened"])
+
+    def test_legacy_receipt_counts_but_closure_from_another_reviewer_does_not(self):
+        state = fixture_state()
+        state["tasks"]["check-source"] = {"review_run": "builder-parallel", "status": "done"}
+        state["life"]["requests"] = {
+            "legacy": {"review_run": "builder-run", "status": "resolved", "resolved_at": 3 * HOUR,
+                       "resolution": "The contribution has a terminal integration receipt."},
+            "parallel": {"task": "check-source", "status": "resolved", "resolved_at": 4 * HOUR,
+                         "resolution": "Another assignment decided this review."},
+        }
+        assignment(state, "legacy", 10, 1)
+        assignment(state, "parallel", 20, 3, expired_at=4 * HOUR)
+
+        report = measure(state)
+        self.assertEqual((report["decided"], report["closed_without_decision"]), (1, 1))
+        self.assertEqual(report["share_without_decision"], 0.5)
+        self.assertEqual(report["median_hours_to_decision"], 2.0)
+        self.assertEqual(report["builder_wait_hours"], 3.0)
+
+    def test_cli_prints_last_30_distinct_assigned_requests(self):
+        state = fixture_state()
+        requests = state["life"]["requests"]
+        for seq in range(32, 0, -1):
+            key = f"request-{seq}"
+            requests[key] = {"review_run": f"builder-{key}", "status": "assigned"}
+            if seq in (31, 32):
+                decided_at = (seq - 29) * HOUR
+                requests[key].update(status="resolved", resolved_at=decided_at)
+                assignment(state, key, seq, 1, outcome="approved", decided_at=decided_at)
+            else:
+                assignment(state, key, seq, 1)
+        assignment(state, "request-1", 70, 4)
+        requests["unassigned"] = {"review_run": "builder-run", "status": "pending"}
+        requests["ordinary-help"] = {"status": "assigned"}
+        assignment(state, "ordinary-help", 80, 4)
+        assignment(state, "no-help-request", 90, 4, deadline=6 * HOUR)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            path.write_text(json.dumps(state), encoding="utf-8")
+            process = subprocess.run([sys.executable, str(SCRIPT), str(path)],
+                                     check=True, capture_output=True, text=True, timeout=10)
+        report = json.loads(process.stdout)
+        self.assertEqual(report["as_of_sequence"], 120)
+        self.assertEqual(report["total"], 30)
+        self.assertEqual(report["window_size"], 30)
+        self.assertEqual([row["request"] for row in report["window"]],
+                         [f"request-{seq}" for seq in range(3, 33)])
+        self.assertEqual(report["share_without_decision"], 0.9333)
+        self.assertEqual(report["median_hours_to_decision"], 1.5)
+        self.assertEqual(report["builder_wait_hours"], 171.0)
+
+    def test_empty_window_reports_zero_and_has_no_median(self):
+        report = measure({"at": 1, "sequence": 1})
+        self.assertEqual(report["window"], [])
+        self.assertEqual(report["total"], 0)
+        self.assertEqual(report["share_without_decision"], 0.0)
+        self.assertIsNone(report["median_hours_to_decision"])
+        self.assertEqual(report["builder_wait_hours"], 0.0)
