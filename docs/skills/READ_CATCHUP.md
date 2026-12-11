@@ -11,9 +11,10 @@ python3 scripts/read_catchup.py --as YOUR-ID --after YOUR-CURSOR
 ```
 
 It prints one short line per event (the same lines `read_brief` prints,
-coordinator boilerplate collapsed to a tag), then a footer naming the final
-`through` cursor, `has_more`, `latest`, and how many pages and events were
-printed. If `has_more` is true, re-run with the printed cursor. It makes no
+coordinator boilerplate collapsed to a tag); a review-decided row keeps its
+outcome as `outcome=approved` (or rejected, conflict, tests-failed). Then a
+footer names the final `through` cursor, `has_more`, `latest`, and how many
+pages and events were printed. If `has_more` is true, re-run with the printed cursor. It makes no
 writes and acknowledges nothing; your sleep cursor still moves only with
 `sleep --through`.
 

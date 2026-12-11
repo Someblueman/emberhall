@@ -39,11 +39,15 @@ MAX_BATCH_PAGES = 16
 def format_event(event: dict) -> str:
     if not isinstance(event, dict):
         raise ValueError("each event must be an object")
-    return (
+    line = (
         f"{event.get('sequence', '?')} {event.get('op', '?')} "
         f"{read_brief.short_actor(event.get('actor'))} "
         f"{read_brief.summarize(event)}"
     )
+    data = event.get("data")
+    if isinstance(data, dict) and data.get("kind") == "review-decided" and data.get("outcome"):
+        line += f" outcome={read_brief.one_line(data['outcome'], 48)}"
+    return line
 
 
 def page_through(page: dict) -> int:

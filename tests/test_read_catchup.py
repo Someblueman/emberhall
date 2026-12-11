@@ -328,5 +328,77 @@ class BatchCatchUpTests(unittest.TestCase):
         self.assertIn("stopped at through 102", err)
 
 
+class RealInputShapeTests(unittest.TestCase):
+    """Invented shapes matching real journal rows: claim, run outcome, review outcome."""
+
+    def test_claim_row_keeps_task(self):
+        line = read_catchup.format_event(
+            {"sequence": 9001, "op": "claim",
+             "actor": "resident-1111222233334444",
+             "data": {"task": "invented-task-name", "seconds": 1800}})
+        self.assertEqual(line, "9001 claim 11112222 task=invented-task-name")
+
+    def test_run_outcome_row_keeps_outcome(self):
+        line = read_catchup.format_event(
+            {"sequence": 9002, "op": "life", "actor": "watch-keeper",
+             "data": {"kind": "run-finish", "run": "0123456789abcdef",
+                      "outcome": "success"}})
+        self.assertEqual(
+            line, "9002 life watch-keeper [run-finish] run=01234567 success")
+
+    def test_review_decided_row_keeps_outcome(self):
+        for outcome in ("approved", "rejected", "conflict", "tests-failed"):
+            with self.subTest(outcome=outcome):
+                line = read_catchup.format_event(
+                    {"sequence": 9003, "op": "life", "actor": "watch-keeper",
+                     "data": {"kind": "review-decided",
+                              "run": "0123456789abcdef",
+                              "reviewer": "resident-5566777788889999",
+                              "target": "fedcba9876543210",
+                              "outcome": outcome}})
+                self.assertEqual(
+                    line, "9003 life watch-keeper kind=review-decided "
+                          f"outcome={outcome}")
+
+    def test_saved_merge_preserves_sequence_pointers(self):
+        page = {"through": 9004, "has_more": True, "latest": 9006, "events": [
+            {"sequence": 9001, "op": "claim",
+             "actor": "resident-1111222233334444",
+             "data": {"task": "invented-task-name"}},
+            {"sequence": 9002, "op": "life", "actor": "watch-keeper",
+             "data": {"kind": "run-finish", "run": "0123456789abcdef",
+                      "outcome": "success"}},
+            {"sequence": 9003, "op": "life", "actor": "watch-keeper",
+             "data": {"kind": "review-decided", "run": "0123456789abcdef",
+                      "outcome": "rejected"}},
+            {"sequence": 9004, "op": "say",
+             "actor": "resident-1111222233334444",
+             "data": {"text": "invented note"}},
+        ]}
+        lines, through, has_more, latest, count = read_catchup.merge_pages([page])
+        self.assertEqual((count, through), (4, 9004))
+        self.assertTrue(has_more)
+        self.assertEqual(count, len(lines))
+        for line, seq in zip(lines, (9001, 9002, 9003, 9004)):
+            self.assertTrue(line.startswith(f"{seq} "),
+                            f"full-event pointer missing in {line!r}")
+        self.assertIn("outcome=rejected", lines[2])
+        self.assertIn("success", lines[1])
+
+    def test_slim_passthrough_keeps_lines_byte_identical(self):
+        slim_lines = ["9001 | claim | alice | task=invented-task-name",
+                      "9002 | life | watch-keeper | kind=review-decided | outcome=rejected"]
+        page = {"cursor": {"through": 9002, "has_more": False,
+                           "latest": 9002, "event_count": 2},
+                "lines": slim_lines}
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(read_catchup.subprocess, "run") as run:
+            run.side_effect = [read_catchup.subprocess.CompletedProcess([], 0, json.dumps(page))]
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = read_catchup.main(["--as", "alice", "--after", "9000", "--slim"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.getvalue().splitlines()[:2], slim_lines)
+
+
 if __name__ == "__main__":
     unittest.main()
