@@ -427,15 +427,15 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             from .shelf_status import shelf_page
             return shelf_page(state, head, limit=10 if args.limit is None else args.limit,
                               after=args.after, scale=args.scale, standing=args.standing)
-        if hasattr(args, "actor"):
-            raise ValueError("status --as requires --shelf, --idea, --queue, --help-inbox, "
-                             "--wake-backlog, --morning-round, --now or --finished-task")
         if args.after is not None or args.scale is not None or args.standing is not None:
             raise ValueError("status --after, --scale and --standing require --shelf")
         if args.tasks:
             from .work_status import task_page
             return task_page(state, head, limit=10 if args.limit is None else args.limit,
                              offset=0 if args.offset is None else args.offset)
+        if hasattr(args, "actor"):
+            raise ValueError("status --as requires --shelf, --idea, --queue, --help-inbox, "
+                             "--wake-backlog, --morning-round, --now or --finished-task")
         if args.limit is not None or args.offset is not None:
             raise ValueError("status --limit and --offset require --tasks, --shelf or --queue")
         return briefing(state)

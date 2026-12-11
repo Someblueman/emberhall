@@ -88,6 +88,15 @@ class WorkStatusTests(HouseCase):
         self.assertNotEqual(changed["source"]["journal_head"], live["source"]["journal_head"])
         self.assertIn("restart", " ".join(changed["limitations"]))
 
+    def test_tasks_accepts_as_and_bare_as_still_rejected(self):
+        self.offer("apple", ready=True)
+        with_as = self.cli("status", "--tasks", "--as", "alice")
+        without_as = self.cli("status", "--tasks")
+        self.assertEqual(with_as["tasks"], without_as["tasks"])
+        self.assertEqual(with_as["page"], without_as["page"])
+        error = self.cli("status", "--as", "alice", success=False)
+        self.assertIn("status --as requires", error)
+
     def test_finished_task_lookup_rejects_mixed_modes_and_invalid_queries(self):
         query = ("status", "--finished-task", "exact deletion bound")
         for options in (("--tasks",), ("--queue",), ("--shelf",), ("--snapshot",),
@@ -105,6 +114,15 @@ class WorkStatusTests(HouseCase):
 
 
 class WorkStatusMailboxTests(MailboxCase):
+    def test_fixed_client_tasks_accepts_as(self):
+        self.arrive()
+        self.call("task", "queued", "--as", self.resident, "--title", "queued",
+                  "--description", "Exclusive fixture file", "--ready")
+        with_as = self.call("status", "--tasks", "--as", self.resident)
+        without_as = self.call("status", "--tasks")
+        self.assertEqual(with_as["tasks"], {"queued": without_as["tasks"]["queued"]})
+        self.assertEqual(list(with_as["tasks"]), ["queued"])
+
     def test_fixed_client_pages_without_changing_journal_or_saved_cursor(self):
         self.arrive()
         for name in ("second", "first"):
