@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from house import home, maintenance, source_delivery as delivery
+from house.integrate import integrate
 from tests import test_explorer_dispatch, test_home
 from tests.test_explorer_dispatch_home import configure
 
@@ -120,17 +121,28 @@ class ReviewLifecycleTests(unittest.TestCase):
         (f.coordinator.private / source / "integration.json").write_text("{")
         delivery.queue_review(f.record, f.coordinator.private)
         key = "source-review-" + source
-        for status in (None, "reviewed", "integrated"):
+        for status in (None, "reviewed", "rejected"):
             run = f.coordinator.start("codex", key)
             actor = f.record.read()[0]["life"]["runs"][run]["resident"]
             op = "wake" if actor in f.record.read()[0]["residents"] else "arrive"
             f.record.append(op, actor, {} if op == "wake" else {"name": "Reviewer"})
-            f.record.append("sleep", actor, {"through": f.record.read()[0]["sequence"], "note": "Handoff"})
-            if status:
+            if status == "reviewed":
                 path = f.coordinator.private / source
                 commit = json.loads((path / "contribution.json").read_text())["commit"]
                 (path / "integration.json").write_text(json.dumps(
                     {"run": source, "contribution": commit, "status": status}))
+            elif status == "rejected":
+                result = integrate(f.record, source, actor, reject="Fixture review decision")
+                self.assertEqual(result["status"], status)
+            f.record.append("sleep", actor, {"through": f.record.read()[0]["sequence"], "note": "Handoff"})
             f.drain()
-            expected = "resolved" if status == "integrated" else "pending"
-            self.assertEqual(f.record.read()[0]["life"]["requests"][key]["status"], expected)
+            life = f.record.read_state()["life"]
+            outcome = life["runs"][run]["review"]
+            if status == "rejected":
+                self.assertEqual(life["requests"][key]["status"], "resolved")
+                self.assertEqual(outcome["outcome"], status)
+                self.assertNotIn("expired_at", outcome)
+            else:
+                self.assertEqual(life["requests"][key]["status"], "pending")
+                self.assertEqual(outcome["expiry_reason"], "reviewer stopped")
+                self.assertNotIn("decided_at", outcome)

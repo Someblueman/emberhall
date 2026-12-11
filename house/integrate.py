@@ -868,8 +868,46 @@ def _candidate_checkout(source: Path, private: Path, base: str) -> Path:
     return candidate
 
 
+def review_decision_recorded(state: dict, receipt: dict, outcome: str) -> bool:
+    assignment = state["life"]["runs"].get(receipt.get("review_assignment"), {})
+    decision = assignment.get("review", {})
+    return (assignment.get("resident") == receipt.get("actor")
+            and decision.get("target") == receipt.get("run")
+            and decision.get("outcome") == outcome)
+
+
+def require_same_review(state: dict, target: str, actor: str, assignment: str | None) -> None:
+    from .source_delivery import require_review_before_deadline
+
+    if require_review_before_deadline(state, target, actor) != assignment:
+        raise ValueError("source review assignment changed during integration")
+
+
+def authorize_review_decision(record: Record, path: Path, receipt: dict, actor: str,
+                              outcome: str, assignment: str | None) -> None:
+    from .life import CONTROLLER
+
+    state = record.read_state()
+    if review_decision_recorded(state, receipt, outcome):
+        return
+    require_same_review(state, receipt["run"], actor, assignment)
+    if assignment is None:
+        return
+    receipt.update(review_assignment=assignment, actor=actor)
+    # Keep the exact intent before advancing the journal. A worker that loses
+    # its reply can finish this operation from the retained receipt and decision.
+    intent = receipt if outcome == "approved" else dict(
+        receipt, status="review-decision-pending", review_outcome=outcome)
+    persist_result(path, intent)
+    record.append("life", CONTROLLER, {"kind": "review-decided", "run": assignment,
+                  "reviewer": actor, "target": receipt["run"], "outcome": outcome},
+                  f"home-review-{assignment}-decided")
+
+
 def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
               reject: str | None = None) -> dict:
+    from .source_delivery import require_review_before_deadline
+
     if reject is not None and (publish or not reject.strip() or len(reject) > 4000):
         raise ValueError("rejection needs a bounded reason and cannot publish")
     private = record.common / "house-home"
@@ -904,11 +942,24 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
             allow_absent_workspace=accepted.get("status") in {"integrated", "rejected", "conflict", "tests-failed"})
         head = git(record.root, "rev-parse", "HEAD")
         if accepted.get("status") == "prepared" and prepared_is_stale(record, accepted, head):
+            if review_decision_recorded(state, accepted, "approved"):
+                # Until a fresh review can take over, keep the prepared
+                # receipt visible to the ordinary source-review queue.
+                require_review_before_deadline(state, run, actor)
             # Shared source moved after this candidate was tested, so it can
             # never fast-forward. Keep the old receipt for the record and
             # prepare (or reject) afresh against the current source.
             path.replace(path.with_name("integration-stale-" + uuid.uuid4().hex + ".json"))
             accepted = {}
+        if accepted.get("status") == "review-decision-pending":
+            outcome = accepted.get("review_outcome")
+            if (accepted.get("run") == run and accepted.get("contribution") == report["commit"]
+                    and outcome in {"rejected", "conflict", "tests-failed"}
+                    and review_decision_recorded(state, accepted, outcome)):
+                accepted["status"] = accepted.pop("review_outcome")
+                save_result(record, accepted["actor"], path, accepted)
+                return accepted
+            accepted = {}  # An intent without a decision has no effect.
         if accepted:
             if accepted.get("status") == "integrated":
                 # Both fields exist in durable receipts: normal merges record
@@ -937,6 +988,9 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                 return accepted
         if after_review and reject is None:
             require_resident_changes(workspace, report["base"], report["commit"])
+        assignment = None
+        if not (accepted.get("status") == "prepared" and review_decision_recorded(state, accepted, "approved")):
+            assignment = require_review_before_deadline(state, run, actor)
         if accepted.get("status") == "prepared":
             # Only an explicit publish may merge a prepared candidate.
             # A reject or a non-publishing review replays without merging,
@@ -946,10 +1000,11 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
             if not publish:
                 return accepted
             return publish_prepared(record, run, actor, report, path, accepted, admitted=job,
-                                    lock_fd=lock.fileno())
+                                    lock_fd=lock.fileno(), assignment=assignment)
         if reject is not None:
             receipt = {"run": run, "actor": actor, "base": head, "contribution": report["commit"],
                        "status": "rejected", "reason": reject}
+            authorize_review_decision(record, path, receipt, actor, "rejected", assignment)
             save_result(record, actor, path, receipt)
             return receipt
         if git(record.root, "status", "--porcelain", "--untracked-files=all"):
@@ -995,10 +1050,15 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                     "expected_head": receipt["candidate_head"], "actual_head": actual_head,
                     "dirty": dirty}
         if publish and receipt["status"] == "reviewed":
+            require_same_review(record.read_state(), run, actor, assignment)
             receipt["status"] = "prepared"
             persist_result(path, receipt)
             return publish_prepared(record, run, actor, report, path, receipt, admitted=job,
-                                    lock_fd=lock.fileno())
+                                    lock_fd=lock.fileno(), assignment=assignment)
+        if receipt["status"] == "reviewed":
+            require_same_review(record.read_state(), run, actor, assignment)
+        else:
+            authorize_review_decision(record, path, receipt, actor, receipt["status"], assignment)
         save_result(record, actor, path, receipt)
         return receipt
 
@@ -1016,7 +1076,7 @@ def prepared_is_stale(record: Record, receipt: dict, head: str) -> bool:
 
 
 def publish_prepared(record: Record, run: str, actor: str, report: dict, path: Path,
-                     receipt: dict, *, admitted: bool, lock_fd: int) -> dict:
+                     receipt: dict, *, admitted: bool, lock_fd: int, assignment: str | None) -> dict:
     candidate_name = receipt.get("candidate", "")
     target = receipt.get("candidate_head", "")
     base = receipt.get("base", "")
@@ -1047,14 +1107,18 @@ def publish_prepared(record: Record, run: str, actor: str, report: dict, path: P
         state = record.read_state()
         if install_after_review(state):
             require_resident_changes(record.root, head, target)
+            authorize_review_decision(record, path, receipt, actor, "approved", assignment)
             receipt["review_install_pending"] = True
             persist_result(path, receipt)
             subprocess.run(["git", "merge", "--ff-only", target], cwd=record.root, check=True,
                            capture_output=True, pass_fds=(lock_fd,))
             return recover_review_install(record, path, receipt, state, merged=True)
+        authorize_review_decision(record, path, receipt, actor, "approved", assignment)
         git(record.root, "merge", "--ff-only", target)
+    else:
+        authorize_review_decision(record, path, receipt, actor, "approved", assignment)
     receipt["status"] = "integrated"
-    save_result(record, actor, path, receipt)
+    save_result(record, receipt["actor"] if "review_assignment" in receipt else actor, path, receipt)
     return receipt
 
 

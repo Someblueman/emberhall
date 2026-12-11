@@ -1,8 +1,18 @@
 """Deadline behavior the runtime must preserve when using the review clock."""
 
+import json
+import subprocess
 import unittest
+from unittest.mock import patch
 
-from house.review_clock import ReviewLedger, simulate_trial
+from house import source_delivery
+from house.home import Coordinator
+from house.home_work import contribution, git, room
+from house.integrate import integrate, persist_result
+from house.life import CONTROLLER
+from house.record import Record
+from house.review_clock import DEFAULT_REVIEW_LEASE_SECONDS, ReviewLedger, simulate_trial
+from tests.support import HouseCase
 
 
 class ReviewClockTrialTest(unittest.TestCase):
@@ -144,3 +154,445 @@ class ReviewClockDeadlineTest(unittest.TestCase):
         self.assertEqual(entry.outcome, "accept")
         self.assertEqual(entry.decided_at, 159.999)
         self.assertIsNone(entry.expired_at)
+
+
+class ReviewAdmissionReplayTests(unittest.TestCase):
+    def setUp(self):
+        from tests.test_source_review import SourceReviewTests
+
+        fixture = SourceReviewTests()
+        fixture.setUp()
+        fixture.enable()
+        self.journal = fixture.h
+        self.start_data = fixture.prior.start_data
+        self.controller = CONTROLLER
+        fixture.prior.start("contribution")
+        self.stop("contribution")
+        self.journal.event("life", {"kind": "help", "request": "hand-filed",
+                                   "review_run": "contribution", "reason": "Review"})
+
+    def stop(self, run):
+        self.journal.event("life", {"kind": "run-finish", "run": run, "outcome": "success",
+                                   "exit_code": 0, "usage": {}, "elapsed_seconds": 1},
+                           self.controller)
+
+    def assign(self, run, **extra):
+        self.journal.event("life", self.start_data(run, help_request="hand-filed",
+                                                  mode="review", **extra), self.controller)
+
+    def request(self):
+        return self.journal.state["life"]["requests"]["hand-filed"]
+
+    def test_legacy_unmarked_review_can_be_reassigned_at_3600_seconds(self):
+        self.journal.now += 1
+        self.assign("old-reviewer")
+        self.journal.now += 100
+        self.stop("old-reviewer")
+        self.assertEqual(self.request()["status"], "pending")
+        self.journal.now += 3500
+        self.assign("next-old-reviewer")
+        self.assertEqual(self.request()["status"], "assigned")
+        self.assertEqual(self.request()["run"], "next-old-reviewer")
+        self.assertNotIn("review_deadline", self.request())
+
+    def test_existing_request_enrolls_at_its_first_marked_assignment(self):
+        self.assign("old-reviewer")
+        self.journal.now += 100
+        self.stop("old-reviewer")
+        self.journal.now += 3500
+        self.assign("new-reviewer", review_lease_seconds=3600)
+        self.assertEqual(self.request()["review_deadline"], self.journal.now + 3600)
+
+
+class ReviewClockJournalTests(HouseCase):
+    def setUp(self):
+        super().setUp()
+        from tests.test_explorer_dispatch_home import configure
+        from tests.test_source_review import SourceReviewTests
+
+        fixture = configure(self, SourceReviewTests)
+        self.start_data = fixture.prior.start_data
+        self.private = self.record.common / "house-home"
+        self.private.mkdir()
+        git(self.repo, "-c", "commit.gpgsign=false", "-c", "user.name=Test",
+            "-c", "user.email=test@local", "commit", "--allow-empty", "-m", "Review source")
+        base = git(self.repo, "rev-parse", "HEAD")
+        self.now = self.record.read_state()["at"] + 1
+        clock = patch("house.record.time.time", side_effect=lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.record.append("life", CONTROLLER, self.start_data("contribution", source_head=base))
+        workspace = room(self.record, self.private, "contribution", base)
+        (workspace / "candidate.txt").write_text("Source to review\n")
+        folder = self.private / "contribution"
+        folder.mkdir()
+        contribution(workspace, base, folder / "contribution.json", journal_artifacts={})
+        self.stop("contribution")
+
+    def stop(self, run):
+        self.record.append("life", CONTROLLER, {"kind": "run-finish", "run": run,
+                                               "outcome": "success", "exit_code": 0, "usage": {},
+                                               "elapsed_seconds": 1})
+
+    def assign(self, key, *, automatic=False, run="reviewer"):
+        help_data = {"kind": "help", "request": key, "review_run": "contribution", "reason": "Review"}
+        if automatic:
+            help_data["lease_seconds"] = 60
+        self.record.append("life", CONTROLLER if automatic else "alice", help_data)
+        self.admit(key, run, automatic=automatic)
+
+    def admit(self, key, run, *, automatic=False):
+        admission = self.start_data(run, help_request=key, mode="review")
+        if not automatic:
+            admission["review_lease_seconds"] = 60
+        self.record.append("life", CONTROLLER, admission)
+        self.record.append("arrive", "resident-" + run, {"name": run})
+
+    def outcome(self, run):
+        return Record(self.repo).read_state()["life"]["runs"][run]["review"]
+
+    def offer_typed_help(self):
+        staffing = patch("house.staffing.enabled", return_value=True)
+        staffing.start()
+        self.addCleanup(staffing.stop)
+        self.record.append("task", "alice", {"task": "typed-review", "title": "Review contribution",
+                                             "description": "Independent review", "helper": "review",
+                                             "review_run": "contribution"})
+        self.record.append("life", "alice", {"kind": "help", "request": "typed-help",
+                                             "task": "typed-review", "reason": "Review through a task"})
+
+    def test_expired_help_followed_by_typed_replacement_records_exactly_one_decision(self):
+        self.assign("initial")
+        self.now += 60
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 1)
+        first_expiry = self.now
+        self.now += 1
+        self.offer_typed_help()
+        self.admit("typed-help", "replacement")
+        self.record.append("claim", "resident-replacement", {"task": "typed-review", "token": "claim-token",
+                                                             "expect": 0, "seconds": 60})
+        self.assertEqual(self.outcome("replacement")["deadline"], self.now + 60)
+        self.assertEqual(source_delivery.active_reviewers(self.record.read_state()),
+                         {"contribution": "resident-replacement"})
+        self.now += 59
+        with self.assertRaisesRegex(ValueError, "no live assignment"):
+            integrate(self.record, "contribution", "resident-reviewer", reject="Expired reviewer")
+        result = integrate(self.record, "contribution", "resident-replacement", reject="Reviewed source")
+        self.assertEqual(result["review_assignment"], "replacement")
+        self.assertEqual(result, integrate(self.record, "contribution", "resident-replacement", reject="Reviewed source"))
+        self.now += 1
+        self.stop("replacement")
+        self.stop("reviewer")
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 0)
+        self.assertEqual(self.outcome("reviewer")["expired_at"], first_expiry)
+        self.assertNotIn("outcome", self.outcome("reviewer"))
+        self.assertEqual(self.outcome("replacement")["outcome"], "rejected")
+        self.assertNotIn("expired_at", self.outcome("replacement"))
+        state, events, _ = Record(self.repo).read()
+        self.assertEqual(state["life"]["requests"]["typed-help"]["status"], "resolved")
+        self.assertEqual([(event["data"]["kind"], event["data"]["run"]) for event in events
+                          if event["op"] == "life" and event["data"]["kind"] in {"review-expired", "review-decided"}],
+                         [("review-expired", "reviewer"), ("review-decided", "replacement")])
+
+    def test_typed_review_cannot_decide_at_its_deadline(self):
+        self.offer_typed_help()
+        assignment = self.coordinator_admission("typed-help")
+        run = assignment["run"]
+        actor = "resident-" + run
+        self.assertEqual(assignment["review_lease_seconds"], DEFAULT_REVIEW_LEASE_SECONDS)
+        self.record.append("arrive", actor, {"name": "Typed reviewer"})
+        self.now += DEFAULT_REVIEW_LEASE_SECONDS
+        with self.assertRaisesRegex(ValueError, "deadline reached"):
+            integrate(self.record, "contribution", actor, reject="At deadline")
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 1)
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 0)
+        self.assertEqual(self.outcome(run)["expired_at"], self.now)
+        self.assertNotIn("outcome", self.outcome(run))
+        self.assertFalse((self.private / "contribution/integration.json").exists())
+
+    def test_marked_hand_filed_review_expires_once_and_replays(self):
+        self.assign("manual")
+        self.now += 59
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 0)
+        self.now += 1
+        with self.assertRaisesRegex(ValueError, "source review deadline reached"):
+            source_delivery.require_review_before_deadline(
+                self.record.read_state(), "contribution", "resident-reviewer")
+        source_delivery.queue_review(self.record, self.private)
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 0)
+        reread = Record(self.repo).read_state()["life"]["requests"]["manual"]
+        self.assertEqual((reread["status"], reread["expired_at"]), ("expired", self.now))
+        self.assertEqual(self.outcome("reviewer")["expired_at"], self.now)
+        self.stop("reviewer")
+        self.assertEqual(self.outcome("reviewer")["expiry_reason"], "deadline reached")
+        self.rejected("life", CONTROLLER, {"kind": "help-resolved", "request": "manual",
+                                           "reason": "Late decision"}, "already expired")
+
+    def test_automatic_review_keeps_its_recorded_lease_and_decision(self):
+        self.assign("automatic", automatic=True)
+        request = self.record.read_state()["life"]["requests"]["automatic"]
+        self.assertEqual(request["review_deadline"], self.now + 60)
+        self.now += 59
+        decision = integrate(self.record, "contribution", "resident-reviewer", reject="Reviewed source")
+        self.assertEqual(decision["status"], "rejected")
+        decided_at = self.now
+        self.now += 1
+        self.stop("reviewer")
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 0)
+        request = self.record.read_state()["life"]["requests"]["automatic"]
+        self.assertEqual(request["status"], "resolved")
+        self.assertEqual(self.outcome("reviewer")["decided_at"], decided_at)
+        self.assertNotIn("expired_at", self.outcome("reviewer"))
+
+    def test_stop_and_reassignment_each_get_a_separate_terminal_outcome(self):
+        self.assign("manual")
+        self.now += 30
+        self.stop("reviewer")
+        stopped = self.outcome("reviewer")
+        self.assertEqual(stopped["expired_at"], self.now)
+        self.assertNotIn("decided_at", stopped)
+
+        self.now += 30
+        with self.assertRaisesRegex(ValueError, "no live assignment"):
+            integrate(self.record, "contribution", "bob", reject="Late refusal")
+        self.assertFalse((self.private / "contribution/integration.json").exists())
+        self.rejected("life", CONTROLLER, {"kind": "help-resolved", "request": "manual",
+                                           "reason": "Late decision"}, "needs its own decision")
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 0)
+
+        self.admit("manual", "replacement")
+        self.assertEqual(self.outcome("replacement")["deadline"], self.now + 60)
+        self.now += 1
+        decision = integrate(self.record, "contribution", "resident-replacement", reject="Reviewed source")
+        self.assertEqual(decision["review_assignment"], "replacement")
+        self.assertEqual(self.outcome("reviewer"), stopped)
+        self.assertEqual(self.outcome("replacement")["outcome"], "rejected")
+        self.assertNotIn("expired_at", self.outcome("replacement"))
+
+    def test_unassigned_resident_cannot_decide_at_deadline_before_sweep(self):
+        self.assign("manual")
+        self.now += 60
+        with self.assertRaisesRegex(ValueError, "deadline reached"):
+            integrate(self.record, "contribution", "bob", reject="Late refusal")
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 1)
+        self.assertIsNone(source_delivery.review_result(self.private, "contribution"))
+        self.assertNotIn("decided_at", self.outcome("reviewer"))
+
+    def test_retry_finishes_recorded_decision_after_receipt_write_failed(self):
+        self.assign("manual")
+        with patch("house.integrate.save_result", side_effect=OSError("interrupted receipt")):
+            with self.assertRaisesRegex(OSError, "interrupted receipt"):
+                integrate(self.record, "contribution", "resident-reviewer", reject="Reviewed source")
+        self.assertIsNone(source_delivery.review_result(self.private, "contribution"))
+        self.now += 60
+        self.stop("reviewer")
+        recovered = integrate(self.record, "contribution", "bob", reject="Different refusal")
+        self.assertEqual((recovered["actor"], recovered["reason"]), ("resident-reviewer", "Reviewed source"))
+        self.assertEqual(self.outcome("reviewer")["outcome"], "rejected")
+        self.assertNotIn("expired_at", self.outcome("reviewer"))
+
+    def test_deadline_crossed_while_staging_a_decision_does_not_create_a_result(self):
+        self.assign("manual")
+
+        def write_at_deadline(path, intent):
+            persist_result(path, intent)
+            self.now += 60
+
+        with patch("house.integrate.persist_result", side_effect=write_at_deadline):
+            with self.assertRaisesRegex(ValueError, "before its deadline"):
+                integrate(self.record, "contribution", "resident-reviewer", reject="Reviewed source")
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 1)
+        self.assertIsNone(source_delivery.review_result(self.private, "contribution"))
+        self.assertNotIn("decided_at", self.outcome("reviewer"))
+
+    def test_marked_approval_can_finish_a_failed_fast_forward_after_deadline(self):
+        self.assign("manual")
+
+        def fail_fast_forward(root, *args):
+            if args[:2] == ("merge", "--ff-only"):
+                raise OSError("interrupted fast-forward")
+            return git(root, *args)
+
+        with (patch("house.integrate.git", side_effect=fail_fast_forward),
+              patch("house.integrate.test_sandbox.run", return_value=subprocess.CompletedProcess([], 0)),
+              self.assertRaisesRegex(OSError, "interrupted fast-forward")):
+            integrate(self.record, "contribution", "resident-reviewer", publish=True)
+        self.assertEqual(self.outcome("reviewer")["outcome"], "approved")
+        self.assertFalse((self.repo / "candidate.txt").exists())
+
+        self.now += 60
+        self.stop("reviewer")
+        source_delivery.queue_review(self.record, self.private)
+        self.assertEqual(list(self.record.read_state()["life"]["requests"]), ["manual"])
+        result = integrate(self.record, "contribution", "bob", publish=True)
+        self.assertEqual(result["status"], "integrated")
+        self.assertEqual(result["actor"], "resident-reviewer")
+        self.assertTrue((self.repo / "candidate.txt").exists())
+        self.assertNotIn("expired_at", self.outcome("reviewer"))
+
+    def test_automatic_deadline_queues_one_replacement_after_the_reviewer_stops(self):
+        source_delivery.queue_review(self.record, self.private)
+        original = "source-review-contribution"
+        self.admit(original, "reviewer", automatic=True)
+        self.now = self.outcome("reviewer")["deadline"]
+
+        source_delivery.queue_review(self.record, self.private)
+        self.assertEqual(list(self.record.read_state()["life"]["requests"]), [original])
+        self.assertEqual(self.outcome("reviewer")["expiry_reason"], "deadline reached")
+        self.stop("reviewer")
+
+        self.now += 1
+        replacement = self.queued_replacement(original)
+        assignment = self.coordinator_admission(replacement)
+        run, actor = assignment["run"], assignment["resident"]
+        self.assertNotEqual(actor, "resident-contribution")
+        self.assertNotEqual(run, "reviewer")
+        self.record.append("arrive", actor, {"name": "Replacement"})
+        self.assertNotEqual(self.outcome(run)["deadline"], self.outcome("reviewer")["deadline"])
+        self.assertEqual(self.outcome(run)["deadline"] - self.now,
+                         DEFAULT_REVIEW_LEASE_SECONDS)
+        integrate(self.record, "contribution", actor, reject="Reviewed source")
+        self.stop(run)
+        source_delivery.queue_review(self.record, self.private)
+
+        state, events, _ = self.record.read()
+        requests = state["life"]["requests"]
+        self.assertEqual({key: item["status"] for key, item in requests.items()},
+                         {original: "expired", replacement: "resolved"})
+        self.assertEqual([(event["data"]["kind"], event["data"]["run"]) for event in events
+                          if event["op"] == "life" and event["data"]["kind"] in
+                          {"review-expired", "review-decided"}],
+                         [("review-expired", "reviewer"), ("review-decided", run)])
+
+    def queued_replacement(self, previous):
+        source_delivery.queue_review(self.record, self.private)
+        source_delivery.queue_review(self.record, self.private)
+        requests = self.record.read_state()["life"]["requests"]
+        pending = [key for key, request in requests.items()
+                   if request["status"] == "pending" and request.get("review_run") == "contribution"]
+        self.assertEqual(len(pending), 1)
+        self.assertNotEqual(pending[0], previous)
+        self.assertEqual(requests[pending[0]]["resident"], CONTROLLER)
+        return pending[0]
+
+    def test_interrupted_approval_requeues_and_retests_on_advanced_source(self):
+        source_delivery.queue_review(self.record, self.private)
+        original = "source-review-contribution"
+        self.admit(original, "reviewer", automatic=True)
+
+        def fail_fast_forward(root, *args):
+            if args[:2] == ("merge", "--ff-only"):
+                raise OSError("interrupted fast-forward")
+            return git(root, *args)
+
+        def check_checkout(command, *, cwd, stdout, **_kwargs):
+            tested.append((git(cwd, "rev-parse", "HEAD"), (cwd / "advanced.txt").exists()))
+            self.assertTrue((cwd / "candidate.txt").is_file())
+            return subprocess.run(command, cwd=cwd, stdout=stdout, stderr=stdout)
+
+        tested = []
+        path = self.private / "contribution/integration.json"
+        commands = [["git", "diff", "--check", "HEAD^", "HEAD"]]
+        with (patch("house.integrate.check_plan", return_value=("focused", commands)),
+              patch("house.integrate.test_sandbox.run", side_effect=check_checkout)):
+            with (patch("house.integrate.git", side_effect=fail_fast_forward),
+                  self.assertRaisesRegex(OSError, "interrupted fast-forward")):
+                integrate(self.record, "contribution", "resident-reviewer", publish=True)
+            retained = path.read_bytes()
+            first_approval = self.outcome("reviewer")
+            self.assertEqual(first_approval["outcome"], "approved")
+
+            (self.repo / "advanced.txt").write_text("Independent source advance\n")
+            git(self.repo, "add", "advanced.txt")
+            git(self.repo, "-c", "commit.gpgsign=false", "-c", "user.name=Test",
+                "-c", "user.email=test@local", "commit", "-m", "Advance shared source")
+            fresh_base = git(self.repo, "rev-parse", "HEAD")
+
+            with self.assertRaisesRegex(ValueError, "no live assignment"):
+                integrate(self.record, "contribution", "resident-reviewer", publish=True)
+            self.assertEqual(path.read_bytes(), retained)
+            self.stop("reviewer")
+            replacement = self.queued_replacement(original)
+            self.admit(replacement, "second", automatic=True)
+            result = integrate(self.record, "contribution", "resident-second", publish=True)
+
+        old_receipt = json.loads(retained)
+        self.assertEqual(tested, [(old_receipt["candidate_head"], False),
+                                  (result["candidate_head"], True)])
+        self.assertEqual(result["status"], "integrated")
+        self.assertEqual(result["base"], fresh_base)
+        self.assertEqual(result["review_assignment"], "second")
+        self.assertEqual(self.outcome("reviewer"), first_approval)
+        self.assertEqual(self.outcome("second")["outcome"], "approved")
+        self.assertEqual(git(self.private / old_receipt["candidate"], "rev-parse", "HEAD"),
+                         old_receipt["candidate_head"])
+        archives = list(path.parent.glob("integration-stale-*.json"))
+        self.assertEqual([archive.read_bytes() for archive in archives], [retained])
+        source_delivery.queue_review(self.record, self.private)
+        self.assertEqual(list(self.record.read_state()["life"]["requests"]), [original, replacement])
+
+    def test_duplicate_assignments_each_get_an_outcome_after_one_decides(self):
+        self.assign("manual")
+        self.assign("duplicate", run="second")
+        self.now += 1
+        integrate(self.record, "contribution", "resident-reviewer", reject="Reviewed source")
+        self.assertEqual(self.outcome("reviewer")["outcome"], "rejected")
+        self.assertEqual(self.outcome("second")["expiry_reason"], "another assignment decided")
+        self.assertNotIn("decided_at", self.outcome("second"))
+        self.now += 60
+        self.stop("second")
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 0)
+
+    def coordinator_admission(self, key):
+        runtime = self.root / "inert-runtime.pyz"
+        runtime.touch()
+        coordinator = Coordinator(self.record, runtime)
+        self.addCleanup(coordinator.close)
+
+        class AdmissionRecorded(Exception):
+            pass
+
+        def record_without_launch(kind, run, **data):
+            self.record.append("life", CONTROLLER, {"kind": kind, "run": run, **data})
+            raise AdmissionRecorded
+
+        with (patch("house.home.source_head", return_value="a" * 40),
+              patch("house.home.active_policy", return_value={"revision": "fixture"}),
+              patch.object(coordinator, "refresh_runtime"),
+              patch.object(coordinator, "life", side_effect=record_without_launch),
+              self.assertRaises(AdmissionRecorded)):
+            coordinator.start("codex", key)
+        state = self.record.read_state()["life"]
+        return state["runs"][state["requests"][key]["run"]]
+
+    def test_coordinator_records_opt_in_when_assigning_hand_filed_help(self):
+        self.record.append("life", "alice", {"kind": "help", "request": "manual",
+                                             "review_run": "contribution", "reason": "Review"})
+        assignment = self.coordinator_admission("manual")
+        state = self.record.read_state()["life"]
+        request = state["requests"]["manual"]
+        self.assertEqual(request["review_deadline"], self.now + DEFAULT_REVIEW_LEASE_SECONDS)
+        self.assertEqual(assignment["review_lease_seconds"], DEFAULT_REVIEW_LEASE_SECONDS)
+
+
+class ReviewTaskWithoutHelpTests(HouseCase):
+    def test_stopped_task_only_reviewer_has_a_terminal_expiry(self):
+        from tests.test_project_work import projects, start_data
+
+        with patch("house.staffing.enabled", return_value=True):
+            record = projects(self)
+            record.append("life", CONTROLLER, start_data("contribution"))
+            record.append("life", CONTROLLER, {"kind": "run-finish", "run": "contribution", "outcome": "success",
+                                               "exit_code": 0, "usage": {}, "elapsed_seconds": 1})
+            record.append("task", "alice", {"task": "typed-review", "title": "Review contribution",
+                                             "description": "Independent review", "helper": "review",
+                                             "review_run": "contribution", "ready": True, "project": "earlier"})
+            record.append("life", CONTROLLER, start_data("reviewer", backlog=True, mode="review", task="typed-review",
+                                                        task_generation=0, review_lease_seconds=60))
+            record.append("life", CONTROLLER, {"kind": "run-finish", "run": "reviewer", "outcome": "interrupted",
+                                               "exit_code": None, "usage": {}, "elapsed_seconds": 1})
+            run = Record(record.root).read_state()["life"]["runs"]["reviewer"]
+        self.assertEqual(run["review"], {"target": "contribution", "deadline": run["started_at"] + 60,
+                                         "expired_at": run["ended_at"], "expiry_reason": "reviewer stopped"})
+
+

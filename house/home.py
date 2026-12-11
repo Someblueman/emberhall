@@ -229,9 +229,8 @@ def review_demand(state: dict, demand: dict, private: Path, busy: bool, deferred
     reviewers = active_reviewers(state)
 
     def blocked(item):
-        target = item.get("review_run")
-        return (review_target(item, tasks) in reviewers
-                or (target is not None and (holding or review_result(private, target))))
+        target = review_target(item, tasks)
+        return target is not None and (target in reviewers or holding or review_result(private, target))
 
     demand["pending_help"] = [key for key in demand["pending_help"]
         if key not in deferred and not blocked(state["life"]["requests"][key])]
@@ -1810,6 +1809,8 @@ class Coordinator:
             at = max(time.time(), state["at"])
         for key, request in requests.items():
             self.service_light_mailboxes()
+            if "review_assignment" in request:
+                continue  # Marked reviews can only resolve through their journaled decision.
             task_id = request.get("task")
             task = state["tasks"].get(task_id, {})
             run = state["life"]["runs"].get(request.get("run"), {})
@@ -1908,7 +1909,8 @@ class Coordinator:
             request = self.record.read_state()["life"]["requests"][item["help_request"]]
             from .source_delivery import review_result
             reviewed = "review_run" not in request or review_result(self.private, request["review_run"])
-            if request["status"] == "assigned" and reviewed and "task" not in request:
+            if (request["status"] == "assigned" and reviewed and "task" not in request
+                    and "review_assignment" not in request):
                 self.record.append("life", CONTROLLER, {"kind": "help-resolved",
                     "request": item["help_request"], "reason": "Assigned resident completed its native stretch and recorded a sleep handoff."},
                     f"home-{run}-help-resolved")
@@ -2419,11 +2421,13 @@ class Coordinator:
         authors = set()
         if "candidate_wake" in request:
             authors.add(state["tasks"]["slim-door-measure-and-trial"]["owner"])
-        if "review_run" in request:
-            authors.add(state["life"]["runs"][request["review_run"]]["resident"])
+        from .source_delivery import review_target
+
+        task_source = review_target({"task": task_id}, state["tasks"])
+        review_source = review_target(request, state["tasks"]) or task_source
+        for source_run in {review_source, task_source} - {None}:
+            authors.add(state["life"]["runs"][source_run]["resident"])
         bound_task = state["tasks"].get(task_id, {}) if task_id is not None else {}
-        if "review_run" in bound_task:
-            authors.add(state["life"]["runs"][bound_task["review_run"]]["resident"])
         if ("target_resident" not in request and "model" not in request and helper_model is None and ballot_work.enabled(state)
                 and "ballot_choice" in bound_task
                 and state["shelf"]["choices"][bound_task["ballot_choice"]]["status"] == "open"):
@@ -2476,6 +2480,10 @@ class Coordinator:
         path.mkdir(mode=0o700)
         base = source_head(self.record)
         extra = {"help_request": help_id} if help_id else {}
+        if review_source is not None and "lease_seconds" not in request:
+            from .review_clock import DEFAULT_REVIEW_LEASE_SECONDS
+
+            extra["review_lease_seconds"] = DEFAULT_REVIEW_LEASE_SECONDS
         if "candidate_wake" in request:
             extra["candidate_wake"] = request["candidate_wake"]
         if backlog:
@@ -2489,7 +2497,7 @@ class Coordinator:
         if planning_project is not None:
             extra["planning_project"] = planning_project
         if project_work.enabled(state) or providers.review_queue_changed(state):
-            mode = "review" if "review_run" in request else "work"
+            mode = "review" if review_source is not None else "work"
         else:
             candidates = pending_contributions(self.private, skip_unreadable=providers.help_backoff_changed(state))
             mode = "review" if candidates else "work"
@@ -2554,7 +2562,7 @@ class Coordinator:
             self.service_light_mailboxes()
             if self.focus and (repairing or self.focus == COUNCIL_FOCUS):
                 self.record_focus(run, self.focus)
-            selected_lane = "explore" if explore_generation is not None else "review" if "review_run" in request else "work"
+            selected_lane = "explore" if explore_generation is not None else "review" if review_source is not None else "work"
             if staffing.helper({"agent": kind, "model": model}) or (repairing and mode == "review"):
                 selected_lane = mode
             reason = ("direct" if not scheduled else "requested-provider" if request.get("agent") == kind else

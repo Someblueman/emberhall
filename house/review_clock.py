@@ -1,15 +1,19 @@
-"""Copy-only trial of a review clock: a bounded lease per assigned review.
-
-Not imported by the house runtime. A ledger of assigned reviews where each
-review has a deadline, ends in exactly one decision or one recorded expiry,
-and can be swept idempotently past every deadline so no review stays
-silently undecided.
-"""
+"""Default review lease and the disposable ledger used for timing trials."""
 
 from __future__ import annotations
 
 import statistics
 from dataclasses import dataclass
+
+
+DEFAULT_REVIEW_LEASE_SECONDS = 3600.0
+
+
+def pending_review(run: dict) -> dict | None:
+    review = run.get("review")
+    if review is not None and "expired_at" not in review and "outcome" not in review:
+        return review
+    return None
 
 
 @dataclass
@@ -42,7 +46,7 @@ class ReviewLedger:
     def __init__(self) -> None:
         self._entries: dict[str, ReviewEntry] = {}
 
-    def assign(self, run_id: str, now: float, lease_seconds: float = 3600.0) -> None:
+    def assign(self, run_id: str, now: float, lease_seconds: float = DEFAULT_REVIEW_LEASE_SECONDS) -> None:
         if run_id in self._entries:
             raise ValueError(f"duplicate assignment for {run_id}")
         if lease_seconds <= 0:
