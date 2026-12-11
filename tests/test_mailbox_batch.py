@@ -21,6 +21,12 @@ class MailboxBatchTests(MailboxCase):
         return self.start("batch", "--as", self.resident, "--request", "123abc-ordinary-round",
                           "--data", json.dumps(self.calls if calls is None else calls))
 
+    def wake_digest_calls(self):
+        return [
+            {"label": "123abc-wake", "argv": ["wake", "--as", self.resident, "--request", "123abc-wake"]},
+            {"label": "123abc-context", "argv": ["digest", "--as", self.resident, "--limit", "5"]},
+        ]
+
     def test_one_client_exchange_preserves_order_and_normal_finish_receipt(self):
         self.record._mailbox_runtime = self.runtime
         result = self.collect(self.batch())
@@ -60,6 +66,43 @@ class MailboxBatchTests(MailboxCase):
         self.assertTrue(state["residents"][self.resident]["awake"])
         self.assertEqual(state["residents"][self.resident]["cursor"], cursor)
         self.assertEqual(sum(event["op"] == "wake" for event in events), 1)
+
+    def test_returning_resident_can_wake_and_digest_in_one_exchange(self):
+        cursor = self.trial.cursor
+        self.record.append("sleep", self.resident, {"through": cursor, "note": "Returning later."})
+        calls = self.wake_digest_calls()
+
+        result = self.collect(self.batch(calls))
+
+        self.assertEqual(len(list(self.responses.glob("*.json"))), 1)
+        self.assertEqual([slot["status"] for slot in result["slots"]], ["ok", "ok"])
+        wake, digest = [slot["response"]["result"] for slot in result["slots"]]
+        self.assertEqual(digest["source"]["after"], cursor)
+        self.assertEqual(digest["cursor"]["through"], wake["sequence"])
+        self.assertEqual(self.call(*calls[1]["argv"]), digest)
+        self.assertEqual(self.collect(self.batch(calls)), result)
+        state, events, _ = self.record.read()
+        self.assertEqual(state["residents"][self.resident]["cursor"], cursor)
+        self.assertEqual(sum(event["op"] == "wake" for event in events), 1)
+
+    def test_wake_and_digest_use_cheap_pass_without_entering_read_only_pass(self):
+        cursor = self.trial.cursor
+        self.record.append("sleep", self.resident, {"through": cursor, "note": "Returning later."})
+        key = mailbox.fingerprint(["batch", "123abc-ordinary-round"])
+        request = self.requests / (key + ".json")
+        request.write_text(json.dumps({"version": 2, "id": key, "calls": self.wake_digest_calls()}))
+
+        self.assertEqual(mailbox.service(self.record, self.private, self.run, commands=mailbox.LIGHT_COMMANDS), 0)
+        self.assertTrue(request.exists())
+        self.assertEqual(mailbox.service(self.record, self.private, self.run, commands=mailbox.CHEAP_COMMANDS), 1)
+        result = json.loads((self.responses / request.name).read_text())["result"]
+        self.assertEqual([slot["status"] for slot in result["slots"]], ["ok", "ok"])
+
+    def test_other_batches_are_not_classified_as_wake(self):
+        wake, digest = self.wake_digest_calls()
+        for calls in (self.calls, [digest], [digest, wake], [wake, digest, digest], [wake, None]):
+            with self.subTest(calls=calls):
+                self.assertIsNone(mailbox.request_command({"version": 2, "calls": calls}))
 
     def test_rejection_stops_suffix_and_pins_batch_payload(self):
         self.calls[7]["argv"][3] = "42"
