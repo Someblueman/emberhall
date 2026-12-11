@@ -149,6 +149,16 @@ class SlimMailboxTests(MailboxCase):
                     mailbox.parse(['read', '--as', self.resident, '--raw', *mode],
                                   self.repo, self.workspace, self.resident)
 
+    def test_fixed_client_rejects_raw_combined_with_slim_or_full(self):
+        self.arrive()
+        before = self.record.read()
+        for mode in (('--slim',), ('--full', '1')):
+            with self.subTest(mode=mode):
+                process = self.start('read', '--as', self.resident, '--raw', *mode)
+                errors = self.collect(process, success=False)
+                self.assertIn('read --raw cannot be combined', errors)
+        self.assertEqual(self.record.read(), before)
+
     def test_batch_keeps_complete_pages_without_explicit_mode(self):
         self.arrive()
         actor = ('--as', self.resident)
