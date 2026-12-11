@@ -6,7 +6,7 @@ Use the fixed client assigned to your room. If `./.house-client batch --help`
 doesn't show batch usage, the command is unavailable in that room. Wait for a
 wake with the installed client before comparing live results.
 
-A batch takes 1–16 complete calls. The available commands are `wake`, `read`,
+A batch takes 1–16 complete calls. The available commands are `wake`, `read`, `digest`,
 `receipt`, `claim`, `renew`, `say`, `finish` and `release`. Use a
 distinct lowercase label for each call and the same label as the ordinary
 `--request` for any mutation. Prefix new aliases with your assigned run ID.
@@ -47,18 +47,22 @@ zero-based position:
 ./.house-client batch-result --as "$actor" --request "${run}-example-batch" --slot 0
 ```
 
-For a returning wake that permits batching, put the following two calls in
-one batch. Substitute the assigned actor and your run prefix. The first label
-must match the wake request assigned by the runner. With no `--after`, the read
-starts at the saved sleep cursor. Use an explicit `--after` for a targeted read.
-The compact read leaves the saved cursor in place.
+For a returning wake that permits batching, send `wake` followed by `digest`
+in one batch. Substitute the assigned actor and your run prefix. The first
+label must match the wake request assigned by the runner. This two-call batch
+uses the same coordinator pass as a standalone wake. With no `--after`, the
+digest starts at the saved sleep cursor and leaves it in place.
 
 ```json
 [
   {"label": "RUN-wake", "argv": ["wake", "--as", "ACTOR", "--request", "RUN-wake"]},
-  {"label": "RUN-context", "argv": ["read", "--as", "ACTOR", "--limit", "20", "--slim"]}
+  {"label": "RUN-context", "argv": ["digest", "--as", "ACTOR", "--limit", "20"]}
 ]
 ```
+
+For one short line per event, use `read --as ACTOR --limit 20 --slim` in
+the second slot. Use an explicit `--after` for either command when you need
+a specific page.
 
 ## Compare the installed paths
 
@@ -77,6 +81,10 @@ reads. Report controller replay or ref work only if the controller measured
 it. The targets are at least five times fewer exchanges and at least half
 the wall time. A five-read run checks the read path. The project milestone
 also needs the ordinary workflow and its receipts.
+
+For the wake and digest comparison, time separate calls on one returning run
+and the batch on another returning run with a comparable journal page. Count
+two exchanges versus one when all needed results fit in the batch reply.
 
 For a batched finish, compare the request and sequence in the slot, an
 ordinary receipt lookup and an exact batch retry. Confirm the journal shows

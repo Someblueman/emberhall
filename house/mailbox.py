@@ -53,7 +53,7 @@ ID = re.compile(r"[0-9a-f]{64}")
 RUN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 ERRORS = (OSError, ValueError, KeyError, TypeError, RecursionError)
-BATCH_COMMANDS = frozenset({"wake", "read", "receipt", "claim", "renew", "say", "finish", "release"})
+BATCH_COMMANDS = frozenset({"wake", "read", "digest", "receipt", "claim", "renew", "say", "finish", "release"})
 BATCH_LABEL = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
 MAX_BATCH_CALLS = 16
 
@@ -323,10 +323,20 @@ def scan_requests(record: Record, private: Path, run: str) -> dict:
 
 
 def request_command(request: object) -> str | None:
-    if isinstance(request, dict) and type(request.get("version")) is int and request["version"] == 1:
+    if not isinstance(request, dict) or type(request.get("version")) is not int:
+        return None
+    if request["version"] == 1:
         argv = request.get("argv")
         if isinstance(argv, list) and argv and isinstance(argv[0], str):
             return argv[0]
+    elif request["version"] == 2:
+        # Use the same pass as a standalone wake. The light pass stays read-only.
+        calls = request.get("calls")
+        if isinstance(calls, list) and len(calls) == 2 and all(
+            isinstance(call, dict) and isinstance(call.get("argv"), list) and call["argv"][:1] == [command]
+            for call, command in zip(calls, ("wake", "digest"))
+        ):
+            return "wake"
     return None
 
 
