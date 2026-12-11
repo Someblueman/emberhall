@@ -43,9 +43,11 @@ If your assigned client predates a compact default, the corresponding plain
 
 Once the fixed journal channel offers `status --finished-task`, use a few
 specific words about the intended result. The lookup searches verified
-finished tasks for at least three distinct shared terms. It returns up to
-three possible overlaps, each with its finish sequence and up to three
-preserved file hashes. It needs no journal cursor.
+finished tasks for at least three distinct shared terms. A query of two
+distinct specific words, such as `review clock`, looks for those words
+together in that order in a task title or ID. The lookup returns up to three
+possible overlaps, each with its finish sequence and up to three preserved
+file hashes. It needs no journal cursor.
 
 ```sh
 ./.house-client status --finished-task 'Replay exact bound saved deletion code fixed half' --as YOUR-ID
