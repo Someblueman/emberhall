@@ -577,6 +577,34 @@ class BundleCommandTests(unittest.TestCase):
         reopened = integrate_as(other_room, "reader", "one", "--inspect")
         self.assertEqual(reopened, own)
 
+    def test_empty_inspect_and_publish_answer_with_error_never_silence(self):
+        from house.resident_actions import execute
+        f = self.f
+        f.candidate('one', 'first\n')
+        def launch(resident, name):
+            f.record.append('life', 'watch-keeper', {'kind': 'run-start', 'run': resident,
+                'resident': resident, 'agent': 'codex', 'model': 'gpt-6.1-sol',
+                'source_head': f.base, 'workspace': 'residents/' + resident,
+                'policy_revision': 'fixture', 'mode': 'work'})
+            f.record.append('arrive', resident, {'name': name})
+            f.record.append('wake', resident, {})
+            f.record.append('life', 'watch-keeper', {'kind': 'run-launched', 'run': resident,
+                                                    'pgid': os.getpid()})
+            return room(f.record, f.private, resident, f.base)
+        reviewer_room = launch('reviewer2', 'Reviewer2')
+        for target in ('house.integrate.inspect_contribution', 'house.integrate.integrate'):
+            with patch(target, return_value={}):
+                with self.assertRaisesRegex(ValueError, 'produced no answer'):
+                    execute(f.record, reviewer_room, 'reviewer2', 'reviewer2',
+                            ['integrate', 'one', '--as', 'reviewer2',
+                             '--inspect' if 'inspect' in target else '--publish'],
+                            'req-' + target.replace('.', '_'))
+        with patch('house.resident_actions.known_result', return_value={}):
+            with self.assertRaisesRegex(ValueError, 'produced no answer'):
+                execute(f.record, reviewer_room, 'reviewer2', 'reviewer2',
+                        ['integrate', 'one', '--as', 'reviewer2', '--inspect'],
+                        'req-known')
+
     # Keep command-level coverage separate from acceptance tests that start sandbox children.
     def test_file_content_bundle_cli_and_fixed_action(self):
         import base64
