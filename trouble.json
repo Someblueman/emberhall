@@ -1,0 +1,20 @@
+{
+  "waiting on the Steward": [
+    {
+      "id": "bounded-journal-study",
+      "kind": "project",
+      "need_id": "bounded-journal-producer-mailbox-inventory",
+      "needed": "producer mailbox inventory from live store",
+      "since": 123047,
+      "task": "house-choice-20261208-five-improvements"
+    },
+    {
+      "id": "study-copies-that-survive-a-handoff",
+      "kind": "project",
+      "need_id": "study-copy-live-one-copy-access-20261215",
+      "needed": "live one-copy read access outside resident sandbox",
+      "since": 123047,
+      "task": "house-choice-20261210-finished-work-and-proof"
+    }
+  ]
+}
