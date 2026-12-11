@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict
 from datetime import datetime, timezone
+from heapq import nlargest
 import json
 import math
 import sys
 
 from house.record import Record
-from house.model import apply_event
 
 
 REPORT_PREFIXES = (
@@ -21,6 +22,8 @@ FIELDS = (
     "review_run", "agent", "model", "outcome", "exit_code", "status", "ready",
     "through", "expect", "target_resident",
 )
+LINK_FIELDS = (("run", "run"), ("request", "request"),
+               ("help_request", "request"), ("review_run", "run"))
 
 
 def event_data(event: dict) -> dict:
@@ -40,31 +43,76 @@ def event_data(event: dict) -> dict:
     return data
 
 
-def links(events: list[dict], *, task: str | None, resident: str | None) -> tuple[set, set]:
-    """Follow explicit task -> help -> run edges, never matches in prose/IDs."""
-    requests = set()
-    runs = set()
-    while True:
-        previous = (len(requests), len(runs))
-        for event in events:
-            data = event["data"]
-            if event["op"] != "life":
-                continue
-            if data.get("kind") == "help" and (
-                    (task is not None and data.get("task") == task)
-                    or (resident is not None and event["actor"] == resident)
-                    or data.get("review_run") in runs):
-                requests.add(data["request"])
-            if data.get("kind") == "run-start" and (
-                    (task is not None and data.get("task") == task)
-                    or (resident is not None and data.get("resident") == resident)
-                    or data.get("help_request") in requests):
-                runs.add(data["run"])
+def matching_events(events: list[dict], *, task: str | None, resident: str | None) -> dict:
+    """Index explicit links and infer claim expiries in one pass over verified events."""
+    matches = {}
+    entries_by_link = defaultdict(list)
+    edges = defaultdict(list)
+    pending = []
+    leases = {}
+    run_residents = {}
+    last_run_finish = {}
+
+    for sequence, event in enumerate(events, 1):
+        op = event["op"]
+        actor = event["actor"]
+        data = event_data(event)
+        direct = ((task is not None and data.get("task") == task)
+                  or (resident is not None and actor == resident))
+        expiry = None
+
+        if op == "claim":
+            prior = leases.get(data["task"])
+            if prior is not None:
+                owner, lease_sequence, until = prior
+                if lease_sequence > last_run_finish.get(owner, 0) and until <= event["at"]:
+                    expiry = {"kind": "expired lease before reclaim", "generation": int(data["expect"]),
+                              "lease_until": until, "compared_at": event["at"],
+                              "basis": "clock inference, not a recorded expiry event or process observation"}
+        if op in ("claim", "renew"):
+            leases[data["task"]] = (actor, sequence, event["at"] + data["seconds"])
+        elif op in ("release", "finish"):
+            leases.pop(data["task"], None)
+        elif op == "life":
+            kind = data.get("kind")
+            if kind == "help":
+                request = ("request", data["request"])
+                if direct:
+                    pending.append(request)
+                if data.get("review_run"):
+                    edges[("run", data["review_run"])].append(request)
+            elif kind == "run-start":
+                run = ("run", data["run"])
+                run_residents[data["run"]] = data["resident"]
+                if ((task is not None and data.get("task") == task)
+                        or (resident is not None and data["resident"] == resident)):
+                    pending.append(run)
                 if data.get("help_request"):
-                    requests.add(data["help_request"])
-        if previous == (len(requests), len(runs)):
-            break
-    return requests, runs
+                    request = ("request", data["help_request"])
+                    edges[request].append(run)
+                    edges[run].append(request)
+            elif kind == "run-finish":
+                # A supervised exit releases all of this resident's claims at once.
+                owner = run_residents.pop(data["run"])
+                last_run_finish[owner] = sequence
+
+        entry = (event, data, expiry)
+        if direct:
+            matches[sequence] = entry
+        for field, kind in LINK_FIELDS:
+            value = data.get(field)
+            if isinstance(value, str):
+                entries_by_link[(kind, value)].append((sequence, entry))
+
+    # A later run can connect earlier rows, including on pages before that run.
+    visited = set()
+    while pending:
+        link = pending.pop()
+        if link not in visited:
+            visited.add(link)
+            matches.update(entries_by_link.get(link, ()))
+            pending.extend(edges.get(link, ()))
+    return matches
 
 
 def utc(at: float) -> str:
@@ -108,34 +156,15 @@ def build_trace(state: dict, events: list[dict], head: str, *, task: str | None 
         raise ValueError("select exactly one task or resident")
     if not 1 <= limit <= 200 or (before is not None and before < 1):
         raise ValueError("limit must be 1..200 and before must be positive")
-    requests, runs = links(events, task=task, resident=resident)
-    matches = []
-    projection = None
-    for sequence, event in enumerate(events, 1):
-        # Reuse the reducer for the state *before* a claim. A released claim
-        # must not become an inferred expiry merely because its old clock passed.
-        prior = ((projection or {}).get("tasks", {}).get(event["data"]["task"], {})
-                 if event["op"] == "claim" else {})
-        expiry = None
-        if (event["op"] == "claim" and prior.get("status") == "claimed"
-                and prior["until"] <= event["at"]):
-            expiry = {"kind": "expired lease before reclaim", "generation": prior["generation"],
-                      "lease_until": prior["until"], "compared_at": event["at"],
-                      "basis": "clock inference, not a recorded expiry event or process observation"}
-        projection = apply_event(projection, event, prior_events=events)
-        data = event_data(event)
-        direct = ((task is not None and data.get("task") == task)
-                  or (resident is not None and event["actor"] == resident))
-        linked = any(isinstance(data.get(key), str) and data[key] in values
-                     for key, values in (("run", runs), ("request", requests),
-                                         ("help_request", requests), ("review_run", runs)))
-        if direct or linked:
-            item = row(event, sequence, data)
-            if expiry is not None:
-                item["inference"] = expiry
-            matches.append(item)
-    eligible = [item for item in matches if before is None or item["sequence"] < before]
-    shown = eligible[-limit:]
+    matches = matching_events(events, task=task, resident=resident)
+    eligible = [sequence for sequence in matches if before is None or sequence < before]
+    shown = []
+    for sequence in reversed(nlargest(limit, eligible)):
+        event, data, expiry = matches[sequence]
+        item = row(event, sequence, data)
+        if expiry is not None:
+            item["inference"] = expiry
+        shown.append(item)
     omitted = len(eligible) - len(shown)
     summary = None
     if task is not None and task in state["tasks"]:
