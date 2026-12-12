@@ -20,6 +20,7 @@ from .record import Record
 from . import mailbox, record_work
 from .providers import install_after_review, review_load_changed, review_queue_changed, warm_workers_changed
 from .resident_actions import ACTIONS, execute, known_result, parse as parse_action
+from .review_clock import pending_review
 from .files import workspace_path
 from .watch import group_members, group_stopped, kill_group
 
@@ -485,6 +486,37 @@ def tick(record: Record, *, launch_new: bool = True) -> None:
         _tick(record, root, launch_new=launch_new)
 
 
+def _dispatch_order(record: Record, pending: list[dict]) -> list[dict]:
+    pending.sort(key=lambda item: (item["created_at"], item["id"]))
+    now = time.time()
+    cutoff = now - INSPECT_REPLY_SECONDS
+    fresh_inspections = [item for item in pending if item["created_at"] > cutoff
+                         and item["argv"][:1] == ["integrate"] and "--inspect" in item["argv"]]
+    if not fresh_inspections:
+        return pending
+
+    state, _ = mailbox.state_snapshot(record)
+    runs = state.get("life", {}).get("runs", {})
+    observed = max(now, state.get("at", now))
+    assigned = set()
+    for item in fresh_inspections:
+        run = runs.get(item["run"], {})
+        review = pending_review(run)
+        if (review is None or run.get("status") != "active" or run.get("resident") != item["resident"]
+                or observed >= review["deadline"]):
+            continue
+        try:
+            args = parse_action(item["argv"], item["resident"])
+        except (ValueError, SystemExit):
+            continue  # The normal dispatcher handles invalid commands.
+        if args.inspect and args.target == review["target"]:
+            assigned.add(item["id"])
+    if assigned:
+        # Jobs at the ordinary reply threshold keep their turn ahead of younger jobs.
+        pending.sort(key=lambda item: item["created_at"] > cutoff and item["id"] not in assigned)
+    return pending
+
+
 def _tick(record: Record, root: Path, *, launch_new: bool) -> None:
     all_jobs = jobs(record)
     running, occupied = _running_lanes(record, all_jobs)
@@ -543,7 +575,7 @@ def _tick(record: Record, root: Path, *, launch_new: bool) -> None:
     if not launch_new:
         record._mailbox_jobs_pending = any(item["status"] != "done" for item in all_jobs)
         return
-    pending = sorted((item for item in all_jobs if item["status"] == "queued"), key=lambda item: (item["created_at"], item["id"]))
+    pending = _dispatch_order(record, [item for item in all_jobs if item["status"] == "queued"])
     for item in pending:
         try:
             args = action_args(record, item)

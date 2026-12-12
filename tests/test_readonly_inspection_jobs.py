@@ -149,6 +149,34 @@ def execute(record, workspace, resident, run, argv, requestid):
         self.assertEqual(3, mailbox_jobs.lane_slots("inspection", lighter))
         self.assertEqual(1, mailbox_jobs.lane_slots("worker", lighter))
 
+    def test_live_review_inspection_gets_a_slot_behind_aged_work(self):
+        other = [mailbox_jobs.enqueue(self.record, self.run, ["lens", "--task", f"task-{n}"], f"lens-{n}")
+                 for n in range(3)]
+        assigned = self.enqueue("assigned", "--inspect", "--path", "note.md")
+        now = time.time()
+        for job, age in zip([*other, assigned], [mailbox_jobs.INSPECT_REPLY_SECONDS, 3, 2, 1]):
+            metadata = self.metadata(job)
+            metadata["created_at"] = now - age
+            mailbox_jobs.write(self.private / "jobs" / job / "job.json", metadata)
+
+        state = self.record.read_state()
+        run = state["life"]["runs"][self.run]
+
+        def dispatch():
+            with (patch.object(mailbox_jobs.mailbox, "state_snapshot", return_value=(state, None)),
+                  patch.object(mailbox_jobs.time, "time", return_value=now),
+                  patch.object(mailbox_jobs, "start", return_value=True) as started):
+                mailbox_jobs.tick(self.record)
+            return [call.args[1]["id"] for call in started.call_args_list]
+
+        self.assertEqual(other, dispatch())
+        run["review"] = {"target": self.author, "deadline": now + 3600}
+        self.assertEqual([other[0], assigned, other[1]], dispatch())
+        run["review"]["target"] = "a-different-contribution"
+        self.assertEqual(other, dispatch())
+        run["review"].update(target=self.author, deadline=now)
+        self.assertEqual(other, dispatch())
+
     def assert_inspection_slots(self, count):
         self.paused_runtime()
         looks = [self.enqueue(f"inspection-{n}", "--inspect", *(["--path", "note.md"] if n % 2 else []))
