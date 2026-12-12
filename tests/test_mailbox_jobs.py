@@ -588,6 +588,76 @@ class CouncilActionTests(MailboxCase):
         self.assertEqual(self.approved.read()[0]["rule_revision"], original)
 
 
+class InspectionRetryTests(MailboxCase):
+    def check_completed_retry(self, *, overlap):
+        self.arrive()
+        self.record._mailbox_runtime = self.runtime
+        argv = ["integrate", "old-review", "--inspect", "--as", self.resident,
+                "--request", "inspect-once"]
+        key = self.raw(argv, key=mailbox.alias_id("inspect-once"))
+        envelope = self.requests / (key + ".json")
+        original_inode = envelope.stat().st_ino
+        self.assertEqual(mailbox.service(self.record, self.private, self.run), 0)
+        job, = mailbox_jobs.jobs(self.record)
+        job["created_at"] -= mailbox_jobs.INSPECT_REPLY_SECONDS + 1
+        mailbox_jobs.write(self.private / "jobs" / job["id"] / "job.json", job)
+
+        write_json = mailbox.write_json
+
+        def stop_before_unlink(fd, name, value, limit):
+            write_json(fd, name, value, limit)
+            if limit == mailbox.MAX_RESPONSE:
+                raise OSError("fixture paused after writing the provisional reply")
+
+        if overlap:
+            with patch.object(mailbox, "write_json", side_effect=stop_before_unlink):
+                self.assertEqual(mailbox.service(self.record, self.private, self.run), 0)
+            self.assertEqual(envelope.stat().st_ino, original_inode)
+            different = [argv[0], "another-review", *argv[2:]]
+            with self.assertRaisesRegex(ValueError, "request id reused with different content"):
+                mailbox.submit(self.workspace, self.resident, different)
+        else:
+            self.assertEqual(mailbox.service(self.record, self.private, self.run), 1)
+            self.assertFalse(envelope.exists())
+        reply = json.loads((self.responses / envelope.name).read_text())
+        self.assertEqual(reply["result"]["status"], "queue-wait")
+
+        completed = {"status": "inspection", "diff": "original inspection result"}
+        if not overlap:
+            mailbox_jobs.complete(self.record, job, {"ok": True, "result": completed})
+        elapsed = 0
+        delivered = 0
+
+        def poll(_):
+            nonlocal elapsed, delivered
+            if overlap and elapsed == 0:
+                # Retry saw both files. Retire the original envelope before
+                # the client polls again, just as service does after its write.
+                self.assertEqual(envelope.stat().st_ino, original_inode)
+                envelope.unlink()
+                mailbox_jobs.complete(self.record, job, {"ok": True, "result": completed})
+            elapsed += 600  # Bound a failed action to three polls without real sleeping.
+            delivered += mailbox.service(self.record, self.private, self.run)
+
+        clock = Mock(wraps=time)
+        clock.monotonic.side_effect = lambda: elapsed
+        clock.sleep.side_effect = poll
+        try:
+            with patch.object(mailbox, "time", clock):
+                result = mailbox.submit(self.workspace, self.resident, argv)
+        finally:
+            self.assertEqual([item["id"] for item in mailbox_jobs.jobs(self.record)], [job["id"]])
+        self.assertEqual(result, completed)
+        self.assertEqual(delivered, 1)
+        self.assertFalse(envelope.exists())
+
+    def test_exact_retry_recovers_the_completed_inspection_from_one_job(self):
+        self.check_completed_retry(overlap=False)
+
+    def test_exact_retry_survives_unlink_of_the_original_inspection_request(self):
+        self.check_completed_retry(overlap=True)
+
+
 class InspectionPagingJobTests(MailboxCase):
     def setUp(self):
         super().setUp()

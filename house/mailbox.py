@@ -383,6 +383,12 @@ def journal_receipt(record: Record, run: str, request: str) -> dict:
     return {"sequence": sequence, "event": event}
 
 
+def _provisional_inspection(response: dict) -> bool:
+    result = response.get("result")
+    return (response.get("ok") is True and isinstance(result, dict)
+            and result.get("retryable") is True and result.get("status") in ("queue-wait", "timeout"))
+
+
 def process(record: Record, workspace: Path, resident: str, run: str, key: str,
             request: dict, receipts: int, *, queued_at: float | None = None,
             in_batch: bool = False) -> dict | None:
@@ -405,9 +411,13 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
         write_json(receipts, name, saved, MAX_RESPONSE + MAX_REQUEST)
     if "response" in saved:
         current = saved["response"]
-        if isinstance(current, dict) and current.get("omitted_read_body"):
-            pass  # Safe read: re-execute so a lost delivery still answers in full.
-        else:
+        # A retryable inspection reply describes an unfinished job. Revisit
+        # that job by its original key, just as a lost read can be redelivered.
+        refresh = isinstance(current, dict) and (
+            current.get("omitted_read_body")
+            or (args.command == "integrate" and args.inspect and _provisional_inspection(current))
+        )
+        if not refresh:
             return current
     state, head = state_snapshot(record)
     try:
@@ -703,23 +713,40 @@ def submit(workspace: Path, resident: str, argv: list[str], *, timeout: float = 
         timeout = max(timeout, 1800)
     if args.command == "wait":
         timeout += args.seconds
-    return exchange(workspace, request, fingerprint(argv), timeout)
+    refresh_inspection = bool(alias and args.command == "integrate" and args.inspect)
+    return exchange(workspace, request, fingerprint(argv), timeout, refresh_inspection=refresh_inspection)
 
 
-def exchange(workspace: Path, request: dict, signature: str, timeout: float, *, raw=False) -> dict:
+def exchange(workspace: Path, request: dict, signature: str, timeout: float, *, raw=False,
+             refresh_inspection: bool = False) -> dict:
     key = request["id"]
     name = key + ".json"
     with directory(workspace, ".house-mailbox", "requests") as requests, \
          directory(workspace, ".house-mailbox", "responses") as responses:
+        def reply_version():
+            info = os.stat(name, dir_fd=responses, follow_symlinks=False)
+            return info.st_ino, info.st_mtime_ns
+
+        previous_reply = None
+        if refresh_inspection:
+            try:
+                previous_reply = reply_version()
+            except FileNotFoundError:
+                pass
+        submitted = False
         try:
             existing = read_json(requests, name, MAX_REQUEST)
             if existing != request:
                 raise ValueError("mailbox request id reused with different content")
         except FileNotFoundError:
             write_json(requests, name, request, MAX_REQUEST)
+            submitted = True
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             try:
+                # Inspect the version before reading. A concurrent atomic
+                # replacement can then delay a reply by one poll at most.
+                existing_reply = reply_version() if previous_reply is not None else None
                 response = read_json(responses, name, MAX_RESPONSE)
             except FileNotFoundError:
                 time.sleep(0.1)
@@ -728,6 +755,18 @@ def exchange(workspace: Path, request: dict, signature: str, timeout: float, *, 
                 raise ValueError("invalid mailbox response")
             if response.get("sha256", signature) != signature:
                 raise ValueError("mailbox request id reused with different content")
+            if (previous_reply is not None and existing_reply == previous_reply
+                    and _provisional_inspection(response)):
+                if not submitted:
+                    # Service writes the reply before retiring the envelope.
+                    # If we saw both, queue this retry once the old envelope is gone.
+                    try:
+                        os.stat(name, dir_fd=requests, follow_symlinks=False)
+                    except FileNotFoundError:
+                        write_json(requests, name, request, MAX_REQUEST)
+                        submitted = True
+                time.sleep(0.1)
+                continue
             if raw and response.get("sha256") == signature:
                 return {field: response[field] for field in ("ok", "result", "error") if field in response}
             if not response.get("ok"):
