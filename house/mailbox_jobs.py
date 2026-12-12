@@ -366,6 +366,13 @@ def _finish_interrupted(record: Record, item: dict, *, retry_retained: bool = Fa
             previous = known_result(record, item["resident"], item["run"], item["argv"], item["requestid"])
         response = ({"ok": True, "result": previous} if previous is not None else
                     {"ok": False, "error": "action interrupted without a durable result; inspect preserved state before a new request"})
+        if previous is None:
+            try:
+                inspection = lane(record, item) == "inspection"
+            except ValueError:
+                inspection = False
+            if inspection:
+                response = {**response, "status": "timeout", "retryable": True}
     complete(record, item, response)
 
 
@@ -452,6 +459,9 @@ def unfinished_changes(record: Record, run: str) -> list[dict]:
 # three may run at once, each holding its own lock. Checkpoint exports have a separate slot.
 SLOTS = {"worker": 1, "checkpoint": 1, "inspection": 6}
 LEGACY_INSPECTION_SLOTS = 3
+# A queued inspect older than this answers with a typed queue-wait outcome
+# instead of waiting for a lane slot until the client gives up (1800s).
+INSPECT_QUEUE_BOUND = 300
 
 
 def lane_slots(name: str, state: dict) -> int:
@@ -593,6 +603,14 @@ def _tick(record: Record, root: Path, *, launch_new: bool) -> None:
         except (*ERRORS, SystemExit):
             complete(record, item, {"ok": False, "error": "invalid trusted action command"})
             continue
+        if name == "inspection":
+            waited = time.time() - item["created_at"]
+            if waited > INSPECT_QUEUE_BOUND:
+                complete(record, item, {
+                    "ok": False, "status": "queue-wait", "retryable": True,
+                    "waited_seconds": round(waited),
+                    "error": f"inspect request waited {round(waited)} seconds in queue; retry with a new request"})
+                continue
         if occupied.get(name, 0) >= SLOTS[name]:
             continue
         state = record.read_state()

@@ -705,6 +705,33 @@ class InspectionPagingJobTests(MailboxCase):
         self.record.append("life", "watch-keeper", {"kind": "run-finish", "run": self.author,
             "outcome": "success", "exit_code": 0, "usage": {}, "elapsed_seconds": 1})
 
+    def test_stale_queued_inspection_answers_queue_wait(self):
+        argv = ["integrate", self.author, "--as", self.resident, "--inspect"]
+        job = mailbox_jobs.enqueue(self.record, self.run, argv, "stale-inspect")
+        path = self.private / "jobs" / job / "job.json"
+        item = json.loads(path.read_text())
+        item["created_at"] = time.time() - mailbox_jobs.INSPECT_QUEUE_BOUND - 60
+        mailbox_jobs.write(path, item)
+        mailbox_jobs.tick(self.record)
+        result = mailbox_jobs.result(self.record, job)
+        self.assertIsNotNone(result)
+        self.assertFalse(result["ok"])
+        self.assertEqual("queue-wait", result["status"])
+        self.assertTrue(result["retryable"])
+        self.assertGreater(result["waited_seconds"], mailbox_jobs.INSPECT_QUEUE_BOUND)
+
+    def test_fresh_queued_inspection_still_launches(self):
+        argv = ["integrate", self.author, "--as", self.resident, "--inspect"]
+        job = mailbox_jobs.enqueue(self.record, self.run, argv, "fresh-inspect")
+        mailbox_jobs.tick(self.record)
+        self.assertIsNone(mailbox_jobs.result(self.record, job))
+        with patch("house.mailbox_jobs.group_members", return_value=[]), \
+                patch("house.mailbox_jobs.group_stopped", return_value=True):
+            child = self.record._mailbox_processes[job]
+            self.assertEqual(child.wait(timeout=10), 0)
+            mailbox_jobs.tick(self.record)
+        self.assertTrue(mailbox_jobs.result(self.record, job)["ok"])
+
     def test_paged_inspection_routes_to_inspection_lane_and_reconstructs_via_worker(self):
         base = ["integrate", self.author, "--as", self.resident]
         for extra in (["--inspect", "--diff-after", "0"],
