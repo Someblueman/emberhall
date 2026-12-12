@@ -31,14 +31,8 @@ def request_end(request: dict, attempts: list[dict], cutoff: float) -> tuple[str
     return "pending", cutoff
 
 
-def measure(state: dict, *, after_sequence: int = 0) -> dict:
-    cutoff = state["at"]
-    sequence = state["sequence"]
-    if type(cutoff) not in (int, float) or not math.isfinite(cutoff):
-        raise ValueError("journal state needs a finite last event time ('at')")
-    if type(sequence) is not int or sequence < 1:
-        raise ValueError("journal state needs a positive event sequence")
-
+def _cohort(state: dict, after_sequence: int):
+    """Shared last-30 window selection for measure and check_exactly_one."""
     life = state.get("life", {})
     requests = life.get("requests", {})
     tasks = state.get("tasks", {})
@@ -57,12 +51,24 @@ def measure(state: dict, *, after_sequence: int = 0) -> dict:
     eligible = [(key, attempts) for key, attempts in assignments.items()
                 if attempts[0]["started_sequence"] > after_sequence]
     eligible.sort(key=lambda item: item[1][0]["started_sequence"])
+    return requests, eligible[-WINDOW_SIZE:]
+
+
+def measure(state: dict, *, after_sequence: int = 0) -> dict:
+    cutoff = state["at"]
+    sequence = state["sequence"]
+    if type(cutoff) not in (int, float) or not math.isfinite(cutoff):
+        raise ValueError("journal state needs a finite last event time ('at')")
+    if type(sequence) is not int or sequence < 1:
+        raise ValueError("journal state needs a positive event sequence")
+
+    requests, window_pairs = _cohort(state, after_sequence)
 
     window = []
     counts = Counter()
     decision_seconds = []
     wait_seconds = 0.0
-    for key, attempts in eligible[-WINDOW_SIZE:]:
+    for key, attempts in window_pairs:
         assigned_at = attempts[0]["started_at"]
         outcome, end = request_end(requests[key], attempts, cutoff)
         elapsed = end - assigned_at
@@ -95,5 +101,82 @@ def measure(state: dict, *, after_sequence: int = 0) -> dict:
         "median_hours_to_decision": (round(statistics.median(decision_seconds) / 3600, 4)
                                      if decision_seconds else None),
         "builder_wait_hours": round(wait_seconds / 3600, 4),
+    }
+
+
+def _ends(request: dict, attempts: list[dict]) -> list[tuple[str, float]]:
+    """Distinct terminal ends for one request: run decisions plus a terminal
+    request state. A run decision paired with the request's own resolution is
+    one end, so a resolved request carrying decisions adds no second end."""
+    decisions = sorted({run["review"]["decided_at"] for run in attempts
+                        if "decided_at" in run.get("review", {})})
+    ends = [("decided", at) for at in decisions]
+    if request["status"] == "expired":
+        ends.append(("expired", request["expired_at"]))
+    elif request["status"] == "resolved" and not decisions:
+        outcome, end = request_end(request, attempts, 0.0)
+        ends.append((outcome, end))
+    return ends
+
+
+def check_exactly_one(state: dict, *, after_sequence: int = 0) -> dict:
+    """Flag any request in the last-30 window that does not end exactly once.
+
+    Pending requests with no ends are reported, not flagged, unless a known
+    deadline has passed. Uses the same cohort selection as measure.
+    """
+    cutoff = state["at"]
+    sequence = state["sequence"]
+    if type(cutoff) not in (int, float) or not math.isfinite(cutoff):
+        raise ValueError("journal state needs a finite last event time ('at')")
+    if type(sequence) is not int or sequence < 1:
+        raise ValueError("journal state needs a positive event sequence")
+
+    requests, window_pairs = _cohort(state, after_sequence)
+
+    violations = []
+    settled_once = 0
+    pending = 0
+    for key, attempts in window_pairs:
+        request = requests[key]
+        ends = _ends(request, attempts)
+        if len(ends) == 1:
+            settled_once += 1
+            continue
+        if len(ends) == 0:
+            pending += 1
+            deadlines = [run["review"]["deadline"] for run in attempts
+                         if "deadline" in run.get("review", {})]
+            if deadlines and min(deadlines) < cutoff:
+                violations.append({
+                    "request": key,
+                    "kind": "overdue_unsettled",
+                    "detail": f"deadline {min(deadlines)} past; no end at {cutoff}",
+                })
+            continue
+        decided_at = [at for kind, at in ends if kind == "decided"]
+        expired_at = [at for kind, at in ends if kind == "expired"]
+        if expired_at and decided_at and max(decided_at) > min(expired_at):
+            kind = "decision_after_expiry"
+        elif len(decided_at) > 1:
+            kind = "double_decision"
+        else:
+            kind = "double_end"
+        violations.append({
+            "request": key,
+            "kind": kind,
+            "detail": f"{len(ends)} ends: {[(k, t) for k, t in ends]}",
+        })
+
+    return {
+        "as_of_sequence": sequence,
+        "as_of_at": cutoff,
+        "after_sequence": after_sequence,
+        "window_size": WINDOW_SIZE,
+        "total": len(window_pairs),
+        "settled_once": settled_once,
+        "pending": pending,
+        "ok": not violations,
+        "violations": violations,
     }
 

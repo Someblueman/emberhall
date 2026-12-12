@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from house.life import CONTROLLER
+from house.review_clock_status import check_exactly_one
 from scripts.review_clock_measure import measure
 from tests import test_mailbox
 
@@ -130,6 +131,111 @@ class ReviewClockMeasureTests(unittest.TestCase):
         self.assertEqual(report["builder_wait_hours"], 0.0)
 
 
+class ReviewClockExactlyOneTests(unittest.TestCase):
+    def test_mix_each_ending_once_passes(self):
+        state = fixture_state()
+        state["life"]["requests"] = {
+            "quick": {"review_run": "builder-quick", "status": "resolved", "resolved_at": 3 * HOUR},
+            "expired": {"review_run": "builder-expired", "status": "expired", "expired_at": 5 * HOUR},
+            "closed": {"review_run": "builder-closed", "status": "resolved",
+                       "resolved_at": 4 * HOUR, "resolution": "Another assignment decided this review."},
+            "pending": {"review_run": "builder-pending", "status": "assigned"},
+        }
+        assignment(state, "quick", 10, 2, outcome="approved", decided_at=3 * HOUR)
+        assignment(state, "expired", 30, 2, deadline=3 * HOUR, expired_at=5 * HOUR)
+        assignment(state, "closed", 40, 2)
+        assignment(state, "pending", 50, 3, deadline=8 * HOUR)
+
+        report = check_exactly_one(state)
+        self.assertTrue(report["ok"], report["violations"])
+        self.assertEqual(report["violations"], [])
+        self.assertEqual((report["total"], report["settled_once"], report["pending"]), (4, 3, 1))
+
+    def test_paired_decision_and_resolution_is_one_end(self):
+        state = fixture_state()
+        state["life"]["requests"] = {
+            "paired": {"review_run": "builder-paired", "status": "resolved", "resolved_at": 3 * HOUR},
+        }
+        assignment(state, "paired", 10, 2, outcome="approved", decided_at=3 * HOUR)
+
+        report = check_exactly_one(state)
+        self.assertTrue(report["ok"], report["violations"])
+        self.assertEqual(report["settled_once"], 1)
+
+    def test_double_decision_is_flagged(self):
+        state = fixture_state()
+        state["life"]["requests"] = {
+            "twice": {"review_run": "builder-twice", "status": "resolved", "resolved_at": 4 * HOUR},
+        }
+        assignment(state, "twice", 10, 2, outcome="approved", decided_at=3 * HOUR)
+        assignment(state, "twice", 20, 3, outcome="rejected", decided_at=4 * HOUR)
+
+        report = check_exactly_one(state)
+        self.assertFalse(report["ok"])
+        self.assertEqual([(v["request"], v["kind"]) for v in report["violations"]],
+                         [("twice", "double_decision")])
+
+    def test_decision_after_expiry_is_flagged(self):
+        state = fixture_state()
+        state["life"]["requests"] = {
+            "late": {"review_run": "builder-late", "status": "expired", "expired_at": 5 * HOUR},
+        }
+        assignment(state, "late", 10, 2, outcome="approved", decided_at=6 * HOUR)
+
+        report = check_exactly_one(state)
+        self.assertFalse(report["ok"])
+        self.assertEqual([(v["request"], v["kind"]) for v in report["violations"]],
+                         [("late", "decision_after_expiry")])
+
+    def test_decision_before_expiry_is_a_double_end(self):
+        state = fixture_state()
+        state["life"]["requests"] = {
+            "reopened": {"review_run": "builder-reopened", "status": "expired", "expired_at": 5 * HOUR},
+        }
+        assignment(state, "reopened", 10, 2, outcome="approved", decided_at=3 * HOUR)
+
+        report = check_exactly_one(state)
+        self.assertFalse(report["ok"])
+        self.assertEqual([(v["request"], v["kind"]) for v in report["violations"]],
+                         [("reopened", "double_end")])
+
+    def test_overdue_unsettled_is_flagged_but_pending_is_not(self):
+        state = fixture_state()
+        state["life"]["requests"] = {
+            "overdue": {"review_run": "builder-overdue", "status": "assigned"},
+            "waiting": {"review_run": "builder-waiting", "status": "assigned"},
+        }
+        assignment(state, "overdue", 10, 2, deadline=6 * HOUR)
+        assignment(state, "waiting", 20, 3, deadline=8 * HOUR)
+
+        report = check_exactly_one(state)
+        self.assertFalse(report["ok"])
+        self.assertEqual([(v["request"], v["kind"]) for v in report["violations"]],
+                         [("overdue", "overdue_unsettled")])
+        self.assertEqual((report["settled_once"], report["pending"]), (0, 2))
+
+    def test_counts_agree_with_measure(self):
+        state = fixture_state()
+        requests = state["life"]["requests"]
+        for seq in range(32, 0, -1):
+            key = f"request-{seq}"
+            requests[key] = {"review_run": f"builder-{key}", "status": "assigned"}
+            if seq in (31, 32):
+                decided_at = (seq - 29) * HOUR
+                requests[key].update(status="resolved", resolved_at=decided_at)
+                assignment(state, key, seq, 1, outcome="approved", decided_at=decided_at)
+            else:
+                assignment(state, key, seq, 1)
+        assignment(state, "request-1", 70, 4)
+
+        expected = measure(state)
+        report = check_exactly_one(state)
+        self.assertEqual(report["total"], expected["total"])
+        self.assertEqual(report["settled_once"], expected["decided"] + expected["expired"])
+        self.assertEqual(report["pending"], expected["pending"])
+        self.assertTrue(report["ok"], report["violations"])
+
+
 class ReviewClockStatusMailboxTests(test_mailbox.MailboxCase):
     def test_one_reply_matches_meter_and_tracks_verified_head(self):
         self.arrive()
@@ -170,6 +276,34 @@ class ReviewClockStatusMailboxTests(test_mailbox.MailboxCase):
             self.assertEqual(self.call(*command), expected | {"journal_head": head})
             self.assertNotEqual(first["journal_head"], head)
             self.assertEqual(self.record.read()[2], head)
+
+    def test_exactly_one_check_on_real_journal_state(self):
+        self.arrive()
+        with patch("house.source_delivery.enabled", return_value=True):
+            self.record.append("life", CONTROLLER, {"kind": "run-start", "run": "builder",
+                "resident": "builder-resident", "agent": "codex", "model": "gpt-6.1-sol",
+                "source_head": self.base, "workspace": "residents/builder",
+                "policy_revision": "synthetic-test-policy", "mode": "work"})
+            self.record.append("life", CONTROLLER, {"kind": "run-finish", "run": "builder",
+                "outcome": "success", "exit_code": 0, "usage": {}, "elapsed_seconds": 1})
+            request = "fixture-review-request"
+            opened = self.record.append("life", "alice", {"kind": "help", "request": request,
+                "review_run": "builder", "reason": "Review the fixture"})
+            assigned_at = self.record.read_state()["at"] + 1
+            with patch("house.record.time.time", return_value=assigned_at):
+                self.record.append("life", CONTROLLER, {"kind": "run-start", "run": "reviewer",
+                    "resident": "reviewer-resident", "agent": "codex", "model": "gpt-6.1-sol",
+                    "source_head": self.base, "workspace": "residents/reviewer",
+                    "policy_revision": "synthetic-test-policy", "mode": "review",
+                    "help_request": request})
+            with patch("house.record.time.time", return_value=assigned_at + HOUR):
+                self.record.append("life", CONTROLLER, {"kind": "help-resolved", "request": request,
+                    "reason": "The contribution has a terminal integration receipt."})
+
+            state, _, _ = self.record.read()
+            report = check_exactly_one(state, after_sequence=opened["sequence"])
+            self.assertTrue(report["ok"], report["violations"])
+            self.assertEqual((report["total"], report["settled_once"], report["pending"]), (1, 1, 0))
 
     def test_rejects_bad_clock_queries(self):
         self.arrive()
