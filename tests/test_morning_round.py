@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from house.__main__ import run
 from house.home import LOW_DISK_BYTES
 from house.mailbox import parse, service
-from house.morning_round import MAX_REPLY_BYTES, disk_line, health_snapshot, report, review_wait, session_cost
+from house.morning_round import MAX_REPLY_BYTES, disk_line, health_snapshot, report, review_clock_measures, review_wait, session_cost
 from house.pulse import recent_session_inputs
 from scripts.morning_round import PROBE_TIMEOUT, probe
 from tests.support import SOURCE
@@ -231,6 +231,50 @@ class MorningRoundTests(unittest.TestCase):
                 self.assertIn("Record read failed", lines[0])
                 self.assertIn(message, lines[1])
                 self.assertIn("one probe", lines[1])
+
+    def test_review_clock_measures_show_last_30_without_a_separate_command(self):
+        state = snapshot_fixture()
+        hour = 3600
+        state["at"] = 7 * hour
+        state["life"] = {
+            "runs": {
+                "rev-1": {"status": "completed", "ended_sequence": 11, "help_request": "quick", "started_sequence": 10, "started_at": 2 * hour,
+                          "review": {"target": "builder-quick", "outcome": "approved", "decided_at": 3 * hour}},
+                "rev-2": {"status": "active", "help_request": "pending", "started_sequence": 20, "started_at": 3 * hour,
+                          "review": {"target": "builder-pending", "deadline": 6 * hour}},
+            },
+            "requests": {
+                "quick": {"review_run": "builder-quick", "status": "resolved", "resolved_at": 3 * hour, "at": 2 * hour},
+                "pending": {"review_run": "builder-pending", "status": "assigned", "at": 3 * hour},
+            },
+        }
+        state["tasks"] = {}
+        with patch("house.morning_round.time.time", return_value=7 * hour), \
+                patch("house.morning_round.shutil.disk_usage") as usage:
+            usage.return_value.free = LOW_DISK_BYTES + 7_000_000_000
+            result = health_snapshot(state, "a" * 40, "resident", Path("."))
+        self.assertEqual((2, 1, 1), (result["review_clock_total"], result["review_clock_decided"],
+                                     result["review_clock_pending"]))
+        self.assertEqual(result["review_clock_share"], 0.5)
+        self.assertEqual(result["review_clock_median_hours"], 1.0)
+        body = (json.dumps(result, indent=2) + "\n").encode()
+        self.assertLessEqual(len(body), MAX_REPLY_BYTES)
+        lines, attention = report(result, "One probe.")
+        self.assertEqual(len(lines), 4)
+        self.assertIn("Review clock last 2: 1 decided, 50% without decision, median 1.00 hours, builder wait", lines[3])
+
+    def test_review_clock_unknown_when_state_cannot_be_measured(self):
+        state = snapshot_fixture()
+        del state["at"]
+        measures = review_clock_measures(state)
+        self.assertEqual((None, None, None), (measures["total"], measures["share_without_decision"],
+                                              measures["builder_wait_hours"]))
+        self.assertIn("Review clock unknown.", report({
+            "observed_at": 1, "last_event_at": 1, "sequence": 1, "ready": 0, "expired": 0,
+            "shelved": 0, "open_choices": 0, "active_projects": 0, "free_bytes": LOW_DISK_BYTES + 7_000_000_000,
+            "warning_floor_bytes": LOW_DISK_BYTES, "session_median": 1, "install_queued": 0,
+            "waiting_reviews": 0, "expired_reviews": 0,
+        }, "Mailbox.")[0][3])
 
     def test_incident_replay_names_the_fault_without_inventing_readings(self):
         replay = subprocess.run([sys.executable, "scripts/morning_round.py", "replay"],

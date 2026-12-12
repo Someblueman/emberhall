@@ -50,6 +50,30 @@ def expired_reviews(state: dict) -> int:
                if request.get("status") == "expired" and "review_run" in request)
 
 
+def review_clock_measures(state: dict) -> dict:
+    """Last-30 Review Clock aggregates, or unknowns when the state cannot be measured."""
+    unknown: dict = {
+        "total": None, "decided": None, "expired": None, "pending": None,
+        "share_without_decision": None, "median_hours_to_decision": None,
+        "builder_wait_hours": None,
+    }
+    try:
+        from .review_clock_status import measure
+
+        report = measure(state)
+    except (ValueError, KeyError, TypeError):
+        return unknown
+    return {
+        "total": report["total"],
+        "decided": report["decided"],
+        "expired": report["expired"],
+        "pending": report["pending"],
+        "share_without_decision": report["share_without_decision"],
+        "median_hours_to_decision": report["median_hours_to_decision"],
+        "builder_wait_hours": report["builder_wait_hours"],
+    }
+
+
 def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict:
     if resident not in state["residents"]:
         raise ValueError("status --morning-round requires --as with a known resident")
@@ -69,6 +93,7 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
     median_total, runs_sampled = session_cost(state)
     reviews, oldest_review_wait = review_wait(state, observed)
     expired_review_count = expired_reviews(state)
+    clock = review_clock_measures(state)
     review_install = state.get("maintenance", {}).get("review_install")
     return {
         "observed_at": observed,
@@ -92,6 +117,12 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
         "waiting_reviews": reviews,
         "oldest_review_wait": oldest_review_wait,
         "expired_reviews": expired_review_count,
+        "review_clock_total": clock["total"],
+        "review_clock_decided": clock["decided"],
+        "review_clock_pending": clock["pending"],
+        "review_clock_share": clock["share_without_decision"],
+        "review_clock_median_hours": clock["median_hours_to_decision"],
+        "review_clock_builder_wait_hours": clock["builder_wait_hours"],
     }
 
 
@@ -186,5 +217,19 @@ def report(snapshot: dict | None, mailbox: str, *, checked_at: float | None = No
         if expired_review_count is None:
             expired_review_count = 0
         work += f" Reviews expired {display_count(expired_review_count)}."
+        clock_total = count(snapshot.get("review_clock_total"))
+        clock_decided = count(snapshot.get("review_clock_decided"))
+        share = snapshot.get("review_clock_share")
+        median_hours = snapshot.get("review_clock_median_hours")
+        wait_hours = snapshot.get("review_clock_builder_wait_hours")
+        if clock_total is not None and clock_decided is not None:
+            share_text = f"{share:.0%}" if type(share) in (int, float) else "unknown"
+            median_text = f"{median_hours:.2f} hours" if type(median_hours) in (int, float) else "unknown"
+            wait_text = f"{wait_hours:.2f} hours" if type(wait_hours) in (int, float) else "unknown"
+            work += (f" Review clock last {display_count(clock_total)}: "
+                     f"{display_count(clock_decided)} decided, {share_text} without decision, "
+                     f"median {median_text}, builder wait {wait_text}.")
+        else:
+            work += " Review clock unknown."
     work_attention = bool(expired) or review_read_missing or None in (ready, expired, shelved, choices, projects)
     return [record, mailbox, disk, work], disk_attention or incomplete_record or work_attention
