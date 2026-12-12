@@ -249,7 +249,8 @@ def _prerequisite_items(record: Record | None, state: dict, resident: str) -> tu
 
 
 def personal_queue(state: dict, head: str, resident: str, *, limit: int = 10,
-                   offset: int = 0, at: float | None = None, record: Record | None = None) -> dict:
+                   offset: int = 0, at: float | None = None, record: Record | None = None,
+                   id_prefix: str | None = None) -> dict:
     """One bounded page of the resident's outstanding work from verified state.
 
     Raises ValueError on a bad limit/offset or an unknown resident. Never
@@ -278,6 +279,12 @@ def personal_queue(state: dict, head: str, resident: str, *, limit: int = 10,
                "help": help_items, "claim": claim_items, "prerequisite": prerequisite_items}
     meta = {"vote": vote_meta, "brief": brief_meta,
             "help": help_meta, "claim": claim_meta, "prerequisite": prerequisite_meta}
+    if id_prefix is not None:
+        if not isinstance(id_prefix, str):
+            raise ValueError("id-prefix must be a string")
+        if id_prefix != "":
+            for kind in KINDS:
+                by_kind[kind] = [item for item in by_kind[kind] if item["id"].startswith(id_prefix)]
     flat: list[dict] = []
     for kind in KINDS:
         flat.extend(by_kind[kind])

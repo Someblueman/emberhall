@@ -58,6 +58,7 @@ def parser() -> argparse.ArgumentParser:
                              "--morning-round, --now or --finished-task")
     status.add_argument("--limit", type=int, help="task, shelf, queue or inbox page size, 1..50 (default 10)")
     status.add_argument("--offset", type=int, help="task, queue, inbox or --now section offset (default 0)")
+    status.add_argument("--id-prefix", help="with --queue, keep only items whose id starts with this prefix")
     status.add_argument("--shelf", action="store_true",
                         help="page through shelf and graveyard ideas, without brief bodies")
     status.add_argument("--after", help="shelf page cursor: last idea ID already seen")
@@ -257,11 +258,14 @@ def validate_status_options(args: argparse.Namespace) -> None:
             raise ValueError("status --review-clock accepts only its starting sequence and --as")
         if args.review_clock < 0 or not hasattr(args, "actor"):
             raise ValueError("status --review-clock requires a nonnegative starting sequence and --as")
+    if getattr(args, "id_prefix", None) is not None and not getattr(args, "queue", False):
+        raise ValueError("status --id-prefix requires --queue")
     if args.idea_view is not None and args.idea is None and args.now is None:
         raise ValueError(f"status --{args.idea_view} requires --idea")
     if args.now is not None:
         if (args.tasks or args.queue or args.shelf or args.morning_round or args.help_inbox
                 or args.idea_view is not None
+                or getattr(args, "id_prefix", None) is not None
                 or any(value is not None for value in (
                     args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
                     args.finished_task, args.wake_backlog, args.limit,
@@ -271,6 +275,7 @@ def validate_status_options(args: argparse.Namespace) -> None:
             raise ValueError("status --now requires --as with a known resident")
     elif args.finished_task is not None and not (args.help_inbox or args.morning_round):
         if (args.tasks or args.queue or args.shelf
+                or getattr(args, "id_prefix", None) is not None
                 or any(value is not None for value in (
                     args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
                     args.wake_backlog, args.limit, args.offset, args.after, args.scale, args.standing))):
@@ -442,7 +447,8 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             return personal_queue(state, head, args.actor,
                                   limit=10 if args.limit is None else args.limit,
                                   offset=0 if args.offset is None else args.offset,
-                                  record=record)
+                                  record=record,
+                                  id_prefix=getattr(args, "id_prefix", None))
         if args.shelf:
             if args.tasks or args.offset is not None:
                 raise ValueError("status --shelf cannot be combined with --tasks or --offset")
