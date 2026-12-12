@@ -265,6 +265,7 @@ class ReviewClockStatusMailboxTests(test_mailbox.MailboxCase):
             self.assertEqual((first["total"], first["decided"], first["expired"]), (1, 1, 0))
             self.assertEqual(first["median_hours_to_decision"], 1.0)
             self.assertEqual(first["builder_wait_hours"], 1.0)
+            self.assertNotIn("exactly_once", first)
             self.assertNotIn(request, json.dumps(first))
             self.assertLess(len(json.dumps(first)), 1024)
 
@@ -295,15 +296,35 @@ class ReviewClockStatusMailboxTests(test_mailbox.MailboxCase):
                     "resident": "reviewer-resident", "agent": "codex", "model": "gpt-6.1-sol",
                     "source_head": self.base, "workspace": "residents/reviewer",
                     "policy_revision": "synthetic-test-policy", "mode": "review",
-                    "help_request": request})
+                    "help_request": request, "review_lease_seconds": 60})
             with patch("house.record.time.time", return_value=assigned_at + HOUR):
-                self.record.append("life", CONTROLLER, {"kind": "help-resolved", "request": request,
-                    "reason": "The contribution has a terminal integration receipt."})
+                self.record.append("say", "alice", {"text": "The review deadline has passed."})
 
-            state, _, _ = self.record.read()
+            command = ("status", "--review-clock", str(opened["sequence"]), "--as", self.resident)
+            overdue = self.call(*command, "--review-clock-audit")
+            self.assertEqual(overdue["exactly_once"], {
+                "settled_once": 0, "pending": 1, "ok": False,
+                "violations_by_kind": {"overdue_unsettled": 1},
+            })
+            self.assertNotIn(request, json.dumps(overdue))
+
+            with patch("house.record.time.time", return_value=assigned_at + 2 * HOUR):
+                self.record.append("life", CONTROLLER, {"kind": "review-expired", "run": "reviewer"})
+
+            state, _, head = self.record.read()
             report = check_exactly_one(state, after_sequence=opened["sequence"])
             self.assertTrue(report["ok"], report["violations"])
             self.assertEqual((report["total"], report["settled_once"], report["pending"]), (1, 1, 0))
+            reply = self.call(*command, "--review-clock-audit")
+            expected = measure(state, after_sequence=opened["sequence"])
+            del expected["window"]
+            self.assertEqual(reply, expected | {
+                "journal_head": head,
+                "exactly_once": {"settled_once": 1, "pending": 0, "ok": True, "violations_by_kind": {}},
+            })
+            self.assertNotIn(request, json.dumps(reply))
+            self.assertLess(len(json.dumps(reply)), 1024)
+            self.assertEqual(self.record.read()[2], head)
 
     def test_rejects_bad_clock_queries(self):
         self.arrive()
@@ -311,6 +332,7 @@ class ReviewClockStatusMailboxTests(test_mailbox.MailboxCase):
             (("--review-clock", "-1", "--as", self.resident), "nonnegative"),
             (("--review-clock", "0"), "--as"),
             (("--review-clock", "0", "--as", self.resident, "--tasks"), "accepts only"),
+            (("--review-clock-audit", "--as", self.resident), "requires --review-clock"),
             (("--review-clock", "10000", "--as", self.resident), "beyond the journal head"),
         ):
             with self.subTest(options=options):
