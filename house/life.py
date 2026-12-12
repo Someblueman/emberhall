@@ -700,15 +700,23 @@ def apply(state, event):
             run["released_tasks"] = released
             from .review_clock import pending_review
 
-            if (review := pending_review(run)) is not None:
-                review.update(expired_at=at, expiry_reason="reviewer stopped")
+            stopped_review = pending_review(run)
+            if stopped_review is not None:
+                stopped_review.update(expired_at=at, expiry_reason="reviewer stopped")
             # Native exit success alone does not prove a help request was handled.
             # The supervisor separately records an accepted handoff as resolved.
             if "help_request" in run:
                 request = life["requests"][run["help_request"]]
                 if request.get("run") == data["run"] and request["status"] == "assigned":
-                    request.update(status="pending")
-                    request.pop("run", None)
+                    deadline = stopped_review.get("deadline") if stopped_review is not None else None
+                    # A stop at or past the deadline ends the assignment as
+                    # expired now; a stop before it returns the request to the
+                    # queue for reassignment, as before.
+                    if deadline is not None and at >= deadline:
+                        request.update(status="expired", expired_at=at)
+                    else:
+                        request.update(status="pending")
+                        request.pop("run", None)
         elif kind == "budget" and "model" in data:
             # One model's quota: only that route rests. resets_at is when its provider said it returns.
             require(quota_rest(state), "model quota rests are not enabled yet")

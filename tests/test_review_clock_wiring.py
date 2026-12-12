@@ -369,6 +369,33 @@ class ReviewClockJournalTests(HouseCase):
         self.assertEqual(self.outcome("replacement")["outcome"], "rejected")
         self.assertNotIn("expired_at", self.outcome("replacement"))
 
+    def test_stop_at_deadline_expires_request_before_sweep(self):
+        self.assign("manual")
+        self.now = self.outcome("reviewer")["deadline"]
+        self.stop("reviewer")
+        request = self.record.read_state()["life"]["requests"]["manual"]
+        self.assertEqual((request["status"], request["expired_at"]), ("expired", self.now))
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 0)
+        stopped = self.outcome("reviewer")
+        self.assertEqual(stopped["expired_at"], self.now)
+        self.assertNotIn("decided_at", stopped)
+
+    def test_stop_after_deadline_expires_request_before_sweep(self):
+        self.assign("manual")
+        self.now = self.outcome("reviewer")["deadline"] + 1
+        self.stop("reviewer")
+        request = self.record.read_state()["life"]["requests"]["manual"]
+        self.assertEqual((request["status"], request["expired_at"]), ("expired", self.now))
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 0)
+
+    def test_stop_before_deadline_still_returns_request_to_pending(self):
+        self.assign("manual")
+        self.now += 30
+        self.stop("reviewer")
+        request = self.record.read_state()["life"]["requests"]["manual"]
+        self.assertEqual(request["status"], "pending")
+        self.assertNotIn("expired_at", request)
+
     def test_unassigned_resident_cannot_decide_at_deadline_before_sweep(self):
         self.assign("manual")
         self.now += 60
