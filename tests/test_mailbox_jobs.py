@@ -131,18 +131,45 @@ class JobTests(MailboxCase):
         job = mailbox_jobs.jobs(self.record)[0]
         self.assertEqual(job["status"], "queued")
         self.assertIsNone(mailbox_jobs.result(self.record, job["id"]))
-        job["created_at"] -= mailbox_jobs.INSPECT_REPLY_SECONDS + 1
+        now = time.time()
+        wait_seconds = mailbox_jobs.INSPECT_REPLY_SECONDS + 1
+        job["created_at"] = now - wait_seconds
         path = self.private / "jobs" / job["id"]
         mailbox_jobs.write(path / "job.json", job)
-        mailbox.service(self.record, self.private, self.run)
-        reply = json.loads((self.responses / (key + ".json")).read_text())
-        self.assertEqual(reply["result"]["status"], "queue-wait")
-        self.assertTrue(reply["result"]["retryable"])
-        job["status"] = "running"
-        mailbox_jobs.write(path / "job.json", job)
-        self.assertEqual(mailbox_jobs.result(self.record, job["id"])["result"]["status"], "timeout")
-        mailbox_jobs.complete(self.record, job, {"ok": True, "result": {"status": "inspection", "diff": "x"}})
-        self.assertEqual(mailbox_jobs.result(self.record, job["id"])["result"]["diff"], "x")
+
+        for label, status, offset in (
+            ("earlier-queued", "queued", -3),
+            ("earlier-running", "running", -2),
+            ("earlier-done", "done", -1),
+            ("later-queued", "queued", 1),
+        ):
+            other_id = mailbox_jobs.enqueue(self.record, self.run, argv, label)
+            other_path = self.private / "jobs" / other_id / "job.json"
+            other = mailbox_jobs.read(other_path)
+            other.update(status=status, created_at=job["created_at"] + offset)
+            mailbox_jobs.write(other_path, other)
+
+        with patch.object(mailbox_jobs, "time", wraps=time) as clock:
+            clock.time.return_value = now
+            mailbox.service(self.record, self.private, self.run)
+            reply = json.loads((self.responses / (key + ".json")).read_text())
+            self.assertTrue(reply["ok"])
+            self.assertEqual(reply["result"], {
+                "run": "old-review", "status": "queue-wait", "retryable": True,
+                "detail": "Inspection remains queued.", "wait_seconds": wait_seconds, "jobs_ahead": 2,
+            })
+
+            job["status"] = "running"
+            mailbox_jobs.write(path / "job.json", job)
+            self.assertEqual(mailbox_jobs.result(self.record, job["id"]), {"ok": True, "result": {
+                "run": "old-review", "status": "timeout", "retryable": True,
+                "detail": "Inspection is still running; its result is not yet available.",
+                "wait_seconds": wait_seconds, "jobs_ahead": 2,
+            }})
+
+        completed = {"ok": True, "result": {"status": "inspection", "diff": "x"}}
+        mailbox_jobs.complete(self.record, job, completed)
+        self.assertEqual(mailbox_jobs.result(self.record, job["id"]), completed)
 
     def test_jobs_use_pinned_code_and_client_ignores_workspace_module_shadows(self):
         for name in ("pathlib.py", "json.py"):
