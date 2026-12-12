@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from house.home import LOW_DISK_BYTES
-from house.pulse import main, recent_session_inputs
+from house.pulse import main, recent_session_inputs, resource_readings
 
 
 def finished(sequence, input_tokens):
@@ -78,3 +78,32 @@ class PulseTests(unittest.TestCase):
         for field in ("median_input_tokens", "first_finish_sequence", "last_finish_sequence"):
             self.assertIsNone(report[field])
         self.assertEqual(0, report["finished_sessions"])
+
+    def test_queued_work_and_waiting_reviews_match_verified_state(self):
+        self.state["tasks"] = {
+            "ready-one": {"status": "open", "ready": True, "until": 0},
+            "claimed-one": {"status": "claimed", "ready": True, "until": 10**9},
+            "unqueued-one": {"status": "open", "ready": False, "until": 0},
+        }
+        self.state["life"]["requests"] = {
+            "review-old": {"status": "pending", "review_run": "r1", "at": 40},
+            "review-new": {"status": "assigned", "review_run": "r2", "at": 90},
+            "not-review": {"status": "pending", "at": 10},
+            "done-review": {"status": "done", "review_run": "r3", "at": 5},
+        }
+        self.state["maintenance"] = {"review_install": {"commit": "abc"}}
+        report = json.loads(self.command_output(40_000_000_000))
+        self.assertEqual(1, report["queued_work"]["ready_tasks"])
+        self.assertEqual(1, report["queued_work"]["install_queued"])
+        self.assertEqual(2, report["waiting_reviews"]["waiting"])
+        self.assertEqual(60, report["waiting_reviews"]["oldest_wait_seconds"])
+        self.assertIn("verified", report["queued_work"]["source"])
+        self.assertIn("verified", report["waiting_reviews"]["source"])
+
+    def test_missing_queue_fields_stay_unknown(self):
+        report = resource_readings({}, {"observed_at": 1, "sequence": 2,
+                                        "free_bytes": None, "warning_floor_bytes": None})
+        self.assertIsNone(report["queued_work"]["ready_tasks"])
+        self.assertIsNone(report["queued_work"]["install_queued"])
+        self.assertIsNone(report["waiting_reviews"]["waiting"])
+        self.assertIsNone(report["waiting_reviews"]["oldest_wait_seconds"])
