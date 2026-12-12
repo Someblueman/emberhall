@@ -7,6 +7,7 @@ import hashlib
 import json
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 from .files import artifact
@@ -32,6 +33,8 @@ def parser() -> argparse.ArgumentParser:
     status.add_argument("--base-sha256", help="SHA-256 of the saved status bytes")
     status.add_argument("--review-clock", type=int, metavar="AFTER_SEQUENCE",
                         help="measure the last 30 source reviews first assigned after this sequence")
+    status.add_argument("--review-clock-audit", action="store_true",
+                        help="include exactly-once outcome counts with --review-clock")
     status.add_argument("--tasks", action="store_true",
                         help="page through queued open and claimed tasks, without finished history")
     status.add_argument("--finished-task", metavar="WORDS",
@@ -249,13 +252,15 @@ def read_state_head(record: Record, *, allow_event_fallback: bool = True) -> tup
 
 def validate_status_options(args: argparse.Namespace) -> None:
     """Check status options that can be rejected without reading the journal."""
+    if args.review_clock_audit and args.review_clock is None:
+        raise ValueError("status --review-clock-audit requires --review-clock")
     if args.review_clock is not None:
         if (args.tasks or args.queue or args.shelf or args.morning_round or args.help_inbox
                 or any(value is not None for value in (
                     args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
                     args.idea_view, args.finished_task, args.wake_backlog, args.now,
                     args.limit, args.offset, args.after, args.scale, args.standing))):
-            raise ValueError("status --review-clock accepts only its starting sequence and --as")
+            raise ValueError("status --review-clock accepts only its starting sequence, --as and --review-clock-audit")
         if args.review_clock < 0 or not hasattr(args, "actor"):
             raise ValueError("status --review-clock requires a nonnegative starting sequence and --as")
     if getattr(args, "id_prefix", None) is not None and not getattr(args, "queue", False):
@@ -359,7 +364,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
     if command == "status":
         validate_status_options(args)
         if args.review_clock is not None:
-            from .review_clock_status import measure
+            from .review_clock_status import check_exactly_one, measure
 
             state, head = read_state_head(record, allow_event_fallback=False)
             if args.actor not in state["residents"]:
@@ -368,6 +373,14 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                 raise ValueError("status --review-clock starting sequence is beyond the journal head")
             report = measure(state, after_sequence=args.review_clock)
             del report["window"]
+            if args.review_clock_audit:
+                audit = check_exactly_one(state, after_sequence=args.review_clock)
+                report["exactly_once"] = {
+                    "settled_once": audit["settled_once"],
+                    "pending": audit["pending"],
+                    "ok": audit["ok"],
+                    "violations_by_kind": dict(Counter(row["kind"] for row in audit["violations"])),
+                }
             return report | {"journal_head": head}
         if args.now is not None:
             from .small_status import small_status
