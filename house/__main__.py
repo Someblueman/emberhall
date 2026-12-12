@@ -30,6 +30,8 @@ def parser() -> argparse.ArgumentParser:
     status.add_argument("--since", type=int, help="read changes since the saved status sequence")
     status.add_argument("--base-at", type=float, help="observation time of the saved status")
     status.add_argument("--base-sha256", help="SHA-256 of the saved status bytes")
+    status.add_argument("--review-clock", type=int, metavar="AFTER_SEQUENCE",
+                        help="measure the last 30 source reviews first assigned after this sequence")
     status.add_argument("--tasks", action="store_true",
                         help="page through queued open and claimed tasks, without finished history")
     status.add_argument("--finished-task", metavar="WORDS",
@@ -246,6 +248,15 @@ def read_state_head(record: Record, *, allow_event_fallback: bool = True) -> tup
 
 def validate_status_options(args: argparse.Namespace) -> None:
     """Check status options that can be rejected without reading the journal."""
+    if args.review_clock is not None:
+        if (args.tasks or args.queue or args.shelf or args.morning_round or args.help_inbox
+                or any(value is not None for value in (
+                    args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
+                    args.idea_view, args.finished_task, args.wake_backlog, args.now,
+                    args.limit, args.offset, args.after, args.scale, args.standing))):
+            raise ValueError("status --review-clock accepts only its starting sequence and --as")
+        if args.review_clock < 0 or not hasattr(args, "actor"):
+            raise ValueError("status --review-clock requires a nonnegative starting sequence and --as")
     if args.idea_view is not None and args.idea is None and args.now is None:
         raise ValueError(f"status --{args.idea_view} requires --idea")
     if args.now is not None:
@@ -342,6 +353,17 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                 "head": head, "note": "Resident process waited; no model call was required."}
     if command == "status":
         validate_status_options(args)
+        if args.review_clock is not None:
+            from .review_clock_status import measure
+
+            state, head = read_state_head(record, allow_event_fallback=False)
+            if args.actor not in state["residents"]:
+                raise ValueError("status --review-clock requires a known resident")
+            if args.review_clock > state["sequence"]:
+                raise ValueError("status --review-clock starting sequence is beyond the journal head")
+            report = measure(state, after_sequence=args.review_clock)
+            del report["window"]
+            return report | {"journal_head": head}
         if args.now is not None:
             from .small_status import small_status
             state, head = read_state_head(record, allow_event_fallback=False)

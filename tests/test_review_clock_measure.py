@@ -6,8 +6,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from house.life import CONTROLLER
 from scripts.review_clock_measure import measure
+from tests import test_mailbox
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "review_clock_measure.py"
@@ -125,3 +128,56 @@ class ReviewClockMeasureTests(unittest.TestCase):
         self.assertEqual(report["share_without_decision"], 0.0)
         self.assertIsNone(report["median_hours_to_decision"])
         self.assertEqual(report["builder_wait_hours"], 0.0)
+
+
+class ReviewClockStatusMailboxTests(test_mailbox.MailboxCase):
+    def test_one_reply_matches_meter_and_tracks_verified_head(self):
+        self.arrive()
+        with patch("house.source_delivery.enabled", return_value=True):
+            self.record.append("life", CONTROLLER, {"kind": "run-start", "run": "builder",
+                "resident": "builder-resident", "agent": "codex", "model": "gpt-6.1-sol",
+                "source_head": self.base, "workspace": "residents/builder",
+                "policy_revision": "synthetic-test-policy", "mode": "work"})
+            self.record.append("life", CONTROLLER, {"kind": "run-finish", "run": "builder",
+                "outcome": "success", "exit_code": 0, "usage": {}, "elapsed_seconds": 1})
+            request = "fixture-review-request"
+            opened = self.record.append("life", "alice", {"kind": "help", "request": request,
+                "review_run": "builder", "reason": "Review the fixture"})
+            assigned_at = self.record.read_state()["at"] + 1
+            with patch("house.record.time.time", return_value=assigned_at):
+                self.record.append("life", CONTROLLER, {"kind": "run-start", "run": "reviewer",
+                    "resident": "reviewer-resident", "agent": "codex", "model": "gpt-6.1-sol",
+                    "source_head": self.base, "workspace": "residents/reviewer",
+                    "policy_revision": "synthetic-test-policy", "mode": "review",
+                    "help_request": request})
+            with patch("house.record.time.time", return_value=assigned_at + HOUR):
+                self.record.append("life", CONTROLLER, {"kind": "help-resolved", "request": request,
+                    "reason": "The contribution has a terminal integration receipt."})
+
+            command = ("status", "--review-clock", str(opened["sequence"]), "--as", self.resident)
+            first = self.call(*command)
+            self.assertEqual((first["total"], first["decided"], first["expired"]), (1, 1, 0))
+            self.assertEqual(first["median_hours_to_decision"], 1.0)
+            self.assertEqual(first["builder_wait_hours"], 1.0)
+            self.assertNotIn(request, json.dumps(first))
+            self.assertLess(len(json.dumps(first)), 1024)
+
+            with patch("house.record.time.time", return_value=assigned_at + 2 * HOUR):
+                self.record.append("say", "alice", {"text": "The journal advanced."})
+            state, _, head = self.record.read()
+            expected = measure(state, after_sequence=opened["sequence"])
+            del expected["window"]
+            self.assertEqual(self.call(*command), expected | {"journal_head": head})
+            self.assertNotEqual(first["journal_head"], head)
+            self.assertEqual(self.record.read()[2], head)
+
+    def test_rejects_bad_clock_queries(self):
+        self.arrive()
+        for options, message in (
+            (("--review-clock", "-1", "--as", self.resident), "nonnegative"),
+            (("--review-clock", "0"), "--as"),
+            (("--review-clock", "0", "--as", self.resident, "--tasks"), "accepts only"),
+            (("--review-clock", "10000", "--as", self.resident), "beyond the journal head"),
+        ):
+            with self.subTest(options=options):
+                self.assertIn(message, self.collect(self.start("status", *options), success=False))
