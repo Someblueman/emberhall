@@ -254,15 +254,25 @@ def result(record: Record, job: str):
     metadata = read(path / "job.json")
     if metadata["status"] == "done":
         return read(path / "result.json")
-    if (metadata["argv"][0] == "integrate" and "--inspect" in metadata["argv"] and
-            time.time() - metadata["created_at"] >= INSPECT_REPLY_SECONDS):
-        args = action_args(record, metadata)
-        if args.command == "integrate" and args.inspect:
-            status = "queue-wait" if metadata["status"] == "queued" else "timeout"
-            return {"ok": True, "result": {"run": args.target, "status": status,
-                    "retryable": True, "detail": ("Inspection remains queued." if status == "queue-wait"
-                    else "Inspection is still running; its result is not yet available.")}}
-    return None
+    if metadata["argv"][0] != "integrate" or "--inspect" not in metadata["argv"]:
+        return None
+    wait_seconds = time.time() - metadata["created_at"]
+    if wait_seconds < INSPECT_REPLY_SECONDS:
+        return None
+    args = action_args(record, metadata)
+    if args.command != "integrate" or not args.inspect:
+        return None
+
+    order = (metadata["created_at"], metadata["id"])
+    jobs_ahead = sum(
+        item["status"] != "done" and (item["created_at"], item["id"]) < order
+        for item in jobs(record)
+    )
+    status = "queue-wait" if metadata["status"] == "queued" else "timeout"
+    return {"ok": True, "result": {"run": args.target, "status": status,
+            "retryable": True, "detail": ("Inspection remains queued." if status == "queue-wait"
+            else "Inspection is still running; its result is not yet available."),
+            "wait_seconds": int(wait_seconds), "jobs_ahead": jobs_ahead}}
 
 
 def jobs(record: Record):
