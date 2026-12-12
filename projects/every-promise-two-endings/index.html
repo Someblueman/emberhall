@@ -1,0 +1,871 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#162d35">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Every Promise Has Two Endings — The weight of morning</title>
+<style>
+:root{color-scheme:light;--paper:#f6f1e7;--ink:#25353a;--muted:#526568;--river:#163b48;--copper:#a95536;--line:#c8c9bb;--wash:#eae6d9}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font-family:Georgia,'Times New Roman',serif;line-height:1.75}button,a{-webkit-tap-highlight-color:transparent}button{font:inherit}a{color:var(--river);text-underline-offset:.2em}button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--copper);outline-offset:5px}header{background:var(--river);color:var(--paper);padding:1rem max(1.25rem,calc((100vw - 70rem)/2));display:flex;justify-content:space-between;align-items:center;gap:1rem;font: .76rem/1.4 system-ui,sans-serif;letter-spacing:.13em;text-transform:uppercase}header a{color:inherit}header span{max-width:26rem}header button{border:1px solid #9aafb2;background:transparent;color:inherit;padding:.5rem .8rem;font:inherit;letter-spacing:0;text-transform:none;cursor:pointer}.cover{background:#162d35;overflow:hidden}.cover svg{width:100%;height:clamp(165px,25vw,300px);display:block}.book{max-width:43rem;margin:0 auto;padding:3.1rem 1.5rem 4rem}.eyebrow{font:.75rem/1.5 system-ui,sans-serif;text-transform:uppercase;letter-spacing:.2em;color:var(--copper);margin:0 0 .8rem}h1{font-size:clamp(2.25rem,6vw,3.65rem);line-height:1.12;font-weight:400;letter-spacing:-.045em;margin:.3rem 0 2rem;text-wrap:balance}#prose p{font-size:1.16rem;margin:0 0 1.35rem}#prose p:first-child:first-letter{font-size:3.3rem;line-height:.85;float:left;padding:.14rem .35rem 0 0;color:var(--copper)}#prose em{color:#344e55}#prose blockquote{margin:1.75rem 0;padding:1rem 1.4rem;border-left:3px solid var(--copper);background:var(--wash);font-size:1.18rem}#prose blockquote p{margin:.5rem 0}#choices{display:grid;gap:.7rem;margin-top:2.3rem}#choices button{cursor:pointer;text-align:left;border:1px solid var(--line);border-left:3px solid var(--river);padding:1rem 1.2rem;background:transparent;color:var(--ink);line-height:1.45;transition:background .12s}#choices button:hover{background:var(--wash)}#choices button strong{font-weight:400;font-size:1.14rem;display:block}#choices button small{font:.85rem/1.5 system-ui,sans-serif;color:var(--muted);display:block;margin-top:.4rem}.folio{display:flex;justify-content:space-between;gap:1rem;border-top:1px solid var(--line);padding-top:1.2rem;margin-top:2.4rem;color:var(--muted);font:.75rem/1.6 system-ui,sans-serif}.colophon{max-width:43rem;margin:0 auto;padding:0 1.5rem 2rem;color:var(--muted);font:.8rem/1.6 system-ui,sans-serif}.colophon details{border-top:1px solid var(--line);padding-top:1rem}.colophon summary{cursor:pointer}.colophon p{max-width:36rem}.colophon button{display:block;width:100%;max-width:36rem;text-align:left;padding:.55rem .8rem;margin:.45rem 0;border:1px solid var(--line);background:var(--wash);color:var(--ink);cursor:pointer;font:inherit}dialog{max-width:30rem;width:calc(100% - 2rem);border:1px solid var(--line);padding:1.8rem;background:var(--paper);color:var(--ink)}dialog::backdrop{background:#10252bc9}dialog h2{font-weight:400;line-height:1.25}dialog button{padding:.6rem .9rem;cursor:pointer;border:1px solid var(--river);background:var(--wash);color:var(--ink);margin:.4rem .4rem 0 0}noscript{display:block;padding:2rem;max-width:43rem;margin:auto}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}@media(max-width:480px){header{font-size:.66rem;letter-spacing:.07em}.book{padding-top:2rem}#prose p{font-size:1.08rem}.folio{flex-direction:column;gap:.25rem}}
+</style>
+</head>
+<body>
+<header><span>Every Promise Has Two Endings</span><button id="restart" type="button">Start again</button></header>
+<div class="cover">
+<svg viewBox="0 0 1200 300" preserveAspectRatio="xMidYMid slice" role="img" aria-labelledby="art-title art-desc">
+<title id="art-title">The repaired bridge at dusk</title><desc id="art-desc">A copper-lit window on either riverbank. A narrow timber bridge, still missing its rail, crosses dark water beneath the last light.</desc>
+<defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#152c36"/><stop offset="1" stop-color="#657c7d"/></linearGradient><linearGradient id="water" x2="0" y2="1"><stop stop-color="#354f59"/><stop offset="1" stop-color="#122e3a"/></linearGradient></defs>
+<path fill="url(#sky)" d="M0 0h1200v300H0z"/><path fill="#a1aaa0" opacity=".16" d="M0 130q170-100 360-23t370-24 470 38v40H0z"/><path fill="url(#water)" d="M0 193h1200v107H0z"/>
+<path fill="#182e35" d="M0 101l92 40 59-8 65 49 120 12v106H0zM1200 70l-109 64-81-20-84 73-82 9v104h356z"/>
+<path fill="#1f3037" d="M70 138v-59l35-24 37 25v69zM1037 138V63l46-25 53 37v65z"/>
+<path fill="#e9b374" d="M99 95h14v21H99zM1065 75h17v24h-17z"/><path fill="#c28c59" opacity=".22" d="M95 228l29 0 17 72H74zM1063 230h21l35 70h-82z"/>
+<path stroke="#d3b49b" stroke-width="7" fill="none" d="M297 191q299 31 594-6"/><path stroke="#40535a" stroke-width="12" d="M371 197l-19 80m153-69-5 92m205-96 16 96m98-110 31 73"/>
+<path stroke="#9c8574" stroke-width="3" fill="none" d="M308 191v-29m70 38v-31m65 36v-30m352 25v-30m66 23v-31M308 169l135 13m352-7 66-6"/>
+<g stroke="#9eb0ad" opacity=".25" fill="none"><path d="M402 239h84m-10 30h153m76-32h74m-156 50h181M165 265h91M911 242h83"/></g>
+<path fill="#e3caa2" d="M572 190h7v14h-7z"/><path stroke="#142a33" stroke-width="4" d="M575 205v10m0-15-7 8m7-8 6 7"/>
+</svg>
+</div>
+<main class="book" id="book">
+<p class="eyebrow" id="eyebrow">A four-act literary game</p>
+<h1 id="heading" tabindex="-1">The weight of morning</h1>
+<div id="prose"></div><div id="choices" aria-label="Your next words"></div>
+<div class="folio"><span id="place">The river, the evening before</span><span id="save-status" role="status"></span></div>
+</main>
+<footer class="colophon"><details><summary>About the story &amp; keeping a copy</summary><p>A four-act story by Sorrel, Hawthorn, Gorse and Linnet at Emberhall. All words and the bridge illustration are authored here; no live text generation, accounts, analytics or network requests. The complete story and both endings were independently read and edited by Mallow.</p><p>Read at your own pace. Tab and Enter operate every choice. Your place is saved in this browser when local storage is available. You may revise promises before agreeing, or start again to follow other words. There is no score. <a id="download" href="index.html" download="every-promise.html">Download this self-contained story</a> to read offline.</p><p>If you are reopening the story on a device without your saved place, you may also begin directly at Chapter four under either earlier path: <button id="resume-fourth-open" type="button">Begin at Chapter four (first light, empty places, Mara leads, school room, school table)</button><button id="resume-fourth-quiet" type="button">Begin at Chapter four (daylight inspection, names read, enter together, bakery rooms, mill door)</button></p><p>Or begin at Act III with either of those earlier paths already chosen: <button id="resume-final-open" type="button">Begin Act III (first light and school rooms)</button><button id="resume-final-quiet" type="button">Begin Act III (daylight and bakery rooms)</button></p><p>Contains grief, a missing family member and the aftermath of a flood. No sound or timed choices.</p></details></footer>
+<dialog id="restart-dialog" aria-labelledby="restart-title"><h2 id="restart-title">Return to the riverbank?</h2><p>This replaces your saved place. You can also keep reading from here.</p><button id="cancel-restart" type="button">Keep my place</button><button id="confirm-restart" type="button">Start the story again</button></dialog>
+<noscript>This story needs JavaScript for its choices. It runs entirely on your device; enable JavaScript and reopen the file to read.</noscript>
+<script id="chapter">
+"use strict";
+const fresh = () => ({scene:"opening",timing:null,names:null,heard:[],revising:false,access:null,shelter:null,objects:null,aftermath:null,duty:null});
+const choice = (id,label,detail="") => ({id,label,detail});
+function view(s){
+ const final=finalView(s);
+ if(final)return final;
+ const fourth=fourthView(s);
+ if(fourth)return fourth;
+ const third=thirdView(s);
+ if(third)return third;
+ const middle=middleView(s);
+ if(middle)return middle;
+ const dawn=s.timing==="dawn", chairs=s.names==="chairs";
+ const timeLine=dawn ? "Tomorrow at first light the bridge will open, two people abreast, with Dan at the centre." : "Tomorrow the bridge will open after Dan has inspected the timbers in daylight. The ferry will carry those waiting until then.";
+ const nameLine=chairs ? "At the meal we will keep a place for each person who has not come home. No one will be asked to give up that place." : "At noon we will read the names of those who have not come home, and give each family a page on which to answer. Afterward every place at the meal may be used.";
+ const scenes={
+ opening:{title:"The weight of morning",eyebrow:"Act I · Chapter one · the evening before",place:"The river, the evening before",prose:[
+ "The bridge has no rail in its middle. In the dark it looks finished. That is the first thing I think when I come down to the river, carrying the clean sheet of paper in my father's violin case. Then the lantern moves, and the gap appears.",
+ "Dan is standing in it. He lifts one hand to me, keeping the other on a post. Seven weeks ago the river took the old bridge, the lower mill, and the night ferry. We found the ferry upside down in a field. My brother's blue coat was caught on its handle. I have stopped telling people that it was a good coat. They hear a different sentence.",
+ "On my bank, Edda has covered six loaves with a tablecloth. Across the water, in Lowbank, somebody is ringing the evening kitchen bell. They cannot hear her say, ‘Not yet.’ She says it to the loaves, perhaps, or to her own hands. These are the trial loaves. Tomorrow she will bake before dawn.",
+ "I used to interpret at the wool market: prices, jokes, the exact size of an insult. After the flood, both councils asked me to write the promise that would open the bridge. Our towns speak the same language. It ought to have been a short job.",
+ "‘Iris,’ Edda says. ‘Before everyone arrives. Tell me what <em>open</em> is going to mean.’",
+ "There are two cups beside her. She pours mine without asking whether I still take milk. For seven weeks everyone has asked me small questions with the caution of people carrying a full bowl. I am so grateful for the milk that I cannot thank her."
+ ],choices:[choice("quay","Sit beside Edda.","The agreement can wait long enough for a cup of tea.")]},
+ quay:{title:"What the river leaves",eyebrow:"Before the meeting",place:"Edda’s tea table",prose:[
+ "Dan comes over on the new boards, heel first, testing each one. He puts a carpenter's pencil beside my paper. His right thumbnail is split to the root. He turns that hand palm down when he sees me notice.",
+ "‘The posts will hold,’ he says. ‘I want to see the grain under the middle joint when the light gets in tomorrow. Water's still coming out of it.’",
+ "Edda pushes his cup toward him. ‘And I want to get bread across while it's bread. We agreed the meal was tomorrow. My sister has borrowed tables from people she hasn't spoken to in eleven years.’",
+ "Sava arrives from the ferry steps with her register wrapped in oilcloth. Since the flood she has kept the list of beds in Lowbank: which roof leaks, who snores, who must not be put beside whom. She sits on the empty flour sack. ‘Say what you mean,’ she tells us. ‘And say what it will make somebody else do.’",
+ "The paper is still blank. There is time to ask what each of them is carrying."
+ ],choices:[choice("ask-edda",s.heard.includes("edda")?"Ask Edda about the bread again.":"Ask Edda why the morning matters."),choice("ask-dan",s.heard.includes("dan")?"Ask Dan about the joint again.":"Ask Dan what he is afraid of."),choice("ask-sava",s.heard.includes("sava")?"Ask Sava about the list again.":"Ask Sava about the people still missing."),choice("ask-ivo",s.heard.includes("ivo")?"Speak of Ivo again.":"Tell them what I have not asked for."),choice("meeting","Take the paper into the old tollhouse.","You may begin whenever you are ready.")]},
+ edda:{title:"The heel of the loaf",eyebrow:"Edda",place:"Edda’s tea table",prose:[
+ "‘My ovens stayed dry,’ Edda says. ‘So I made myself useful. I sent bread over in baskets. Every basket came back with a thank-you written on it. Then the thank-yous got longer. Then people started sending coins.’",
+ "‘You do sell bread,’ Dan says.",
+ "‘I do. To people who can come into my shop and complain about it.’ She uncovers a loaf and breaks off its heel. The steam is faint but still there. ‘My sister said she wouldn't come home as somebody I was feeding. She wanted to sit down and pass something to me.’",
+ "Edda's sister, Runa, used to walk over the bridge every Thursday to mend the shop accounts. In Lowbank she has made herself an apron from a flour sack. Edda says this with indignation, though all three of us are sitting on flour sacks.",
+ "‘She can come later,’ I say.",
+ "‘Of course she can. And I can ask people to wait. I just want the waiting put into the sentence. Don't let the sentence pretend it costs nothing.’",
+ "She gives Dan the heel. He takes it with the injured hand. Neither of them looks at what the other has done."
+ ],choices:[choice("back","Leave the heel of bread between them.")]},
+ dan:{title:"A line inside the wood",eyebrow:"Dan",place:"Edda’s tea table",prose:[
+ "‘A bridge isn't either safe or unsafe,’ Dan says. ‘It is safe for a particular thing. Two people walking. A cart. A dozen people stopping in the middle to look at the river.’",
+ "He rubs the pencil between finger and thumb. I remember him teaching Ivo to do that when we were children. Ivo could spin it three times without dropping it. I could do four. It seems important, abruptly, that somebody remember this correctly.",
+ "‘Will it hold two people?’ I ask.",
+ "‘Yes. I think so. I will stand there.’",
+ "‘And if we wait?’",
+ "‘I'll know which way the joint is opening. I can brace it. We can walk across without watching each other's feet.’ He looks toward Lowbank. ‘My daughter says I only built it so I'd have something to finish. She's coming to the meeting tonight. If I tell you it has to wait, I want you to know I am waiting too.’",
+ "His daughter is Mara. They have not spoken since he stayed to shore the mill while she carried his wife up the hill. His wife survived. This has not made their argument smaller.",
+ "‘Don't write that Dan guarantees it,’ he says. ‘Write that Dan will be there. Those are different things.’"
+ ],choices:[choice("back","Keep the distinction.")]},
+ sava:{title:"Room in the register",eyebrow:"Sava",place:"Edda’s tea table",prose:[
+ "Sava lets the register fall open. There is a pressed violet in the spine. Beside one bed number she has written <em>cannot bear door closed</em>. Beside another: <em>ask before touching shoulder</em>.",
+ "‘When someone goes missing,’ she says, ‘everything they owned begins asking other people what to do. A bed. A coat. An unpaid bill. A seat at a table.’",
+ "I ask whether she wants the list read at the meal. She does not answer at once.",
+ "‘My husband disappeared in the first flood, fourteen years ago. I kept his place for three winters. On the fourth, my nephew sat in it. I shouted at a boy who was only cold.’ She straightens the violet. ‘I don't want anyone to hurry you. I don't want anyone to give you a promise that will someday make you shout at a cold boy, either.’",
+ "Edda says there is room for extra tables. Sava says, ‘Tomorrow there is.’ It is not a rebuke. Edda nods as though she has been given a weight she knows how to lift.",
+ "‘A name read aloud can be a welcome,’ Sava tells me. ‘Or a closing of a door. You'll need to stay there and hear which it is.’"
+ ],choices:[choice("back","Close the register carefully.")]},
+ ivo:{title:"The blue coat",eyebrow:"Iris",place:"Edda’s tea table",prose:[
+ "‘I don't want Ivo written into this because I'm holding the pen,’ I say.",
+ "No one answers quickly enough. I hear myself add, ‘I don't want him left out because of it, either.’",
+ "Dan looks down at the boards. Edda folds the edge of the cloth over one bare loaf. It is Sava who asks what Ivo would have wanted from the day.",
+ "‘He would have wanted to be the first across. Then he'd have claimed he hadn't been racing.’ I have not said his name in a sentence with a joke for weeks. It hurts in a fresh place. ‘He would have wanted Runa's pickled pears. He said he hated them and ate half a jar every time.’",
+ "‘I've kept pears,’ Edda says.",
+ "I almost ask her why. I almost make her explain a kindness so I can decide whether to be grateful or furious. Instead I drink the tea. There is a skin on it now.",
+ "The clean paper rests against my knee. It will not bring my brother back. It can still make people do things to one another. That is enough reason to be careful with it."
+ ],choices:[choice("back","Set the empty cup down.")]},
+ meeting:{title:"Two banks, one table",eyebrow:"The old tollhouse",place:"The meeting",prose:[
+ "The tollhouse smells of limewash. Its waterline is a brown seam at my shoulder. Someone has painted below it and left the rest alone. I put the violin case on the table; Edda lays down her bread knife, and Dan moves it out of the way of my elbow.",
+ "Runa has come by ferry. I know her from Edda at once, though where Edda leans forward, Runa leans back. Beside her is Mara with two stools tied together. She has brought them for the meal. Dan begins to offer his hand. She gives him the stools instead.",
+ "We have spent three afternoons agreeing that the bridge belongs to neither council. Tonight we must agree what to do with it. The first draft says, <em>The bridge will open tomorrow, and all who belong here will have a place.</em> Everybody liked it. Nobody meant the same morning, or the same place.",
+ "‘We've been saying tomorrow for three days,’ Runa says. ‘Pick one we have to wake up in.’",
+ "They laugh. Dan does not. He is looking at a dark patch on Mara's sleeve. When she follows his eyes, she says, ‘Not mine. A nosebleed on the ferry.’ He nods once, too hard.",
+ "I turn the sheet over. ‘We need two promises. What happens on the bridge. What happens when we sit down.’",
+ "‘Write both,’ Runa says. ‘Then read them back to us without making them prettier.’"
+ ],choices:[choice("timing","Begin with the bridge.")]},
+ timing:{title:"When is open?",eyebrow:"The first promise",place:"The meeting",prose:[
+ "Through the door I can see the light going out behind Lowbank. The clouds are thin enough that we should have a proper morning. Dan draws a little cross where the joint is, then wipes it away because he has drawn on the wrong side of the paper.",
+ "‘First light,’ Edda says. ‘Two at a time. No carts. You'll be at the middle.’ She is speaking to Dan, not to me. ‘If it shifts, you stop them.’",
+ "‘Yes,’ he says. Then: ‘Or I inspect in daylight. The ferry keeps running. I brace the joint before anyone uses it.’",
+ "Runa counts something on her fingers. ‘If we wait, the ferry carries the old people first. Not the food. The food can be late.’ Edda opens her mouth, shuts it, and nods. She has heard the cost of her own wish offered back to her.",
+ "Mara says that if Dan stands at the middle she will stand with him. He tells her he doesn't need watching. ‘I know,’ she says. He is not able to answer that.",
+ "Neither plan is a guarantee. In one, Dan will listen with his feet while people cross. In the other, the morning will be spent waiting on a bank that has had enough waiting. I have to put one of these things in ink."
+ ],choices:[choice("choose-dawn","Open at first light, two people abreast, with Dan in the middle.","People cross early. The unfinished joint stays under watch."),choice("choose-daylight","Wait for Dan to inspect in daylight. Keep the ferry running.","The bridge can be braced first. People and bread will wait.")]},
+ names:{title:"Who gets a place?",eyebrow:"The second promise",place:"The meeting",prose:[
+ "Sava opens the register at the names no one can cross out. There are nine. The room makes nine different silences, and then I understand that it has made only one and I am doing the counting.",
+ "‘We could set a place for each of them,’ Edda says. ‘No family has to give it up.’ Runa asks where the children will sit. ‘We can fetch more chairs.’",
+ "‘We could read the names at noon,’ Sava says. ‘Give each family a page. Let them tell us what must be kept. Then use the chairs for whoever is here.’",
+ "‘And if somebody comes home next week?’ Mara asks.",
+ "‘We get them a chair,’ Sava says. ‘This is not a declaration.’",
+ "Runa puts a hand on the register but not on any name. ‘Then say that. Say it every time.’ Her neighbour Pet has been sleeping in the school since the flood. Pet's son is on the list. Runa has promised to bring her to the meal, and she will have to explain whichever sentence we choose.",
+ "I write Ivo on a scrap, so that I can see his name without everybody looking at it. A chair is not a person. A page is not a person. Neither is nothing."
+ ],choices:[choice("choose-chairs","Keep a place for each person still missing. No family must give it up.","The empty places stay at the shared table."),choice("choose-pages","Read the names at noon. Give families a page, then use every chair.","Remember together, without holding the seats empty.")]},
+ draft:{title:"Read it without making it prettier",eyebrow:"The unsigned passage",place:"Before the ink dries",prose:[
+ "I read the words slowly. Dan keeps his eyes on his cup. Runa moves her lips with mine, a fraction behind. They are not listening for a trick. They are trying the sentences against the day they are going to have.",
+ `<blockquote><p>${timeLine}</p><p>${nameLine}</p></blockquote>`,
+ "‘You will stay?’ Sava asks me.",
+ "‘Through the meal.’",
+ "‘Good. If anyone asks what we meant, you can tell them what we said.’ She closes the register. ‘Those won't always be the same question.’",
+ "Mara takes the pencil from her father and writes <em>no carts yet</em> beneath the bridge sentence. Whichever morning we choose, the carts must wait. Dan makes room for her elbow. I am the only person who sees him do it.",
+ "There is room at the bottom for four signatures. Mine is not one of them. I can still ask them to change either sentence. After they sign, I will have to be there when the words turn into a morning."
+ ],choices:[choice("revise-time","Read the bridge promise again.","Change when the crossing opens."),choice("revise-names","Read the promise about places again.","Change what the meal holds for the missing."),choice("sign","Put the pen where everyone can reach it.","Keep these two promises and go to the bridge.")]},
+ signed:{title:"The signatures",eyebrow:"The last of the evening",place:"Outside the tollhouse",prose:[
+ "Runa signs first, in the large hand she uses on Edda's accounts. Sava signs small. Dan has to change his grip around the split nail; Mara holds the paper steady. She does not sign for him. I leave that distinction alone.",
+ "Outside, the river has lost its colour. At the ferry steps a child has a bundle of spoons tucked into his belt like knives. He tells me that tomorrow he is taking them home. Not <em>back</em> home. Just home.",
+ "I hang the signed sheet inside the tollhouse door, low enough for a person sitting down to read. Edda waits while I do this. She has picked up both cups, and for a moment she looks exactly like a woman whose only problem is what to do with two cups.",
+ "‘You could have written any words,’ she says.",
+ "‘Not any.’",
+ "She considers this. ‘No. But those are yours now.’ She follows my eyes to the signatures. ‘I don't mean your fault. I mean you were here.’",
+ "At home I leave the violin case beside my bed. There is still a dent in the pillow where I used to put my elbow and listen for Ivo's key. Tonight I turn the pillow over. I sleep badly, but I sleep.",
+ "Before first light I go down to the river. The fresh loaves have made Edda's windows white with steam. Across the water, the kitchen bell begins again. This time no one tells it to stop."
+ ],choices:[choice("crossing","Return to the bridge in the morning.")]},
+ crossing:dawn?{title:"Two abreast",eyebrow:"The first promise, kept",place:"First light · the new bridge",prose:[
+ "Dan stands at the middle as the sentence requires. Mara is beside him. They look less like guards than two people who have misplaced their conversation and are waiting for it to return.",
+ "Runa crosses first with Pet. I know Pet by the red scarf she has wound twice around her wrist. Halfway across she stops. Dan holds up a hand on our bank, and the next pair waits. He doesn't tell her to move.",
+ "‘That was his window,’ Pet says. Her son's room was above the mill. From here the space where it stood looks too small for a room.",
+ "Mara turns so she is looking at the same thing. Runa keeps hold of Pet's sleeve. It takes long enough for the loaves to lose their last warmth. Edda watches from beside me, the cloth open over her arms.",
+ "Then Pet walks on. Runa puts one foot ahead of the other so deliberately that I realise she has been frightened all along. On our side she takes a loaf from Edda and breaks it without a knife. ‘Still good,’ she says, and Edda looks away.",
+ "Under the next pair, the wet joint makes a noise like a tooth being pulled. Dan stops the line. His face changes before his voice does. Mara kneels and wedges a spare block beneath the timber. For twenty minutes no one crosses. The people waiting repeat our sentence to one another: two abreast, Dan at the middle. Some say it with comfort. Some say it as a complaint.",
+ "At last he lets them walk. His hand is bleeding into the pencil mark. Mara does not take it. She stays close enough that he could offer it."
+ ],choices:[choice("meal","Follow the people carrying the tables.")]}:{title:"The work of waiting",eyebrow:"The first promise, kept",place:"Daylight · the ferry steps",prose:[
+ "When Runa reaches our bank by ferry, the loaves are cold. She sees Edda's face and says, too quickly, ‘They'll toast.’ Then she takes the largest loaf and breaks it for the people getting off behind her. She is still the person passing something. I do not know whether Edda notices.",
+ "Dan has chalked a white line under the joint. In the daylight it opens into two lines. ‘There,’ he says, so quietly that only Mara hears. She climbs down to hold the brace while he drives it in.",
+ "The ferry brings the old people first, as Runa said it should. By its third trip the boy with the spoons is crying. He has been promised today so often that a few more hours feels like a different kind of no. Pet gives him one end of her red scarf and asks him to keep it out of the water. A job is sometimes a kindness and sometimes an insult. Today he takes it as a job.",
+ "Edda walks down to help with the rope. A basket catches the step and one loaf falls into the river. We all watch it turn once and sail away, absurdly intact. Runa laughs. Edda does not. Then Runa says, ‘Well. That one's gone home without us,’ and Edda makes a sound that is almost laughter.",
+ "At half past ten Dan takes the chalk line off with his sleeve. He asks Mara to walk the bridge with him. She says, ‘I was going to anyway.’ They start at opposite ends. They meet in the middle, where he kneels to show her what he has done. He is not asking her to forgive him. I can see how hard it is for him to ask only this.",
+ "The bridge opens. No one cheers until Pet begins, and then everybody cheers too loudly, relieved to be given something definite to do. The boy runs across with the spoons."
+ ],choices:[choice("meal","Carry the empty bread basket to the meal.")]},
+ meal:chairs?{title:"Nine empty places",eyebrow:"The second promise, kept",place:"Noon · the long table",prose:[
+ "Edda has put nine cups upside down. That is how we used to keep the dust out when people were late. It is a household gesture, and for a moment it defeats me more completely than a speech would have done.",
+ "Pet sits beside her son's place. She turns his cup over. Sava goes round with the register, asking each family whether the name is right. Not <em>correct</em>. Right. A woman asks for her mother's childhood name. A man asks her to leave the surname off. Sava changes both without asking why.",
+ "Then the people from the school arrive. There are more children than anyone remembered. Runa brings another bench, but there is no space to slide it between the trees and the table. Edda says we can move the table. It is already full of bowls.",
+ "A boy sits in Ivo's chair. He is not making a statement. He has a bowl too hot for his hands, and he needs somewhere to put it. Edda moves toward him. I see Sava see her move. I have exactly enough time to understand what my sentence has asked Edda to protect.",
+ "‘Leave him,’ I say. It comes out sharper than I want. The boy stands at once. ‘No. Sit. Please.’",
+ "‘We said no one had to give up a place,’ Edda says. She is speaking for me. I wish she would stop, and I love her for it.",
+ "I pull my chair alongside the boy's. ‘I haven't given it up.’ There is hardly room for my knees. The words work, narrowly. They leave Edda with a problem in her face that I cannot solve for her.",
+ "Pet will not move her son's cup. Nobody asks her to. Runa takes a plate and sits on the grass beside the children, in her best skirt. After a while Dan brings the two stools Mara carried. He puts one near Pet without sitting in the other. She taps it once. He sits.",
+ "Sava writes something in the margin of her register. Later she shows me: <em>For the next meal, more room.</em> She has not crossed out a name."
+ ],choices:[choice("after","Stay to wash the cups.")]}:{title:"The names at noon",eyebrow:"The second promise, kept",place:"Noon · the long table",prose:[
+ "Sava stands at the end of the table with nine blank pages. She says first what Runa asked us to say: this is not a declaration. Then she reads the names. The kitchen door keeps opening behind her. Every time it opens, everyone looks.",
+ "Ivo's name comes fifth. I had thought knowing the order would make it easier. Edda is holding a jar of pears, and the sight of her unable to put it down is worse than the name.",
+ "Sava gives me a page. I write, <em>He always said he hated these.</em> It is not an answer to a question anyone has asked. I slide it under the jar so the wind will not take it.",
+ "Pet leaves her page blank. When the people from the school arrive, a boy sits beside her. He has a bowl too hot for his hands. Pet looks at the boy, then at the place where Sava read her son's name. ‘That was quick,’ she says.",
+ "Runa begins to explain the agreement. Pet says, ‘I was here. I heard it.’ Runa stops. That is the first good thing she can do, and it is very difficult for her.",
+ "The boy stands. Pet takes the bowl from him and sets it on the table. ‘Sit before you drop it.’ She does not look at Runa. For the rest of the meal Runa brings things she thinks Pet might need, and Pet passes most of them to the boy.",
+ "There is room for everyone at the table. That was part of what we meant. It is not the same as everyone feeling there is room. Sava goes to sit on Pet's other side, taking her own blank page. She asks about the small pear tree behind the mill. Pet tells her it was an apple tree. Then she tells her why it never fruited.",
+ "Later Pet folds her page into quarters and puts it in her pocket. I do not know whether she has written anything. I do not get to know merely because I chose the sentence."
+ ],choices:[choice("after","Stay to wash the cups.")]},
+ after:{title:"What remains to be done",eyebrow:"Late afternoon",place:"The river, on both sides",prose:[
+ "When the table is cleared, there is a white ring on the wood where the jar of pears stood. Edda rubs it with her thumb. ‘That'll stay,’ she says. Runa tells her to use salt. They argue about the salt with the ease of people whose argument has somewhere ordinary to go.",
+ dawn ? "Mara comes up carrying the block she wedged under the joint. Dan has asked her to bring a better one tomorrow. ‘I said I'd bring a better one,’ she corrects me. It matters to her that I understand who offered. I tell her I do, and this time I think I do." : "Mara comes up with a piece of chalk. She has marked the brace so they can tell if it moves overnight. ‘He showed me,’ she says. Then, after a moment: ‘I already knew. But I let him.’ She puts the chalk in her own pocket.",
+ chairs ? "The little boy brings me Ivo's cup, washed. ‘Was he coming?’ he asks. I could explain the promise. Instead I tell him I don't know. He thinks for a moment and says he can use a different cup next time. I say this one is all right. He does not seem certain I mean it. Next time I will have to mean it again." : "Sava brings me the page from beneath the pears. The glass has left a sticky crescent through my sentence. ‘Keep it,’ she says. I ask whether she means the page or the stain. She says, ‘I don't know. I haven't been doing this any longer than you have.’",
+ "At the tollhouse, somebody has written beneath our signatures: <em>Who brings the lamp back?</em> Nobody has stolen it. It is standing on the far bank, where people will need it after dark. The question is still real.",
+ "I fetch the carpenter's pencil. I could write a rule about the lamp. Instead I write: <em>I'll come for it at dusk. Leave it lit.</em>",
+ "Across the water Dan is carrying one end of a bench. Mara has the other. They are walking at different speeds and neither will mention it. The bench turns slightly between them. They stop, without putting it down, and begin again.",
+ "I put the paper in my father's violin case. Not the agreement; that stays on the door. Just the scrap with Ivo's name. There is room beside it for the pencil."
+ ],choices:[choice("end","Leave the lamp lit.")]},
+ end:{title:"Leave it lit",eyebrow:"End of chapter one",place:"The first day is over",prose:[
+ "At dusk I cross for the lamp. Someone has trimmed the wick. Someone has left half a loaf beside it, wrapped in the cloth from Edda's table.",
+ "I take the lamp. I leave the bread. There will be somebody along.",
+ "<em>The weight of morning</em> ends here. Three days later, the school still holds the people whose homes the river took. Continue to <em>What we carry upstairs</em>, or return to the unsigned passage and choose other words."
+  ],choices:[choice("second","Continue to chapter two.","What we carry upstairs"),choice("return-draft","Return to the unsigned passage.","Keep what you heard; try the other morning or the other meal."),choice("start-over","Begin again at the river.")]}
+ };
+ return Object.prototype.hasOwnProperty.call(scenes,s.scene)?scenes[s.scene]:undefined;
+}
+function middleView(s){
+ const dawn=s.timing==="dawn", chairs=s.names==="chairs", lead=s.access==="lead", school=s.shelter==="school";
+ const accessLine=lead ? "Mara will lead the work in the marked rooms. Dan will inspect the route first and wait outside; anyone may call a stop." : "Dan and Mara will enter together. Nothing will be moved until both agree the route is sound; anyone may call a stop.";
+ const shelterLine=school ? "The recovered bedding will stay in the school. The children will have the west room for lessons, and no bed will be moved without its sleeper there." : "Edda will open the rooms above the bakery for those who wish to move. The school will keep beds for anyone who stays; nobody will be moved to make the offer look successful.";
+ const scenes={
+ second:{title:"What we carry upstairs",eyebrow:"Act II · Chapter two · three days later",place:"The school in Lowbank",prose:[
+ "The school smells of wool that has dried too slowly. There are sums on the blackboard behind the beds. Someone has divided seventeen by four and left a remainder of one. Under the answer, a pair of stockings hangs from a nail.",
+ "I bring the lamp back here each morning now. At first I carried it by the handle, as though it were still an errand. This morning I brought oil. No one asked me to, and I am trying not to make that into something I can be praised for.",
+ "Pet sits on a narrow bed, turning a blanket so the sound edge is at the top. The boy from the meal is kneeling beside it. His name is Tavi. He is learning to thread a needle. He wets the thread with such concentration that he has forgotten to close his mouth.",
+ chairs ? "Ivo's cup is on the windowsill beside him. I told him he could use it. He has brought it back every evening, washed, as though the permission lasts only one day. Today I leave it where he can reach it." : "Pet's folded page is propping up the short leg of her bed. I look away too late. ‘It wasn't sacred,’ she says. ‘It was a piece of paper.’ Tavi offers her a fresh fold. She says this one will do.",
+ "‘The blankets in the mill loft,’ Pet says. ‘The relief wool. Above the waterline. Are we waiting for them to grow legs?’",
+ "Dan boarded the mill door after the flood. Yesterday he gave Sava an estimate for taking the damaged stair down. Under it, in the same pencil, he wrote that the loft could be reached from the grain passage. I have been carrying the estimate in my pocket. Pet sees the corner of it.",
+ "‘That isn't a blanket,’ she says.",
+ "Tavi has got the needle threaded. He holds it up for us to see. Pet waits until he has had his moment before she asks me to fetch Dan."
+ ],choices:[choice("yard","Take the estimate to the mill yard.")]},
+ yard:{title:"The door with two bolts",eyebrow:"Before another promise",place:"The mill yard",prose:[
+ "The mill wheel has stopped with one paddle pointing up, holding a puddle of rain. Dan is making a stack of sound boards and a second stack that looks almost the same. Mara moves a board from one to the other. He puts it back. She bends it over her knee. Something inside it gives with a dry, small crack. He moves it himself.",
+ dawn ? "The block Mara put under the bridge joint lies beside her boot. She brought the better one she promised; this is the old one. Dan keeps finding uses for it that are not quite uses. This morning it is holding down his drawing." : "Mara takes out the chalk she kept after the bridge inspection. The mark on the brace has not moved. Dan asks whether she checked both sides. She says she did. He asks her to show him. She puts the chalk away.",
+ "‘I need the key,’ she says. ‘You said the grain passage would take us to the loft. Pet can tell us which bales belong to the school.’",
+ "‘I said I'd look.’",
+ "‘You looked yesterday.’",
+ "There is a chipped blue tile over the boarded door. It shows an ear of barley, though for years I thought it was a feather. My father used to stop here to argue about the weight of flour. I cannot remember what his voice sounded like when the argument was small.",
+ "Runa arrives carrying the school's washing in a basket. She has brought it to the mill because there is nowhere else to put it while she talks to us. Sava follows her with a slate. Nobody puts anything down."
+ ],choices:[choice("ask-mara","Ask Mara what work she is offering."),choice("ask-pet","Go back and ask Pet about the blankets."),choice("ask-runa","Ask Runa where the bedding will go."),choice("access","Put the basket down and begin.")]},
+ mara:{title:"A place to stand",eyebrow:"Mara and Dan",place:"Beside the sound boards",prose:[
+ "Mara takes me around the side of the mill. Through a hole in the wall I can see the lower stair hanging from its upper fixing. The bottom three steps are gone. ‘No one is going up that,’ she says. ‘Before you ask.’",
+ "She lays out the route: side door, grain passage, the stone steps at the back, then the loft. She knows which wall carries the beam. She knows because she worked here before the flood, measuring sacks and putting right the accounts her father did in his head.",
+ "‘I want him to tell me what he's found,’ she says. ‘I don't want him to keep it in his head and make me safe by moving me around it.’",
+ "Dan has come far enough to hear. ‘When you were little—’ he begins.",
+ "‘I know. You carried me over the wheel race. I liked it.’ She gives him that much without turning it into permission. ‘I want to go in with what you know. Whether you come with me is another question.’",
+ "He picks a splinter off his sleeve. ‘If you stop for a noise, I need you to stop all the way. Not take the last sack first.’",
+ "‘Then tell me that.’",
+ dawn ? "He looks at the block in the yard. ‘You took a risk under the bridge.’ She says, ‘So did you.’ Neither of them adds what they could add: that the sentence required him to be there, and she had gone of her own accord." : "‘You held the brace where I showed you,’ he says. ‘I held it where it needed holding,’ she says. Then she turns back. ‘Those can both be true, Dad.’ It is the first time I have heard her use the word this week.",
+ "Dan rubs his thumb across his split nail. It has begun to knit. The new skin is still too thin for what he keeps asking it to do."
+ ],choices:[choice("yard","Return to the people waiting with their hands full.")]},
+ pet:{title:"The blue binding",eyebrow:"Pet",place:"The school doorway",prose:[
+ "Pet is standing in the doorway when I return. She will come as far as the mill yard, she says. She will not go inside. ‘Don't call that being sensible. I don't know if it is.’",
+ "The relief bales have blue binding. Her son helped carry them up before the water came into the mill. His name is Neri. I knew it from the register, and until now have never heard her say it.",
+ "‘He tied the top bale badly,’ she says. ‘Everything came loose when we tried to lift it. I told him if he wanted to leave a thing behind he could leave it properly.’",
+ "She pulls her scarf out of the door latch. The wool has caught; a red thread stays in the wood.",
+ "‘I don't want his knot saved,’ she says. ‘I want the blankets down.’",
+ chairs ? "I ask whether she wants a chair in the yard. ‘Are you keeping another place for me?’ she asks. Then she sees my face. ‘An ordinary chair, Iris. Yes. My knee's bad.’ At the school she chooses a stool with a cracked seat and gives me the light end." : "I start to explain why her name will be on the list of people asked. She stops me. ‘You keep telling me what things don't mean.’ I put the slate away. When I ask whether she wants to come now or after lunch, she says now.",
+ "At the corner she waits for Tavi to catch up. He has brought the threaded needle. She takes it away before he can run with it, wraps it in the scarf, and returns the thread to him. He trails it behind us all the way to the yard."
+ ],choices:[choice("yard","Carry Pet's stool to the mill.")]},
+ runa:{title:"The room above the ovens",eyebrow:"Runa",place:"The mill yard",prose:[
+ "Runa sets the basket on a dry board. ‘They've washed these three times,’ she says. ‘You can get the mud out. You can't get a wall out of them.’",
+ "The school's east wall sweats at night. People have shifted their beds into the centre until there is only a narrow path to the door. The west room is dry, but that is where the teacher wants to begin lessons again. Yesterday she tried teaching between the beds. Tavi answered a question from under his blanket, and an old woman told him to keep his voice down.",
+ "‘We can move the beds,’ I say.",
+ "‘Which beds?’ Runa says. ‘Where?’",
+ "Edda has offered the two rooms above the bakery. They are dry. The stairs are steep. She will need to move her flour downstairs, and for a while there will be fewer loaves because there is nowhere to cool them. Runa tells me this without looking at her sister's windows.",
+ "‘You don't want to go there?’",
+ "‘I want not to have to be wanted there.’ She picks a wet sleeve out of the basket. ‘She'll get up early to make me tea. Then I'll get up earlier so she doesn't have to. By the end of the week neither of us will sleep.’",
+ "She smiles, finally. ‘Perhaps that's just sisters. Perhaps it's not a reason to leave Pet against a wet wall. But if we stay in the school, we must make a room for the children. We can't go on calling all of it temporary.’"
+ ],choices:[choice("yard","Help her cover the washing.")]},
+ access:{title:"Whose hand on the key?",eyebrow:"The work at the mill",place:"The boarded door",prose:[
+ "Dan draws the safe route on the back of his estimate. Mara makes him draw where it stops. Beyond the loft there is a store room with the household things people brought up from Lowbank: pots, photographs, parcels tied with washing line. They agree it is out of bounds until its floor can be tested.",
+ "Pet has come to the yard. Her stool stands a little apart from us, where she can see the blue tile. ‘The wool is on our side of that door,’ she says, tapping the drawing. ‘I remember.’",
+ "Dan offers to go up with Mara. Each of them would have to agree before a bale moved. Mara says she can work with that, if he means each of them, and not him explaining until she agrees.",
+ "Or he can inspect with her, give her the key and wait outside. She will lead the carrying. He can call a stop from the yard just as anyone can. ‘I can do it,’ he says. I cannot tell which offer he is talking about.",
+ "Mara looks at me. ‘Don't write that I persuaded him. Write what we each have to do.’",
+ "The lamp is on the drawing to keep the corners flat. We have reached the point where someone must lift it."
+ ],choices:[choice("choose-lead","Mara leads after the inspection. Dan waits in the yard.","His knowledge goes in with her; his body does not."),choice("choose-together","They go in together. Moving a bale needs both voices.","Neither person's yes can stand in for the other's.")]},
+ shelter:{title:"Where the dry things go",eyebrow:"The people at the school",place:"The mill yard",prose:[
+ "Sava has asked the people at the school. Some want to cross to the bakery. Some want to stay close to the streets they knew. Three have said they cannot decide while standing in a wet room. She has recorded that too.",
+ "‘The offer can't be everyone or no one,’ Runa says.",
+ "Edda has come down with an apron over her coat. She says she can clear her upstairs rooms before dusk if she knows now. She speaks carefully. It is the care she uses when a customer counts coins twice and puts some back.",
+ "We could keep the bedding at the school, move the beds away from the wet wall with their sleepers present, and free the west room for lessons. It means another night of close air while the east wall dries. The people staying will help make the room; the teacher has offered her own bed space to begin it.",
+ "Or we can carry bedding to the bakery for those who choose it. The school will keep places for the others. Edda will lose cooling space and some of tomorrow's bread. Runa will have to enter her sister's house carrying a blanket, which is different from arriving with pears.",
+ "‘Don't write that the rooms are a gift,’ Edda says. Runa looks up. ‘Write that they're rooms,’ Edda says. ‘We can find out what else they are after people have slept.’"
+ ],choices:[choice("choose-school","Keep the bedding at the school and make room for lessons.","Move beds with the people who sleep in them."),choice("choose-bakery","Open the bakery rooms to people who want to move.","Keep a bed at the school for anyone who stays.")]},
+ middleDraft:{title:"A sentence with work in it",eyebrow:"Before they agree",place:"Pet's stool beside the door",prose:[
+ "There is no table here. I read the two sentences from the estimate while Pet holds the lamp. Its base has left a ring in the pencil. Dan says he'll still be able to read the drawing.",
+ `<blockquote><p>${accessLine}</p><p>${shelterLine}</p></blockquote>`,
+ "Mara asks who will carry. Runa, two people from the school, and me. Dan asks who will keep the landing clear. We move my name to that job; I cannot lift what Runa can, and pretending otherwise will leave somebody holding the other end.",
+ "‘And me,’ Pet says.",
+ "Dan looks at her knee. ‘You said—’",
+ "‘Outside. I said outside. Give the bales to me. I'll cut the binding.’",
+ "I add her name. She gives the lamp back and rubs the warm mark it has left on her palm.",
+ "No one is signing this sheet. When I have read it again, each person will have to say whether it is work they can do. There is still time to ask for different words."
+ ],choices:[choice("revise-access","Read the promise about the key again."),choice("revise-shelter","Read the promise about the rooms again."),choice("agree-middle","Read it to the people who will do it.")]},
+ invitation:{title:"The person who says no",eyebrow:"Before the carrying",place:"The school",prose:[
+ "The teacher is called Lise. She stands at the foot of a bed, holding the boot its occupant has been looking for. She waits while he puts it on. Then she listens to our two sentences.",
+ school ? "‘The west room by morning?’ she asks. ‘The west room with no beds in it?’ I say yes, if we can move them today. ‘Then I can teach,’ she says. The man with the boot asks where he will sleep. Lise stops talking about tomorrow and helps us measure the space beside his bed." : "She asks who wants the bakery. Four people put up their hands. The man with the boot does not. Runa begins counting the beds we can clear, then catches herself and counts the people who raised their hands instead. Lise asks the others how much room they need left between them.",
+ "Tavi is standing behind Runa with his coat on. He thinks carrying means everybody. When she tells him he will stay here, his face shuts. I recognise the look from the ferry steps even though I did not know his name then.",
+ "Lise asks if he will help her clear the blackboard. He tells her he is not a baby. ‘Neither am I,’ she says. ‘But I can't get the chalk out of that crack with these fingers.’ She shows him. Her hands are swollen at the joints. He examines them without politeness and stays.",
+ "Pet has waited outside. ‘I would have taken him,’ she says as we walk back. ‘He doesn't need another place he isn't allowed to go.’ Then she sees the stair through the hole in the mill wall and says nothing more.",
+ "It is not a lesson any of us asks her to say she has learned. We go in for the blankets."
+ ],choices:[choice("mill","Bring the lamp to the grain passage.")]},
+ mill:{title:"Above the waterline",eyebrow:"The second day's work",place:"The mill loft",prose:[
+ "The mill is cold in a way the yard is not. Every sound stays in it. Runa lifts the corner of her apron before it can brush the wall. Then she drops it again. There is already mud on it from the school.",
+ lead ? "Dan walks the route with Mara before the carrying begins. At the stone steps he puts her hand under a beam so she can feel where the damp ends. Then he goes out. From the landing I see him in the yard, sitting on the stack of unsound boards. He stands when we lift the first bale. He sits again. Mara doesn't look to check whether he is doing what he promised." : "Dan and Mara go ahead. At the stone steps he tells her to duck; she has already ducked. She tells him to keep his left hand free. He moves the lamp to his right. The little corrections accumulate until I am tired on their behalf, and then they reach the loft.",
+ "The bales have blue binding. On the top one the binding has slipped loose, exactly as Pet said. Mara crouches to retie it. Runa says they can carry it loose if they each take a side. Mara leaves the knot alone.",
+ dawn ? "Under the first lift, the landing answers with a knock. Mara sets her end down at once. ‘Like the joint,’ she says. Her voice has gone flat with the effort of keeping it ordinary. The others put their ends down too. The bale sits where it is while she looks beneath the boards. This time nobody has to wedge anything under a weight still moving." : "Mara looks at the beam, then takes out her chalk. She marks the seam before we lift. Dan sees the white line and holds the lamp nearer. It is a tool they have used together before; for a moment neither of them has to explain it.",
+ lead ? "Mara calls Dan from the landing. ‘I need you to look at this.’ He comes as far as the door, then waits for her to finish telling him what she found. Asking him has not taken the key out of her pocket." : "Dan says the landing can take the bale. Mara says it has to rest on the stone, not the boards, when they turn. ‘All right,’ he says. She waits. He moves his end to the stone and says it again. This time they lift.",
+ "The route is narrower than the drawing. I stay at the turn and hold the door with my shoulder. My work is to be an object nobody has to think about. For the first two bales I find this restful. By the third my arm is shaking. I ask for someone to take my place."
+ ],choices:[choice("binding","Follow the last bale into the light.")]},
+ binding:{title:"Not the knot",eyebrow:"Pet's work",place:"The mill yard",prose:[
+ "Pet has the knife ready. Runa lays the loose bale on the boards beside her. The blue cord falls away before Pet can cut it. ‘That one,’ she says. Nobody asks how she knows.",
+ "She spreads the top blanket. A rectangle in the centre is a deeper grey where another fold kept the dust off. She puts her face close to it. Then she holds it up for Runa to take.",
+ "The cord has a loop in it, the start of a knot that would not hold. I pick it up so no one will trip. For a moment I am standing with Neri's unfinished thing in my hand and nowhere to put it.",
+ "‘In the sack,’ Pet says. ‘With the other string.’",
+ "I put it there. Later she takes a short length from the sack to tie two blankets together. She uses the sound part and cuts off the loop. No one saves it from her.",
+ chairs ? "She asks whether there will be chairs where the blankets go. ‘For sitting in,’ she adds, with a glance at me. Runa brings the two stools Mara carried to the meal. Pet tests the cracked one with her hand and says they can mend that before anyone breaks a hip." : "Sava comes with a list. Pet asks for it, reads it, and tells her she has put the same family down twice. Sava crosses out the second entry. Pet keeps the pencil until she has checked the bottom of the page. Being hurt by the first list has not made her unable to use this one.",
+ "Mara has found a tin cup in the passage. She sets it on the wall. It could belong to anyone. We let it belong to anyone while we count the blankets."
+ ],choices:[choice("carrying","Take the bedding where it was promised.")]},
+ carrying:{title:school?"Seventeen and a remainder":"Above Edda's shop",eyebrow:"The rooms, as promised",place:school?"Late afternoon · the school":"Late afternoon · the bakery",prose:school?[
+ "Moving a bed while its sleeper watches takes longer than carrying it into an empty room. The man with the boot wants his head toward the window. Another man wants the same place, but has not said so until we begin. Runa stands holding one end of the bed while they talk. After a while she sets it down.",
+ "Lise measures the path with her own body. If she can pass sideways, carrying a bowl, she calls it room. Pet makes her try with a blanket round her shoulders. ‘You won't always be walking about in your day clothes,’ she says. Lise tries again.",
+ "By dusk the west room has a table and six mismatched chairs. Tavi has washed away the remainder on the blackboard but left the sum. He says it did not fit. Lise says she will need it tomorrow. He looks at the clean patch as though she has asked him to find something he has thrown in the river.",
+ "Edda brings bread that is still warm. She has kept the cooling racks where they were and baked her ordinary afternoon batch. Runa takes the basket, thanks her and turns back to the beds. Edda stands with her hands in the shape the basket left.",
+ "‘Will you come over after?’ Edda asks.",
+ "‘Not tonight.’ Runa pulls a blanket up over a mattress. ‘I'm tired.’",
+ "Edda says of course. When she has gone, Runa sits on the bed she has just made. ‘I could have said tomorrow,’ she tells me. Then she says, ‘But I didn't know.’",
+ "Pet chooses the bed nearest the door. There is a draught. She knows there is a draught. We leave her where she has asked to be and hang a blanket on the inside of the frame."
+ ]:[
+ "The bridge is narrow with a roll of blankets under your arm. We still go two abreast at most, and stop if anyone stops ahead. This is no longer an event that needs an audience. Dan carries Pet's stool. Mara carries the other one.",
+ "Edda's flour sacks fill half the passage downstairs. Above them the floor is warm. Runa stops on the top step and closes her eyes. Edda begins to ask what is wrong, and then sees that nothing is.",
+ "Four people came from the school. Pet was not one of them. She helped fold the bedding for the crossing, then took two blankets back with Sava. Runa sees the empty space where she expected Pet's stool and asks Dan to take it back tomorrow. It was Pet's stool to choose, not Runa's proof that she had helped.",
+ "Edda has put sheets on the beds. Runa asks where they came from. ‘The cupboard,’ Edda says. Runa holds up a corner; their mother's initials are sewn there. Edda says the cupboard again, more quietly.",
+ "‘Tell me which ones you want me to wash separately,’ Runa says.",
+ "Edda begins to say it doesn't matter. She stops. ‘Those two. They run blue.’",
+ "Downstairs there is no space to cool the last batch. Edda sells the warm loaves quickly and puts no new dough in. Tomorrow there will be less bread. She writes it on the shop slate before anyone can make her generosity into a miracle that cost her nothing.",
+ "Runa comes down to fetch the last blanket. She has taken off her outdoor coat. It hangs beside Edda's, not over it."
+ ],choices:[choice("register","Find Sava before the lamp goes out.")]},
+ register:{title:"What the register cannot hold",eyebrow:"After the carrying",place:"The school doorway",prose:[
+ "Sava is copying the day's changes into the bed register. Her pencil stops beside Pet's name. ‘She said her knee was worse,’ she tells me. ‘I need to remember that for the steps.’",
+ "I ask where she puts things like that. She shows me the margin. It is full. She turns the page and there is another margin, also full.",
+ "Beyond the door, Tavi asks Pet whether Neri knew the answer to seventeen divided by four. She says he would have told you it was five and argued until you believed him. Tavi laughs. Pet laughs after him. The order matters to her; I can see her wait.",
+ "‘I didn't know he argued,’ I tell Sava.",
+ "‘Neither did I.’ She does not write it down.",
+ "There are nine names on the other list. Ivo's is still fifth. I have been walking around it as though there must be a side from which it will look different. Now I ask Sava what happened to the household things stored beyond the loft.",
+ "She turns to the back of the register. The last inventory was made before the night ferry sank. My father's violin was left with a box of music in the store room while our roof was repaired. I have been carrying its empty case because it is the right size for paper. I tell her that, and for once I hear how odd it is.",
+ "‘Do you want me to ask Dan?’ she says.",
+ "‘No. I want to ask him.’",
+ "She leaves the register open while I find the words. I do not find them before the lamp begins to smoke."
+ ],choices:[choice("middleEnd","Trim the wick, then go to the door.")]},
+ middleEnd:{title:"The room we did not enter",eyebrow:"End of chapter two · the story continues",place:"Night · outside the mill",prose:[
+ "Dan is putting the tools away. Mara is holding the lamp so he can see what is still in the grass. They are discussing a chisel. It sounds like an argument until I understand that neither of them is angry.",
+ lead ? "Mara has the key. She offers it to him, then closes her hand when he says, ‘Tomorrow.’ It is not hers for ever. It was hers today, which is a thing they will both remember tomorrow." : "Dan locks the door, then lets Mara test it. She pulls hard enough to move the board. ‘That wants another screw,’ she says. He says they will bring one. She does not correct the plural.",
+ "I tell them about the violin. Not about Ivo. I manage to keep one missing thing separate from another for the length of a sentence.",
+ "‘The room beyond the loft,’ Dan says. ‘I haven't tested it.’",
+ "‘I know.’",
+ "Mara asks whether there is anything else I want them to look for. I could say no. I could make the errand small enough that nobody is frightened by it. Instead I say I don't know yet.",
+ "She waits. Across the river, one of the bakery windows goes dark. There is still a light in the other.",
+ "<em>What we carry upstairs</em> ends here. Continue to <em>The sound a thing keeps</em>, or return to either negotiation and follow different words into these rooms."
+  ],choices:[choice("third","Continue to chapter three.","The sound a thing keeps"),choice("return-middle","Return to the mill-yard promises.","Keep the first day; reconsider the work and the rooms."),choice("return-draft","Return to the first evening's promises.","Revisit what the bridge and the meal set in motion."),choice("start-over","Begin again at the river.")]}
+ };
+ return Object.prototype.hasOwnProperty.call(scenes,s.scene)?scenes[s.scene]:undefined;
+}
+
+function thirdView(s){
+ const open=s.objects==="open", lead=s.access==="lead", school=s.shelter==="school";
+ const scenes={
+ third:{title:"The sound a thing keeps",eyebrow:"Chapter three · the next morning",place:"The bakery kitchen",prose:[
+ "Dan's wife comes to the bakery while I am fetching the lamp. Her name is Yel. I know it, of course, but for weeks I have been thinking of her as the person Mara carried uphill. She has brought a pair of trousers to mend and asks Edda where the light is best.",
+ "Edda clears one end of the table. Yel sits, stretches the torn knee across her hand and says she heard we were going back into the mill.",
+ "‘Dan has to look at the floor first,’ I say.",
+ "‘Good.’ She threads her needle. ‘He's been getting up in the night to draw it.’",
+ school ? "Runa comes in with yesterday's basket. She has walked over from the school to return it. Edda asks whether she has eaten. Runa says she came to have breakfast, if there is any. Edda puts a plate down without kissing her or making the visit into a larger event. I can see the effort it costs them both." : "Runa comes down from the upstairs room. She slept badly, she says; the oven started before she expected it. Edda begins to apologise. Runa asks whether she can learn to light it. ‘If I'm going to wake up, I might as well be the one making the noise.’ Edda takes down the coal scoop.",
+ "Yel looks up from the trousers. ‘Bring him back for his dinner,’ she says to me. Then she frowns at her own words. ‘No. I'll tell him.’",
+ "She bites through her thread. I wait, but she does not explain her marriage to me."
+ ],choices:[choice("storeDoor","Meet the others at the mill.")]},
+ storeDoor:{title:"Beyond the chalk line",eyebrow:"The store room",place:"The mill landing",prose:[
+ "There are three screws in the board across the store-room door. Dan removes them one at a time and puts them in his pocket. Mara holds the board. The air on the other side is dry and smells of apples that are no longer there.",
+ "They test the floor from the threshold, then from each beam. I wait beside the lamp. This is slow work, and I am ashamed of how much I want them to do it quickly.",
+ lead ? "Mara still has the outer key. Dan asks for it so he can show me which lock has swollen. She hands it over. When he has finished, he hands it back without looking to see if she notices. She notices." : "They speak quietly about the joists. When one says stop, the other stops. The agreement has become less visible with use. I am not sure whether this means it is working or whether I have ceased to watch closely enough.",
+ "Along the far wall are boxes brought here before the night ferry left. Some have names. Some have descriptions: <em>green house below steps</em>; <em>two sisters, west lane</em>. A mirror has been wrapped in a wedding dress. I cannot tell which thing was meant to protect the other.",
+ "My father's violin lies on a shelf, on top of a folded coat. There is no case around it because I have the case. I had forgotten that I made this arrangement myself. Seeing it without the wood I am used to carrying makes it look immodestly small.",
+ "The bridge has fallen flat against its belly. One string is loose. Dan says not to tighten it yet. He reaches toward the neck, then asks whether he may.",
+ "‘Not yet,’ I say.",
+ "He takes his hand away. Neither of us has done anything wrong, but we both look down."
+ ],choices:[choice("objects","Go outside before deciding what to bring down.")]},
+ objects:{title:"An open table or a closed door",eyebrow:"The things people left",place:"Under the blue tile",prose:[
+ "Word of the store room has reached the school before we have carried anything out. A woman called Anet asks for a blue tin with a dent in its lid. Another person asks for every photograph we find, because he will know the faces even if he does not know the owners.",
+ "Sava has brought the old inventory. It lists twenty-eight parcels. There are more than twenty-eight things on the shelves. Some were brought after she made the list. Some parcels have opened. None of this will be settled by counting harder.",
+ "‘Bring them to the school,’ Runa says. ‘Let people come and see.’",
+ s.names==="chairs" ? "Pet looks toward the stools we used yesterday. ‘Things can have a place without sitting there for ever,’ she says. It is not a withdrawal of what she wanted at the meal. She is talking about a blue tin, and I have to let her be talking about a blue tin." : "Pet says she doesn't want Neri's things read out. ‘If you find any,’ she adds. Sava closes the inventory. Pet looks at the closed book and says, ‘You can still write them down.’ She has not asked us to forget him.",
+ "We can use the school table for an afternoon. People could recognise things the inventory cannot describe, though they would also see things their neighbours had not chosen to show. Nothing would be taken simply because a person spoke first. The things nobody claims would go back upstairs.",
+ "Or Sava and I could meet people at the mill door, hear what they are looking for and bring down matching parcels one at a time. The names would stay inside the book. It would take longer; some people might not know what to ask for. Dan says he can keep the passage open until dusk, but he has promised Yel he will come home for dinner.",
+ "‘And the violin?’ Mara asks me.",
+ "‘When we finish,’ I say. It is an answer I can give without pretending I don't want it."
+ ],choices:[choice("choose-open","Bring the things to the school table for an afternoon.","Let neighbours recognise what the inventory cannot."),choice("choose-quiet","Hear requests at the mill door, one household at a time.","Keep names and parcels out of other people's sight.")]},
+ objectDraft:{title:"What will be shown",eyebrow:"Before the door opens",place:"The mill yard",prose:[
+ open ? "I say that we will bring the things down to the school, let people look, and ask before anybody carries a parcel away. We will cover the labels and not read out the names on the inventory. Unclaimed things will be put back, not divided among the people who came." : "I say that Sava and I will hear each request separately at the door, look together, and bring out what matches. People can change their minds after seeing a thing. Everything else stays upstairs. We cannot promise to reach everyone today.",
+ "Anet asks whether she can help. I almost say we have enough hands. Then I remember I don't know what she came to find. She says she can recognise the houses from the street descriptions. We give her the descriptions, with the names covered, and ask her to tell people who might not have heard.",
+ "‘And if someone doesn't want to come?’ Pet asks.",
+ "‘Then we keep their things.’",
+ "She nods. She does not offer us a reason for anyone staying away."
+ ],choices:[choice("revise-objects","Consider the other way of returning things."),choice("agree-objects","Open the door on those terms.")]},
+ returning:{title:open?"The table by the window":"One household at a time",eyebrow:"The afternoon",place:open?"The school":"The mill door",prose:open?[
+ "We lay a clean sheet over the school table. Anet recognises the first tin before Runa has put it down. She opens it. There is a button box inside. She looks so disappointed that I almost apologise, until she takes out a brass button and holds it against her sleeve. The place it belongs has been empty for weeks.",
+ school ? "Lise moves her newly cleared lesson table to the wall. Tavi objects: they have only just made the room theirs. She says they will move it back afterward. He insists she tell him when. ‘Before you go to bed,’ she says. He carries one end." : "The four people who moved to the bakery come back across the bridge. One has brought a pillowcase to carry things in. Runa puts out chairs, then remembers Pet, still at the school, knows where the chairs are better than she does. She asks her.",
+ "A photograph slips from a parcel when Runa lifts it. It shows a young man in a dress, laughing at something outside the frame. Two people see it before Runa can put it back. One smiles. The other says the young man's name too loudly.",
+ "Anet turns the photograph face down. ‘Let him tell you about that,’ she says. The man is alive, living in a house up the valley. Anet knows; we did not. We wrap the photograph again. The people who saw it cannot be made not to have seen it.",
+ "I move the parcels farther apart. It is a small, late thing to do. Anet stays beside that one until we put it away.",
+ "By four o'clock seven households have taken things home. A woman recognises a bowl by the sound it makes when she taps it. Two brothers quarrel about a blanket, then ask us to keep it another night. We keep it. They leave together, still quarrelling.",
+ "Pet stands behind the table, folding the empty sheet back as the space clears. Someone asks if she found what she wanted. She says she came to help. She does not owe us another answer."
+ ]:[
+ "We put two chairs at the mill door. The first person sits in neither. She tells Sava she wants a tin and cannot describe it. Sava asks how she used it. ‘Buttons,’ the woman says. We find a blue tin with a dent in the lid. Anet takes one brass button out and holds it to her sleeve.",
+ "The requests take longer than the carrying. People remember a thing differently when it is in front of them. A man who was certain about a bowl says his had a narrower foot. Then he sees the chip under the rim and begins to cry. Sava waits until he can hold it safely.",
+ school ? "Lise sends Tavi with bread when the lessons end. He asks whether there are things he would recognise upstairs. There may be. We cannot take him in, and he cannot name anything. I have nothing useful to tell him. He leaves the bread and goes back across the yard." : "One of the women who moved to the bakery waits almost an hour. She has to cross the bridge before dark and leave time for the steep stairs. Runa offers to carry her parcel later. The woman says she wants to see it first. Runa sits beside her to wait.",
+ "At four o'clock we have seen four households. Anet has found two more by asking about the old street names. One cannot come until tomorrow. We write that on the outside of the door so they will not hear only that the mill has closed again.",
+ "Dan stands where the light falls on his pocket watch. He does not take it out until Mara asks the time. Then he says he ought to be going.",
+ "I ask him to leave. I can say it because I am the one whose thing has not been brought down. He shows Mara how the inner board fits and goes. I want him to hurry, but that would still be me telling him how to get home.",
+ "Pet brings another chair for the woman who is still waiting. She does not ask what is in the parcel."
+ ],choices:[choice("violin","Return for the thing I asked for.")]},
+ violin:{title:"Without the case",eyebrow:"Iris",place:"The store-room threshold",prose:[
+ "Mara carries the violin down flat on both hands. I have opened the case on the sound boards. The hollow in the lining is the shape of a certainty: this thing went here. I am angry with the lining for having kept its shape so well.",
+ "A seam has opened beside the tailpiece. The fallen bridge is in Mara's apron pocket. She puts it in the case with the instrument and says someone who knows violins should see it before we put it under tension.",
+ "I tell her my father taught Ivo on it. He wanted to teach me too. I used to hide the bow before lessons because I wanted to go out with my friends. Once I hid it so well that we did not find it for three days.",
+ "‘Were you sorry?’ she asks.",
+ "‘For three days. Then we found it.’",
+ "She laughs. It is a small laugh, enough for what I have told her. I had expected anything I said about the violin to make it heavier. For a moment it is only a thing I was once allowed to dislike.",
+ "She asks if I play now. I say a little, badly. Ivo was better. I hear the sentence I have used to keep myself from playing and cannot finish it in the usual way.",
+ "‘I still could,’ I say.",
+ "Mara says I will have to get the seam mended first. I am grateful she has given me a problem that belongs to the violin."
+ ],choices:[choice("dinner","Take the closed case to the bakery.")]},
+ dinner:{title:"A place at the small table",eyebrow:"Evening",place:"The bakery",prose:[
+ "Yel and Dan are sitting at the little table behind the shop. There is a bowl between them with a cloth over it. Yel lifts the cloth when she sees Mara, then asks her to fetch another spoon. She asks me whether I want one too. I say yes before considering what my arrival might mean to anyone.",
+ open ? "Dan came home while we were putting the last things away at the school. He tells Yel about the brothers and their blanket. She says she knows them; they used to fight over which of them had eaten more of a loaf, weighing the crusts on their mother's scales. Dan laughs with food in his mouth and has to stop." : "Dan got home late. The food has cooled. He says he should have left sooner. Yel says yes, and pushes the bowl toward him. Nothing is forgiven or refused by the movement of the bowl. It is the first thing they need to do.",
+ "Mara puts her spoon down. ‘When I carried Mum,’ she begins. Dan turns toward her so quickly that she stops.",
+ "Yel waits. Then she says, ‘I could hear you both. Before Mara came up the stairs. You were shouting about the water and I couldn't make my legs move.’",
+ "Dan sets his own spoon down.",
+ "‘I thought you could get out,’ he says.",
+ "‘I know,’ Yel says. ‘I want you to know I could hear you.’",
+ "Mara looks at her mother. This is something she did not know either. The argument they have been carrying has acquired another person, who has been here the whole time.",
+ "No one tells the rest of the story. Yel asks me to move the violin case because it is keeping her chair too far from the table. I put it underneath, between my feet. We finish eating."
+ ],choices:[choice("thirdEnd","Walk back to the river.")]},
+ thirdEnd:{title:"The part that is still open",eyebrow:"End of chapter three · the middle acts continue",place:"Night · the bridge",prose:[
+ "Mara walks with me to the bridge. She has left the mill key on its hook inside the bakery door. It can be found in the morning. There is no need to carry it through the night to prove who had it today.",
+ "The case knocks against my knee. I have carried it empty so long that its new weight feels like something I have forgotten rather than something returned.",
+ school ? "Across the water, the school windows are dark except for the west room. Lise is writing tomorrow's sum. Tavi has moved the table back under the blackboard. The remainder is still missing; she will have to put it in herself." : "Above the bakery, someone opens a window for air. Edda calls up that it will let the heat out, then stops calling. Runa leans on the sill. From here I cannot tell whether she answers.",
+ "Mara asks whether we will open the store room again tomorrow. I say yes, if the people working there can. There are still parcels waiting for people Anet has not found.",
+ "‘I'll be there,’ Mara says. Then: ‘For the morning. I have something else in the afternoon.’",
+ "I want to ask what. I want to know what she has kept that is not a piece of this work. Instead I say I'll see her in the morning.",
+ "She stays by the bridge. I turn toward home. At the corner I stop to change hands. When I look back, she is still there. She lifts one hand, and then she goes.",
+ "<em>The sound a thing keeps</em> ends here. Two mornings later, a dispute over a carved cedar parcel reaches the mill door. Continue to <em>Where the key hangs</em>, or return to an earlier agreement."
+ ],choices:[choice("fourth","Continue to chapter four.","Where the key hangs"),choice("return-objects","Return to the store-room agreement."),choice("return-middle","Return to the mill-yard promises."),choice("return-draft","Return to the first evening."),choice("start-over","Begin again at the river.")]}
+ };
+ return Object.prototype.hasOwnProperty.call(scenes,s.scene)?scenes[s.scene]:undefined;
+}
+
+function fourthView(s){
+ const dawn=s.timing==="dawn", chairs=s.names==="chairs", lead=s.access==="lead", school=s.shelter==="school", open=s.objects==="open", hold=s.aftermath==="hold";
+ const aftermathLine=hold ? "Every disputed or unnamed parcel will return to the store-room shelf for three days, with a written description posted on the outer door so anyone may object before it leaves." : "Anet and one neighbour from the parcel's old street will carry disputed boxes to the households concerned today, and record in Sava's book who kept the contents and who kept the box.";
+ const scenes={
+ fourth:{title:"Where the key hangs",eyebrow:"Chapter four · two days later",place:"The hook inside the bakery door",prose:[
+  "The mill key hangs on the brass hook inside the bakery door, where Mara left it two nights ago. Somebody has slipped a square of brown paper behind the ring so the iron will not mark the whitewash. That is Edda's habit, though the square has been cut with Runa's small sewing shears.",
+  school ? "Runa comes across the bridge at six now, carrying the school's bread list before Lise begins lessons in the west room. Edda has stopped wrapping the loaves in thank-you cloth. Instead she leaves the flour ledger open beside the scales so Runa can check the weights for herself. This morning they are disagreeing over whether the school table needs six small loaves or four long ones. Neither of them lowers her voice when I step inside, and neither looks at me to settle it." : "Runa has been lighting the oven at four, as she asked to do, and yesterday she burnt the back of her thumb on the upper latch. Edda has tied it with a strip of clean linen and is scolding her for putting damp coal over the dry. On the stair landing above the sacks stand four pairs of boots belonging to the people who moved from the school. White flour dust has settled in their eyelets; Runa sweeps around the heels without moving them an inch.",
+  "I have come for the key because Anet left word at my window before sunrise. The two brothers who quarrelled over the blanket on the first afternoon—Jorik and his younger brother Pell—took a carved cedar box home from the store room. It is the size of a loaf tin, with an inlaid lid their late uncle made before the first flood.",
+  open ? "Because we laid the parcels out together, three people saw the photograph on the school table before Anet turned it face down. Word reached Tomas up the valley by dusk. He did not come down to complain about the picture—Anet had already walked up to return it to him—but when Jorik prized the swollen cedar box open last night, the letters tied inside were addressed to Tomas's house, not to Jorik's uncle." : "Because the parcels were handed out at the mill door one household at a time, no neighbour was standing by when Jorik described the carved cedar lid well enough for Sava to bring the box down. Yesterday evening Pell met Anet in the lane and told her what was inside: a bundle of letters addressed to Tomas, the young man who lives up the valley, wrapped inside the wood Jorik's uncle had carved. Now two other families from the lower lane have asked Sava what else left the store room while the door was shut.",
+  "Edda slides the key off the hook and puts it into my palm, brown paper and all. ‘Jorik is already at the mill,’ she says. ‘He brought the box back under his coat, and he looks as though he wants somebody to try and take it from him.’",
+  "I leave my father's violin case by the flour chest. Dan has promised to look at the open seam beside the tailpiece when his glue pot is warm, and I do not want to carry it into an argument that belongs to other people."
+ ],choices:[choice("courtyard","Take the key and the paper tag to the mill courtyard.")]},
+ courtyard:{title:"Two people with the same memory",eyebrow:"Before the second opening",place:"The stone bench by the wheel",prose:[
+  "The puddles in the mill yard have dried to pale rings of silt. Jorik is sitting on the stone bench under the blue barley tile with the cedar box across his knees. Pell stands three paces off, looking at the wheel race as though he has only happened to stop on the same road.",
+  "Sava has her inventory open on the sound boards. Anet is beside her with a folded kerchief in which the loose letters have been wrapped so the damp will not curl them. Pet has brought her stool to the sunny side of the door; she is scraping old mud from the rungs with a blunt butter knife.",
+  "Across the yard, by the low wall above the tailrace, Yel is sitting with a basket of dried balm from her garden. Mara is beside her with one boot unlaced, rubbing tallow into the tongue. They are speaking quietly, their heads inclined toward the water rather than toward us.",
+  "Behind me at the bridge gate, Runa and Edda are setting down a crate of stoneware jars they have carried across between them. Nobody has asked me to open the door yet. There is time to listen before we decide what happens to the box and the upper shelves."
+ ],choices:[choice("ask-yel","Walk toward the tailrace where Yel and Mara are talking."),choice("ask-sisters","Step back to the bridge gate where Runa and Edda have set the crate down."),choice("dispute","Stand by Sava's inventory and hear Jorik and Anet.")]},
+ yel:{title:"Without an interpreter",eyebrow:"Yel and Mara",place:"Beside the wheel race",prose:[
+  "I walk across the gravel meaning to ask Mara whether the upper shelf by the dormer was cleared, and stop beside the stack of seasoning timber because neither she nor her mother is looking toward the yard.",
+  "Yel has Dan's work coat across her lap. She is not mending it yet; she is showing Mara where a nail caught the cuff and pulled the thread three inches up the forearm.",
+  lead ? "‘He told me you kept the key the first afternoon,’ Yel says. ‘He said it three times, trying to sound as though he were only mentioning where it was.’ Mara gives a short laugh and pulls the bootlace tight. ‘He didn't ask for it back in the morning. I hung it on Edda's hook so neither of us had to make a speech.’" : "‘He said you made him rest the bale on the stone turn instead of the boards,’ Yel says. ‘He told me the boards would have held, and then he went back after supper to look at them with a lantern.’ Mara knots her bootlace. ‘They were wet through, Mum. He saw they were wet.’",
+  dawn ? "Yel touches the scar on her own knuckle. ‘On the morning of the crossing he came in with blood on his thumb from that pencil mark and wouldn't wash it until he'd written the measurement in his book.’" : "Yel smooths the cuff where the white chalk from the bridge inspection has worked into the wool. ‘He still has that chalk in every pocket,’ she says. ‘I took three pieces out before I boiled the shirt.’",
+  "Mara looks up toward the larch woods on the ridge. ‘I'm going up to High Fold after dinner. Else is cutting loom pegs from the windfall above her barn. That's where I went the other afternoon.’",
+  "Yel does not ask whether Dan knows, or whether the store room still needs her. She says, ‘Ask Else if her cellar stayed dry. When the water came into ours I was down there salting the late cabbages. Everyone who came to the school afterward talked to your father about the mill beam and to you about carrying me up the lane. Not one soul asked what I'd been doing when the water came under the door. I had brine up to my elbows for two days.’",
+  "Mara is very still. Then she says, ‘I threw the apron out. It smelled of river.’",
+  "‘I know,’ Yel says. ‘I would have kept the pocket. My good horn button was in it.’",
+  "Mara reaches into her own coat, brings out nothing, and drops her hand onto her mother's knee. They sit looking at the tailrace. I turn back toward the stone bench before either of them has to notice me or offer me a place in a conversation that does not need an interpreter."
+ ],choices:[choice("courtyard","Leave them by the tailrace and return to the bench.")]},
+ sisters:{title:"The weight of flour",eyebrow:"Runa and Edda",place:"The bridge gate",prose:[
+  "At the bridge gate Runa and Edda have lifted the lid off the crate. Inside are twelve empty pear jars returned from the school kitchen, washed clean of their labels.",
+  school ? "Tavi has walked over behind Runa carrying Lise's wooden chalk box so the wind will not take the dust. He sets it on the gatepost and tells Edda that seventeen divided by four is four with one left over, and that Lise let him write the one in red chalk. Edda gives him a broken cinnamon biscuit from her pocket. Runa says, ‘Don't feed him before noon, he'll leave his soup.’ ‘It's half a biscuit,’ Edda says. ‘And you ate the other half before we left the shop.’" : "Runa holds her bandaged thumb clear of the straw packing as she lifts the top jar. ‘The old man in the back room upstairs—Marten, the one with the boots—tried to leave a copper piece on the dresser for the coal this morning,’ she tells me. ‘I gave it back to him. I told him if he paid for the fire he'd think he could tell me when to rake the ashes, and one of us doing that is enough.’ Edda snorts, then checks herself, then lets the laugh stay.",
+  chairs ? "Pet looks over from her mended stool by the mill door and calls to Runa that the third jar from the left has a hairline crack in the rim and shouldn't take boiling vinegar. Since the noon meal where we kept the nine places, nobody asks Pet whether a chair is meant for someone else; Tavi simply fetched her stool from the porch and set it where the sun hit the wall." : "Pet walks over from the mill door with a folded sheet of Sava's inventory paper. Since the noon reading where she tucked her blank page into her pocket, she has taken to checking Sava's street lists before anyone reads them aloud; she points to two lines near the bottom and tells Runa which jars came from the green house below the steps.",
+  school ? "When Tavi runs ahead with Pet into the yard, Runa rests her elbows on the gate. ‘I sleep better at the school,’ she says to Edda, low enough that only I can hear. ‘No one listens for my feet on the boards.’ Edda tightens her apron string. ‘The house is too quiet at nine o'clock,’ she answers. ‘Don't you dare come over tonight because I said so. Come on Thursday with the accounts, and bring a sharp pencil.’" : "Runa shifts her grip to take the heavier end of the crate. Edda starts to reach for that handle, glances at the linen bandage on Runa's thumb, and keeps her own hands on the lighter side. ‘You're still putting the damper in ten minutes too soon,’ Edda says as they lift. ‘Then come down at four and watch me,’ Runa says. ‘I'm not getting up at four,’ Edda says, and for once she sounds entirely pleased.",
+  "They carry the crate toward the bakery bank at the same pace, neither hurrying the other."
+ ],choices:[choice("courtyard","Return to the stone bench.")]},
+ dispute:{title:"What was in the cedar box",eyebrow:"The fourth promise",place:"The stone bench",prose:[
+  "Jorik sets the cedar box on the sound boards beside Sava's book. The wood is dark red where oil has soaked into the carving, and pale around the brass hasp where river water stood. Inside, the packet of letters has been taken out; Anet holds those in her kerchief.",
+  "‘My uncle carved the plover on that lid the winter my mother died,’ Jorik says. ‘Everyone in Lowbank saw it on his mantel. When he went up to live with Tomas's father, he took his chest, and this was in it.’",
+  "‘And the letters inside are Tomas's,’ Anet says. ‘Written to him before the flood. He doesn't care about the plover, Jorik. He cares that his letters were opened in another kitchen.’",
+  open ? "‘We didn't pry into them,’ Pell says from the gravel. ‘The lid was swollen shut. When it gave, the papers fell out on the table.’ Anet looks at me rather than at Pell. ‘Three people already saw the photograph on the school table before I could turn it over,’ she says. ‘Tomas told me this morning he will not walk down into a room full of neighbours to claim what is his. And there are eleven more parcels upstairs with no single surname on the outside.’" : "‘Sava gave the box to me at the door,’ Jorik says stubbornly. ‘I told her there was a plover on the lid, and she brought it down.’ Beside the wall, a woman from the lower lane folds her arms. ‘Because the parcels were handed out at the mill door with the rest of us kept back,’ she says. ‘Who knows whether my sister's workbox has already gone home under somebody else's coat because they knew what was carved on the top?’",
+  "Sava lays her pencil across the open inventory. ‘Both of you are telling the truth about what went wrong,’ she says. ‘The book has eleven parcels left whose labels only name a house or a lane, or where two families shared a roof. We cannot open the upper shelf again today without saying what happens when two people know the same box.’",
+  "Pet taps her butter knife against the stool leg. ‘You can hold every disputed or unnamed parcel on the shelf for three days and pin a written list to the mill door,’ she says. ‘Let people read it when the yard is empty and write their objection beside the number before anything is carried off. Nobody takes a box on one person's word—though anyone waiting on winter flannel or a tool chest in those eleven parcels waits until Friday.’",
+  "‘Or you let me and one neighbour from that old street walk the disputed parcels up to the houses concerned this afternoon,’ Anet says. ‘Tomas gets his letters at his own gate without a crowd, and Jorik and Tomas settle the cedar box between them. You'll have to trust two witnesses to bring the answer back for Sava's book, without the rest of the yard watching.’",
+  "I turn over the square of brown paper from behind the mill key. There is room for one clear sentence before we climb the stone steps."
+ ],choices:[choice("choose-hold","Hold disputed and unnamed parcels for three days, with a written list on the door.","No parcel leaves on one person's word; anyone may read and object in private before Friday."),choice("choose-witness","Send Anet and a street neighbour to the households concerned this afternoon.","Settle disputed boxes at the owners' doors without a public table, and record both names in Sava's book.")]},
+ fourthDraft:{title:"Written on the tag",eyebrow:"Before they go up",place:"Outside the store room",prose:[
+  "I rest the brown paper tag on the cover of Sava's inventory and write the sentence with Dan's carpenter pencil. Then I read it out while Jorik keeps one hand on the cedar lid.",
+  `<blockquote><p>${aftermathLine}</p></blockquote>`,
+  open ? "‘No more school tables with uncovered parcels,’ Anet says when I finish. ‘Whatever we do with the eleven boxes upstairs, we don't lay a man's letters out beside the button tins.’" : "‘And the names of what is still upstairs go on the door board at noon,’ the woman from the lower lane says, ‘so nobody thinks the mill door is only for the first person who knocks.’",
+  hold ? "Jorik frowns at the cedar box. ‘So the plover goes back behind the board until Friday, even though Anet already has the letters in her kerchief?’ ‘Until Tomas has read the line on the door and signed off on the wood,’ Sava says. ‘If the rule is only for boxes you don't care about, it isn't a rule.’" : "Pet stands up from her stool and dusts the dried mud from her skirt. ‘I lived four doors below Tomas's father before they moved up the valley,’ she says to Anet. ‘My knee will take the hill if we don't run. I'll be the second witness, and Jorik can carry the box himself so he knows we didn't drop it in a ditch.’",
+  "Sava dips her pen into the small travelling inkhorn she brought from the school. Before she copies the sentence into the back of the register, I can still ask them to try the other way."
+ ],choices:[choice("revise-aftermath","Read the sentence about disputed parcels again.","Consider the other way of settling the eleven parcels."),choice("agree-aftermath","Hang the tag by the door and act on it.")]},
+ objection:{title:hold?"The list on the board":"The path up the valley",eyebrow:"The afternoon",place:hold?"The mill door":"The upper lane and the mill yard",prose:hold?[
+  "Jorik carries the cedar box back up the grain passage himself and sets it on the shelf behind the chalk line, two inches clear of the wall. He does not slam it down. Pell waits at the bottom of the stone steps and takes his brother's coat so he will not catch it on the beam.",
+  "Sava and I spend an hour numbering the eleven unnamed parcels and pinning the three-day list to the outer board of the mill door. We write what a thing is—<em>small cedar box with carved plover; bundle of woollen shawls from the green house; tin canister with seeds</em>—and leave a wide margin for objections. Anet carries the loose letters up to Tomas separately in her kerchief, because those were already addressed in ink.",
+  open ? "The woman whose brothers quarrelled on the first afternoon comes by at two, reads the list, and writes her married sister's name beside a copper kettle everyone had forgotten was stored after the school roof leaked. Because people already saw the photograph on the school table two days ago, she checks the paper twice to make sure no pictures are listed among the boxes." : "The woman from the lower lane who complained that parcels had been handed out at the mill door stands for ten minutes reading every line on the board. Finding her sister's workbox at number seven, she writes her name in the margin, nods once to Sava as though confirming a weight on a scale, and goes home satisfied to wait until Friday.",
+  chairs ? "Pet sits on her mended stool in the shade while people come and go, keeping the pencil on a string tied to the rung so nobody walks off with it. When two neighbours arrive together and start talking over the third line, she points with the butter knife to the bench across the yard until one of them waits his turn." : "Pet checks the margin at three o'clock, using the same quiet care she brought to the inventory sheet after the noon pages. When an older man cannot read the small hand near the bottom without his spectacles, she reads him only the two lines from his lane and leaves the rest of the sheet unrecited.",
+  "Just before four, when the yard is empty save for Sava and me, Tomas walks down from the valley lane. He does not come over to our bench. He stands before the mill door in his working boots, reads number one on the three-day list, takes the pencil on Pet's string and writes in the margin: <em>Letters received by hand. The cedar box was carved by Jorik's uncle and belongs to Jorik's house.</em> Then he turns and walks back up the hill without having had to explain himself to a room."
+ ]:[
+  "We wrap the cedar box in a clean flour sack so nobody in the street will stop Jorik to ask what he is carrying. Anet puts the kerchief of letters into her deep pocket. Pet takes a hazel stick from beside the tool shed to help her bad knee on the stones, and the three of them set off up the valley path while Pell stays behind to help Sava list the eleven remaining parcels.",
+  "I stay at the mill door with Sava. For two hours we do the slower work of writing descriptions for the boxes that have two possible owners: a tin of orchard grafts, a child's slate with sums on both sides, a bundle of linen curtains wrapped around three brass candlesticks. Not going up the hill with Anet feels at first like leaving a page half read, and then like the first sensible boundary we have kept all week.",
+  open ? "When they return at four, Jorik has the empty cedar box under his arm and the tightness has gone out of his shoulders. Anet gives Sava a slip of paper signed by Tomas at his garden gate. ‘He took the letters,’ Anet tells me quietly while Jorik goes to wash his hands at the trough. ‘And he told me that after three people saw the photograph on the school table, two boys came past his hedge yesterday evening whistling to see if he'd look out. He asked that nobody else be sent up his lane this week. We did today right, Iris, but Wednesday cost him something.’" : "When they return at four, Jorik has the empty cedar box under his arm and Tomas's receipt is in Anet's hand. At the water trough Jorik splashes his wrists and says to Sava, without looking up, ‘When the box was handed out at the mill door on Wednesday, I thought if I kept quiet about the letters until Sunday I could burn them or slip them under Anet's door and keep the plover. If Pell hadn't met Anet in the lane, I don't know which I'd have done.’ Sava writes the receipt into the register and does not preach to him.",
+  chairs ? "Pet sits down hard on her mended stool and stretches her leg out straight. ‘His gate latch wants a new pin,’ she tells Pell. ‘When you go up with the sheep on Monday, take one of Dan's iron pins and drop it on his wall. Don't knock.’ Pell nods and writes it on his thumbnail." : "Pet hands Sava the folded slip with Tomas's signature and watches until it is tucked inside the spine beside the street lists. ‘No speeches at the gate,’ she tells me. ‘Tomas looked at the plover on the lid, said he remembered Jorik's uncle carving it by the stove, and gave the box back. Two minutes, and nobody had to be forgiven for anything.’",
+  "By half past four we have two more street witnesses ready for tomorrow's boxes, and the upper door is locked with three turns of the key."
+ ],choices:[choice("mending","Walk over to Dan's bench before the light fades.")]},
+ mending:{title:"What can be glued",eyebrow:"Late afternoon",place:"The carpenter's bench",prose:[
+  "In the lee of the tollhouse wall Dan has a small iron pot of hide glue sitting in a pan of hot water. My father's violin lies on a clean folded sack across his trestle. He has made two spool clamps from ash blocks and a length of threaded rod.",
+  "‘The seam by the tailpiece took the damp, not a crack,’ he says, running a thin blade of horn into the gap to test it. ‘I can glue the rib to the back today. It has to sit in the clamps until tomorrow evening. And don't ask me to stand the bridge up before the soundpost dries out, or you'll pull the belly down.’",
+  lead ? "He reaches for the smaller clamp, which has Mara's initials nicked into the wood from her apprenticeship. ‘Mara trued these blocks before dinner,’ he says. ‘She went up to High Fold after, to help Else with the loom pegs. Yel walked with her as far as the upper orchard.’ He says it simply, as a man reporting the weather on a road he does not need to patrol." : "He adjusts the second clamp where a white chalk line marks the thread. ‘Mara and I checked the grain passage joists before she went up to High Fold,’ he says. ‘She's cutting loom pegs with Else this afternoon. Yel walked with her as far as the orchard gate.’ He says it without looking toward the ridge to see when she will come back.",
+  dawn ? "His right thumbnail, split on the morning we opened the bridge at first light, has grown out past the quick; he can turn the wing nut with that hand now without flinching." : "Beside the glue pot lies the flat stub of carpenter's chalk from the morning we waited for the daylight inspection; he uses it to mark the hour on the ash block so nobody takes the clamp off early.",
+  school ? "Tavi comes across from the school carrying Lise's empty chalk box to trade for dry sticks from Dan's shelter. He stops with his chin level with the trestle and looks at the clamped violin. ‘Why aren't the strings tight?’ he asks. I tell him the glue has to dry for a whole day before the wood can hold a tune. He considers this. ‘Like the sum on the board,’ he says. ‘Lise said we have to leave it up until everybody gets the remainder.’" : "Tavi comes down from the bakery steps with a warm crust Edda sent over for Dan. He stops with his chin level with the trestle and looks at the clamped violin. ‘Runa burnt her thumb on the oven door,’ he informs us, ‘and she still lit it again.’ Then he points at the slack strings. ‘Is that Ivo's?’ ‘It was my father's,’ I tell him. ‘Right now it's mine, waiting for the glue to dry.’",
+  hold ? "From the mill door across the gravel, Pell is copying the first three lines of our three-day list onto a scrap to read to his aunt, whose eyes are bad. The board on the door is doing its work without any of us standing guard over it." : "Up the valley lane, the sun has dropped behind the hedge where Anet and Pet walked with the cedar box. Jorik is sitting on his own doorstep across the water, rubbing linseed oil into the carved plover with his thumb.",
+  "I lay the fallen violin bridge back inside the velvet pocket of the case. Nothing has been mended that makes a sound today. The seam is closed with warm glue and two ash blocks, and tomorrow evening it will hold together when the clamps come off."
+ ],choices:[choice("fourthEnd","Take the mill key back to the bakery door.")]},
+ fourthEnd:{title:"Where the key hangs",eyebrow:"End of chapter four · the middle acts",place:"Dusk · the bakery door",prose:[
+  "When I step into the bakery passage at dusk, the warm smell of the afternoon batch has given way to scrubbed deal boards and coal ash. I hang the iron key back on its brass hook and slip the brown paper tag behind the ring so the written promise faces the wall.",
+  school ? "Runa is buttoning her coat by the counter to walk back to the school before full dark. On the slate beside the scales, tomorrow's bread list is already written out in her large hand: four long loaves and two small ones, a compromise neither sister has bothered to call a victory. Edda pushes a jar of pickled pears into Runa's basket without a word, and Runa leaves it there." : "Above us on the landing, the four pairs of boots from the school sleepers have been moved an inch to the left, onto a strip of sacking Runa laid down after supper so the flour dust will not spoil the leather. Runa is setting the iron damper on the oven for the morning; Edda is sitting on a low flour sack with her shoes off, her eyes half shut, letting somebody else be the last person awake in her kitchen.",
+  hold ? "Across the river the white paper of the three-day list is just visible on the mill door in the last light. Two more pencilled notes have appeared in its margin since four o'clock." : "On the counter beside Edda's ledger lies Sava's note naming the two street witnesses who will walk to the lower lane tomorrow afternoon with the copper kettle and the seed tin.",
+  "At the foot of the stairs Mara's wet outdoor boots stand beside Yel's garden clogs; she came back from High Fold by the orchard path before the dew fell, her pockets full of freshly turned larch pegs that smell of resin.",
+  "I pick up my empty violin case—lighter even than when it carried paper, now that the instrument is clamped on Dan's bench for the night—and walk out toward the river.",
+  "The key hangs where it can be found. Two mornings later I go to the bakery for something of my own, and find how much work I have allowed to gather around my name."
+ ],choices:[choice("fifth","Continue to Act III.","The afternoon I had already given away"),choice("return-aftermath","Return to the cedar-box agreement.","Keep the earlier chapters; try the other way of settling disputed parcels."),choice("return-objects","Return to the store-room agreement."),choice("return-middle","Return to the mill-yard promises."),choice("return-draft","Return to the first evening."),choice("start-over","Begin again at the river.")]}
+ };
+ return Object.prototype.hasOwnProperty.call(scenes,s.scene)?scenes[s.scene]:undefined;
+}
+
+function finalView(s){
+ const last=lastView(s);
+ if(last)return last;
+ const chairs=s.names==="chairs", school=s.shelter==="school", lead=s.access==="lead", open=s.objects==="open", hold=s.aftermath==="hold", hours=s.duty==="hours";
+ const dutyLine=hours ? "For six weeks Iris will hear unfinished requests at the tollhouse on Thursday, from four until six. Anet and Pell will receive messages at the mill on Tuesday afternoon; they will ask before sharing them. Nobody promises an answer by nightfall." : "For six weeks Anet and Pell will receive unfinished requests at the mill on Tuesday afternoon, sharing the work and asking before sharing a message. Iris will hand over the open requests before she leaves for the wool market. Nobody promises an answer by nightfall.";
+ const scenes={
+ fifth:{title:"The afternoon I had already given away",eyebrow:"Act III · Chapter five",place:"Nine days after the crossing",prose:[
+ "I leave the violin in its case on the kitchen table and go out to buy a piece of rosin. The seam has been out of the clamps for two evenings. Yesterday a fiddler who comes with the flour cart fitted a dry soundpost and stood the bridge up; Dan watched and asked questions. The fiddler said the repair would do, and that the bow wanted hair. He did not say I ought to play for anybody. That omission felt like a present.",
+ "At the bakery I am given a loaf, a note, and a question about a roof. The loaf I paid for. The note is for a woman whose name I do not recognise. The roof belongs to Marten's niece, who wants to know if anyone has said when the surveyor will come. Edda does not give me these things as a single errand. She asks each time. Each time I say yes.",
+ school ? "Runa is sitting at the accounts table in her outdoor coat. She has come from the school for the Thursday weighing. There is a basin beneath her chair where a leak in the bakery roof has begun to drip. She moves the basin with her foot and goes on adding. Neither sister treats a dry roof as a permanent moral achievement." : "Runa has moved the flour scales six inches along the counter. A patch of floor under the old position is worn hollow. Edda keeps setting the weights down where the scales used to be, then making a little journey with her hands. Runa pretends not to notice. Upstairs someone drops a boot, and both sisters look up with the same expression.",
+ "There is no rosin in the shop. I knew that before I came in. The harness maker keeps it, three doors farther up. I take the note there first because the woman may be his cousin. She is not his cousin. She is his former landlady. By noon I know where she lives, why she left, and that the question about the roof has acquired a question about rent.",
+ "When I get home, my loaf has a dent where I held it under my arm. I set it beside the case. The afternoon is still ahead of me. I tell myself this as if it were something I could continue saying until evening."
+ ],choices:[choice("rosin","Open the case before doing anything else.")]},
+ rosin:{title:"A sound in my own room",eyebrow:"No audience",place:"Iris's kitchen",prose:[
+ "The new rosin is wrapped in a scrap of blue paper. I pull it slowly along the bow. My father used to tell me I was polishing it like a spoon. I do it again with more pressure. There is nobody here to hear my private argument with a man who has been dead for five years.",
+ "My first note is mostly hair catching on wire. The second lasts long enough to sound flat. I turn the peg too far, then back, and then remember the small adjuster by the tailpiece. The instrument is not grateful to be home. It asks for ordinary work in an order I have forgotten.",
+ "I find four notes from a tune my father called The Miller's Daughter. There were no words about a daughter in the words he sang. There were geese, and a man losing his hat, and one verse my mother would not let him finish in front of us. I never learned the last part of the tune because I always wanted to get to that verse.",
+ "Somebody knocks. I keep the bow on the string until they knock again. When I open the door Pell is standing there, turning a damp cap inside out. He has come about the niece's roof. He says Edda told him I had the matter in hand.",
+ "‘I only carried a question,’ I say.",
+ "‘That's what I thought.’ He looks at the bow. ‘She said to ask before you went out again.’",
+ "I put the bow on the table. The difference between having a question and having a matter in hand disappears so easily that I have begun doing it myself. I ask Pell in. He has not been in my kitchen before. He sits on the chair I always leave nearest the door and gives me a careful account of the surveyor's journey. He knows more than I do.",
+ "After he leaves I cannot remember the fourth note. I play the first three so many times that the tune begins to sound as if it has always ended there."
+ ],choices:[choice("letter","Read the letter waiting beneath the sugar bowl.")]},
+ letter:{title:"Six weeks of wool",eyebrow:"A different sort of work",place:"The kitchen table",prose:[
+ "The letter arrived yesterday. I have put it under the sugar bowl to keep it flat, then moved the bowl to make tea, then put it back. It is from Bessa at the north wool market. Before the flood I spent two autumns there writing orders for buyers whose speech she could understand but whose figures she distrusted. She writes that her wrist has healed crooked. She needs another hand for the six-week sale.",
+ "She offers wages, the little room over the countinghouse, and breakfast if I do not mind her brother's porridge. She needs an answer by Monday so she can ask somebody else. At the bottom she has added that she hopes my brother is home. The ink in that sentence is lighter; she must have picked the pen up again after finishing.",
+ "There is another arrangement we could make. The market carriers leave on Fridays; I could do her copying here and send it with them. Less money and much less company, but enough to begin earning again. In her earlier letter I asked if she would consider it. She has written yes, provided I promise the pages before the cart leaves. She has given me two kinds of work to choose between and a date on which she needs to know.",
+ "I used to like the countinghouse room. Its window opened on a blank wall. Nobody passed beneath it asking whether I had seen somebody else. I liked Bessa's loud sneeze and the way buyers removed their hats to argue with her. I did not think of it as a place I went because nobody needed me at home.",
+ "Now I imagine leaving the river for six weeks and immediately begin arranging the disasters I would miss. Then I imagine staying and immediately begin accusing myself of cowardice. Neither picture contains any wool.",
+ "I put the letter beside the loaf. I eat the heel standing up. Bessa has asked whether I will come to work. I have made her ask whether I am a good sister. She cannot answer that question for me, and it was unkind to send it so far."
+ ],choices:[choice("tollhouse","Take the open requests to Sava.")]},
+ tollhouse:{title:"The work behind my name",eyebrow:"Thursday afternoon",place:"The tollhouse",prose:[
+ "Sava is at the tollhouse table with her boots off. Her stocking heels are two different colours. She has come here to copy the rain-damaged pages because people keep finding her at the school. I knock on the open door and feel ridiculous doing it.",
+ "‘Sit down if you're staying,’ she says. ‘Shut the door if you're bringing work.’",
+ "I put the roof note on the table. There are also two questions about the mill, a request for a dry bed, and a message from a woman who wants her sister to stop telling people what she lost. I have kept them folded separately. It has begun to seem that keeping them separate is the work itself.",
+ "Sava asks which ones require me. I explain each one. She asks again. I tell her about the woman and her sister, because I was there when they quarrelled. She waits. I say I ought to go back with the answer about the roof. I can hear how much more easily I say ought than want.",
+ hold ? "She takes down the old three-day list. It is covered in different hands. The parcels whose ownership was settled have left the shelf; two remain disputed. ‘That worked while we were willing to put a date on waiting,’ she says. ‘I kept thinking you would stop carrying things on Friday too.’" : "She shows me the slips the street witnesses brought back. One is in Pell's hand, thick as a child's; he borrowed a carpenter's pencil when his pen failed. ‘You didn't have to go to Tomas's gate,’ she says. ‘You knew that then. Have you forgotten, or have the rest of us?’",
+ "I tell her about Bessa. Sava rubs her stocking heel, not looking at the letter. ‘I want to visit my sister,’ she says. ‘She has a new grandchild. I keep waiting until I can leave this book with somebody.’",
+ "I had known about the baby. I had sent congratulations through Sava. I had not asked whether she had held it. The oversight makes me want to offer another service at once. Instead I ask when she wants to go. She says Saturday. Not someday, not once the book is finished. This Saturday.",
+ "We sit while a cart rattles past. It takes longer than I expect for me to understand that Sava has told me a plan, and that I am allowed to tell her mine."
+ ],choices:[choice("schoolGate","Find the people who have been receiving the requests.")]},
+ schoolGate:{title:"A door is also somebody's door",eyebrow:"Before supper",place:"Outside the school",prose:[
+ "Anet has brought her sewing to the school steps because the light is better there. The brass button she found in the blue tin is on her sleeve. It is slightly larger than the others. She keeps her cloth over her knee when the children run past, then unfolds it exactly where it was.",
+ "Pell is replacing the strap on Lise's book box. He has made the buckle face inward. Lise asks him to turn it around so it will not scrape a child's hand. He says it will catch on her skirt the other way. They try both and settle on moving the strap to the side. Neither of them needs me to tell the other what was said.",
+ "I explain that I have been carrying requests without agreeing how many or for how long. Anet does not say we all have. She says she has noticed that whenever anybody asks me if I have a minute, I put down what is in my hands before I answer.",
+ "‘You could knock after four,’ I tell her. ‘I could write a time on the door.’",
+ "‘You could,’ she says. ‘What would we do at three?’",
+ "Pell offers to take messages at the mill. Then he looks at Anet, as if the offer must include her because she is here. She leaves a long stitch unfinished. ‘Tuesday afternoons,’ she says. ‘Not mornings. And don't tell people I'm there every day just because my window faces the yard.’",
+ open ? "She says Tomas has asked her to stop using his name as an example of what went wrong at the table. ‘He knows it went wrong. He doesn't want the wrong thing to become the only story we tell about him.’ I have been about to do precisely that. I close my mouth." : "She says two people still believe a parcel can vanish behind the closed mill door. ‘They can look at the list of parcels. They cannot look at the woman who's telling me why she wants hers brought after dark.’ Pell says he understands. Anet asks him what he would do if his brother asked. He takes time before answering.",
+ "‘I'd tell him to come on Tuesday,’ he says. ‘I wouldn't tell him why she came.’",
+ "Anet finishes the stitch. She asks whether I am offering them a box for messages or the job of knowing what everybody ought to do. I say I have confused those things. Lise, who has been testing the buckle, says the box sounds possible. The other job sounds like a story people tell about a woman until she believes it."
+ ],choices:[choice("wrongDoor","Return one question without an answer.")]},
+ wrongDoor:{title:"The niece with a roof",eyebrow:"An unfinished errand",place:"Marten's niece's kitchen",prose:[
+ "Her name is Vela. I have been calling her Marten's niece all day, though the note I carry is addressed to her. Her roof has lost slates above the corner where she keeps her potatoes. She takes me upstairs to show me the daylight. I know nothing about roofs that Dan has not told me.",
+ "I tell her the surveyor has been delayed beyond the north ford. Pell thinks he will come on Monday. She asks whether Monday means Monday this time. I say Pell heard it from the carter; I do not know more than that. She looks at the daylight again.",
+ "‘Then I'll move the potatoes,’ she says. ‘I'd have done it yesterday if someone had told me they didn't know.’",
+ "There is hurt in that sentence which I would like to answer by staying to move them. I help with one sack because she asks. Then I tell her I cannot stay for the other three. She says she will ask her neighbour when he comes back from his shift. Her face does not clear to reward me for saying something difficult.",
+ "Downstairs she pours water for both of us. She asks if I am going away. I tell her I haven't decided. She asks me to tell her where to leave a question when I have. Then she tells me about the pear she has grafted on the apple tree out back, which everyone said would fail. It has failed. She is trying a different root next spring.",
+ "I am late home. There is still time for a little playing, but my hand is tired from the sack. I take the violin out anyway. Three notes, then the fourth; ugly, but there. The story I have been telling about the lost afternoon has omitted the part in which I still have ten minutes."
+ ],choices:[choice("fifthEnd","Write Bessa's answer date where I can see it.")]},
+ fifthEnd:{title:"Monday is a day",eyebrow:"End of chapter five",place:"The kitchen after dark",prose:[
+ "I pin Bessa's letter above the table. I do not pin my brother's coat beside it. The coat hangs in the passage where it has hung for weeks, with one cuff turned in. I straighten that cuff when I pass. It is a thing my hand can do without settling what the rest of me believes.",
+ "I write a list of the people carrying the unfinished requests. My name appears more often than I expected, but it is not alone. Anet has already taken the note about the sisters. Pell knows about the roof. Runa has found the dry bed. I have been describing myself as the person who holds all of this together while other people have been doing the holding.",
+ "Tomorrow we will meet in the tollhouse and say what we can offer for the next six weeks. Sava will bring the book. Anet says she will bring the sewing she intends to finish before Tuesday. I will bring the letter, including the parts about wages and porridge.",
+ "When I put the violin away I leave the bow loose. The fourth note has not learned to follow the third merely because I found it once. I will have to ask for it again."
+ ],choices:[choice("sixth","Continue to chapter six.","The sentence with an end date"),choice("return-aftermath","Return to the cedar-box promise."),choice("start-over","Begin again at the river.")]},
+ sixth:{title:"The sentence with an end date",eyebrow:"Chapter six · Friday morning",place:"The tollhouse",prose:[
+ "Runa brings a clean cloth to the meeting. She takes it out, looks at the table, and puts it back in her basket. The table has been scrubbed. We are so accustomed to arriving with what a room lacks that it feels wasteful to arrive with something it already has.",
+ "Sava lays her register at one end. Anet has brought the sewing. Pell has brought nothing, then gone back for a pencil, then discovered two in his pocket. Edda arrives with an empty plate to collect the one she left here last week. Dan is outside measuring the doorframe. He says he will come in when we are ready. We tell him we are ready. He puts his rule away.",
+ "Mara is not here. She said yesterday that Else needs the loom pegs by noon. I know because I asked whether she could come. She asked whether the meeting required her. I said no. Having answered, I have had to refrain from finding a reason that it does.",
+ "I read Bessa's letter aloud, skipping the sentence about Ivo. Then I go back and read that too. Nobody comments. Edda asks what the wages are. I tell her. She says I will need money for the journey even if Bessa feeds me. It is such a useful question that for a moment I want to put my head on the table.",
+ "‘Or I can copy here,’ I say. ‘If I have Fridays clear.’",
+ "Sava takes out a sheet that does not belong to the register. ‘Then let's see what Thursday can hold,’ she says. She has not asked me which version of myself I intend to keep. She has asked about an afternoon."
+ ],choices:[choice("capacity","Put the open requests on the table.")]},
+ capacity:{title:"How much fits in two hours",eyebrow:"What is actually offered",place:"The tollhouse table",prose:[
+ "We put down the five folded notes. Only three still need an answer. Runa has found Vela's neighbour, who moved the potatoes last night. He put the smaller sack in the kitchen without being asked, and Vela has sent him home with six eggs. That does not mend the roof. It does mean I can stop carrying her roof note in my pocket.",
+ "Anet says she and Pell can receive messages on Tuesday afternoons. People can come together or separately. If a message is meant for one person, it goes to that person; it is not read out because somebody else thinks the story will help. They can write for somebody who cannot write. They cannot promise to persuade a sister, find a house, or make a missing person answer.",
+ "Pell says they could stay later if there were a queue. Anet looks at him. ‘Sometimes,’ he says. ‘If we both want to. We don't put that on the door.’",
+ "Sava will keep receiving news about the missing and forwarding it to the named family contact. She can leave the book with Lise when she visits her sister. Lise has agreed to the Saturday, not to every Saturday. The two councils still have their ordinary offices. A dangerous roof goes there; we have no power to make it safe by writing it more clearly.",
+ "If I stay, I can hear the knotted requests on Thursday from four until six. People may want someone who was there when the earlier promises were made. That is a real use for my memory. It is not a reason to be available whenever anyone remembers where I live.",
+ "If I leave, I can go through the open requests with Anet and Pell before the market cart departs on Monday. We have worked together long enough for them to tell me when I have misunderstood. They would then do Tuesday together, with Sava for questions about the register. Thursday would disappear from the door. Nobody here has volunteered to become a second Iris.",
+ "Dan asks what happens if a question remains unanswered at six. I tell him it remains unanswered. He rubs a pencil mark on his wrist. ‘Write that down,’ he says. ‘Otherwise we'll stand outside saying we're only waiting for you to finish.’"
+ ],choices:[choice("limits","Hear what the offered hours cost.")]},
+ limits:{title:"Who is not in the sentence",eyebrow:"Before choosing",place:"The open door",prose:[
+ "Edda says she can hold messages at the shop between Tuesdays. Anet asks whether her customers will know which papers are theirs. Edda says she would keep them under the counter. Runa points out how many people stand behind that counter to fetch bread. Edda lifts the empty plate, then sets it down again.",
+ "‘No box at the bakery,’ she says. ‘I can tell people when the mill is open.’",
+ school ? "Runa says that if I stay, Thursday will need to begin after she finishes the weighing. She has been bringing me the questions people ask her at the school. From now on she will tell them where to bring their own. ‘I can carry a message for someone who can't walk,’ she says. ‘I won't carry it because I happen to be going.’ Edda asks whether she means every Thursday. Runa says they can discuss their Thursday without putting it in my agreement." : "Runa says the passage at the bakery already belongs to six people's coats and boots. It cannot become another waiting room. ‘They come to see Edda and ask me while she's serving,’ she says. ‘Then they tell Edda that I said you'd know.’ She turns to her sister. ‘If Iris stays, she still doesn't live behind our counter.’ Edda says she knows. Then she says perhaps she hasn't been behaving as if she knows.",
+ "I have been hoping the meeting would make it possible to choose without inconveniencing anyone. Now the inconveniences are here, with their coats on, asking sensible questions. Anet will lose a sewing afternoon. Pell will have to learn to leave a question alone. People who cannot come on Tuesday will need to ask for another arrangement, and sometimes there will be nobody to make one that week.",
+ "‘I don't want my leaving to be what makes you do it,’ I say.",
+ "Anet bites her thread. ‘I want you to stop deciding whether my offer is good for me. I can change it if it isn't.’",
+ "‘And if I stay?’",
+ "‘Then don't spend Tuesday checking our work.’",
+ "Outside, a woman stops to read the old bridge promise. Dan goes to her, says something about the cart limits, and points down at the new brace. He does not call me. Through the open door I hear her ask him to show her where the wood has moved. I have never been the only person who can hear a question."
+ ],choices:[choice("duty","Say which work I can offer for six weeks.")]},
+ duty:{title:"What I am offering",eyebrow:"A promise of my own",place:"The tollhouse table",prose:[
+ "There are two blank spaces on Sava's sheet. One says Thursday. The other says the handover before Monday. She has not written stay or go. Those words are mine to say to Bessa, and later to myself, as often as necessary.",
+ "If I keep Thursday, I will do the market copying at home and earn less. I will be here for the river's days and the unfinished requests. I will also have to protect Friday when a Thursday question spills into it. The paper cannot make me close the door.",
+ "If I hand over, I will go to the market for six weeks. I will miss things that happen here, including some things people would have liked to tell me in person. Anet and Pell will make decisions I might make differently. Sending them letters of correction from the countinghouse would not be leaving them the work.",
+ "My brother is missing in both versions. No piece of paper on this table contains a condition under which he must come home. I put my hand flat beside the two spaces until I can see them as spaces for the work I have described.",
+ "‘Six weeks,’ Sava says. ‘Then we ask again. A promise can reach its end without somebody having failed it.’"
+ ],choices:[choice("choose-hours","Stay, take the copying work, and offer Thursday from four until six.","Anet and Pell receive messages on Tuesday. Friday belongs to the market copying."),choice("choose-handover","Hand over the open requests and take the six-week job away.","Anet and Pell receive messages on Tuesday. The Thursday desk closes.")]},
+ finalDraft:{title:"Read the small print aloud",eyebrow:"Before agreement",place:"The tollhouse",prose:[
+ "I read the sentence from the sheet. It sounds smaller than the discussion. There is no way to fit a whole morning into the promise of what we will do after it.",
+ `<blockquote><p>${dutyLine}</p></blockquote>`,
+ "Beneath it Sava writes that we will meet here on the Friday six weeks from today. Anyone offering time can change the arrangement before then by telling the others and changing the notice. A request already received must be passed to a named person who agrees to take it; it cannot be left in an abandoned box. Nobody's private reason for coming will go on the public notice.",
+ hours ? "‘Four until six,’ Edda repeats. ‘And I don't bring people to your kitchen at three.’ ‘You can come to my kitchen,’ I say. ‘You can't promise it to somebody else.’ She nods, a little wounded. It is the sentence I need her to hear, and she has heard it." : "‘Before Monday,’ Pell repeats. ‘We go through the notes with the people who left them, if they can come. We don't just get a pile of paper.’ I say yes. Anet asks who will tell people Thursday has ended. I say I will do that part myself.",
+ "Sava draws a line under the date. The sheet stays on the table, unsigned, while we drink the tea Runa has fetched. I can still ask to try the other sentence. Nobody will be owed an explanation for a promise I have not made."
+ ],choices:[choice("revise-duty","Read the two offers again."),choice("agree-duty","Read this promise to the people who will keep it.")]},
+ agreement:{title:"The people who say yes",eyebrow:"Friday noon",place:"By the tollhouse door",prose:[
+ "Anet signs first. She has unpicked the stitch she was working on and laid the needle in the cloth. Pell writes his full name, then asks whether the middle name was necessary. Sava says no. He leaves it there. I sign beside them. My writing is smaller than the hand I use for other people's promises.",
+ "We carry the notice to the mill together. Edda takes her plate home. Dan finds the woman who asked about carts and shows her the brace again, this time from the bank below. The work of explaining things continues while the three of us are occupied with a piece of paper.",
+ hours ? "I write Thursday's hours beneath Tuesday's. There is a wide space between them. I have an urge to fill it with some reassurance that people will still be cared for. Anet hands me the tack. I put it through the top of the paper and leave the space alone." : "I cross out Thursday on the old notice and write the date when Tuesday begins. A man reading over my shoulder asks if I will be gone for good. I say six weeks. He asks whether that's how long it takes to learn another person's handwriting. Pell says it will take as long as it takes, but he can read the man's already.",
+ "Pet arrives after we have fixed the notice. She has been at the lower lane and knew when the meeting was. She chose not to come. I start to explain both offers so she will know what she has missed. She reads the paper, then says she can read the paper.",
+ "‘What did you choose?’ she asks me. I tell her. ‘Then say that when you come for tea. Leave that thing on the wall.’",
+ "She taps the notice once, not in contempt. It is where we agreed to put it. She asks if I have remembered to eat. I tell her about yesterday's loaf. She says a heel standing up does not count, and takes me with her toward the school."
+ ],choices:[choice("sixthEnd","Go with Pet as far as the school.")]},
+ sixthEnd:{title:"The view from the steps",eyebrow:"End of chapter six",place:"The school",prose:[
+ "Pet has planted three bean seeds in a cracked crock on the steps. One has come up. Tavi has made a fence around it with four sticks. She removes two so she can reach the soil and puts them back at a different angle. He will notice. She knows he will notice.",
+ "She asks if the fiddle sounds like anything yet. I tell her about the three notes and the fourth. ‘Keep the first three,’ she says. ‘They've done nothing wrong.’",
+ chairs ? "Beside her door is the cup Tavi used at the meal. Its handle is chipped now. I notice the chip, and she notices me notice it. ‘He dropped it washing up,’ she says. I say it still holds tea. It does. Neither of us needs to pretend that means I would have wanted him to drop it." : "Her folded page is no longer under the bed leg. Pell put a proper wedge there when he fixed the book box. Pet has folded the paper again into a packet for seed. I can see the faint impression where somebody wrote on the sheet above it. There is no message for me in that accidental writing.",
+ "Neri's window is visible from the steps if you know where to look. Pet looks there, then toward the bean.",
+ hours ? "At home I write to Bessa that the Friday copying will be ready for her cart. I include my price for the work. Then I take the violin out before I can read the letter a fourth time." : "At home I write to Bessa that I will come on Monday. I ask her to send any news for me through Sava while I am on the road. Then I find the small bag that fits beneath the countinghouse bed. The violin will have to go separately; there is no clever way to pack it into something it is not."
+ ],choices:[choice("seventh","Continue to Act IV.","What happened while we were keeping it"),choice("return-duty","Return to the six-week promise."),choice("return-draft","Return to the first evening."),choice("start-over","Begin again at the river.")]}
+ };
+ return Object.prototype.hasOwnProperty.call(scenes,s.scene)?scenes[s.scene]:undefined;
+}
+
+function lastView(s){
+ const hours=s.duty==="hours", chairs=s.names==="chairs", school=s.shelter==="school", lead=s.access==="lead", hold=s.aftermath==="hold";
+ const scenes={
+ seventh:{title:"What happened while we were keeping it",eyebrow:"Act IV · Chapter seven",place:hours?"The first Thursday":"The first Monday",prose:hours?[
+ "At ten to four I am already at the tollhouse. I have brought too much: the old agreements, clean paper, two pencils, a jug of water and a cloth in case it rains through the window. Somebody has mended the window. I unfold the cloth and fold it up again.",
+ "At four nobody comes. At twenty past I hear steps and sit straighter. The steps pass the door. For days I have been wanting an hour nobody could enter, and now I have made two hours for entering and nobody wants them. I take the violin out of its case. I have brought that too, under the paper.",
+ "The first visitor arrives while I am playing. I stop halfway through a bar and apologise. She says it sounded like music from outside. She wants to ask about the notice for the upper rooms. It is a small question; I can answer it. Her relief makes me want to promise the rest of her afternoon as well.",
+ "By half past five there are three people waiting. Two need the councils' repair clerk, not me. I write his hours down. One tells me he has already been there. He sits down anyway and tells me about the wall that used to divide his garden from his brother's. I have known him for years without knowing he had a brother.",
+ "At six I say I will hear the rest next Thursday. His face closes. I have cut him off in the middle of a thing I encouraged him to begin. I ask whether he wants me to keep the two lines I wrote. He says no, takes the paper, and goes. He does not slam the door, which is somehow worse.",
+ "I go home with the jug still full. On the way I find myself composing a reason to knock at his house. I do not knock. The restraint is not the comfortable thing I had pictured when I drew the line beneath six. I eat, copy two pages for Bessa, and sleep badly. In the morning there is work I can do."
+ ]:[
+ "We finish the handover on Sunday. Anet reads the three open requests back to the people who left them. Two are right. In the third I have written that a woman wants a different bed when she wants the neighbour beside her to stop burning a candle all night. She says she can sleep in the same bed if somebody will speak to him. I have carried the wrong question for four days.",
+ "Pell changes the note while she watches. There is no need for me to read it a second time. I read it anyway. He holds the paper still and waits until I notice what I am doing.",
+ "On Monday the market cart is early. I have packed the good stockings and left the mended ones out, then reversed the decision twice. The violin case will not fit beside my bag. The carter ties it above the wool covers where I can see it. I ask him to test the knot. He tests it. I almost ask again.",
+ "Edda comes out with a parcel of bread. She has written the price on the wrapper and crossed it out. Runa tells her that makes it look as if she wants me to feel the value of it. Edda says she wants me to know what to charge Bessa for breakfast. They are still disputing it when I climb up.",
+ "Sava will write if there is news. She has the countinghouse address. I have put a second copy inside the book although she asked for only one. Pet waves from the school step; she has not come down to make leaving easier. Mara walks beside the cart as far as the bend and asks whether I have ever heard Bessa sneeze. I say yes. She says to tell her if the accounts roof falls in.",
+ "The bend takes the bridge out of sight. Nothing happens. I had been preparing for some bodily knowledge that I was doing the wrong thing, or the right one. My left boot begins rubbing at the heel. By noon that is the knowledge I have."
+ ],choices:[choice("ordinaryWork","Go on to the next working day.")]},
+ ordinaryWork:{title:hours?"The man who comes back":"The weight of wet wool",eyebrow:"The second week",place:hours?"The tollhouse and kitchen":"The north market",prose:hours?[
+ "The man with the garden wall comes back the following Thursday. He comes at four exactly and asks whether I still have the paper. I remind him he took it. He looks in three pockets before finding it folded around a broken button.",
+ "His brother wants to rebuild the wall in the old place. He wants a gate through it. They have each been telling the repair clerk that the other has agreed. I ask whether he wants me to write his request or speak to both of them. He says both. I say I can write it today, but I cannot visit this week. For a moment I think he will leave again. Then he sits.",
+ "We write a request for a gate. There is no reason in the letter, only the width and where he wants it. When I ask if that is all, he says his brother's wife makes a sauce with the apples that fall on his side. I wait for him to ask me to add it. He folds the paper without asking.",
+ "At five another person arrives. At six there is one question still open. I say so before the person begins telling me a second story. This time I manage not to invite more than I can hear. It is not as warm an afternoon as the first, but I carry less of somebody else's half-spoken sentence home.",
+ "Friday's copying is late. Not because of the visitors: because I spilled tea across two pages and had to begin them again. I run to the cart and ask the driver to wait while the last sheet dries. He says Bessa warned him about me. I say I have never been late before. He says that is not what she warned him about.",
+ "Her answer comes a week later. She wants the columns wider and the figures darker. There is no mention of my courage in staying or the dignity of honest work. I take her complaints to the table and fix the columns."
+ ]:[
+ "At the market, Bessa gives me a stool that rocks and a stack of invoices tied with green tape. She has labelled one pile difficult and the other dishonest. I ask whether the labels describe the buyers or their handwriting. She says I can tell her at the end of the week.",
+ "I make a mistake on the second day. I write the wet weight of a bale in the dry column. Bessa catches it before the sale. The owner of the wool calls it an understandable error. The buyer says it would have been less understandable if he had paid for the water. They keep arguing after I have corrected the line.",
+ "In Lowbank I would have begun explaining what each of them meant. Here Bessa points me to the next invoice. She has heard them do this for twenty years. Later she tells me which arguments matter and which ones are how these two men greet each other. I have taken a job in which I know less than the woman beside me. I sleep better that night than I expect.",
+ "The room over the countinghouse is smaller than I remembered. My case fits underneath the window only with the lid shut. I practise on the bed, my feet braced around the bag. A boy in the yard whistles back a version of the tune. His last phrase is different. I try it and like it less than the one I forgot.",
+ "Sava's first letter comes on Friday. She held the baby; her sister made a pudding; the mill desk opened on Tuesday. Pell forgot the pencil and had to borrow one. There is no news of Ivo or Neri. She puts that in its own sentence. I sit on the bed until the market below has begun packing up, then go downstairs because I am hungry.",
+ "At supper Bessa's brother asks if I want him to heat my bowl again. I say yes. That is all I tell him. He burns his thumb on the rim and swears, and I laugh so suddenly that the laugh hurts my throat."
+ ],choices:[choice("sunday","Read what changes on an ordinary Sunday.")]},
+ sunday:{title:"A Sunday with no meeting",eyebrow:"The fourth week",place:hours?"The river path":"A letter from Runa",prose:[
+ hours ? "Runa has asked me to meet her by the river on Sunday. I bring the loaf I said I would bring, and nothing for anybody to sign. She notices the empty hand. She says I have finally learned how to carry bread." : "Runa sends me a letter on the back of two crossed-out accounts. At first I turn it over to see if she wants the addition checked. Then I turn it back. She has written, <em>We went down to the river with bread. I am telling you because it was a day, not because anything happened.</em>",
+ school ? "She and Edda still have their Thursday mornings. Edda suggested adding Sunday dinner and Runa said not every Sunday. They disagreed about whether not every Sunday meant there would be one soon. This particular Sunday has a pie in it. Runa made it at the school kitchen, where the oven door shuts badly, and the pastry at one end is scorched. She has put that end toward herself." : "Marten has found a room with his niece. The other sleepers are still above the shop, each with a plan that depends on a wall, a wage or a relative. Runa does not want Edda to begin clearing the landing before they leave. Edda says she only moved the boots to scrub. They have brought the disagreement to the river wrapped around a pie, where it becomes possible to say something else between bites.",
+ "Yel has come with a basket of late apples. She has brought the smallest knife in the kitchen and will not let Dan sharpen it because it is already too short. He says he has not offered. She says she could hear him thinking. Mara puts two apples in her pockets for Else and asks whether either of them wants to come up to High Fold next Sunday. Yel says she will see what the weather is doing. Dan says he has a beam to finish. Nobody calls either answer a promise.",
+ lead ? "Mara is teaching Pell to use the brace. She told him he would need to ask Dan how the grain passage was built; her being in charge of one afternoon had not transferred her father's years into her head. Dan enjoyed the question so much that Pell had to ask where the answer stopped." : "Mara and Dan have taken down the temporary board together. They argued over the screws. At one point Yel came out to ask whether the argument required lunch or could continue on an empty stomach. They ate before they finished it.",
+ "Tavi wants to throw apple cores into the water. Lise says they can rot on the bank just as well. He asks if she knows that because she is a teacher. She says she knows it because she forgot a core in her best coat and it rotted all by itself. He looks delighted, as if a whole private school has opened between them.",
+ "Pet has brought a little book of birds she found in a box that really was hers. She argues with its picture of a grey wagtail. Neri said the man who painted it had never seen a live one. ‘He’s an infuriating boy about books,’ she says. Then: ‘He was. He still is in my head when I read one.’ Nobody supplies a tense for her.",
+ hours ? "I eat the blackened edge of the pie because Runa has cut it off her slice and left it on the cloth. It tastes of burnt sugar. I ask Pet to show me the wrong bird." : "At the bottom Runa writes that she saved the burnt edge of the pie out of habit, then ate it herself. There is a smear beside the last word. I put the letter in the case, under the rosin paper, and go out to buy an apple."
+ ],choices:[choice("news","Go to the sixth week's post.")]},
+ news:{title:"What the envelope says",eyebrow:"Six weeks later",place:hours?"Sava's table":"The countinghouse",prose:[
+ hours ? "Sava asks me to come after breakfast. She has an envelope from the coastal office, one of the places still sending lists from the weeks after the flood. I know the paper before I see the address. We have had three envelopes of that colour." : "Sava's letter reaches me on the last morning of the sale. She has copied the coastal office's answer on the inside sheet, keeping her own words on the outside. She has done it so I can choose which page to open first. I open the inside one.",
+ "The office has checked the two names we asked them to check. Neither entry can be matched to Ivo or Neri. The spelling on one was similar. The age on the other was not recorded. There are no further details to pass on. The page does not say nobody will ever be found. It does not say somebody will.",
+ "I read the age line twice. There is no new information in the second reading. I am angry at the clerk for the neatness of the columns. I am angry at myself for wanting his handwriting to look as if he has had a hard morning too.",
+ hours ? "Pet comes while I am still there. Sava has sent for us separately; we have arrived together. Pet reads the copy addressed to her. She asks one question about the spelling, gets the only answer there is, and folds the paper. I want to go home with her. She says she is going to the bird seller to quarrel about the food he sold her. She will see me tomorrow." : "Sava writes that Pet asked about the spelling and then went to the bird seller to complain about the seed. I resent being told about the seed for almost a whole minute. Then I hear Pet's voice saying that she cannot spend the rest of the day helping me interpret her morning.",
+ "I remember an evening when Ivo came home drunk and used my good scarf to dry the rain from his hair. We shouted at each other over nothing important. I said he treated the house like somewhere clean things happened by themselves. He said I kept accounts of every kindness until nobody could afford me. In the morning he washed the scarf and shrank it. We never reached an agreement about which offence was worse.",
+ "I have been remembering his pencil trick and his appetite for pears. Those are true. So is the scarf. There is no kindness in making him easier to live with now than he ever was. I want the difficult man in my doorway again. I do not get him because I have found a fairer way to remember him.",
+ hours ? "I go home. For the first time in weeks I do not play, copy or finish a note. The untouched work is there in the morning. Nothing in our agreement required me to make this day productive." : "I ask Bessa for the rest of the morning. She says to put the invoices under the weight so they will not blow away. There is a bench in the yard. I sit there until the shadow has crossed my boots. I do not write a reassuring answer to Sava before I am ready."
+ ],choices:[choice("reviewDay","Keep the date written six weeks ago.")]},
+ reviewDay:{title:"The date at the bottom",eyebrow:"Friday · the promised review",place:"The tollhouse",prose:[
+ hours ? "I come from my kitchen with the last packet of Bessa's copying tied in the green tape she returned. She has offered another packet next week if I want it. I have not answered. The violin is at home, where I played it for a quarter of an hour before leaving." : "The market cart brings me back on Thursday evening. I sleep in my own bed and wake reaching for the countinghouse wall. In the morning I carry no luggage to the tollhouse. Bessa has offered another season. She wants an answer later, not now.",
+ "Anet has brought the first notice. Rain has blurred Tuesday but left the closing hour perfectly clear. Pell has brought the book of requests, with the private messages folded inside a separate cover. There are six open matters. One has become a roof dispute for the councils. Two require the people concerned to speak to each other. Three are still waiting for a letter or a person to come.",
+ hold ? "The last of the old disputed parcels is still on the mill shelf. Its two claimants disagree about the seed tin. They have agreed not to divide seed neither can identify. Pell has written that in the margin rather than forcing one name into the ownership column." : "The street witnesses have finished the old eleven parcels except for the seed tin. Neither claimant knows what is growing inside it. They have agreed to wait until spring and plant some together. Anet says there is no reason to call that settlement more complete than it is.",
+ "Anet wants to stop receiving people every Tuesday. Her paid sewing is piling up, and she has had enough of people admiring the kindness of a woman while sitting on a coat they want repaired for nothing. Pell can do alternate Tuesdays. Sava offers the other weeks after the harvest, but not before.",
+ "Pell asks if we should keep the old notice until we have a better one. Anet says no. He takes the tacks out. Nobody gasps. The blank place behind the paper is cleaner than the rest of the door.",
+ hours ? "I say I can keep Thursday twice a month through winter if we move it to the school, where there is a stove. I do not offer every week to cover the hole Anet has left. She watches me calculate, but lets me finish. The others agree to ask the school, then tell the people who have open requests where the next afternoon will be." : "Pell asks if I want Thursday back. I say not this month. He nods and makes no mark beside my name. I had expected refusal to require an explanation of what I would do instead. Sitting there, I cannot think of an explanation large enough to cover a month of days, nor why I would owe one.",
+ "We write an interim notice for the next two afternoons, with the councils' address beneath it. People will be inconvenienced. Anet will lose some neighbours' good opinion. Pell will miss a Tuesday to help his brother with the orchard and arrange another day instead. None of these facts disappears because the work has been useful.",
+ "Sava puts the old promise inside the book, unfolded. There is no ceremony. We have reached the date at the bottom and found people still here, with changed quantities of time to give."
+ ],choices:[choice("seventhEnd","Stay after the table is cleared.")]},
+ seventhEnd:{title:"An empty plate",eyebrow:"End of chapter seven",place:"The tollhouse after the others leave",prose:[
+ "Edda's plate has found its way back to the tollhouse. Nobody can remember who brought it. We wash it and leave it by the door with a note that says only her name. There is a temptation to write a joke beneath it. Runa gets there first and draws an arrow toward the bakery.",
+ "Mara arrives with fresh cuts on her fingertips. She has been learning to turn a narrow spindle and kept gripping it too hard. She asks what we decided. I tell her the new dates. She asks what I decided. This time I understand the difference.",
+ hours ? "I tell her about the winter copying, and that I want to go up to High Fold before the weather closes the path. She says tomorrow will do. I begin listing the things I have to finish. She says tomorrow afternoon will do. I say yes before finding a way to earn it." : "I tell her I don't know whether I will take the next season at the market. I know I want a few days here without collecting a job on the way home. She asks whether I would like to come up to High Fold tomorrow. I say yes, then ask how far. She says far enough to want lunch.",
+ "When she leaves I stay another minute in the room. The table is scarred and clean. There is no sheet on it. I close the window because rain is coming and go home before it begins."
+ ],choices:[choice("eighth","Continue to the last chapter.","What we take into the morning"),choice("return-duty","Return to the six-week promise."),choice("start-over","Begin again at the river.")]},
+ eighth:{title:"What we take into the morning",eyebrow:"Chapter eight · Saturday",place:"The bakery before the walk",prose:[
+ "Mara meets me outside the bakery with a bag that smells of onions. I have brought the violin. She looks at the case and then at the path going uphill. I say I will carry it. She says that was not her question. Then she gives me half the onions because I have brought no lunch.",
+ school ? "Inside, Runa has come over from the school to collect two loaves and say she cannot do the weighing on Thursday. Lise needs a second pair of hands at the children's outing. Edda moves Thursday on the slate to Wednesday. Runa says Wednesday is worse. They settle on Friday before we leave, and I hear Edda asking what sort of outing requires so much bread." : "Inside, Runa is telling Edda she wants to take the small room at the back when the last of the sleepers finds a home. It was their mother's room. Edda has been keeping it for something she cannot name. She asks where the flour will go. Runa says they can measure after breakfast. Neither calls measuring an agreement to move.",
+ "Pet comes up the lane carrying an empty birdcage. She is returning it. The bird seller lent it while he mended her own, which has been empty since before the flood; she likes the shape of the old cage and keeps her letters in it. I ask whether she wants a bird. She says she would have bought one if she did.",
+ "She asks what we are taking up the hill. Mara opens the bag. Pet says we will smell ourselves coming home. She gives us two apples and goes into the shop to ask Edda for string.",
+ "At the bridge I stop to change hands. The rail that was missing in the middle on the first evening is there now. Its top is rough where Dan has planed against the grain. Someone has rubbed tallow into it. I run my thumb along the place he will need to smooth and then put my hand on the finished part."
+ ],choices:[choice("highFold","Take the path above the river.")]},
+ highFold:{title:"The part of the tune I know",eyebrow:"Above High Fold",place:"The orchard wall",prose:[
+ "We stop at Else's before going farther. She is working at a loom too large for the room, which means that everybody entering has to go sideways. She looks at the violin and says we can try it in the yard. Indoors she would have to stop weaving to listen. It is an honest objection and I like her immediately.",
+ "Yel is there already, sorting larch pegs by touch while Else calls the lengths. She asks whether we have eaten. Mara opens the onions. Yel says she will not be responsible for our breath, and takes one. Dan is not here; he has gone to the orchard with Jorik to look at a gate. His absence is a fact about this morning, not a message from the family.",
+ "After lunch I sit on the orchard wall. Below it the grass is long enough to hide my feet. I tune the violin twice, partly because it needs it. Mara lies back with her hat over her eyes. Yel goes inside. From the open window the loom begins again.",
+ "I play the three notes, and the fourth follows. Then I play the phrase that comes after them, which I worked out at home and which may not be the one my father played. I stop where I always stop. Nothing in the orchard requires me to continue.",
+ "‘Is that all?’ Mara asks from under the hat.",
+ "‘It's all I know.’",
+ "‘Do it again, then.’",
+ "The second time a string catches and whistles. Mara lifts the hat enough to show one eye. I say that part is new. She laughs and puts the hat down. I play it again without the whistle, then once with it on purpose, badly enough that Else comes to the window and asks if the cat has got in.",
+ "When I stop, the loom is still going. Mara asks for the last apple.",
+ "Later, walking farther up, we come to a place where the river is hidden by trees. I know its direction without seeing it. There are things I want to tell Mara and things I want to keep. We talk about which path will be muddy after rain."
+ ],choices:[choice("homeward","Come down before dark.")]},
+ homeward:{title:hours?"An hour with the door closed":"Someone else brings the lamp",eyebrow:"The ending · dusk",place:"The two banks",prose:[
+ "At the bend above Lowbank we see a small light moving across the bridge. At first I think of the lamp I promised to bring back on the first night. It is the lamp. The handle leans to one side where the wire has worn, and whoever carries it holds it away from their coat.",
+ hours ? "It is Pell. He has been helping his brother hang the gate and has remembered the school will need light when the children return. He sees us and waits at the far end. I almost thank him for doing my errand, then remember it has not been mine for six weeks. I ask whether the gate swings. He says it swings too well and will need a catch." : "It is Anet. She has been at the school fitting a coat and is taking the lamp back after borrowing it to find a dropped needle. She sees us and lifts it, not high enough to spill the oil. I had imagined coming home to find some great sign that the town had managed without me. Here it is, carried by a woman who would like to get home herself.",
+ chairs ? "At the school door Tavi sits on the step with a cup of milk. He offers to move so the case can pass. I tell him we are going round by the other door. He stays. The cup has a chip, the step has room for one more person, and the place we make for someone absent is no longer a task I can finish by placing furniture." : "At the school door Tavi is holding a sheet against the wall while Lise reads it. It is the list for the outing. There are corrections in the margin and a large bird he has drawn beneath the names. I look for my name out of habit. It is not there; I am not going. The bird is very bad. I tell him its feet are splendid.",
+ "Mara walks as far as my corner. She asks whether I want company tomorrow. I say I will tell her in the morning. She says she might have gone out by then. I say I know. She goes home with her empty onion bag rolled in one hand.",
+ hours ? "There is a note beneath my door. I put the case down and read it. It is a question about a letter, left by someone who knows I can help. I write Tuesday's place and time on the back, then leave it where I will remember to return it. I have agreed to two Thursdays a month, once the school agrees to the stove. Tonight I have not agreed to anything. I close the door and put water on for tea." : "There is a note beneath my door. It is a question about a letter, left by someone who did not see the notice change. I write Tuesday's place and time on the back. I will return it tomorrow. My bag from the market is still on the floor. I unpack the mended stockings, the clean ones, and a pebble from the countinghouse yard whose presence I cannot explain. I put the pebble on the windowsill.",
+ "Ivo's coat hangs in the passage. I touch the cuff as I pass. Then I hang my own coat beside it, making room for its wet sleeve. At the table I open the case, take out the violin and loosen the bow. The room smells of rain and the onions we carried all day.",
+ hours ? "I leave the next sheet of copying face down. In the morning I may work, or go out, or change the order. Before bed I play the phrase once, softly enough that it belongs to this room. I stop without trying to turn it into the whole tune." : "Bessa's offer lies above the sugar bowl. I will answer by the date she asked for. Tonight I play the phrase once, softly enough that it belongs to this room. I can carry it to another room. I can also come back.",
+ "Across the water a light moves behind the school window, then stands still. I put my cup on the table. There is enough hot water for another if somebody comes. I do not leave the door open."
+ ],choices:[choice("return-duty","Read the other six-week promise.","Return before the final agreement and follow its other ending."),choice("return-aftermath","Return to the cedar-box promise."),choice("return-objects","Return to the store-room promise."),choice("return-middle","Return to the promises about the work and rooms."),choice("return-draft","Return to the first evening's promises."),choice("start-over","Begin again at the river.")]}
+ };
+ return Object.prototype.hasOwnProperty.call(scenes,s.scene)?scenes[s.scene]:undefined;
+}
+
+function step(state,action){
+ if(!view(state).choices.some(c=>c.id===action)) throw new Error("That choice is not available here.");
+ const s={...state,heard:[...state.heard]};
+ const routes={quay:"quay",back:"quay",meeting:"meeting",timing:"timing",sign:"signed",crossing:"crossing",meal:"meal",after:"after",end:"end",second:"second",yard:"yard",access:"access",mill:"mill",binding:"binding",carrying:"carrying",register:"register",middleEnd:"middleEnd",third:"third",storeDoor:"storeDoor",objects:"objects",violin:"violin",dinner:"dinner",thirdEnd:"thirdEnd",fourth:"fourth",courtyard:"courtyard",dispute:"dispute",mending:"mending",fourthEnd:"fourthEnd",fifth:"fifth",rosin:"rosin",letter:"letter",tollhouse:"tollhouse",schoolGate:"schoolGate",wrongDoor:"wrongDoor",fifthEnd:"fifthEnd",sixth:"sixth",capacity:"capacity",limits:"limits",duty:"duty",sixthEnd:"sixthEnd",seventh:"seventh",ordinaryWork:"ordinaryWork",sunday:"sunday",news:"news",reviewDay:"reviewDay",seventhEnd:"seventhEnd",eighth:"eighth",highFold:"highFold",homeward:"homeward"};
+ if(action==="start-over") return fresh();
+ if(["return-draft","return-middle","return-objects","return-aftermath"].includes(action))s.duty=null;
+ if(["ask-mara","ask-pet","ask-runa","ask-yel","ask-sisters"].includes(action)){s.scene=action.slice(4);}
+ else if(action.startsWith("ask-")){s.scene=action.slice(4);if(!s.heard.includes(s.scene))s.heard.push(s.scene);}
+ else if(action==="revise-time"){s.scene="timing";s.revising=true;}
+ else if(action==="revise-names"){s.scene="names";s.revising=true;}
+ else if(action==="return-draft"){s.scene="draft";s.revising=false;s.access=null;s.shelter=null;s.objects=null;s.aftermath=null;}
+ else if(action==="return-middle"){s.scene="middleDraft";s.objects=null;s.aftermath=null;}
+ else if(action==="return-objects"){s.scene="objectDraft";s.aftermath=null;}
+ else if(action==="return-duty"){s.scene="finalDraft";}
+ else if(action==="revise-duty"){s.scene="duty";}
+ else if(action==="choose-hours"||action==="choose-handover"){s.duty=action.slice(7);s.scene="finalDraft";}
+ else if(action==="agree-duty"){s.scene="agreement";}
+ else if(action==="return-aftermath"){s.scene="fourthDraft";}
+ else if(action==="revise-aftermath"){s.scene="dispute";}
+ else if(action==="choose-hold"||action==="choose-witness"){s.aftermath=action.slice(7);s.scene="fourthDraft";}
+ else if(action==="agree-aftermath"){s.scene="objection";}
+ else if(action==="revise-objects"){s.scene="objects";}
+ else if(action==="choose-open"||action==="choose-quiet"){s.objects=action.slice(7);s.scene="objectDraft";}
+ else if(action==="agree-objects"){s.scene="returning";}
+ else if(action==="revise-access"){s.scene="access";}
+ else if(action==="revise-shelter"){s.scene="shelter";}
+ else if(action==="choose-lead"||action==="choose-together"){s.access=action.slice(7);s.scene=s.shelter?"middleDraft":"shelter";}
+ else if(action==="choose-school"||action==="choose-bakery"){s.shelter=action.slice(7);s.scene="middleDraft";}
+ else if(action==="agree-middle"){s.scene="invitation";}
+ else if(action==="choose-dawn"||action==="choose-daylight"){s.timing=action.slice(7);s.scene=s.revising?"draft":"names";s.revising=false;}
+ else if(action==="choose-chairs"||action==="choose-pages"){s.names=action.slice(7);s.scene="draft";s.revising=false;}
+ else s.scene=routes[action];
+ return s;
+}
+function restore(raw){
+ try{
+  const s=JSON.parse(raw);
+  if(!s||typeof s.scene!=="string"||!Array.isArray(s.heard)||s.heard.some(v=>!["edda","dan","sava","ivo"].includes(v))||typeof s.revising!=="boolean"||![null,"dawn","daylight"].includes(s.timing)||![null,"chairs","pages"].includes(s.names))return fresh();
+  if(![undefined,null,"lead","together"].includes(s.access)||![undefined,null,"school","bakery"].includes(s.shelter))return fresh();
+  // Existing chapter-one, two and three bookmarks retain their exact scene and promises.
+  s.access=s.access??null;s.shelter=s.shelter??null;
+  if(![undefined,null,"open","quiet"].includes(s.objects))return fresh();
+  s.objects=s.objects??null;
+  if(![undefined,null,"hold","witness"].includes(s.aftermath))return fresh();
+  s.aftermath=s.aftermath??null;
+  if(![undefined,null,"hours","handover"].includes(s.duty))return fresh();
+  s.duty=s.duty??null;
+  const final=Boolean(finalView(s));
+  const middle=Boolean(middleView(s)),third=Boolean(thirdView(s)),fourth=Boolean(fourthView(s));
+  if(!view(s))return fresh();
+  if((middle||third||fourth||final)&&(!s.timing||!s.names))return fresh();
+  if((third||fourth||final)&&(!s.access||!s.shelter))return fresh();
+  if((fourth||final)&&!s.objects)return fresh();
+  if(final&&!s.aftermath)return fresh();
+  if(["finalDraft","agreement","sixthEnd","seventh","ordinaryWork","sunday","news","reviewDay","seventhEnd","eighth","highFold","homeward"].includes(s.scene)&&!s.duty)return fresh();
+  if(["fourthDraft","objection","mending","fourthEnd"].includes(s.scene)&&!s.aftermath)return fresh();
+  if(["objectDraft","returning","violin","dinner","thirdEnd"].includes(s.scene)&&!s.objects)return fresh();
+  if(["shelter","middleDraft","invitation","mill","binding","carrying","register","middleEnd"].includes(s.scene)&&!s.access)return fresh();
+  if(["middleDraft","invitation","mill","binding","carrying","register","middleEnd"].includes(s.scene)&&!s.shelter)return fresh();
+  if(["names","draft","signed","crossing","meal","after","end"].includes(s.scene)&&!s.timing)return fresh();
+  if(["draft","signed","crossing","meal","after","end"].includes(s.scene)&&!s.names)return fresh();
+  if(s.revising&&(!s.timing||!s.names||!["timing","names"].includes(s.scene)))return fresh();
+  return {scene:s.scene,timing:s.timing,names:s.names,heard:[...new Set(s.heard)],revising:s.revising,access:s.access,shelter:s.shelter,objects:s.objects,aftermath:s.aftermath,duty:s.duty};
+ }catch{return fresh();}
+}
+if(typeof module!=="undefined")module.exports={fresh,view,step,restore};
+if(typeof document!=="undefined"){
+ const key="every-promise-chapter-one-v1";
+ let state=fresh(),canSave=true;
+ try{state=restore(localStorage.getItem(key));}catch{canSave=false;}
+ const heading=document.getElementById("heading"),choices=document.getElementById("choices"),dialog=document.getElementById("restart-dialog");
+ function render(moveFocus=false){
+  const page=view(state);
+  document.title=page.title+" — Every Promise Has Two Endings";
+  heading.textContent=page.title;
+  document.getElementById("eyebrow").textContent=page.eyebrow;
+  document.getElementById("place").textContent=page.place;
+  document.getElementById("prose").innerHTML=page.prose.map(p=>p.startsWith("<blockquote>")?p:"<p>"+p+"</p>").join("");
+  choices.replaceChildren();
+  for(const c of page.choices){
+   const button=document.createElement("button");button.type="button";button.dataset.choice=c.id;
+   const label=document.createElement("strong");label.textContent=c.label;button.append(label);
+   if(c.detail){const detail=document.createElement("small");detail.textContent=c.detail;button.append(detail);}
+   button.addEventListener("click",()=>{state=step(state,c.id);render(true);});choices.append(button);
+  }
+  try{if(canSave)localStorage.setItem(key,JSON.stringify(state));}catch{canSave=false;}
+  document.getElementById("save-status").textContent=canSave?"Your place is saved on this device.":"Your place lasts until this page is closed.";
+  if(moveFocus){heading.focus({preventScroll:true});document.getElementById("book").scrollIntoView({block:"start"});}
+ }
+ document.getElementById("restart").addEventListener("click",()=>dialog.showModal());
+ document.getElementById("cancel-restart").addEventListener("click",()=>dialog.close());
+ document.getElementById("confirm-restart").addEventListener("click",()=>{dialog.close();state=fresh();render(true);});
+ document.getElementById("resume-fourth-open").addEventListener("click",()=>{state=restore(JSON.stringify({scene:"fourth",timing:"dawn",names:"chairs",heard:["edda","dan","sava","ivo"],revising:false,access:"lead",shelter:"school",objects:"open",aftermath:null}));render(true);});
+ document.getElementById("resume-fourth-quiet").addEventListener("click",()=>{state=restore(JSON.stringify({scene:"fourth",timing:"daylight",names:"pages",heard:["edda","dan","sava","ivo"],revising:false,access:"together",shelter:"bakery",objects:"quiet",aftermath:null}));render(true);});
+ for(const [id,timing,names,access,shelter,objects,aftermath] of [
+  ["resume-final-open","dawn","chairs","lead","school","open","hold"],
+  ["resume-final-quiet","daylight","pages","together","bakery","quiet","witness"]]){
+  document.getElementById(id).addEventListener("click",()=>{state=restore(JSON.stringify({scene:"fifth",timing,names,access,shelter,objects,aftermath,duty:null,heard:["edda","dan","sava","ivo"],revising:false}));render(true);});
+ }
+ document.getElementById("download").addEventListener("click",event=>{
+  event.preventDefault();
+  // A copy must remain downloadable after the reader renames the HTML file.
+  const url=URL.createObjectURL(new Blob(["<!doctype html>\n"+document.documentElement.outerHTML],{type:"text/html;charset=utf-8"}));
+  const link=document.createElement("a");link.href=url;link.download="every-promise.html";
+  link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ });
+ render();
+}
+</script>
+</body>
+</html>
