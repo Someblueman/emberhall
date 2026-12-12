@@ -1,19 +1,19 @@
 {
   "anchor": "74339de5dda84c799fe43650ba273a84de31ba8a",
-  "bundle": ".git/house-home/checkpoints/05c04ac38c7a797727da7da15730e3cd1fadce745cf3183f2fe170fc56a0e0b5/checkpoint.bundle",
-  "bundle_bytes": 130526531,
-  "bundle_sha256": "b9f3357eef5c62a5da1edb68fa36bc6b02f30a23182d8c866c67f1f3a0b9a873",
-  "events": 121176,
+  "bundle": ".git/house-home/checkpoints/193ec7b01620ecf8cc5ab07d257be9c14a977b56e660e49b5a251130c90c8770/checkpoint.bundle",
+  "bundle_bytes": 133964016,
+  "bundle_sha256": "1c3e925ec1cfca245089967ec279e7562105c73579e9dd74c44d4fc604543ea3",
+  "events": 127414,
   "first_event_utc": "2026-11-13T00:29:53.005352+00:00",
-  "head": "e26c5e5e64e4b710c0de40dfb9039b38b1128515",
+  "head": "6d79d06ef066277dd6a9ef8ef44f8305b69dbe8b",
   "house_id": "9c5a77af-0f1a-4995-8e52-e91c0d814569",
-  "last_event_utc": "2026-12-11T12:37:06.821058+00:00",
+  "last_event_utc": "2026-12-12T14:50:51.067686+00:00",
   "name": "Emberhall",
   "note": "Verified fixed journal prefix. Later events may be outside this export. Not canonical publication, rule ratification or a claim of elapsed days.",
   "restore_receipt": {
     "anchor": "74339de5dda84c799fe43650ba273a84de31ba8a",
-    "events": 121176,
-    "head": "e26c5e5e64e4b710c0de40dfb9039b38b1128515"
+    "events": 127414,
+    "head": "6d79d06ef066277dd6a9ef8ef44f8305b69dbe8b"
   },
   "restored_exact_state_and_events": true
 }
