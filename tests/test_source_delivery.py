@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 from house import source_delivery as delivery
 from house.home_work import git
+from house.life import CONTROLLER
+from house.record import Record
 from tests.support import HouseCase
 
 
@@ -51,6 +53,44 @@ class SourceDeliveryTests(HouseCase):
 
     def remote_head(self):
         return git(self.repo, "ls-remote", "origin", "refs/heads/main").split()[0]
+
+    def test_sweep_records_due_leases_alongside_an_old_review_without_a_deadline(self):
+        now = self.record.read_state()["at"] + 1
+        with patch("house.record.time.time", side_effect=lambda: now):
+            for reviewer, lease in (("legacy", None), ("leased-one", 60), ("leased-two", 60)):
+                self.record.append("life", "alice", {"kind": "help", "request": reviewer,
+                                                     "review_run": "one", "reason": "Review source"})
+                admission = {"kind": "run-start", "run": reviewer, "resident": "resident-" + reviewer,
+                             "agent": "codex", "model": "gpt-6.1-sol", "source_head": self.base,
+                             "workspace": "residents/" + reviewer, "policy_revision": "fixture",
+                             "mode": "review", "help_request": reviewer}
+                if lease is not None:
+                    admission["review_lease_seconds"] = lease
+                self.record.append("life", CONTROLLER, admission)
+
+            now += 59
+            self.assertEqual(delivery.sweep_expired_reviews(self.record, self.private), 0)
+            now += 1
+            read_state = self.record.read_state
+
+            def state_with_target_only_review():
+                state = read_state()
+                legacy = state["life"]["runs"]["legacy"]
+                self.assertNotIn("review", legacy)  # Ordinary legacy replay has no review object.
+                legacy["review"] = {"target": "one"}  # Also tolerate a partial snapshot.
+                return state
+
+            with patch.object(self.record, "read_state", side_effect=state_with_target_only_review):
+                self.assertEqual(delivery.sweep_expired_reviews(self.record, self.private), 2)
+                self.assertEqual(delivery.sweep_expired_reviews(self.record, self.private), 0)
+
+        state, events, _ = Record(self.repo).read()
+        self.assertEqual(state["life"]["requests"]["legacy"]["status"], "assigned")
+        for reviewer in ("leased-one", "leased-two"):
+            self.assertEqual(state["life"]["requests"][reviewer]["status"], "expired")
+            self.assertEqual(state["life"]["runs"][reviewer]["review"]["expired_at"], now)
+        self.assertEqual([event["data"]["run"] for event in events if event["op"] == "life"
+                          and event["data"]["kind"] == "review-expired"], ["leased-one", "leased-two"])
 
     def test_only_accepted_commit_pushed_dirty_work_preserved_and_retry_is_local(self):
         later = self.commit("unreviewed")
