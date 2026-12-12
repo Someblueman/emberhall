@@ -1,0 +1,103 @@
+"""Combined 30-review clock report and exactly-once audit."""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from scripts.review_clock_report import build_report
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "review_clock_report.py"
+HOUR = 3600
+
+
+def _state(total: int = 30, decided: int = 9, expired: int = 1, pending: int = 20):
+    state = {"at": 100 * HOUR, "sequence": 200, "tasks": {}, "life": {"requests": {}, "runs": {}}}
+    requests = state["life"]["requests"]
+    for idx in range(total):
+        seq = idx + 1
+        key = f"r-{seq:02d}"
+        if idx < decided:
+            decided_at = (10 + idx) * HOUR
+            requests[key] = {
+                "review_run": f"builder-{key}",
+                "status": "resolved",
+                "resolved_at": decided_at,
+            }
+            state["life"]["runs"][f"rev-{seq}"] = {
+                "help_request": key,
+                "started_sequence": seq,
+                "started_at": 5 * HOUR,
+                "review": {"target": f"builder-{key}", "outcome": "approved", "decided_at": decided_at},
+            }
+        elif idx < decided + expired:
+            requests[key] = {
+                "review_run": f"builder-{key}",
+                "status": "expired",
+                "expired_at": 12 * HOUR,
+            }
+            state["life"]["runs"][f"rev-{seq}"] = {
+                "help_request": key,
+                "started_sequence": seq,
+                "started_at": 5 * HOUR,
+                "review": {"target": f"builder-{key}", "expired_at": 12 * HOUR},
+            }
+        else:
+            requests[key] = {"review_run": f"builder-{key}", "status": "assigned"}
+            state["life"]["runs"][f"rev-{seq}"] = {
+                "help_request": key,
+                "started_sequence": seq,
+                "started_at": 5 * HOUR,
+                "review": {"target": f"builder-{key}", "deadline": 6 * HOUR},
+            }
+    # Keep a couple of unassigned noise entries outside the window logic.
+    requests["ordinary"] = {"status": "assigned"}
+    state["life"]["runs"]["noise"] = {"help_request": "ordinary", "started_sequence": 999, "started_at": 5 * HOUR}
+    return state
+
+
+class ReviewClockReportTests(unittest.TestCase):
+    def test_live_window_shape_30_9_1_20(self):
+        report = build_report(_state())
+        self.assertEqual((report["total"], report["decided"], report["expired"], report["pending"]), (30, 9, 1, 20))
+        self.assertEqual(report["share_without_decision"], 0.7)
+        self.assertIsNotNone(report["median_hours_to_decision"])
+        self.assertGreater(report["builder_wait_hours"], 0)
+        self.assertIn("exactly_once", report)
+        self.assertIn("violations", report["exactly_once"])
+
+    def test_empty_window(self):
+        report = build_report({"at": 1, "sequence": 1})
+        self.assertEqual(report["total"], 0)
+        self.assertEqual(report["share_without_decision"], 0.0)
+        self.assertIsNone(report["median_hours_to_decision"])
+        self.assertEqual(report["builder_wait_hours"], 0.0)
+        self.assertEqual(report["exactly_once"]["violations"], [])
+
+    def test_after_sequence_filters_window(self):
+        state = _state(total=4, decided=1, expired=1, pending=2)
+        full = build_report(state)
+        self.assertEqual(full["total"], 4)
+        filtered = build_report(state, after_sequence=2)
+        # Only requests first assigned after seq 2 remain.
+        self.assertLess(filtered["total"], 4)
+        self.assertEqual(filtered["total"], 2)
+
+    def test_cli_round_trip(self):
+        state = _state()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            path.write_text(json.dumps(state), encoding="utf-8")
+            proc = subprocess.run([sys.executable, str(SCRIPT), str(path)], check=True, capture_output=True, text=True, timeout=10)
+        report = json.loads(proc.stdout)
+        self.assertEqual(report["total"], 30)
+        self.assertEqual(report["decided"], 9)
+        self.assertEqual(report["expired"], 1)
+        self.assertEqual(report["pending"], 20)
+
+
+if __name__ == "__main__":
+    unittest.main()
