@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from subprocess import TimeoutExpired
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -226,6 +227,43 @@ class IntegrationDiagnosticsTests(HouseCase):
         self.assertEqual((self.repo / "document.txt").read_text(), "base\n")
         payload = self.notice_payload(self.notices()[-1])
         self.assertNotIn("diagnostics", payload)
+
+
+    def test_acceptance_timeout_reports_scope_and_stays_unmerged(self):
+        self.candidate("one", PASSING)
+
+        def stall(command, cwd, *, stdout, timeout, **more):
+            stdout.write("stalled-marker\n")
+            raise TimeoutExpired(command, timeout)
+
+        with patch("house.integrate.test_sandbox.run", side_effect=stall):
+            result = integrate(self.record, "one", "alice", publish=True)
+        self.assertEqual(result["status"], "tests-failed")
+        self.assertEqual(result["test_exit"], 124)
+        self.assertTrue(result["timed_out"])
+        self.assertEqual(result["test_scope"], "foundation")
+        diagnostics = result["diagnostics"]
+        self.assertEqual(diagnostics["kind"], "timeout")
+        self.assertEqual(diagnostics["timeout_seconds"], 900)
+        self.assertEqual(diagnostics["scope"], "foundation")
+        log = self.private / (result["candidate"] + ".tests.log")
+        self.assertEqual(diagnostics["sha256"], hashlib.sha256(log.read_bytes()).hexdigest())
+        self.assertIn("stalled-marker", diagnostics["tail"])
+        self.assertIn("Acceptance scope:", diagnostics["tail"])
+        # The receipt is private, journal notice stays path-free.
+        self.assertEqual(json.loads((self.private / "one/integration.json").read_text()), result)
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), self.base)
+        self.assertEqual((self.repo / "document.txt").read_text(), "base\n")
+        payload = self.notice_payload(self.notices()[-1])
+        self.assertNotIn("diagnostics", payload)
+        self.assertNotIn(result["candidate"], self.notices()[-1]["data"]["text"])
+        # Replay keeps the timeout outcome without re-running acceptance.
+        path = self.private / "one/integration.json"
+        original = path.read_bytes()
+        replayed = integrate(self.record, "one", "bob")
+        self.assertEqual(replayed["status"], "tests-failed")
+        self.assertEqual(replayed["diagnostics"]["kind"], "timeout")
+        self.assertEqual(path.read_bytes(), original)
 
 
 if __name__ == "__main__":
