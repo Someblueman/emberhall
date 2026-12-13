@@ -210,12 +210,39 @@ def repair_duplicate(record: Record, item: dict) -> bool:
     return False
 
 
+def pending_inspection(record: Record, run: str, resident: str, argv: list[str]) -> str | None:
+    """Reuse unfinished work only when the fixed resident and inspection options match."""
+    if argv[:1] != ["integrate"] or "--inspect" not in argv:
+        return None
+    try:
+        args = parse_action(argv, resident)
+    except (ValueError, SystemExit):
+        return None
+    if not args.inspect:
+        return None
+    args.request = None
+    matches = []
+    for item in jobs(record):
+        if (item["run"] != run or item["resident"] != resident or item["status"] not in {"queued", "running"}
+                or item["argv"][:1] != ["integrate"] or "--inspect" not in item["argv"]):
+            continue
+        try:
+            other = parse_action(item["argv"], resident)
+        except (ValueError, SystemExit):
+            continue
+        other.request = None
+        if args == other:
+            matches.append(item)
+    if matches:
+        owner = min(matches, key=lambda item: (item["status"] != "running", item["created_at"], item["id"]))
+        return owner["id"]
+    return None
+
+
 def enqueue(record: Record, run: str, argv: list[str], requestid: str) -> str:
     job = hashlib.sha256(requestid.encode()).hexdigest()
     root = record.common / "house-home" / "jobs"
-    root.mkdir(mode=0o700, exist_ok=True)
     path = root / job
-    path.mkdir(mode=0o700, exist_ok=True)
     metadata = path / "job.json"
     if metadata.exists():
         item = read(metadata)
@@ -231,11 +258,17 @@ def enqueue(record: Record, run: str, argv: list[str], requestid: str) -> str:
         if item["status"] == "done":
             return job
     else:
+        resident = record.read_state()["life"]["runs"][run]["resident"]
+        existing = pending_inspection(record, run, resident, argv)
+        if existing is not None:
+            record._mailbox_jobs_pending = True
+            return existing
         runtime = Path(getattr(record, "_mailbox_runtime", ""))
         if not runtime.is_file() or runtime.is_symlink():
             raise ValueError("coordinator has no trusted pinned job runtime")
-        resident_state = record.read_state()["life"]["runs"][run]
-        item = {"id": job, "run": run, "resident": resident_state["resident"], "argv": argv,
+        root.mkdir(mode=0o700, exist_ok=True)
+        path.mkdir(mode=0o700, exist_ok=True)
+        item = {"id": job, "run": run, "resident": resident, "argv": argv,
                 "requestid": requestid, "runtime": str(runtime),
                 "runtime_sha256": hashlib.sha256(runtime.read_bytes()).hexdigest(),
                 "status": "queued", "created_at": time.time()}
@@ -491,7 +524,8 @@ def poll_needed(record: Record) -> bool:
     return getattr(record, "_mailbox_jobs_pending", False)
 
 
-def tick(record: Record, *, launch_new: bool = True) -> None:
+def tick(record: Record, *, launch_new: bool = True, inspection_runs: set[str] | None = None) -> None:
+    """With inspection_runs set, only launch inspection jobs for those resident runs."""
     root = record.common / "house-home" / "jobs"
     if not root.exists():
         # Validate the job snapshot without creating a dispatch lock for an idle house.
@@ -503,7 +537,7 @@ def tick(record: Record, *, launch_new: bool = True) -> None:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        _tick(record, root, launch_new=launch_new)
+        _tick(record, root, launch_new=launch_new, inspection_runs=inspection_runs)
 
 
 def _dispatch_order(record: Record, pending: list[dict]) -> list[dict]:
@@ -537,7 +571,7 @@ def _dispatch_order(record: Record, pending: list[dict]) -> list[dict]:
     return pending
 
 
-def _tick(record: Record, root: Path, *, launch_new: bool) -> None:
+def _tick(record: Record, root: Path, *, launch_new: bool, inspection_runs: set[str] | None) -> None:
     all_jobs = jobs(record)
     running, occupied = _running_lanes(record, all_jobs)
     processes = getattr(record, "_mailbox_processes", {})
@@ -595,13 +629,17 @@ def _tick(record: Record, root: Path, *, launch_new: bool) -> None:
     if not launch_new:
         record._mailbox_jobs_pending = any(item["status"] != "done" for item in all_jobs)
         return
-    pending = _dispatch_order(record, [item for item in all_jobs if item["status"] == "queued"])
+    pending = _dispatch_order(record, [item for item in all_jobs if item["status"] == "queued"
+                                      and (inspection_runs is None or item["run"] in inspection_runs)])
     for item in pending:
         try:
             args = action_args(record, item)
             name = action_lane(args)
         except (*ERRORS, SystemExit):
-            complete(record, item, {"ok": False, "error": "invalid trusted action command"})
+            if inspection_runs is None:
+                complete(record, item, {"ok": False, "error": "invalid trusted action command"})
+            continue
+        if inspection_runs is not None and name != "inspection":
             continue
         if name == "inspection":
             waited = time.time() - item["created_at"]

@@ -1686,7 +1686,6 @@ def deep_prompt(state: dict, assigned: dict, *, slim: bool = False) -> str:
 PUBLISH_CHECK_SECONDS = 5
 HOUSEKEEPING_SECONDS = 600
 ACTION_POLL_SECONDS = 2
-ACTION_POLLS_PER_PASS = 3
 LIGHT_MAILBOX_INTERVAL = 2
 
 @dataclass
@@ -1733,7 +1732,6 @@ class Coordinator:
         self.record_sweep_worker: Thread | None = None
         self.next_action_poll = 0.0
         self.next_light_mailbox = 0.0
-        self.action_polls_left = ACTION_POLLS_PER_PASS
         self.focus = None
         self.stopping = False
         self.restarting = False
@@ -2654,12 +2652,38 @@ class Coordinator:
         self.service_light_mailboxes()
         return run
 
-    def poll_action_workers(self, *, launch_new: bool = True) -> None:
+    def poll_action_workers(self, *, mid_tick: bool = False) -> None:
         if self.stopping:
             return
+        now = time.monotonic()
+        if mid_tick:
+            poll_needed = getattr(mailbox_jobs, "poll_needed", None)
+            if now < self.next_action_poll or poll_needed is None or not poll_needed(self.record):
+                return
         options = {}
-        if not launch_new or self.live_install_due():
+        if self.live_install_due():
             options["launch_new"] = False
+        elif mid_tick:
+            # Leave exited or inactive residents' queued jobs for reap to cancel.
+            inspection_runs = set()
+            for run, running in self.running.items():
+                if running.result is not None or now - running.last_activity >= self.inactivity_seconds:
+                    continue
+                if running.process is not None:
+                    alive = running.process.poll() is None
+                else:
+                    # A cheap signal-0 probe: this runs every few seconds, so no ps scan here.
+                    # Reap still checks group membership before it preserves the room.
+                    try:
+                        os.killpg(running.pgid, 0)
+                        alive = True
+                    except ProcessLookupError:
+                        alive = False
+                    except OSError:
+                        alive = True
+                if alive:
+                    inspection_runs.add(run)
+            options["inspection_runs"] = inspection_runs
         service_trace.call(self, "action_workers", mailbox_jobs.tick, self.record, **options)
         self.next_action_poll = time.monotonic() + ACTION_POLL_SECONDS
 
@@ -2672,13 +2696,8 @@ class Coordinator:
         writers and action-worker lifecycle ownership remain serialized.
         A single blocking job is still indivisible; there is no time bound.
         """
-        poll_needed = getattr(mailbox_jobs, "poll_needed", None)
-        if (poll_workers and not self.stopping and self.action_polls_left and poll_needed is not None
-                and time.monotonic() >= self.next_action_poll and poll_needed(self.record)):
-            self.action_polls_left -= 1
-            # Collect finished work only. New jobs start in reap, after exited
-            # residents are handled, so no queued action outlives its resident.
-            self.poll_action_workers(launch_new=False)
+        if poll_workers:
+            self.poll_action_workers(mid_tick=True)
         runs = tuple(self.running)
         cheap_commands = getattr(mailbox, "CHEAP_COMMANDS", None)
         if cheap_commands is None:
@@ -2698,8 +2717,10 @@ class Coordinator:
                 service_trace.call(self, "mailbox.service", mailbox.service, self.record,
                                    self.private, run, sweep=sweep, trace_run=run)
 
-    def service_light_mailboxes(self) -> None:
-        """Answer journal reads at lock-free checkpoints without polling workers."""
+    def service_light_mailboxes(self, *, poll_workers: bool = True) -> None:
+        """Service journal reads and poll for inspections at lock-free checkpoints."""
+        if poll_workers:
+            self.poll_action_workers(mid_tick=True)
         now = time.monotonic()
         if not self.running or now < self.next_light_mailbox:
             return
@@ -2714,7 +2735,6 @@ class Coordinator:
 
     def reap(self) -> list[str]:
         ended = []
-        self.action_polls_left = ACTION_POLLS_PER_PASS
         self.service_mailboxes(poll_workers=False)
         for run, running in list(self.running.items()):
             self.service_light_mailboxes()
@@ -2767,9 +2787,9 @@ class Coordinator:
             del self.running[run]
             ended.append(run)
             self.service_mailboxes(poll_workers=False)
-        # Reap residents first so their queued actions cannot start after exit.
+        # Only dispatch the worker and checkpoint lanes after reaping residents.
         # Also poll when no residents remain, to finish or time out their worker.
-        self.service_light_mailboxes()
+        self.service_light_mailboxes(poll_workers=False)
         self.poll_action_workers()
         self.service_light_mailboxes()
         self.service_mailboxes(poll_workers=False)

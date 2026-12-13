@@ -412,7 +412,7 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
     if "response" in saved:
         current = saved["response"]
         # A retryable inspection reply describes an unfinished job. Revisit
-        # that job by its original key, just as a lost read can be redelivered.
+        # its associated job, just as a lost read can be redelivered.
         refresh = isinstance(current, dict) and (
             current.get("omitted_read_body")
             or (args.command == "integrate" and args.inspect and _provisional_inspection(current))
@@ -428,7 +428,14 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
                        and args.command in getattr(mailbox_jobs, "JOURNAL_READ_JOBS", ()))
         answer = {"ok": True}
         if args.command in ACTIONS or journal_job:
-            job = mailbox_jobs.enqueue(record, run, request["argv"], "mailbox-" + run + "-" + key)
+            inspection = args.command == "integrate" and args.inspect
+            job = saved.get("inspection_job") if inspection else None
+            if job is None:
+                job = mailbox_jobs.enqueue(record, run, request["argv"], "mailbox-" + run + "-" + key)
+                if inspection:
+                    # Persist the binding before waiting or returning a provisional reply.
+                    saved["inspection_job"] = job
+                    write_json(receipts, name, saved, MAX_RESPONSE + MAX_REQUEST)
             answer = mailbox_jobs.result(record, job)
             if answer is None:
                 return None
