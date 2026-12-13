@@ -459,9 +459,12 @@ class MailboxFairnessTests(fixtures.MailboxCase):
         _, inspection, _ = self.queued_action('integrate', 'contribution', '--inspect')
         _, _, worker = self.queued_action()
         _, _, checkpoint = self.queued_action('checkpoint', '--task', 'task', '--token', 'token')
+        # read-site shares the inspection lane but writes a room counter, so it waits for reap.
+        _, _, site = self.queued_action('read-site', 'index.html')
         with patch.object(mailbox_jobs, 'start', return_value=True) as start:
             self.coordinator.service_light_mailboxes()
         start.assert_called_once()
+        self.assertEqual('queued', mailbox_jobs.read(site / 'job.json')['status'])
         self.assertEqual((inspection['id'], 'inspection'), (start.call_args.args[1]['id'], start.call_args.args[2]))
         self.assertEqual(mailbox_jobs.LEGACY_INSPECTION_SLOTS, start.call_args.kwargs['limit'])
         for path in (worker, checkpoint):

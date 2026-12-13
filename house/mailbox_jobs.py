@@ -218,7 +218,8 @@ def pending_inspection(record: Record, run: str, resident: str, argv: list[str])
         args = parse_action(argv, resident)
     except (ValueError, SystemExit):
         return None
-    if not args.inspect:
+    if not args.inspect or args.preview:
+        # A merge preview depends on the current source head, so never reuse one.
         return None
     args.request = None
     matches = []
@@ -639,7 +640,10 @@ def _tick(record: Record, root: Path, *, launch_new: bool, inspection_runs: set[
             if inspection_runs is None:
                 complete(record, item, {"ok": False, "error": "invalid trusted action command"})
             continue
-        if inspection_runs is not None and name != "inspection":
+        if inspection_runs is not None and (name != "inspection" or args.command != "integrate"
+                                            or not args.inspect):
+            # Mid-tick polls start only read-only source inspections; view and
+            # read-site write room files, so they wait for the end of reap.
             continue
         if name == "inspection":
             waited = time.time() - item["created_at"]

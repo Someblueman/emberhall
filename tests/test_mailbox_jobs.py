@@ -671,6 +671,14 @@ class InspectionRetryTests(MailboxCase):
         self.assertEqual(3, len({original, other_path, other_run}))
         self.assertEqual(3, len(mailbox_jobs.jobs(self.record)))
 
+    def test_merge_previews_are_never_folded_together(self):
+        self.record._mailbox_runtime = self.runtime
+        argv = ["integrate", "old-review", "--as", self.resident, "--inspect", "--preview"]
+        first = mailbox_jobs.enqueue(self.record, self.run, argv, "first-preview")
+        second = mailbox_jobs.enqueue(self.record, self.run, argv, "second-preview")
+        self.assertNotEqual(first, second)
+        self.assertEqual(2, len(mailbox_jobs.jobs(self.record)))
+
     def check_completed_retry(self, *, overlap):
         self.arrive()
         self.record._mailbox_runtime = self.runtime
