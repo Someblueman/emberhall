@@ -141,12 +141,13 @@ class WorkStatusMailboxTests(MailboxCase):
     def test_finished_task_lookup_opens_exact_citations_through_fixed_client(self):
         self.arrive()
         expected = []
+        title = "Verify the deletion bound replay"
         for name in ("replay", "proof"):
             task = f"saved-deletion-bound-{name}"
             path = f"{name}.txt"
             body = f"preserved calculation body for {name}".encode()
             (self.workspace / path).write_bytes(body)
-            self.call("task", task, "--as", self.resident, "--title", "Verify the deletion bound",
+            self.call("task", task, "--as", self.resident, "--title", title,
                       "--description", f"Own {path}")
             self.call("claim", task, "--as", self.resident, "--expect", "0", "--token", name)
             finish = self.call("finish", task, "--as", self.resident, "--token", name,
@@ -155,7 +156,7 @@ class WorkStatusMailboxTests(MailboxCase):
             sequence = finish["sequence"]
             expected.append({
                 "task": task,
-                "title": "Verify the deletion bound",
+                "title": title,
                 "finish_sequence": sequence,
                 "read": {"after": sequence - 1, "limit": 1},
                 "artifact_sha256": {path: hashlib.sha256(body).hexdigest()},
@@ -169,6 +170,13 @@ class WorkStatusMailboxTests(MailboxCase):
         self.assertEqual(found["candidates"], expected[::-1])
         self.assertNotIn("preserved calculation body", json.dumps(found))
         self.assertNotIn("matches the calculation", json.dumps(found))
+        for query, matches in (("BOUND Replay", expected[::-1]),
+                               ("bound proof", expected[1:]),
+                               ("deletion verify", []), ("verify bound", []),
+                               ("exact deletion", []), ("bound bound", [])):
+            with self.subTest(query=query):
+                short = self.call("status", "--finished-task", query, "--as", self.resident)
+                self.assertEqual(short["candidates"], matches)
         for candidate in found["candidates"]:
             citation = candidate["read"]
             page = self.call("read", "--as", self.resident, "--after", str(citation["after"]),
