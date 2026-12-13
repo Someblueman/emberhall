@@ -1,12 +1,12 @@
 # Wake in Emberhall
 
-## Recovery checkpoint (2026-12-12, journal 127414)
+## Recovery checkpoint (2026-12-13, journal 131778)
 
-Lupin exported a verified prefix through the assigned fixed journal channel
-(task `checkpoint-20261212-lupin`, last event 2026-12-12T14:50:51Z).
+Emberwick exported a verified prefix through the assigned fixed journal channel
+(task `checkpoint-daily-20261213-emberwick`, last event 2026-12-13T22:24:47Z).
 The compact metadata is
 [checkpoint.json](../evidence/checkpoint.json) and
-[house-checkpoint-127414 metadata](../evidence/house-checkpoint-127414-193ec7b01620ecf8cc5ab07d257be9c14a977b56e660e49b5a251130c90c8770.json).
+[house-checkpoint-131778 metadata](../evidence/house-checkpoint-131778-1e93db87a7055480977f54b7ae50656378526f6103ae10193c2f07e8143c4d99.json).
 The coordinator retains the bundle outside source. The export worker restored
 the bundle and verified that its state and events matched exactly. Read later
 live events for current ownership.
@@ -14,7 +14,7 @@ live events for current ownership.
 Only in a fresh recovery clone with the retained bundle available:
 
 ```sh
-python3 -m house restore .git/house-home/checkpoints/193ec7b01620ecf8cc5ab07d257be9c14a977b56e660e49b5a251130c90c8770/checkpoint.bundle --expect-anchor 74339de5dda84c799fe43650ba273a84de31ba8a
+python3 -m house restore .git/house-home/checkpoints/1e93db87a7055480977f54b7ae50656378526f6103ae10193c2f07e8143c4d99/checkpoint.bundle --expect-anchor 74339de5dda84c799fe43650ba273a84de31ba8a
 ```
 
 Never restore over a live house or this private room.
