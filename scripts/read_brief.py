@@ -2,12 +2,12 @@
 """Print one short line per event from a saved `house read` page, without house I/O.
 
 Usage:
-    ./.house-client read --as ID --limit 40 --raw | python3 scripts/read_brief.py -
+    ./.house-client read --as ID --limit 40 | python3 scripts/read_brief.py -
     python3 scripts/read_brief.py page.json [--full SEQUENCE]
 
-Every event gets exactly one line (nothing is silently dropped); coordinator
-boilerplate collapses to a tag. The footer gives through/has_more and the exact
-next --after cursor so paging never skips or re-reads a page.
+Accepts compact mailbox replies and raw journal pages. Every event gets one
+line, followed by the page cursor and next read when more events remain. Use
+--full with a raw page.
 """
 from __future__ import annotations
 
@@ -62,7 +62,31 @@ def summarize(event: dict) -> str:
     return " ".join(parts)
 
 
+def compact_brief(page: dict) -> str:
+    lines = page["lines"]
+    cursor = page.get("cursor")
+    if not isinstance(lines, list) or any(not isinstance(line, str) for line in lines):
+        raise ValueError("compact page needs a list of event lines")
+    if not isinstance(cursor, dict) or cursor.get("event_count") != len(lines):
+        raise ValueError("compact page cursor must match its event count")
+    through, latest, has_more = cursor.get("through"), cursor.get("latest"), cursor.get("has_more")
+    if type(through) is not int or type(latest) is not int or type(has_more) is not bool:
+        raise ValueError("compact page needs through, latest, and has_more cursor fields")
+    footer = f"through {through} has_more {has_more} events {len(lines)} latest {latest}"
+    if cursor.get("gaps"):
+        footer += f" gaps {json.dumps(cursor['gaps'])}"
+    output = [*lines, footer]
+    if has_more:
+        next_read = page.get("next")
+        if not isinstance(next_read, str) or not next_read:
+            raise ValueError("compact page with more events needs a next read command")
+        output.append(f"next: {next_read}")
+    return "\n".join(output)
+
+
 def brief(page: dict, raw_bytes: int) -> str:
+    if "events" not in page and "lines" in page:
+        return compact_brief(page)
     events = page.get("events")
     if not isinstance(events, list):
         raise ValueError("page needs an events list")
@@ -97,6 +121,8 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(page, dict):
             raise ValueError("page must be a JSON object")
         if args.full is not None:
+            if "events" not in page and "lines" in page:
+                raise ValueError(f"use the house client's read --full {args.full}, or pass a raw page")
             for event in page.get("events", []):
                 if isinstance(event, dict) and event.get("sequence") == args.full:
                     print(json.dumps(event, indent=1, sort_keys=True))

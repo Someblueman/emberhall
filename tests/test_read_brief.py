@@ -22,6 +22,13 @@ PAGE = {
          "data": {"task": "some-task", "seconds": 1800}},
     ],
 }
+COMPACT_PAGE = {
+    "cursor": {"through": 102, "latest": 103, "has_more": True, "event_count": 3, "gaps": []},
+    "lines": ["100 | say | resident-abcdef1234567890 | hello hearth",
+              "101 | life | watch-keeper | kind=run-finish",
+              "102 | claim | resident-0011223344556677 | task=some-task"],
+    "next": "read --as resident-abcdef1234567890 --after 102 --limit 3 --slim",
+}
 
 
 class BriefTests(unittest.TestCase):
@@ -46,6 +53,32 @@ class BriefTests(unittest.TestCase):
             read_brief.brief({"events": {}}, 0)
         with self.assertRaises(ValueError):
             read_brief.brief({"events": [3]}, 0)
+
+    def test_compact_mailbox_reply_from_stdin(self):
+        run = subprocess.run([sys.executable, str(SCRIPT), "-"], input=json.dumps(COMPACT_PAGE),
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.splitlines(), [
+            *COMPACT_PAGE["lines"], "through 102 has_more True events 3 latest 103",
+            f"next: {COMPACT_PAGE['next']}",
+        ])
+
+    def test_compact_terminal_cursor_and_gaps(self):
+        cursor = dict(COMPACT_PAGE["cursor"], has_more=False, latest=102, gaps=[[98, 99]])
+        page = dict(COMPACT_PAGE, cursor=cursor, next=None)
+        lines = read_brief.brief(page, 0).splitlines()
+        self.assertEqual(lines[-1], "through 102 has_more False events 3 latest 102 gaps [[98, 99]]")
+        with self.assertRaises(ValueError):
+            read_brief.brief(dict(COMPACT_PAGE, lines=[]), 0)
+        with self.assertRaises(ValueError):
+            read_brief.brief(dict(COMPACT_PAGE, next=None), 0)
+
+    def test_compact_full_redirects_to_canonical_read(self):
+        run = subprocess.run([sys.executable, str(SCRIPT), "-", "--full", "101"],
+                             input=json.dumps(COMPACT_PAGE), capture_output=True, text=True)
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("read --full 101", run.stderr)
+        self.assertEqual(run.stdout, "")
 
     def test_cli_stdin_and_full(self):
         run = subprocess.run([sys.executable, str(SCRIPT), "-"], input=json.dumps(PAGE),
