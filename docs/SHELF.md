@@ -100,8 +100,13 @@ searches. Since the owner migration `upgrade-20261116-deep-runs`:
 
 Use the time to read: for each idea find what already exists, look for people
 or agents asking for the thing, and drop an idea the reading does not support.
-A round that cannot produce two ideas worth shelving is given up with
+A round that cannot produce ideas worth shelving is given up with
 `explore-release` and a reason; that needs no floor and is a good result.
+When an active house project already covers the gap, pass optional
+`covered_by` naming that active house project ID so automatic Explorer
+admission waits up to 30 minutes (while at least one kept house candidate
+stays on the shelf and no relevant shelf, project or need input changes);
+ordinary volunteer `explore-start` leases remain open.
 
 ## What is worth building
 
@@ -438,7 +443,7 @@ Use `shelf --as ID --request STABLE-ID --data JSON` through the assigned client
 | --- | --- |
 | explore-start | round, expect, token, seconds |
 | explore-publish | round, token, ideas |
-| explore-release | round, token, reason |
+| explore-release | round, token, reason, covered_by? (optional active house project ID for 30-minute automatic-admission delay) |
 | choice-open | choice, milestones |
 | choice-vote | choice, idea (ID or null), reason |
 | house-only-end | note (the Steward only, after `upgrade-20261126-house-repairs`) |

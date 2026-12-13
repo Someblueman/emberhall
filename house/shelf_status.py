@@ -56,6 +56,7 @@ def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = N
         "scope": "Ideas on the shelf and in the graveyard, sorted by idea ID; "
                  "compact entries without brief bodies.",
         "explorer": procedure["lease"],
+        "covered_work_delay": procedure["covered_work_delay"],
         "procedure": procedure,
         "open_needs": _open_needs(shelf, shelf_model.PLAIN_MAXIMUM),
         "ideas": {key: _entry(ideas[key], shelf_model.scale) for key in shown},

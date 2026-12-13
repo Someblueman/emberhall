@@ -703,6 +703,7 @@ def research_procedure(state: dict, at: float | None = None, selection_version: 
     short_benches = thin(state, shelf)
     outward_room = shelf_load(state, shelf) < SHELF_CEILING
     house_scope = house_research(state) or (not outward_room and "house" in short_benches)
+    from . import covered_research
     return {"sequence": state.get("sequence"), "at": at, "rule": rule,
             "assigned_scope": ["house"] if house_scope else short_benches or command_scales,
             "outward_bench_open": outward_room and any(which != "house" for which in short_benches),
@@ -710,9 +711,12 @@ def research_procedure(state: dict, at: float | None = None, selection_version: 
             "availability": start_blocker is None, "start_blocker": start_blocker,
             "generation": shelf.get("generation", 0), "lease": lease,
             "publication": publication,
-            "release": {"command": "explore-release", "note": "A round that cannot produce "
-                                                              "worthwhile ideas is released, a "
-                                                              "good result."},
+            "release": {"command": "explore-release",
+                        "optional_fields": ["covered_by"],
+                        "note": "A round that cannot produce worthwhile ideas is released, a "
+                                "good result. Pass covered_by naming an active house project "
+                                "when existing house work already covers the gap."},
+            "covered_work_delay": covered_research.delay_status(state, at),
             "choices": choices, "governing": governing}
 
 
@@ -1156,9 +1160,14 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
             expedition["ideas"].append(key)
         close_explorer(shelf, "published", at, sequence)
     elif kind == "explore-release":
-        fields(data, {"round", "token", "reason"})
+        require(set(data) in ({"kind", "round", "token", "reason"},
+                              {"kind", "round", "token", "reason", "covered_by"}),
+                "unexpected shelf fields")
         expedition = expedition_for(shelf, data, actor)
         expedition["note"] = text(data, "reason")
+        if "covered_by" in data:
+            from . import covered_research
+            expedition["covered_by"] = covered_research.validate_covered_by(state, shelf, data["covered_by"])
         close_explorer(shelf, "released", at, sequence)
     elif kind == "choice-open":
         if selection_version >= 3:
