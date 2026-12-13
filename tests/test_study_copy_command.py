@@ -1,5 +1,7 @@
 """Exercise fixed-channel study copy routing, authorization and disk limits."""
+import base64
 from dataclasses import asdict
+import fcntl
 from hashlib import sha256
 import json
 import os
@@ -9,7 +11,7 @@ import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from house import mailbox, resident_actions, study_copy_command as command
+from house import home, mailbox, resident_actions, study_copy_command as command
 from house.files import workspace_path
 from house.governance import canonical
 from house.home import LOW_DISK_BYTES
@@ -166,3 +168,388 @@ class StudyCopyCommandTests(HouseCase):
         # The recipient shell cannot see a per-process temp directory
         # (finish 130297), so delivery must default to a shared root.
         self.assertEqual(command.DELIVERY_ROOT, Path("/tmp"))
+
+    def provision_real(self, resident="carol", run=None, workspace=None):
+        free = LOW_DISK_BYTES + self.receipt["logical_bytes"]
+        with patch.object(command.shutil, "disk_usage", return_value=SimpleNamespace(free=free)):
+            return self.execute(resident=resident, run=run, workspace=workspace)
+
+    def retire(self):
+        with patch.object(command, "DELIVERY_ROOT", self.root):
+            return command.retire(self.record)
+
+    def finish_rerun(self, resident="carol", token="first", result="Completed study rerun"):
+        payload = b"rerun complete\n"
+        self.record.append("finish", resident, {
+            "task": "rerun",
+            "token": token,
+            "result": result,
+            "artifacts": {
+                "evidence/rerun.txt": {
+                    "sha256": sha256(payload).hexdigest(),
+                    "base64": base64.b64encode(payload).decode("ascii"),
+                }
+            },
+        })
+
+    def test_retire_fast_noop_avoids_reading_journal_when_idle(self):
+        self.approval_file.unlink()
+        with patch.object(self.record, "read_state", side_effect=AssertionError("should not read journal")):
+            self.assertIsNone(self.retire())
+
+        slot = self.root / ("emberhall-study-" + sha256(os.fsencode(self.record.common)).hexdigest())
+        slot.mkdir(mode=0o700)
+        (slot / "lock").write_bytes(b"")
+        with patch.object(self.record, "read_state", side_effect=AssertionError("should not read journal")):
+            self.assertIsNone(self.retire())
+
+    def test_retire_keeps_live_approved_copy_untouched(self):
+        delivered = self.provision_real()
+        self.assertIsNone(self.retire())
+        self.assertTrue(self.approval_file.exists())
+        self.assertEqual(input_receipt(Path(delivered["copy"])), self.receipt)
+
+    def test_retire_clears_slot_and_approval_when_rerun_task_finishes(self):
+        delivered = self.provision_real()
+        slot = Path(delivered["copy"]).parent
+        self.finish_rerun()
+        before_head = self.record.read()[2]
+
+        report = self.retire()
+        self.assertIsNotNone(report)
+        self.assertEqual(report["reason"], "task_finished")
+        self.assertTrue(report["removed_approval"])
+        self.assertGreater(report["reclaimed_bytes"], self.receipt["logical_bytes"])
+        self.assertEqual(set(report["removed_entries"]), {"claim.json", "receipt.json", "study-copy"})
+        self.assertFalse(self.approval_file.exists())
+        self.assertEqual({p.name for p in slot.iterdir()}, {"lock"})
+        self.assertEqual(input_receipt(self.source), self.receipt)
+        self.assertEqual(self.record.read()[2], before_head)
+        self.assertIsNone(self.retire())
+
+    def test_retire_clears_slot_at_approval_expiry_cutoff(self):
+        delivered = self.provision_real()
+        slot = Path(delivered["copy"]).parent
+        expiry = self.config["approval"]["expires_at"]
+        with patch.object(command, "time", return_value=expiry):
+            report = self.retire()
+        self.assertIsNotNone(report)
+        self.assertEqual(report["reason"], "approval_expired")
+        self.assertTrue(report["removed_approval"])
+        self.assertFalse(self.approval_file.exists())
+        self.assertEqual({p.name for p in slot.iterdir()}, {"lock"})
+
+    def test_retire_clears_slot_when_run_stops_or_claim_changes_or_approval_invalid(self):
+        # 1. Recipient run stops.
+        delivered = self.provision_real()
+        slot = Path(delivered["copy"]).parent
+        self.record.append("life", CONTROLLER, {
+            "kind": "run-finish", "run": self.run, "outcome": "interrupted",
+            "exit_code": 1, "usage": {}, "elapsed_seconds": 1.0,
+        })
+        report = self.retire()
+        self.assertIsNotNone(report)
+        self.assertEqual(report["reason"], "run_ended")
+        self.assertFalse(self.approval_file.exists())
+        self.assertEqual({p.name for p in slot.iterdir()}, {"lock"})
+
+        # 2. Claim generation changes under a fresh active run (interrupted run-finish
+        # already released carol's claim).
+        run2 = "fixture-study-recipient-2"
+        room2 = self.launch(run2, "drew")
+        gen2 = self.record.read_state()["tasks"]["rerun"]["generation"]
+        self.record.append("claim", "drew", {"task": "rerun", "token": "second",
+                                             "expect": gen2, "seconds": 900})
+        state = self.record.read_state()
+        approval2 = StudyCopyApproval(state["house_id"], "alice", "drew", "rerun",
+                                      state["tasks"]["rerun"]["generation"], state["at"] + 600,
+                                      sha256(canonical(self.receipt)).hexdigest())
+        self.config = {"run": run2, "approval": asdict(approval2),
+                       "source": str(self.source), "receipt": self.receipt}
+        self.approve()
+        self.provision_real(resident="drew", run=run2, workspace=room2)
+        self.record.append("release", "drew", {"task": "rerun", "token": "second", "note": "reclaim"})
+        self.record.append("claim", "drew", {
+            "task": "rerun", "token": "third",
+            "expect": self.record.read_state()["tasks"]["rerun"]["generation"], "seconds": 900,
+        })
+        report2 = self.retire()
+        self.assertIsNotNone(report2)
+        self.assertEqual(report2["reason"], "claim_generation_changed")
+        self.assertEqual({p.name for p in slot.iterdir()}, {"lock"})
+
+        # 3. Non-independent approval (producer == recipient) is retired as invalid_approval.
+        state = self.record.read_state()
+        bad_approval = StudyCopyApproval(state["house_id"], "drew", "drew", "rerun",
+                                         state["tasks"]["rerun"]["generation"], state["at"] + 600,
+                                         sha256(canonical(self.receipt)).hexdigest())
+        self.config = {"run": run2, "approval": asdict(bad_approval),
+                       "source": str(self.source), "receipt": self.receipt}
+        self.approve()
+        report3 = self.retire()
+        self.assertIsNotNone(report3)
+        self.assertEqual(report3["reason"], "invalid_approval")
+        self.assertTrue(report3["removed_approval"])
+        self.assertFalse(self.approval_file.exists())
+
+    def test_retire_cleans_interrupted_stage_and_unblocks_live_retry(self):
+        delivered = self.provision_real()
+        slot = Path(delivered["copy"]).parent
+        stray = slot / ".study-copy-interrupted"
+        stray_nested = stray / "nested"
+        stray_nested.mkdir(parents=True)
+        stray_file = stray_nested / "partial.bin"
+        stray_file.write_bytes(b"partial-bytes")
+        stray_file.chmod(0o400)
+        stray_nested.chmod(0o500)
+
+        with self.assertRaisesRegex(ValueError, "interrupted study copy"):
+            self.provision_real()
+
+        report = self.retire()
+        self.assertIsNotNone(report)
+        self.assertEqual(report["reason"], "interrupted_stage_cleaned")
+        self.assertFalse(report["removed_approval"])
+        self.assertEqual(report["removed_entries"], [".study-copy-interrupted"])
+        self.assertEqual(report["reclaimed_bytes"], len(b"partial-bytes"))
+        self.assertFalse(stray.exists())
+
+        retried = self.provision_real()
+        self.assertTrue(retried["already_published"])
+        self.assertEqual(input_receipt(Path(retried["copy"])), self.receipt)
+
+    def test_retire_clears_stale_slot_for_new_valid_approval_and_orphan_without_approval(self):
+        delivered = self.provision_real()
+        slot = Path(delivered["copy"]).parent
+        self.record.append("release", "carol", {"task": "rerun", "token": "first", "note": "handoff"})
+        run2 = "fixture-study-recipient-new"
+        room2 = self.launch(run2, "drew")
+        self.record.append("claim", "drew", {
+            "task": "rerun", "token": "drew-tok",
+            "expect": self.record.read_state()["tasks"]["rerun"]["generation"], "seconds": 900,
+        })
+        state = self.record.read_state()
+        approval2 = StudyCopyApproval(state["house_id"], "alice", "drew", "rerun",
+                                      state["tasks"]["rerun"]["generation"], state["at"] + 600,
+                                      sha256(canonical(self.receipt)).hexdigest())
+        self.config = {"run": run2, "approval": asdict(approval2),
+                       "source": str(self.source), "receipt": self.receipt}
+        self.approve()
+
+        report = self.retire()
+        self.assertIsNotNone(report)
+        self.assertEqual(report["reason"], "stale_slot_cleared")
+        self.assertFalse(report["removed_approval"])
+        self.assertTrue(self.approval_file.exists())
+        self.assertEqual({p.name for p in slot.iterdir()}, {"lock"})
+
+        delivered2 = self.provision_real(resident="drew", run=run2, workspace=room2)
+        self.assertEqual(input_receipt(Path(delivered2["copy"])), self.receipt)
+
+        self.approval_file.unlink()
+        orphan = self.retire()
+        self.assertIsNotNone(orphan)
+        self.assertEqual(orphan["reason"], "no_approval")
+        self.assertFalse(orphan["removed_approval"])
+        self.assertEqual({p.name for p in slot.iterdir()}, {"lock"})
+
+    def test_retire_rechecks_live_approval_under_lock_before_clearing_slot(self):
+        # Regression: if approval + slot rotate to a new live recipient between
+        # the unlocked pre-check and acquiring slot/lock, retire must use the
+        # locked approval status and never delete the new live copy.
+        delivered = self.provision_real()
+        slot = Path(delivered["copy"]).parent
+        self.record.append("release", "carol", {"task": "rerun", "token": "first", "note": "handoff"})
+        run2 = "fixture-study-recipient-rotated"
+        self.launch(run2, "drew")
+        self.record.append("claim", "drew", {
+            "task": "rerun", "token": "drew-tok",
+            "expect": self.record.read_state()["tasks"]["rerun"]["generation"], "seconds": 900,
+        })
+        state = self.record.read_state()
+        approval2 = StudyCopyApproval(state["house_id"], "alice", "drew", "rerun",
+                                      state["tasks"]["rerun"]["generation"], state["at"] + 600,
+                                      sha256(canonical(self.receipt)).hexdigest())
+        new_config = {"run": run2, "approval": asdict(approval2),
+                      "source": str(self.source), "receipt": self.receipt}
+        new_binding = {
+            "run": run2, "resident": "drew", "task": approval2.task,
+            "generation": approval2.generation, "receipt_sha256": approval2.receipt_sha256,
+            "expires_at": approval2.expires_at,
+        }
+        # First status check returns an older live binding (simulating pre-lock read),
+        # while the file on disk and claim.json already hold the rotated live binding.
+        old_binding = {**new_binding, "run": self.run, "resident": "carol", "generation": 1}
+        self.config = new_config
+        self.approve()
+        (slot / "claim.json").write_bytes(canonical(new_binding))
+
+        original_status = command._approval_status
+        calls = 0
+
+        def racing_status(record, private_dir):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return None, old_binding, dict(old_binding)
+            return original_status(record, private_dir)
+
+        with patch.object(command, "_approval_status", side_effect=racing_status):
+            report = self.retire()
+        self.assertIsNone(report)
+        self.assertEqual(calls, 2)
+        self.assertTrue((slot / "study-copy").is_dir())
+        self.assertEqual(json.loads((slot / "claim.json").read_bytes()), new_binding)
+
+    def test_retire_skips_non_blockingly_when_slot_lock_is_held(self):
+        delivered = self.provision_real()
+        slot = Path(delivered["copy"]).parent
+        self.finish_rerun(result="Done")
+        with (slot / "lock").open("r+b") as held_lock:
+            fcntl.flock(held_lock, fcntl.LOCK_EX)
+            self.assertIsNone(self.retire())
+            self.assertTrue(self.approval_file.exists())
+            self.assertTrue((slot / "study-copy").is_dir())
+        report = self.retire()
+        self.assertIsNotNone(report)
+        self.assertEqual(report["reason"], "task_finished")
+
+    def test_home_tick_retires_finished_study_copy_before_disk_check(self):
+        delivered = self.provision_real()
+        slot = Path(delivered["copy"]).parent
+        self.finish_rerun(result="Finished rerun")
+        order = []
+        original_retire = command.retire
+
+        def tracked_retire(record, private=None):
+            result = original_retire(record, private)
+            order.append(("retire", result is not None))
+            return result
+
+        runtime = self.root / "runtime.pyz"
+        runtime.write_bytes(b"fixture-runtime")
+        coordinator = home.Coordinator(self.record, runtime, publish=True)
+        with patch.object(command, "DELIVERY_ROOT", self.root), \
+                patch.object(command, "retire", side_effect=tracked_retire), \
+                patch.object(coordinator, "reap", return_value=[]), \
+                patch.object(coordinator, "resolve_completed_help"), \
+                patch.object(coordinator, "service_mailboxes"), \
+                patch.object(coordinator, "swap_high"), \
+                patch.object(coordinator, "disk_low",
+                             side_effect=lambda: (order.append(("disk_low", True)), False)[1]):
+            coordinator.tick(start=False, poll=False)
+
+        self.assertEqual(order, [("retire", True), ("disk_low", True)])
+        self.assertFalse(self.approval_file.exists())
+        self.assertEqual({p.name for p in slot.iterdir()}, {"lock"})
+        receipt_path = self.record.common / "house-home" / command.RETIREMENT_FILE
+        self.assertTrue(receipt_path.exists())
+        self.assertEqual(receipt_path.stat().st_mode & 0o777, 0o600)
+        saved = json.loads(receipt_path.read_text())
+        self.assertEqual(saved["reason"], "task_finished")
+        self.assertGreater(saved["reclaimed_bytes"], self.receipt["logical_bytes"])
+
+    def test_retire_and_provision_handle_malformed_approval_fields_safely(self):
+        cases = [
+            ("string_expires_at", {"expires_at": "2026-12-13T18:00:00Z"}),
+            ("bool_expires_at", {"expires_at": True}),
+            ("none_expires_at", {"expires_at": None}),
+            ("list_task", {"task": ["rerun"]}),
+            ("int_task", {"task": 123}),
+            ("bool_generation", {"generation": True}),
+            ("string_generation", {"generation": "1"}),
+            ("negative_generation", {"generation": -1}),
+            ("int_house_id", {"house_id": 42}),
+            ("list_producer", {"producer": ["alice"]}),
+            ("none_recipient", {"recipient": None}),
+            ("int_receipt_sha256", {"receipt_sha256": 99}),
+        ]
+        for label, overrides in cases:
+            with self.subTest(case=label):
+                bad = {
+                    **self.config,
+                    "approval": {**self.config["approval"], **overrides},
+                }
+                self.approval_file.write_bytes(json.dumps(bad).encode("utf-8"))
+                with self.assertRaisesRegex(ValueError, "invalid controller study copy approval"):
+                    self.provision_real()
+                report = self.retire()
+                self.assertIsNotNone(report)
+                self.assertEqual(report["reason"], "invalid_approval")
+                self.assertTrue(report["removed_approval"])
+                self.assertFalse(self.approval_file.exists())
+
+        # Source containing a NUL byte or non-string source is also retired safely.
+        for label, bad_source in (("nul_source", "/tmp/bad\x00path"), ("int_source", 123)):
+            with self.subTest(case=label):
+                bad = {**self.config, "source": bad_source}
+                self.approval_file.write_bytes(json.dumps(bad).encode("utf-8"))
+                with self.assertRaisesRegex(ValueError, "invalid controller study copy"):
+                    self.provision_real()
+                report = self.retire()
+                self.assertIsNotNone(report)
+                self.assertEqual(report["reason"], "invalid_approval")
+                self.assertTrue(report["removed_approval"])
+                self.assertFalse(self.approval_file.exists())
+
+    def test_home_tick_survives_malformed_approval_and_clears_slot_without_stopping_controller(self):
+        delivered = self.provision_real()
+        slot = Path(delivered["copy"]).parent
+        # Corrupt the approval with a matching-house string expires_at (exact rejection case).
+        damaged = {
+            **self.config,
+            "approval": {**self.config["approval"], "expires_at": "2026-12-13T18:00:00Z"},
+        }
+        self.approval_file.write_bytes(json.dumps(damaged).encode("utf-8"))
+
+        order = []
+        runtime = self.root / "runtime.pyz"
+        runtime.write_bytes(b"fixture-runtime")
+        coordinator = home.Coordinator(self.record, runtime, publish=True)
+        with patch.object(command, "DELIVERY_ROOT", self.root), \
+                patch.object(coordinator, "reap", return_value=[]), \
+                patch.object(coordinator, "resolve_completed_help"), \
+                patch.object(coordinator, "service_mailboxes"), \
+                patch.object(coordinator, "swap_high"), \
+                patch.object(coordinator, "disk_low",
+                             side_effect=lambda: (order.append("disk_low"), False)[1]):
+            coordinator.tick(start=False, poll=False)
+
+        self.assertEqual(order, ["disk_low"])
+        self.assertFalse(self.approval_file.exists())
+        self.assertEqual({p.name for p in slot.iterdir()}, {"lock"})
+        receipt_path = self.record.common / "house-home" / command.RETIREMENT_FILE
+        self.assertTrue(receipt_path.exists())
+        saved = json.loads(receipt_path.read_text())
+        self.assertEqual(saved["reason"], "invalid_approval")
+        self.assertTrue(saved["removed_approval"])
+        self.assertGreater(saved["reclaimed_bytes"], self.receipt["logical_bytes"])
+        self.assertFalse((self.record.common / "house-home" / "study-copy-retirement-error.json").exists())
+
+    def test_home_tick_catches_unexpected_retirement_type_error_and_preserves_live_copy(self):
+        delivered = self.provision_real()
+        slot = Path(delivered["copy"]).parent
+        order = []
+        runtime = self.root / "runtime.pyz"
+        runtime.write_bytes(b"fixture-runtime")
+        coordinator = home.Coordinator(self.record, runtime, publish=True)
+        with patch.object(command, "DELIVERY_ROOT", self.root), \
+                patch.object(command, "retire", side_effect=TypeError("unexpected malformed field")), \
+                patch.object(coordinator, "reap", return_value=[]), \
+                patch.object(coordinator, "resolve_completed_help"), \
+                patch.object(coordinator, "service_mailboxes"), \
+                patch.object(coordinator, "swap_high"), \
+                patch.object(coordinator, "disk_low",
+                             side_effect=lambda: (order.append("disk_low"), False)[1]):
+            coordinator.tick(start=False, poll=False)
+
+        self.assertEqual(order, ["disk_low"])
+        error_path = self.record.common / "house-home" / "study-copy-retirement-error.json"
+        self.assertTrue(error_path.exists())
+        saved_err = json.loads(error_path.read_text())
+        self.assertEqual(saved_err["error"], "TypeError")
+        self.assertIn("unexpected malformed field", saved_err["reason"])
+        # Live approval and delivered copy stay intact.
+        self.assertTrue(self.approval_file.exists())
+        self.assertEqual(input_receipt(Path(delivered["copy"])), self.receipt)
+        self.assertTrue((slot / "study-copy").is_dir())

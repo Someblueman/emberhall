@@ -3219,6 +3219,15 @@ class Coordinator:
                 write_private(self.private / "source-review-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
         self.service_mailboxes()
+        if not self.stopping:
+            from .study_copy_command import RETIREMENT_FILE, retire as retire_study_copy
+            try:
+                retired = retire_study_copy(self.record, self.private)
+                if retired is not None:
+                    write_private(self.private / RETIREMENT_FILE, retired)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                write_private(self.private / "study-copy-retirement-error.json",
+                              {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
         resources_low = False
         if self.publish or (start and not self.stopping):
             low_disk = self.disk_low()
