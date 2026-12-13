@@ -445,7 +445,11 @@ def _state(record: Record) -> dict:
     Worker polls run every few seconds and reparse every queued and running job;
     a full read_state() copy per job cost about a second each. Callers only read it.
     """
-    return mailbox.state_snapshot(record)[0]
+    snapshot = getattr(mailbox, "state_snapshot", None)
+    if snapshot is None:
+        # Cold runtime fixtures can pair this module with an older mailbox API.
+        return record.read_state()
+    return snapshot(record)[0]
 
 
 def action_args(record: Record, item: dict):

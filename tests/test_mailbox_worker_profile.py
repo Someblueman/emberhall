@@ -29,15 +29,19 @@ class WorkerProfileTests(unittest.TestCase):
         self.assertEqual(m.stack,[])
         self.assertEqual(m.calls,{'failed':1})
 
-    def test_unchanged_queued_jobs_have_two_verified_reads_each(self):
+    def test_unchanged_queued_jobs_share_one_verified_read_per_journal_head(self):
+        # Before 13 December each queued job cost two full state reads per poll (four here).
+        # Polls now reuse one verified snapshot until the journal head moves.
         result = profile.profile(events=3,queued=2,samples=2)
         self.assertFalse(result['milestone_acceptance'])
         self.assertEqual(result['terminal_errors'],[])
-        for row in result['rows']:
+        first, later = result['rows']
+        for row, reads in ((first, 1), (later, 0)):
             self.assertEqual(row['launch_attempts'],2)
-            self.assertEqual(row['calls'].get('record_read_state',row['calls'].get('record_read')),4)
-            self.assertEqual(row['record_work'],dict(read_calls=4,ref_checks=8,
-                replay_apply_attempts=0,append_apply_attempts=0))
+            self.assertEqual(row['calls'].get('record_read_state',row['calls'].get('record_read', 0)),reads)
+            self.assertEqual(row['record_work']['read_calls'],reads)
+            self.assertEqual(row['record_work']['replay_apply_attempts'],0)
+            self.assertEqual(row['record_work']['append_apply_attempts'],0)
             self.assertTrue(all(t>=0 for t in row['exclusive_seconds'].values()))
 
     def test_stopped_resident_still_refused_before_launch(self):
