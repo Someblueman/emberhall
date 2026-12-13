@@ -3,7 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from subprocess import TimeoutExpired
+from subprocess import CompletedProcess, TimeoutExpired
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -232,13 +232,19 @@ class IntegrationDiagnosticsTests(HouseCase):
     def test_acceptance_timeout_reports_scope_and_stays_unmerged(self):
         self.candidate("one", PASSING)
 
-        def stall(command, cwd, *, stdout, timeout, **more):
-            stdout.write("stalled-marker\n")
-            raise TimeoutExpired(command, timeout)
+        commands = [["first-check"], ["actual-check", "argument"]]
 
-        with patch("house.integrate.test_sandbox.run", side_effect=stall):
+        def stall(command, cwd, *, stdout, timeout, **more):
+            if command == commands[0]:
+                return CompletedProcess(command, 0)
+            stdout.write("x" * (DIAGNOSTIC_LIMIT * 2) + "\n")
+            stdout.write(json.dumps(["misleading-check"]) + "\nstalled-marker\n")
+            raise TimeoutExpired(["untrusted-exception-command"], timeout)
+
+        with patch("house.integrate.check_plan", return_value=("foundation", commands)), \
+             patch("house.integrate.test_sandbox.run", side_effect=stall):
             result = integrate(self.record, "one", "alice", publish=True)
-        self.assertEqual(result["status"], "tests-failed")
+        self.assertEqual(result["status"], "tests-timeout")
         self.assertEqual(result["test_exit"], 124)
         self.assertTrue(result["timed_out"])
         self.assertEqual(result["test_scope"], "foundation")
@@ -249,7 +255,9 @@ class IntegrationDiagnosticsTests(HouseCase):
         log = self.private / (result["candidate"] + ".tests.log")
         self.assertEqual(diagnostics["sha256"], hashlib.sha256(log.read_bytes()).hexdigest())
         self.assertIn("stalled-marker", diagnostics["tail"])
-        self.assertIn("Acceptance scope:", diagnostics["tail"])
+        self.assertIn("misleading-check", diagnostics["tail"])
+        self.assertTrue(diagnostics["clipped"])
+        self.assertEqual(diagnostics["blocking_command"], commands[1])
         # The receipt is private, journal notice stays path-free.
         self.assertEqual(json.loads((self.private / "one/integration.json").read_text()), result)
         self.assertEqual(git(self.repo, "rev-parse", "HEAD"), self.base)
@@ -257,13 +265,22 @@ class IntegrationDiagnosticsTests(HouseCase):
         payload = self.notice_payload(self.notices()[-1])
         self.assertNotIn("diagnostics", payload)
         self.assertNotIn(result["candidate"], self.notices()[-1]["data"]["text"])
-        # Replay keeps the timeout outcome without re-running acceptance.
+        self.assertFalse(any(event["op"] == "life"
+                             and event["data"].get("kind") == "review-decided"
+                             and event["data"].get("target") == "one"
+                             for event in self.record.read()[1]))
+        # A later review retries on a fresh candidate and preserves the receipt.
         path = self.private / "one/integration.json"
         original = path.read_bytes()
-        replayed = integrate(self.record, "one", "bob")
-        self.assertEqual(replayed["status"], "tests-failed")
-        self.assertEqual(replayed["diagnostics"]["kind"], "timeout")
-        self.assertEqual(path.read_bytes(), original)
+        with patch("house.integrate.check_plan", return_value=("foundation", commands)), \
+             patch("house.integrate.test_sandbox.run", return_value=CompletedProcess(commands[0], 0)):
+            retried = integrate(self.record, "one", "alice")
+        self.assertEqual(retried["status"], "reviewed")
+        self.assertNotEqual(retried["candidate"], result["candidate"])
+        archived = list(path.parent.glob("integration-timeout-*.json"))
+        self.assertEqual(len(archived), 1)
+        self.assertEqual(archived[0].read_bytes(), original)
+
 
 
 if __name__ == "__main__":
