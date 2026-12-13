@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import shutil
 import stat
-import tempfile
 from time import perf_counter
 
 from .governance import canonical
@@ -21,6 +20,10 @@ from .study_copy_access import StudyCopyApproval, require_access
 APPROVAL_FILE = "study-copy-approval.json"
 JSON_LIMIT = 64 * 1024
 SLOT_FILES = {"lock", "claim.json", "receipt.json", "study-copy"}
+# The recipient shell runs in a per-process TMPDIR, so a scratch under
+# tempfile.gettempdir() is unreachable from it (finish 130297). /tmp is
+# shared by controller and recipient shells, so delivery lands there.
+DELIVERY_ROOT = Path("/tmp")
 
 
 def _load_approval(record: Record, run: str) -> tuple[StudyCopyApproval, Path, dict]:
@@ -119,7 +122,7 @@ def provision(record: Record, resident: str, run: str) -> dict:
     started = perf_counter()
     approval, source, receipt = _load_approval(record, run)
     require_access(record, approval, resident=resident, run=run, held_receipt=receipt)
-    temporary = Path(tempfile.gettempdir()).resolve()
+    temporary = DELIVERY_ROOT.resolve()
     name = "emberhall-study-" + sha256(os.fsencode(record.common)).hexdigest()
     scratch = temporary / name
     target = scratch / "study-copy"

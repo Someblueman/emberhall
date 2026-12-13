@@ -77,7 +77,7 @@ class StudyCopyCommandTests(HouseCase):
         workspace = workspace or self.workspace
         argv = ["study-copy", "--as", resident, "--request", "study-copy-fixture"]
         mailbox.parse(argv, self.repo, workspace, resident)
-        with patch.object(command.tempfile, "gettempdir", return_value=str(self.root)):
+        with patch.object(command, "DELIVERY_ROOT", self.root):
             return resident_actions.execute(self.record, workspace, resident, run, argv, "fixture")
 
     def test_fixed_route_delivers_once_and_returns_the_exact_receipt_on_retry(self):
@@ -161,3 +161,8 @@ class StudyCopyCommandTests(HouseCase):
             output.write(b"changed")
         with self.assertRaisesRegex(ValueError, "bundle differs"):
             command._verify_payload(destination, self.receipt)
+
+    def test_delivery_root_is_the_shared_shell_visible_directory(self):
+        # The recipient shell cannot see a per-process temp directory
+        # (finish 130297), so delivery must default to a shared root.
+        self.assertEqual(command.DELIVERY_ROOT, Path("/tmp"))
