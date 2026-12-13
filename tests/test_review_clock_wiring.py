@@ -12,6 +12,7 @@ from house.integrate import integrate, persist_result
 from house.life import CONTROLLER
 from house.record import Record
 from house.review_clock import DEFAULT_REVIEW_LEASE_SECONDS, ReviewLedger, simulate_trial
+from house.review_clock_status import check_exactly_one
 from tests.support import HouseCase
 
 
@@ -352,7 +353,7 @@ class ReviewClockJournalTests(HouseCase):
         self.assertEqual(stopped["expired_at"], self.now)
         self.assertNotIn("decided_at", stopped)
 
-        self.now += 30
+        self.now += 29
         with self.assertRaisesRegex(ValueError, "no live assignment"):
             integrate(self.record, "contribution", "bob", reject="Late refusal")
         self.assertFalse((self.private / "contribution/integration.json").exists())
@@ -368,6 +369,88 @@ class ReviewClockJournalTests(HouseCase):
         self.assertEqual(self.outcome("reviewer"), stopped)
         self.assertEqual(self.outcome("replacement")["outcome"], "rejected")
         self.assertNotIn("expired_at", self.outcome("replacement"))
+
+    def test_early_stop_pending_request_expires_at_deadline_on_sweep(self):
+        self.assign("manual")
+        deadline = self.outcome("reviewer")["deadline"]
+        self.now += 30
+        self.stop("reviewer")
+        stopped = dict(self.outcome("reviewer"))
+
+        self.now = deadline - 1
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 0)
+        self.rejected("life", CONTROLLER, {"kind": "review-expired", "run": "reviewer"},
+                      "not due to expire")
+        self.assertEqual(self.record.read_state()["life"]["requests"]["manual"]["status"], "pending")
+
+        self.now = deadline
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 1)
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 0)
+        state = Record(self.record.root).read_state()
+        request = state["life"]["requests"]["manual"]
+        self.assertEqual((request["status"], request["expired_at"]), ("expired", deadline))
+        self.assertEqual(self.outcome("reviewer"), stopped)
+        audit = check_exactly_one(state)
+        self.assertTrue(audit["ok"], audit["violations"])
+        self.assertEqual((audit["settled_once"], audit["pending"]), (1, 0))
+        with self.assertRaisesRegex(ValueError, "help already taken"):
+            self.admit("manual", "replacement")
+
+    def test_automatic_early_stop_expires_at_deadline_and_queues_one_replacement(self):
+        source_delivery.queue_review(self.record, self.private)
+        original = "source-review-contribution"
+        self.admit(original, "reviewer", automatic=True)
+        deadline = self.outcome("reviewer")["deadline"]
+        self.now += 30
+        self.stop("reviewer")
+
+        self.now = deadline - 1
+        source_delivery.queue_review(self.record, self.private)
+        self.assertEqual(list(self.record.read_state()["life"]["requests"]), [original])
+        self.assertEqual(self.record.read_state()["life"]["requests"][original]["status"], "pending")
+
+        self.now = deadline
+        replacement = self.queued_replacement(original)
+        self.admit(replacement, "second", automatic=True)
+        self.now += 1
+        integrate(self.record, "contribution", "resident-second", reject="Reviewed source")
+        self.stop("second")
+
+        state = Record(self.record.root).read_state()
+        requests = state["life"]["requests"]
+        self.assertEqual({key: item["status"] for key, item in requests.items()},
+                         {original: "expired", replacement: "resolved"})
+        audit = check_exactly_one(state)
+        self.assertTrue(audit["ok"], audit["violations"])
+        self.assertEqual((audit["settled_once"], audit["pending"]), (2, 0))
+
+    def test_early_stop_reassigned_before_deadline_uses_new_deadline(self):
+        self.assign("manual")
+        first_deadline = self.outcome("reviewer")["deadline"]
+        self.now += 30
+        self.stop("reviewer")
+        self.now += 15
+        self.admit("manual", "replacement")
+        second_deadline = self.outcome("replacement")["deadline"]
+
+        self.now = first_deadline + 10
+        self.assertLess(self.now, second_deadline)
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 0)
+        self.rejected("life", CONTROLLER, {"kind": "review-expired", "run": "reviewer"},
+                      "already ended")
+        state = self.record.read_state()
+        state["at"] = self.now
+        audit = check_exactly_one(state)
+        self.assertTrue(audit["ok"], audit["violations"])
+        self.assertEqual((audit["settled_once"], audit["pending"]), (0, 1))
+
+        self.now = second_deadline
+        self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 1)
+        state = Record(self.record.root).read_state()
+        self.assertEqual(state["life"]["requests"]["manual"]["status"], "expired")
+        audit = check_exactly_one(state)
+        self.assertTrue(audit["ok"], audit["violations"])
+        self.assertEqual((audit["settled_once"], audit["pending"]), (1, 0))
 
     def test_stop_at_deadline_expires_request_before_sweep(self):
         self.assign("manual")

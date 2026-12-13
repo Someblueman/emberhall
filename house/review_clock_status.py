@@ -145,13 +145,18 @@ def check_exactly_one(state: dict, *, after_sequence: int = 0) -> dict:
             continue
         if len(ends) == 0:
             pending += 1
-            deadlines = [run["review"]["deadline"] for run in attempts
-                         if "deadline" in run.get("review", {})]
-            if deadlines and min(deadlines) < cutoff:
+            if "review_deadline" in request:
+                has_deadline, deadline = True, request["review_deadline"]
+            else:
+                deadlines = [run["review"]["deadline"] for run in attempts
+                             if "deadline" in run.get("review", {})]
+                has_deadline = bool(deadlines)
+                deadline = max(deadlines) if deadlines else None
+            if has_deadline and deadline < cutoff:
                 violations.append({
                     "request": key,
                     "kind": "overdue_unsettled",
-                    "detail": f"deadline {min(deadlines)} past; no end at {cutoff}",
+                    "detail": f"deadline {deadline} past; no end at {cutoff}",
                 })
             continue
         decided_at = [at for kind, at in ends if kind == "decided"]
