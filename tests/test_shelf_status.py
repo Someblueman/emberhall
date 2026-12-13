@@ -4,6 +4,7 @@ import json
 import unittest
 
 from house import shelf
+from house.covered_research import validate_covered_by
 from house.shelf_status import shelf_page
 from tests.support import HouseCase
 
@@ -71,6 +72,30 @@ class ShelfPageTests(unittest.TestCase):
         self.assertEqual(page["ideas"], {})
         self.assertFalse(page["page"]["has_more"])
         self.assertIsNone(page["page"]["next_after"])
+
+    def test_covered_work_project_references_are_available_off_the_idea_page(self):
+        shelf_state = self.state["shelf"]
+        shelf_state["ideas"]["house-idea"] = record("project", "house") | {"title": "Quieter wakes"}
+        milestone = "Stop repeated reads."
+        shelf_state["projects"] = {
+            "older-house-project": {"idea": "house-idea", "status": "active", "milestone": milestone},
+            "outward-project": {"idea": "dune", "status": "active", "slot": "small"},
+            "finished-house-project": {"idea": "house-idea", "status": "done", "slot": "house"},
+            "house-project": {"idea": "house-idea", "status": "active", "slot": "house",
+                              "milestone": milestone},
+        }
+
+        page = shelf_page(self.state, "head", standing="graveyard", after="zzz", limit=1)
+
+        self.assertEqual(page["ideas"], {})
+        projects = page["covered_work_projects"]
+        self.assertEqual(projects, [
+            {"covered_by": "house-project", "title": "Quieter wakes", "milestone": milestone},
+            {"covered_by": "older-house-project", "title": "Quieter wakes", "milestone": milestone},
+        ])
+        for project in projects:
+            reference = project["covered_by"]
+            self.assertEqual(validate_covered_by(self.state, shelf_state, reference), reference)
 
     def test_open_needs_follow_journal_state_even_on_an_empty_idea_page(self):
         self.state["council"] = {"authorized_by": "steward"}
@@ -149,6 +174,7 @@ class ShelfPageCliTests(HouseCase):
         page = self.cli("status", "--shelf", "--limit", "5")
         self.assertEqual(page["ideas"], {})
         self.assertEqual(page["counts"]["matching"], 0)
+        self.assertEqual(page["covered_work_projects"], [])
         self.assertEqual(page["open_needs"], [])
         self.assertEqual(page["explorer"],
                          {"generation": 0, "active": False, "round": None})
