@@ -233,7 +233,7 @@ def explorer_owner(state: dict, at: float) -> str | None:
 
 
 def explorer_demand(state: dict, at: float) -> int | None:
-    from . import shelf, shelf_gate
+    from . import covered_research, shelf, shelf_gate
     from .maintenance import EXPLORER_SCOPE
     if (EXPLORER_SCOPE not in state.get("maintenance", {}).get("migrations", {})
             or not shelf_gate.enabled(state) or shelf_gate.policy(state) is None):
@@ -243,6 +243,8 @@ def explorer_demand(state: dict, at: float) -> int | None:
     rule = shelf_gate.policy(state)
     version = shelf_gate.SUPPORTED_POLICIES[digest(state["council"]["rules"][rule]["text"])]
     if not shelf.research_open(state, record, at, version):
+        return None
+    if covered_research.admission_delay(state, at) is not None:
         return None
     if explorer_owner(state, at) is not None:
         return None

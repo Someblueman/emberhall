@@ -1636,8 +1636,16 @@ def explorer_procedure_text(state: dict, at: float | None = None, *, procedure: 
         publication += (f" at least {pub['floor_seconds'] // 60} minutes after explore-start, citing at least "
                         f"{pub['sources_min']} different pages per idea")
     lines += [f"{publication}. Start with a lease of at least {pub['lease_min_seconds']} seconds. "
-              "Use explore-release if the round cannot produce worthwhile ideas.",
+              "Use explore-release if the round cannot produce worthwhile ideas (add covered_by "
+              "naming an active house project when existing house work already covers the gap).",
               "Check whether a choice can open for each scale."]
+    delay = proc.get("covered_work_delay")
+    if isinstance(delay, dict) and delay.get("active"):
+        lines.append(
+            f"Covered-work delay active from release sequence {delay['released_sequence']} "
+            f"(covered_by {delay['covered_by']}; automatic retry at {delay['retry_at']:.0f}; "
+            "volunteer explore-start remains open)."
+        )
     for choice in proc["choices"]:
         lines.append(f"{choice['scale']}: open now {'yes' if choice['open'] else 'no'}.")
     rules = ([proc["rule"]] if proc["rule"] else []) + governing
