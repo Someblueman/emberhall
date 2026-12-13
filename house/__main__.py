@@ -250,6 +250,28 @@ def read_state_head(record: Record, *, allow_event_fallback: bool = True) -> tup
     return state, head
 
 
+def _read_page_and_state(
+    record: Record, resident: str, *, after: int | None, limit: int
+) -> tuple[dict, dict, str]:
+    """Read one digest page and matching verified state at one journal head.
+
+    Reuses the shared cached state snapshot on ``record`` when its head matches
+    the page head, avoiding an extra uncached ``record.read_state()`` deep copy
+    on repeated digest or mailbox reads.
+    """
+    from .mailbox import state_snapshot
+
+    for _ in range(8):
+        page, head = record.read_page(resident, after=after, limit=limit)
+        cached = getattr(record, "_mailbox_state_snapshot", None)
+        if cached is not None and cached[1] == head:
+            return page, cached[0], head
+        state, state_head = state_snapshot(record)
+        if state_head == head:
+            return page, state, head
+    raise ValueError("journal head kept moving; retry the read")
+
+
 def validate_status_options(args: argparse.Namespace) -> None:
     """Check status options that can be rejected without reading the journal."""
     if args.review_clock_audit and args.review_clock is None:
@@ -324,6 +346,17 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                 raise ValueError("invalid full-event sequence")
             return {"sequence": args.full, "event": page["events"][0], "journal_head": head}
         limit = 50 if args.limit is None else args.limit
+        if command == "digest":
+            from .digest import build_digest, build_wake_snapshot
+
+            page, state, head = _read_page_and_state(record, args.actor, after=args.after, limit=limit)
+            cursor = page["through"] - len(page["events"])
+            wake_snapshot = build_wake_snapshot(state, args.actor)
+            return build_digest([page], wake_snapshot=wake_snapshot) | {
+                "source": {"journal_head": head, "after": cursor},
+                "next": f"read --as {args.actor} --after {cursor} --limit {limit}",
+                "note": "A summary is not acknowledgement. Read cited raw events before advancing your sleep cursor.",
+            }
         page, head = record.read_page(args.actor, after=args.after, limit=limit,
                                       tail=command == "read" and args.tail)
         if command == "read" and args.slim:
@@ -336,12 +369,6 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                 "source": {"journal_head": head, "after": cursor},
                 "next": next_page if page["has_more"] else None,
             }
-        if command == "digest":
-            from .digest import build_digest
-            cursor = page["through"] - len(page["events"])
-            return build_digest([page]) | {"source": {"journal_head": head, "after": cursor},
-                "next": f"read --as {args.actor} --after {cursor} --limit {limit}",
-                "note": "A summary is not acknowledgement. Read cited raw events before advancing your sleep cursor."}
         return page
     if command == "handoff":
         from .handoff import pocket
