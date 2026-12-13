@@ -7,12 +7,14 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
 import time
 import uuid
 from pathlib import Path
 import zipfile
+import zlib
 
 from .governance import canonical
 from .model import apply_event, require
@@ -24,6 +26,29 @@ ZERO = "0" * 40
 VERIFY_BATCH = 512
 DEFAULT_CHECKPOINT_SUBDIR = "house-home"
 _AUTO_CHECKPOINT = object()
+_COMMIT_ENV_KEYS = ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL",
+                    "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL")
+_MAX_OBJECT_BYTES = 8_100_000
+_HEX40 = re.compile(r"[0-9a-f]{40}")
+
+
+def _tree_entry_oid(body: bytes, name: bytes) -> str | None:
+    """Return the hex oid of one named entry in a raw tree body, if present."""
+    try:
+        offset = 0
+        while offset < len(body):
+            space = body.index(b" ", offset)
+            nul = body.index(b"\0", space + 1)
+            entry = body[space + 1:nul]
+            digest = body[nul + 1:nul + 21]
+            if len(digest) != 20:
+                return None
+            if entry == name:
+                return digest.hex()
+            offset = nul + 21
+    except ValueError:
+        return None
+    return None
 
 
 class _LazyEventPrefix:
@@ -66,6 +91,7 @@ class Record:
         the selection if a cut store exists.
         """
         record_work.initialize(self)
+        self._chain_cache: tuple[str, str, list[str]] | None = None
         self.root = Path(root).resolve()
         if checkpoint_dir is _AUTO_CHECKPOINT:
             self._auto_checkpoint = True
@@ -76,10 +102,14 @@ class Record:
         else:
             self._auto_checkpoint = False
             self.checkpoint_dir = Path(checkpoint_dir).absolute()
-        self.gitdir = Path(self.git("rev-parse", "--absolute-git-dir").decode().strip())
-        self.common = Path(self.git("rev-parse", "--path-format=absolute",
-                                    "--git-common-dir").decode().strip())
-        require(self.git("rev-parse", "--show-object-format").strip() == b"sha1",
+        parsed = [line.strip() for line in self.git(
+            "rev-parse", "--absolute-git-dir", "--path-format=absolute",
+            "--git-common-dir", "--show-object-format").decode().splitlines()
+            if line.strip()]
+        require(len(parsed) == 3, "unexpected git rev-parse output")
+        self.gitdir = Path(parsed[0])
+        self.common = Path(parsed[1])
+        require(parsed[2] == "sha1",
                 "this journal version requires Git SHA-1 object format")
         self.journal_root = self.root
         self.journal_common = self.common
@@ -136,11 +166,33 @@ class Record:
             raise ValueError(result.stderr.decode(errors="replace").strip() or "Git command failed")
         return result.stdout
 
+    def _read_loose_ref(self, common: Path, name: str) -> str | None:
+        """Return a regular loose ref value, or None to let Git decide.
+
+        Packed refs, symbolic refs, reftable storage and symlinked ref files
+        all return None so the caller falls back to ``git show-ref``.
+        """
+        path = common / name
+        try:
+            if path.is_symlink():
+                return None
+            raw = path.read_bytes()
+        except OSError:
+            return None
+        try:
+            text = raw.decode("ascii").strip()
+        except (UnicodeDecodeError, ValueError):
+            return None
+        return text if _HEX40.fullmatch(text) else None
+
     def ref(self, name: str) -> str | None:
         record_work.bump(self, 1)
         journal_ref = name in (REF, ANCHOR)
         root, common = ((self.journal_root, self.journal_common) if journal_ref
                         else (self.root, self.common))
+        loose = self._read_loose_ref(common, name)
+        if loose is not None:
+            return loose
         result = subprocess.run(["git", "-C", str(root), "show-ref", "--verify", "--hash", name],
                                 capture_output=True, check=False)
         if result.returncode == 1:
@@ -172,7 +224,61 @@ class Record:
                 self._lock_fds = ()
                 fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
+    def _use_local_commit(self) -> bool:
+        """True when a Python-written commit matches what Git would write.
+
+        Any caller-set Git identity environment or overridden Git hook means
+        the caller controls the produced bytes, so use the Git path instead.
+        """
+        if any(key in os.environ for key in _COMMIT_ENV_KEYS):
+            return False
+        if "git" in self.__dict__ or "journal_git" in self.__dict__:
+            return False
+        return type(self).git is Record.git and type(self).journal_git is Record.journal_git
+
+    def _write_loose_object(self, kind: str, content: bytes) -> str:
+        """Write one canonical Git object as a loose file; return its oid."""
+        payload = f"{kind} {len(content)}".encode() + b"\0" + content
+        oid = hashlib.sha1(payload).hexdigest()
+        objdir = self.journal_common / "objects" / oid[:2]
+        target = objdir / oid[2:]
+        if target.exists():
+            return oid
+        objdir.mkdir(parents=True, exist_ok=True)
+        tmp = objdir / f".tmp-{os.getpid()}-{os.urandom(8).hex()}"
+        try:
+            with open(tmp, "wb") as handle:
+                handle.write(zlib.compress(payload))
+            os.chmod(tmp, 0o444)
+            os.rename(tmp, target)
+        finally:
+            if tmp.exists():
+                tmp.unlink()
+        return oid
+
+    def _commit_local(self, event: dict, parent: str | None) -> str:
+        """Write the event blob, tree and commit objects without Git."""
+        raw = canonical(event)
+        blob = self._write_loose_object("blob", raw)
+        tree_body = b"100644 event.json\0" + bytes.fromhex(blob)
+        tree = self._write_loose_object("tree", tree_body)
+        stamp = int(time.time())
+        ident = f"House journal <house@local> {stamp} " \
+                f"{time.strftime('%z', time.localtime(stamp))}"
+        lines = [f"tree {tree}"]
+        if parent:
+            lines.append(f"parent {parent}")
+        lines.append(f"author {ident}")
+        lines.append(f"committer {ident}")
+        body = ("\n".join(lines) + f"\n\nhouse: {event['op']} {event['id']}\n").encode()
+        return self._write_loose_object("commit", body)
+
     def commit(self, event: dict, parent: str | None) -> str:
+        if self._use_local_commit():
+            try:
+                return self._commit_local(event, parent)
+            except OSError:
+                pass  # A failed local write retries through the Git path.
         blob = self.journal_git("hash-object", "-w", "--stdin", data=canonical(event)).decode().strip()
         tree = self.journal_git("mktree", data=f"100644 blob {blob}\tevent.json\n".encode()).decode().strip()
         args = ["commit-tree", tree]
@@ -264,6 +370,105 @@ class Record:
                 "events": summaries}
         return copy.deepcopy(page), head
 
+    def _read_loose_object(self, oid: str) -> tuple[bytes, bytes] | None:
+        """Return one verified loose object as (kind, content), or None.
+
+        Any missing, truncated, oversized or hash-mismatched loose file
+        returns None so the batch falls back to ``git cat-file``.
+        """
+        if not _HEX40.fullmatch(oid):
+            return None
+        try:
+            raw = (self.journal_common / "objects" / oid[:2] / oid[2:]).read_bytes()
+        except OSError:
+            return None
+        try:
+            unpack = zlib.decompressobj()
+            data = unpack.decompress(raw, _MAX_OBJECT_BYTES + 1)
+            if not unpack.eof or unpack.unconsumed_tail:
+                return None
+        except (zlib.error, ValueError):
+            return None
+        header, sep, content = data.partition(b"\0")
+        if not sep:
+            return None
+        kind, _, size = header.partition(b" ")
+        try:
+            if int(size) != len(content):
+                return None
+        except ValueError:
+            return None
+        if hashlib.sha1(data).hexdigest() != oid:
+            return None
+        return kind, content
+
+    def _read_loose_query(self, query: str) -> tuple[bytes, bytes] | None:
+        """Resolve one cat-file query from loose objects, or return None.
+
+        Commit oids read their own loose commit. ``<oid>:event.json`` walks
+        the loose commit and tree to the blob, so packed journals, other
+        tree layouts and corrupt chains all fall back to Git.
+        """
+        commit_oid, sep, path = query.partition(":")
+        if not sep:
+            return self._read_loose_object(commit_oid)
+        if path != "event.json":
+            return None
+        commit = self._read_loose_object(commit_oid)
+        if commit is None or commit[0] != b"commit":
+            return None
+        tree_oid = None
+        for line in commit[1].split(b"\n"):
+            if line.startswith(b"tree "):
+                tree_oid = line[5:45].decode("ascii", "replace")
+                break
+            if not line:
+                break
+        if tree_oid is None or not _HEX40.fullmatch(tree_oid):
+            return None
+        tree = self._read_loose_object(tree_oid)
+        if tree is None or tree[0] != b"tree":
+            return None
+        blob_oid = _tree_entry_oid(tree[1], b"event.json")
+        if blob_oid is None:
+            return None
+        blob = self._read_loose_object(blob_oid)
+        if blob is None or blob[0] != b"blob":
+            return None
+        return blob
+
+    def _read_batch_objects(self, queries: list[str]) -> list[tuple[bytes, bytes]]:
+        """Return verified (kind, content) pairs for one batch of queries.
+
+        A batch that is entirely loose reads no Git process; any packed or
+        unreadable member reruns the whole batch through ``git cat-file``.
+        """
+        loose: list[tuple[bytes, bytes]] = []
+        for query in queries:
+            item = self._read_loose_query(query)
+            if item is None:
+                break
+            loose.append(item)
+        else:
+            return loose
+        packed = self.journal_git("cat-file", "--batch",
+                                  data=("\n".join(queries) + "\n").encode())
+        objects = []
+        offset = 0
+        for query in queries:
+            end = packed.index(b"\n", offset)
+            header = packed[offset:end].split()
+            require(len(header) == 3, f"missing journal object: {query}")
+            oid, kind, length = header
+            size = int(length)
+            content = packed[end + 1:end + 1 + size]
+            actual = hashlib.sha1(kind + b" " + str(size).encode() + b"\0" + content).hexdigest()
+            require(actual == oid.decode(), "corrupt Git object")
+            objects.append((kind, content))
+            offset = end + size + 2
+        require(offset == len(packed), "invalid Git object stream")
+        return objects
+
     def _read_verified_commit_stream(self, commits: list[str], start: int, stop: int | None = None):
         """Yield verified (oid, event) pairs for commits[start:stop] in bounded Git batches."""
         end_index = len(commits) if stop is None else stop
@@ -273,21 +478,7 @@ class Record:
         for batch_start in range(start, end_index, VERIFY_BATCH):
             batch = commits[batch_start:min(batch_start + VERIFY_BATCH, end_index)]
             queries = [value for oid in batch for value in (oid, f"{oid}:event.json")]
-            packed = self.journal_git("cat-file", "--batch", data=("\n".join(queries) + "\n").encode())
-            objects = []
-            offset = 0
-            for query in queries:
-                end = packed.index(b"\n", offset)
-                header = packed[offset:end].split()
-                require(len(header) == 3, f"missing journal object: {query}")
-                oid, kind, length = header
-                size = int(length)
-                content = packed[end + 1:end + 1 + size]
-                actual = hashlib.sha1(kind + b" " + str(size).encode() + b"\0" + content).hexdigest()
-                require(actual == oid.decode(), "corrupt Git object")
-                objects.append((kind, content))
-                offset = end + size + 2
-            require(offset == len(packed), "invalid Git object stream")
+            objects = self._read_batch_objects(queries)
             for index, oid in enumerate(batch):
                 commit_kind, commit = objects[2 * index]
                 event_kind, raw = objects[2 * index + 1]
@@ -314,8 +505,15 @@ class Record:
         head = self.ref(REF)
         anchor = self.ref(ANCHOR)
         require(bool(head and anchor), "house not founded/restored; read AGENTS.md")
+        cached = getattr(self, "_chain_cache", None)
+        if cached is not None and cached[0] == head and cached[1] == anchor:
+            return head, anchor, cached[2]
         commits = self.journal_git("rev-list", "--reverse", "--first-parent", head).decode().splitlines()
         require(bool(commits) and commits[0] == anchor, "foundation anchor mismatch")
+        if cached is not None and cached[1] == anchor \
+                and commits[:len(cached[2])] == cached[2]:
+            commits = cached[2] + commits[len(cached[2]):]
+        self._chain_cache = (head, anchor, commits)
         return head, anchor, commits
 
     def _active_checkpoint_dir(self) -> Path | None:
@@ -451,6 +649,7 @@ class Record:
             # Atomic ref transaction; restart cannot find a half-founded house.
             self.journal_git("update-ref", "--stdin", data=(f"start\ncreate {ANCHOR} {oid}\n"
                              f"create {REF} {oid}\nprepare\ncommit\n").encode())
+            self._chain_cache = (oid, oid, [oid])
             return {"head": oid, "anchor": oid, "house_id": state["house_id"]}
 
     def append(self, op: str, actor: str, data: dict, request: str | None = None, *, check=None) -> dict:
@@ -480,6 +679,7 @@ class Record:
                             "request id reused with different content")
                     return {"request": request, "sequence": sequence, "replayed": True}
                 prior_events = events
+                commits = None
             if check is not None:
                 check(work_state)
             event = {"id": request, "op": op, "actor": actor,
@@ -489,6 +689,8 @@ class Record:
             next_state = apply_event(work_state, event, prior_events=prior_events)
             oid = self.commit(event, head)
             self.journal_git("update-ref", REF, oid, head)
+            if commits:
+                self._chain_cache = (oid, commits[0], [*commits, oid])
             return {"request": request, "sequence": next_state["sequence"], "head": oid,
                     "replayed": False}
 
