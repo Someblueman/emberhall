@@ -1151,6 +1151,44 @@ def _file_bytes(path: Path) -> int:
         return 0
 
 
+def _study_copy_bytes(private: Path) -> tuple[int, int]:
+    """Measure the held source and published scratch without following aliases."""
+    from .mailbox import directory, read_json
+    from .study_copy_approval import APPROVAL_FILE, JSON_LIMIT, scratch_slot, standalone_source
+
+    seen: set[tuple[int, int]] = set()
+
+    def tree_bytes(path: Path) -> int:
+        total = 0
+        try:
+            if path.resolve(strict=True) != path:
+                return 0
+            for _, _, files, fd in os.fwalk(path, follow_symlinks=False):
+                for name in files:
+                    try:
+                        item = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    except OSError:
+                        continue
+                    identity = (item.st_dev, item.st_ino)
+                    if stat.S_ISREG(item.st_mode) and identity not in seen:
+                        seen.add(identity)
+                        total += item.st_size
+        except (OSError, RuntimeError):
+            pass
+        return total
+
+    held = 0
+    try:
+        with directory(private.parent, private.name) as fd:
+            config = read_json(fd, APPROVAL_FILE, JSON_LIMIT)
+        held = tree_bytes(standalone_source(Path(config["source"])))
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        pass
+    # The published copy still takes space after the approval expires or is removed.
+    provisioned = tree_bytes(scratch_slot(private.parent.resolve()) / "study-copy")
+    return held, provisioned
+
+
 def _failed_hold() -> set[str]:
     try:
         from .maintenance import FAILED_ATTEMPTS
@@ -1189,7 +1227,7 @@ def _eligible_runs(state: dict, private: Path, now: float, record_seconds: int,
 def retention_report(state: dict, private: Path, *, now: float | None = None,
                      record_seconds: int = RECORD_SECONDS,
                      held: set[str] | None = None) -> dict:
-    """Dry-run byte budget for closed-run retention. Never writes."""
+    """Dry-run byte budget for closed runs and retained study copies. Never writes."""
     now = time.time() if now is None else float(now)
     held = _failed_hold() if held is None else set(held)
     private = Path(private)
@@ -1224,8 +1262,11 @@ def retention_report(state: dict, private: Path, *, now: float | None = None,
         runs_out[run] = {"envelopes": envelopes, "thin_savings": thin_bytes,
                          "keep_bytes": keep_bytes, "opencode_bytes": opencode_bytes,
                          "stdout_bytes": stdout_bytes, "reclaimable_bytes": reclaimable}
+    held_bytes, provisioned_bytes = _study_copy_bytes(private)
     return {"applied": False, "held_runs": sorted(run for run in held if _has_run_folder(private, run)),
-            "runs": runs_out, "total_bytes": total, "reclaimable_bytes": reclaim}
+            "runs": runs_out, "total_bytes": total + held_bytes + provisioned_bytes,
+            "reclaimable_bytes": reclaim, "held_study_copy_bytes": held_bytes,
+            "provisioned_study_copy_bytes": provisioned_bytes}
 
 
 def apply_retention(state: dict, private: Path, *, now: float | None = None,
@@ -1298,6 +1339,8 @@ def main() -> int:
         print(json.dumps({"applied": False, "runs": len(budget["runs"]),
                           "total_bytes": budget["total_bytes"],
                           "reclaimable_bytes": budget["reclaimable_bytes"],
+                          "held_study_copy_bytes": budget["held_study_copy_bytes"],
+                          "provisioned_study_copy_bytes": budget["provisioned_study_copy_bytes"],
                           "held_runs": budget["held_runs"]}, indent=2))
         return 0
     if args.pack:
