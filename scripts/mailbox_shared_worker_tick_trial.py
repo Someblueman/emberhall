@@ -106,8 +106,12 @@ def capture(root, archive, envelope):
                 lifetime.update(launch=launch, attempt=attempt)
             return started
 
-        def join_worker(target):
-            original_tick(target)
+        def join_worker(target, **options):
+            if options.get('inspection_runs') is not None:
+                # Mid-tick polls launch only inspections; the trial's worker job waits for reap.
+                original_tick(target, **options)
+                return
+            original_tick(target, **options)
             fixture.require(lifetime, 'coordinator did not launch the requested worker')
             child = target._mailbox_processes[job]
             try:

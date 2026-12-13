@@ -1,5 +1,6 @@
 """Retained inspection dispatch using real workers and disposable journals."""
 import hashlib
+import json
 import os
 import time
 from unittest.mock import patch
@@ -251,7 +252,8 @@ def run_job(record, job, *, reader=None):
         raise AssertionError("retained inspection worker retained full event list")
     return rc
 ''')
-        jobs = [self.enqueue(f"concurrent-{n}") for n in range(4)]
+        jobs = [self.enqueue(f"concurrent-{n}", "integrate", "author", "--inspect", "--path", "note.md",
+                             "--diff-after", str(n)) for n in range(4)]
         mailbox_jobs.tick(self.record)
         metadata = [self.metadata(job) for job in jobs]
         self.assertEqual([item["status"] for item in metadata], ["running"] * 3 + ["queued"])
@@ -264,8 +266,9 @@ def run_job(record, job, *, reader=None):
         self.assertEqual(self.metadata(jobs[-1])["status"], "queued")
         (self.workspace / "proceed").touch()
         results = [self.output(job) for job in jobs]
-        self.assertEqual(results, [results[0]] * 4)
-        self.assertIn(b"Committed inspection bytes.", results[0])
+        self.assertEqual([json.loads(result)["result"]["diff_after"] for result in results], list(range(4)))
+        for result in results:
+            self.assertIn(b"Committed inspection bytes.", result)
         self.assertEqual(len(self.record._mailbox_readers), 2)
         self.assertEqual(set(self.record._mailbox_readers), {"reader.lock", "reader-1.lock"})
 

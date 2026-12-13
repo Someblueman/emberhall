@@ -143,7 +143,7 @@ class JobTests(MailboxCase):
             ("earlier-done", "done", -1),
             ("later-queued", "queued", 1),
         ):
-            other_id = mailbox_jobs.enqueue(self.record, self.run, argv, label)
+            other_id = mailbox_jobs.enqueue(self.record, self.run, [argv[0], label, *argv[2:]], label)
             other_path = self.private / "jobs" / other_id / "job.json"
             other = mailbox_jobs.read(other_path)
             other.update(status=status, created_at=job["created_at"] + offset)
@@ -616,6 +616,69 @@ class CouncilActionTests(MailboxCase):
 
 
 class InspectionRetryTests(MailboxCase):
+    def test_new_request_ids_follow_the_same_queued_and_running_inspection(self):
+        self.arrive()
+        self.record._mailbox_runtime = self.runtime
+        argv = ["integrate", "old-review", "--as", self.resident, "--inspect", "--path", "note.md"]
+
+        def submit(label):
+            return self.raw([*argv, "--request", label], key=mailbox.alias_id(label))
+
+        def reply(key):
+            return json.loads((self.responses / (key + ".json")).read_text())["result"]
+
+        original = submit("original-inspection")
+        self.assertEqual(mailbox.service(self.record, self.private, self.run), 0)
+        job, = mailbox_jobs.jobs(self.record)
+        path = self.private / "jobs" / job["id"] / "job.json"
+        job["created_at"] -= mailbox_jobs.INSPECT_REPLY_SECONDS + 1
+        mailbox_jobs.write(path, job)
+
+        queued = submit("queued-retry")
+        self.assertEqual(mailbox.service(self.record, self.private, self.run), 2)
+        self.assertEqual("queue-wait", reply(original)["status"])
+        self.assertEqual("queue-wait", reply(queued)["status"])
+
+        job["status"] = "running"
+        mailbox_jobs.write(path, job)
+        running = submit("running-retry")
+        self.assertEqual(mailbox.service(self.record, self.private, self.run), 1)
+        self.assertEqual("timeout", reply(running)["status"])
+        self.assertEqual([job["id"]], [item["id"] for item in mailbox_jobs.jobs(self.record)])
+
+        completed = {"status": "inspection", "diff": "original inspection result"}
+        mailbox_jobs.complete(self.record, job, {"ok": True, "result": completed})
+        recovered = Record(self.repo)
+        recovered._mailbox_runtime = self.runtime
+        submit("queued-retry")
+        submit("running-retry")
+        submit("new-after-completion")
+        self.assertEqual(mailbox.service(recovered, self.private, self.run), 2)
+        self.assertEqual(completed, reply(queued))
+        self.assertEqual(completed, reply(running))
+        self.assertEqual(2, len(mailbox_jobs.jobs(recovered)))
+
+    def test_different_path_or_run_creates_a_new_inspection(self):
+        self.record._mailbox_runtime = self.runtime
+        argv = ["integrate", "old-review", "--as", self.resident, "--inspect", "--path", "note.md"]
+        original = mailbox_jobs.enqueue(self.record, self.run, argv, "original")
+        other_path = mailbox_jobs.enqueue(self.record, self.run, [*argv[:-1], "other.md"], "different-path")
+        # A returning resident gets a new run ID even if its old job is still running.
+        state = self.record.read_state()
+        state["life"]["runs"]["new-run"] = {"resident": self.resident}
+        with patch.object(self.record, "read_state", return_value=state):
+            other_run = mailbox_jobs.enqueue(self.record, "new-run", argv, "different-run")
+        self.assertEqual(3, len({original, other_path, other_run}))
+        self.assertEqual(3, len(mailbox_jobs.jobs(self.record)))
+
+    def test_merge_previews_are_never_folded_together(self):
+        self.record._mailbox_runtime = self.runtime
+        argv = ["integrate", "old-review", "--as", self.resident, "--inspect", "--preview"]
+        first = mailbox_jobs.enqueue(self.record, self.run, argv, "first-preview")
+        second = mailbox_jobs.enqueue(self.record, self.run, argv, "second-preview")
+        self.assertNotEqual(first, second)
+        self.assertEqual(2, len(mailbox_jobs.jobs(self.record)))
+
     def check_completed_retry(self, *, overlap):
         self.arrive()
         self.record._mailbox_runtime = self.runtime

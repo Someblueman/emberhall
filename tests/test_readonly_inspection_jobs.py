@@ -179,7 +179,7 @@ def execute(record, workspace, resident, run, argv, requestid):
 
     def assert_inspection_slots(self, count):
         self.paused_runtime()
-        looks = [self.enqueue(f"inspection-{n}", "--inspect", *(["--path", "note.md"] if n % 2 else []))
+        looks = [self.enqueue(f"inspection-{n}", "--inspect", "--diff-after", str(n))
                  for n in range(count + 1)]
         mailbox_jobs.tick(self.record)
         self.wait_entered()
@@ -243,7 +243,7 @@ def execute(record, workspace, resident, run, argv, requestid):
             mailbox_jobs.tick(self.record)
             self.wait_entered()
             queued = [self.enqueue("queued-writer", "--reject", "Retain"),
-                      self.enqueue("queued-inspection", "--inspect")]
+                      self.enqueue("queued-inspection", "--inspect", "--path", "note.md")]
             self.wait_entered("source-admitted")
             self.record.append("life", "watch-keeper", {"kind": "run-finish", "run": self.run,
                 "outcome": "success", "exit_code": 0, "usage": {}, "elapsed_seconds": 1})
