@@ -50,6 +50,52 @@ def expired_reviews(state: dict) -> int:
                if request.get("status") == "expired" and "review_run" in request)
 
 
+def covered_measures(state: dict, at: float) -> dict:
+    """Covered-work delay, Explorer launches, and reported Explorer tokens."""
+    unknown: dict = {
+        "active": None, "remaining_seconds": None, "releases": None,
+        "launches": None, "tokens": None,
+    }
+    try:
+        shelf = state.get("shelf")
+        if not isinstance(shelf, dict):
+            return unknown
+        rounds = shelf.get("rounds", {})
+        if not isinstance(rounds, dict):
+            return unknown
+        from .covered_research import delay_status
+
+        delay = delay_status(state, at)
+        releases = sum(1 for item in rounds.values()
+                       if isinstance(item, dict) and isinstance(item.get("covered_by"), str))
+        launches = len(rounds)
+        runs = state.get("life", {}).get("runs", {})
+        if not isinstance(runs, dict):
+            return unknown
+        tokens, reported = 0, 0
+        for run in runs.values():
+            if not isinstance(run, dict) or "explore_generation" not in run:
+                continue
+            if run.get("status") != "completed":
+                continue
+            usage = run.get("usage", {})
+            total = usage.get("total_tokens") if isinstance(usage, dict) else None
+            if type(total) is int and total >= 0:
+                tokens += total
+                reported += 1
+        if delay is None:
+            active, remaining = 0, 0
+        else:
+            active = 1 if delay.get("active") else 0
+            remaining = int(delay.get("remaining_seconds", 0)) if active else 0
+        return {
+            "active": active, "remaining_seconds": remaining, "releases": releases,
+            "launches": launches, "tokens": tokens if reported else None,
+        }
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return unknown
+
+
 def review_clock_measures(state: dict) -> dict:
     """Last-30 Review Clock aggregates, or unknowns when the state cannot be measured."""
     unknown: dict = {
@@ -94,6 +140,7 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
     reviews, oldest_review_wait = review_wait(state, observed)
     expired_review_count = expired_reviews(state)
     clock = review_clock_measures(state)
+    covered = covered_measures(state, observed)
     review_install = state.get("maintenance", {}).get("review_install")
     return {
         "observed_at": observed,
@@ -123,6 +170,11 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
         "review_clock_share": clock["share_without_decision"],
         "review_clock_median_hours": clock["median_hours_to_decision"],
         "review_clock_builder_wait_hours": clock["builder_wait_hours"],
+        "covered_active": covered["active"],
+        "covered_remaining": covered["remaining_seconds"],
+        "covered_releases": covered["releases"],
+        "explorer_launches": covered["launches"],
+        "explorer_tokens": covered["tokens"],
     }
 
 
@@ -231,5 +283,16 @@ def report(snapshot: dict | None, mailbox: str, *, checked_at: float | None = No
                      f"median {median_text}, builder wait {wait_text}.")
         else:
             work += " Review clock unknown."
+        covered_active = count(snapshot.get("covered_active"))
+        covered_releases = count(snapshot.get("covered_releases"))
+        launches = count(snapshot.get("explorer_launches"))
+        if covered_active is not None and launches is not None:
+            remaining = count(snapshot.get("covered_remaining"))
+            hold = f"hold {display_count(remaining)} seconds" if covered_active else "no hold"
+            tokens = display_count(count(snapshot.get("explorer_tokens")))
+            work += (f" Covered {hold}, {display_count(covered_releases)} covered releases, "
+                     f"{display_count(launches)} Explorer launches, {tokens} tokens.")
+        else:
+            work += " Covered unknown."
     work_attention = bool(expired) or review_read_missing or None in (ready, expired, shelved, choices, projects)
     return [record, mailbox, disk, work], disk_attention or incomplete_record or work_attention
