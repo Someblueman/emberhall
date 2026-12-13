@@ -114,6 +114,18 @@ class JobTests(MailboxCase):
         self.assertEqual(process.returncode, 0 if success else 2, (output, errors))
         return json.loads(output) if success else errors
 
+    def test_one_poll_reads_state_at_most_once_however_many_jobs_wait(self):
+        for label in ("first", "second", "third", "fourth"):
+            mailbox_jobs.enqueue(self.record, self.run, ["integrate", label, "--as", self.resident, "--inspect"],
+                                 label)
+        mailbox_jobs.tick(self.record, launch_new=False)
+        with patch.object(self.record, "read_state", wraps=self.record.read_state) as reads, \
+                patch.object(mailbox_jobs, "launch", return_value=False):
+            mailbox_jobs.tick(self.record, inspection_runs={self.run})
+            mailbox_jobs.tick(self.record)
+        # The journal head did not move, so both polls reuse one verified snapshot.
+        self.assertLessEqual(reads.call_count, 1)
+
     def fixture_runtime(self, suffix):
         path = self.private / "worker-fixture.pyz"
         with zipfile.ZipFile(path, "w") as archive:

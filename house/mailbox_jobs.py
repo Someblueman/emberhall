@@ -439,8 +439,22 @@ def stop(record: Record, run: str, *, running: bool = True):
             interrupt(record, item)
 
 
+def _state(record: Record) -> dict:
+    """Verified state for the current journal head, shared by every check in one poll.
+
+    Worker polls run every few seconds and reparse every queued and running job;
+    a full read_state() copy per job cost about a second each. Callers only read it.
+    """
+    snapshot = getattr(mailbox, "state_snapshot", None)
+    if snapshot is None:
+        # Cold runtime fixtures can pair this module with an older mailbox API.
+        return record.read_state()
+    return snapshot(record)[0]
+
+
 def action_args(record: Record, item: dict):
-    args = parse(item["argv"], record.root, workspace_path(record, item["run"]), item["resident"])
+    args = parse(item["argv"], record.root, workspace_path(record, item["run"], _state(record)),
+                 item["resident"])
     if args.command not in ACTIONS | JOURNAL_READ_JOBS:
         raise ValueError("not a trusted action command")
     return args
@@ -515,7 +529,7 @@ def _running_lanes(record: Record, all_jobs: list[dict]) -> tuple[list[dict], di
     inspections = occupied.get("inspection", 0)
     # More than three is only impossible before the review-queue upgrade; after the lighter-load upgrade, up to six
     # started earlier simply finish while no new ones start.
-    if inspections > LEGACY_INSPECTION_SLOTS and not review_queue_changed(record.read_state()):
+    if inspections > LEGACY_INSPECTION_SLOTS and not review_queue_changed(_state(record)):
         raise ValueError("more trusted action workers recorded in a lane than it has slots")
     return running, occupied
 
@@ -655,7 +669,7 @@ def _tick(record: Record, root: Path, *, launch_new: bool, inspection_runs: set[
                 continue
         if occupied.get(name, 0) >= SLOTS[name]:
             continue
-        state = record.read_state()
+        state = _state(record)
         limit = lane_slots(name, state)
         if occupied.get(name, 0) >= limit:
             continue
@@ -832,7 +846,7 @@ def start_reader(record: Record, root: Path, item: dict, slot: str = READER_SLOT
 def start(record: Record, item: dict, name: str, processes: dict, *, limit: int | None = None) -> bool:
     root = record.common / "house-home" / "jobs"
     if limit is None:
-        limit = lane_slots(name, record.read_state())
+        limit = lane_slots(name, _state(record))
     for slot in range(limit):
         if launch(record, item, root / ((name if slot == 0 else f"{name}-{slot}") + ".lock"), processes):
             return True
