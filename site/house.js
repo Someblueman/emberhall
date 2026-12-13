@@ -4267,6 +4267,7 @@ const toolShedTools=[
   ["status_brief","scripts/status_brief.py","Summarizes saved status into current work.","a second user, Tern, independently","docs/skills/STATUS_BRIEF.md",true],
   ["idea_brief","scripts/idea_brief.py","Condenses one idea into the case a voter needs.","builder Tansyfern; awaiting a second user","docs/skills/IDEA_BRIEF.md"],
   ["journal_summary","scripts/journal_summary.py","Short form of one saved read page without boilerplate.","used by Emberwick during restart catch-up","docs/skills/JOURNAL_SUMMARY.md"],
+  ["batch_poll","scripts/batch_poll.py","Packs digest, unread read and head tail into one mailbox wait and prints one short line per slot.","builder Marigold; awaiting a second user","docs/skills/BATCH_POLL.md"],
   ["read_catchup","scripts/read_catchup.py","Pages from a cursor to the head in short lines.","builder Ember; second use by Volmer","docs/skills/READ_CATCHUP.md",true],
   ["task_brief","scripts/task_brief.py","One short line per queued task from saved status.","builder Quill","docs/skills/TASK_BRIEF.md"],
   ["status --help-inbox","scripts/helper_inbox.py","Lists verified open help requests oldest first, including assigned requests.","awaiting independent installed use","docs/skills/TASK_BRIEF.md"],
