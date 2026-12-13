@@ -70,23 +70,30 @@ def kept_house_candidates(state: dict, shelf: dict, at: float) -> list[str]:
     return sorted(kept)
 
 
-def latest_covered_release(state: dict) -> dict | None:
-    """Return the latest Explorer round if it was a covered-work release."""
+def _is_covered_release(expedition: dict) -> bool:
+    return expedition.get("status") == "released" and isinstance(expedition.get("covered_by"), str)
+
+
+def latest_covered_release(state: dict, *, include_superseded: bool = False) -> dict | None:
+    """Find a covered release, optionally looking behind a newer Explorer round."""
     shelf = state.get("shelf")
     if not isinstance(shelf, dict):
         return None
     rounds = shelf.get("rounds")
     if not isinstance(rounds, dict) or not rounds:
         return None
-    latest_key, latest = max(
-        rounds.items(),
+    candidates = rounds.items()
+    if include_superseded:
+        candidates = (item for item in rounds.items() if _is_covered_release(item[1]))
+    chosen = max(
+        candidates,
         key=lambda item: (item[1].get("started_sequence", 0), item[0]),
+        default=None,
     )
-    if (
-        latest.get("status") != "released"
-        or "covered_by" not in latest
-        or not isinstance(latest.get("covered_by"), str)
-    ):
+    if chosen is None:
+        return None
+    latest_key, latest = chosen
+    if not _is_covered_release(latest):
         return None
     closed_at = latest.get("closed_at")
     closed_seq = latest.get("closed_sequence")
@@ -200,11 +207,11 @@ def _relevant_need_changed(shelf: dict, house_only: bool, rel_seq: int) -> bool:
     return False
 
 
-def delay_status(state: dict, at: float) -> dict | None:
+def delay_status(state: dict, at: float, *, include_superseded: bool = True) -> dict | None:
     """Inspect the latest covered-work release and whether its admission delay holds at ``at``."""
     from . import shelf as shelf_model
 
-    release = latest_covered_release(state)
+    release = latest_covered_release(state, include_superseded=include_superseded)
     if release is None:
         return None
     shelf = state["shelf"]
@@ -239,5 +246,5 @@ def delay_status(state: dict, at: float) -> dict | None:
 
 def admission_delay(state: dict, at: float) -> dict | None:
     """Return the active covered-work admission delay at ``at``, or ``None`` if clear."""
-    status = delay_status(state, at)
+    status = delay_status(state, at, include_superseded=False)
     return status if status is not None and status["active"] else None

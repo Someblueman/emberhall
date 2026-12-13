@@ -270,7 +270,7 @@ class CoveredResearchReducerTests(unittest.TestCase):
 
     def test_volunteer_lease_remains_available_and_clears_delay(self):
         state = build_state()
-        start_and_release(state, round_id="r-cov", covered_by="house-proj-1")
+        release_sequence = start_and_release(state, round_id="r-cov", covered_by="house-proj-1")
         at = state["at"] + 300
 
         # Automatic admission is delayed, yet research_open and explore-start stay open for volunteers.
@@ -283,12 +283,25 @@ class CoveredResearchReducerTests(unittest.TestCase):
                             "token": "tok-vol", "seconds": 3600}, actor="bob", at=at)
         self.assertEqual("r-volunteer", state["shelf"]["explorer"])
         self.assertIsNone(covered_research.admission_delay(state, at + 1))
+        delay = shelf_page(state, "head", at=at + 1)["covered_work_delay"]
+        self.assertIsNotNone(delay)
+        self.assertEqual("r-cov", delay["round"])
+        self.assertEqual(release_sequence, delay["released_sequence"])
+        self.assertFalse(delay["active"])
+        self.assertEqual("newer-round", delay["cleared_by"])
+        self.assertEqual(0, delay["remaining_seconds"])
 
         # After volunteer finishes with ordinary release, automatic demand is immediately available.
         apply_shelf(state, {"kind": "explore-release", "round": "r-volunteer", "token": "tok-vol",
                             "reason": "Volunteer finished checking lead."}, actor="bob", at=at + 60)
         self.assertIsNone(covered_research.admission_delay(state, at + 61))
         self.assertEqual(state["shelf"]["generation"], life.explorer_demand(state, at + 61))
+        self.assertEqual(delay, shelf_page(state, "head", at=at + 61)["covered_work_delay"])
+
+        next_release = start_and_release(state, round_id="r-next-covered")
+        next_delay = shelf_page(state, "head", at=state["at"])["covered_work_delay"]
+        self.assertTrue(next_delay["active"])
+        self.assertEqual(next_release, next_delay["released_sequence"])
 
     def test_relevant_shelf_changes_immediately_clear_delay(self):
         base = build_state()

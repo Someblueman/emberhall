@@ -107,6 +107,8 @@ When an active house project already covers the gap, pass optional
 admission waits up to 30 minutes (while at least one kept house candidate
 stays on the shelf and no relevant shelf, project or need input changes);
 ordinary volunteer `explore-start` leases remain open.
+After a newer round starts, `status --shelf` still shows the most recent
+covered-work release as cleared by that newer round.
 
 ## What is worth building
 
