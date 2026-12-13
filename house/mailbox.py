@@ -49,6 +49,8 @@ def thin_response(command: str, response: dict, full_size: int) -> dict:
 
 
 MAX_REQUEST, MAX_RESPONSE = 256_000, 12_000_000
+READ_SCAN_LIMIT = 800
+READ_KIND = re.compile(r"[a-z][a-z0-9_-]*(?::[a-z][a-z0-9_-]*)?")
 ID = re.compile(r"[0-9a-f]{64}")
 RUN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -226,6 +228,10 @@ def parse(argv: list[str], repo: Path, workspace: Path, resident: str):
             if argv[0] in ACTIONS:
                 from .resident_actions import parse as action_parse
                 return action_parse(argv, resident)
+            if argv[0] == "read":
+                options = ArgumentParser(add_help=False, allow_abbrev=False)
+                options.add_argument("--kind", dest="kinds", action="append", default=[])
+                selection, parser_argv = options.parse_known_args(parser_argv)
             args = parser().parse_args(["--repo", str(repo), "--artifacts-from", str(workspace), *parser_argv])
         except SystemExit:
             raise ValueError("invalid resident command arguments") from None
@@ -235,6 +241,12 @@ def parse(argv: list[str], repo: Path, workspace: Path, resident: str):
         raise ValueError("this mailbox belongs to another resident")
     if raw_read and (args.slim or args.full is not None):
         raise ValueError("read --raw cannot be combined with --slim or --full")
+    if args.command == "read":
+        args.kinds = selection.kinds
+        if not all(len(kind) <= 100 and READ_KIND.fullmatch(kind) for kind in args.kinds):
+            raise ValueError("read --kind requires an operation or operation:kind")
+        if args.kinds and (args.tail or args.full is not None):
+            raise ValueError("read --kind cannot be combined with --tail or --full")
     if args.command == "life":
         data = json.loads(args.data)
         if not isinstance(data, dict) or data.get("kind") not in {
@@ -283,6 +295,44 @@ def _read_events_from(record: Record, resident: str, start: int, end: int) -> li
         collected.extend(items)
         cursor = page["through"]
     return collected
+
+
+def read_by_kind(record: Record, args) -> dict:
+    """Select events from verified pages while tracking all sequences scanned."""
+    limit = 50 if args.limit is None else args.limit
+    kinds = set(args.kinds)
+    page, head = record.read_page(args.actor, after=args.after, limit=limit)
+    after = page["through"] - len(page["events"])
+    latest = page["latest"]
+    scan_end = min(latest, after + READ_SCAN_LIMIT)
+    through = after
+    events = []
+    while True:
+        for event in page["events"]:
+            through = event["sequence"]
+            op = event["op"]
+            if op in kinds or f"{op}:{event['data'].get('kind')}" in kinds:
+                events.append(event)
+                if len(events) == limit:
+                    break
+        if len(events) == limit or through == scan_end:
+            break
+        page, _ = record.read_page(args.actor, after=through, limit=min(200, scan_end - through))
+
+    result = {"through": through, "latest": latest, "has_more": through < latest, "events": events}
+    if not args.slim:
+        return result | {"kinds": args.kinds}
+
+    from .digest import slim_lines
+
+    compact = slim_lines(result)
+    # Omitted sequences are expected in a filtered page, including at its end.
+    compact["cursor"].update(gaps=[], has_more=result["has_more"])
+    compact["note"] += " Advance --after to through even when no events match. A filtered page omits other events."
+    selection = " ".join(f"--kind {kind}" for kind in args.kinds)
+    next_page = f"read --as {args.actor} --after {through} --limit {limit} --slim {selection}"
+    return compact | {"source": {"journal_head": head, "after": after}, "kinds": args.kinds,
+                      "next": next_page if result["has_more"] else None}
 
 
 def release(record: Record, run: str) -> None:
@@ -494,6 +544,8 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
                 answer["result"] = dispatch(args, record=record)
         elif args.command == "receipt":
             answer["result"] = journal_receipt(record, run, args.request)
+        elif args.command == "read" and args.kinds:
+            answer["result"] = read_by_kind(record, args)
         else:
             answer["result"] = dispatch(args, record=record)
         response = {"id": key, "sha256": signature, **answer}
@@ -713,6 +765,7 @@ def submit(workspace: Path, resident: str, argv: list[str], *, timeout: float = 
                 argv.append(f"--limit={args.limit}")
             if args.tail:
                 argv.append("--tail")
+            argv.extend(f"--kind={kind}" for kind in args.kinds)
     alias = args.request if args.command in MUTATIONS else None
     key = alias_id(alias) if alias else hashlib.sha256(os.urandom(32)).hexdigest()
     request = {"version": 1, "id": key, "argv": argv}
@@ -815,6 +868,9 @@ def client_main(workspace: Path, resident: str, argv: list[str]) -> int:
         if argv and argv[0] in ALLOWED and any(arg in {"--help", "-h"} for arg in argv):
             if argv[0] == "read":
                 print("Regular mailbox reads use compact lines. Use --raw for a complete page.")
+                print("Use repeatable --kind OP[:KIND] to select matching events (any selector).")
+                print(f"Filtered pages scan up to {READ_SCAN_LIMIT} events and return up to --limit matches.")
+                print("Continue from through, even after an empty page. --kind excludes --tail and --full.")
             if argv[0] in ACTIONS:
                 from .resident_actions import parser as action_parser
                 action_parser().parse_args(argv)
