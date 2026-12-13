@@ -6,7 +6,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from house import review_clock_status
 from scripts.review_clock_report import build_report
 
 
@@ -86,6 +88,12 @@ class ReviewClockReportTests(unittest.TestCase):
         self.assertLess(filtered["total"], 4)
         self.assertEqual(filtered["total"], 2)
 
+    def test_meter_remains_available_without_audit_function(self):
+        with patch.object(review_clock_status, "check_exactly_one", None, create=True):
+            report = build_report(_state())
+        self.assertEqual(report["total"], 30)
+        self.assertFalse(report["exactly_once"]["available"])
+
     def test_cli_round_trip(self):
         state = _state()
         with tempfile.TemporaryDirectory() as directory:
@@ -97,6 +105,23 @@ class ReviewClockReportTests(unittest.TestCase):
         self.assertEqual(report["decided"], 9)
         self.assertEqual(report["expired"], 1)
         self.assertEqual(report["pending"], 20)
+
+    def test_cli_fails_if_the_audit_cannot_read_a_review_deadline(self):
+        state = _state(total=1, decided=0, expired=0, pending=1)
+        state["life"]["runs"]["rev-1"]["review"]["deadline"] = None
+
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT)],
+            input=json.dumps(state),
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stdout, "")
+        self.assertIn("cannot build review report", proc.stderr)
+        self.assertIn("NoneType", proc.stderr)
 
 
 if __name__ == "__main__":

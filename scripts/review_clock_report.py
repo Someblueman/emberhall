@@ -4,10 +4,8 @@
 Pass a JSON journal state file or pipe JSON on stdin. The report repeats the
 measure fields (total, decided, expired, pending, share_without_decision,
 median_hours_to_decision, builder_wait_hours) and adds an exactly_once
-section. When house.review_clock_status.check_exactly_one has landed it is
-delegated to; until then the section reports zero double-end violations as
-a placeholder with available=False, so the meter shape is stable before and
-after integration.
+section. Older versions without an audit function mark the section
+unavailable. If an audit runs and fails, the report fails with it.
 """
 
 from __future__ import annotations
@@ -21,19 +19,14 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from house.review_clock_status import measure
+from house import review_clock_status
 
 
 def _exactly_once(state: dict, after_sequence: int) -> dict:
-    try:
-        from house import review_clock_status as status_mod
+    check = getattr(review_clock_status, "check_exactly_one", None)
+    if check is not None:
+        return check(state, after_sequence=after_sequence)
 
-        check = getattr(status_mod, "check_exactly_one", None)
-        if check is not None:
-            return check(state, after_sequence=after_sequence)
-    except Exception:  # pragma: no cover - missing check falls back below
-        pass
-    # Fallback before integration: no double ends observable from measure alone.
     return {
         "available": False,
         "violations": [],
@@ -44,7 +37,7 @@ def _exactly_once(state: dict, after_sequence: int) -> dict:
 
 
 def build_report(state: dict, *, after_sequence: int = 0) -> dict:
-    base = measure(state, after_sequence=after_sequence)
+    base = review_clock_status.measure(state, after_sequence=after_sequence)
     report = dict(base)
     report["exactly_once"] = _exactly_once(state, after_sequence)
     return report
@@ -66,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
                 state = json.load(handle)
         result = build_report(state, after_sequence=args.after_sequence)
     except (OSError, ValueError, KeyError, TypeError) as error:
-        parser.error(f"cannot read journal state: {error}")
+        parser.error(f"cannot build review report: {error}")
     print(json.dumps(result, sort_keys=True))
     return 0
 
