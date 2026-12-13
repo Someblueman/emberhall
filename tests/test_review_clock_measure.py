@@ -214,6 +214,40 @@ class ReviewClockExactlyOneTests(unittest.TestCase):
                          [("overdue", "overdue_unsettled")])
         self.assertEqual((report["settled_once"], report["pending"]), (0, 2))
 
+    def test_reassigned_request_within_active_lease_is_not_overdue(self):
+        state = fixture_state()
+        state["life"]["requests"] = {
+            "reassigned": {
+                "review_run": "builder-reassigned",
+                "status": "assigned",
+                "review_assignment": "run-20",
+                "review_deadline": 10 * HOUR,
+            },
+        }
+        assignment(state, "reassigned", 10, 2, deadline=5 * HOUR, expired_at=3 * HOUR)
+        assignment(state, "reassigned", 20, 4, deadline=10 * HOUR)
+
+        report = check_exactly_one(state)
+        self.assertTrue(report["ok"], report["violations"])
+        self.assertEqual((report["settled_once"], report["pending"]), (0, 1))
+
+    def test_pending_request_past_review_deadline_after_early_stop_is_overdue(self):
+        state = fixture_state()
+        state["life"]["requests"] = {
+            "stale-pending": {
+                "review_run": "builder-stale-pending",
+                "status": "pending",
+                "review_assignment": "run-10",
+                "review_deadline": 6 * HOUR,
+            },
+        }
+        assignment(state, "stale-pending", 10, 2, deadline=6 * HOUR, expired_at=3 * HOUR)
+
+        report = check_exactly_one(state)
+        self.assertFalse(report["ok"])
+        self.assertEqual([(v["request"], v["kind"]) for v in report["violations"]],
+                         [("stale-pending", "overdue_unsettled")])
+
     def test_counts_agree_with_measure(self):
         state = fixture_state()
         requests = state["life"]["requests"]

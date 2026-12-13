@@ -42,10 +42,22 @@ def review_result(private: Path, run: str) -> dict | None:
 def sweep_expired_reviews(record, private: Path, *, state: dict | None = None) -> int:
     def due(state):
         observed = max(time.time(), state.get("at", 0))
+        runs = state["life"]["runs"]
         # An assignment without a recorded deadline has no lease to expire.
-        return [run_id for run_id, item in state["life"]["runs"].items()
-                if (review := pending_review(item)) is not None
-                and (deadline := review.get("deadline")) is not None and deadline <= observed]
+        active = [run_id for run_id, item in runs.items()
+                  if (review := pending_review(item)) is not None
+                  and (deadline := review.get("deadline")) is not None and deadline <= observed]
+        # A reviewer who stopped early returned the request to pending; once its
+        # recorded deadline arrives without reassignment, expire that request too.
+        pending = [assignment for key, request in state["life"]["requests"].items()
+                   if request.get("status") == "pending"
+                   and (assignment := request.get("review_assignment")) in runs
+                   and runs[assignment].get("help_request") == key
+                   and (deadline := request.get("review_deadline")) is not None
+                   and deadline <= observed
+                   and (review := runs[assignment].get("review")) is not None
+                   and "outcome" not in review]
+        return list(dict.fromkeys(active + pending))
 
     if not due(record.read_state() if state is None else state):
         return 0

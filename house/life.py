@@ -757,11 +757,23 @@ def apply(state, event):
             fields(data, {"kind", "run"})
             run = life["runs"][identifier(data, "run")]
             review = pending_review(run)
-            require(review is not None, "source review already ended")
-            require(at >= review["deadline"], "source review is not due to expire")
-            review.update(expired_at=at, expiry_reason="deadline reached")
             request = life["requests"].get(run.get("help_request"), {})
-            if request.get("status") == "assigned" and request.get("run") == data["run"]:
+            if review is not None:
+                require(at >= review["deadline"], "source review is not due to expire")
+                review.update(expired_at=at, expiry_reason="deadline reached")
+                if request.get("status") == "assigned" and request.get("run") == data["run"]:
+                    request.update(status="expired", expired_at=at)
+            else:
+                # A reviewer who stopped before the deadline returned the request
+                # to pending; expire that pending request once its deadline arrives.
+                stopped = run.get("review")
+                deadline = request.get("review_deadline")
+                require(stopped is not None and "outcome" not in stopped
+                        and request.get("status") == "pending"
+                        and request.get("review_assignment") == data["run"]
+                        and deadline is not None,
+                        "source review already ended")
+                require(at >= deadline, "source review is not due to expire")
                 request.update(status="expired", expired_at=at)
         elif kind == "review-decided":
             from .review_clock import pending_review
