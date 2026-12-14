@@ -6,9 +6,10 @@ import unittest
 from unittest.mock import patch
 
 from house import source_delivery as delivery
-from house.home_work import git
+from house.home_work import contribution, git, room
 from house.life import CONTROLLER
 from house.record import Record
+from house.review_probe_cache import ProbeCache
 from tests.support import HouseCase
 
 
@@ -136,6 +137,119 @@ class SourceDeliveryTests(HouseCase):
         after = self.record.read_state()
         self.assertEqual(after["life"]["requests"]["old-pending"]["status"], "pending")
         self.assertEqual(after["life"]["requests"]["assigned-review"]["status"], "assigned")
+
+    def waiting_contribution(self, run, content, *, requested=True):
+        if run == "one":
+            (self.private / run / "integration.json").unlink()
+        else:
+            self.record.append("life", CONTROLLER, {"kind": "run-start", "run": run,
+                "resident": "author-" + run, "agent": "codex", "model": "gpt-6.1-sol",
+                "source_head": self.base, "workspace": "residents/" + run,
+                "policy_revision": "fixture", "mode": "work"})
+            self.record.append("arrive", "author-" + run, {"name": "Author"})
+            (self.private / run).mkdir()
+        workspace = room(self.record, self.private, run, self.base)
+        (workspace / "document.txt").write_text(content)
+        path = self.private / run / "contribution.json"
+        contribution(workspace, self.base, path, journal_artifacts={})
+        if run != "one":
+            self.record.append("life", CONTROLLER, {"kind": "run-finish", "run": run,
+                "outcome": "success", "exit_code": 0, "usage": {}, "elapsed_seconds": 1})
+        if requested:
+            self.record.append("life", CONTROLLER, {"kind": "help", "request": "source-review-" + run,
+                "review_run": run, "reason": "Review source"})
+        report = json.loads(path.read_text())
+        return {"run": run, "commit": report["commit"], "paths": report["paths"]}
+
+    def test_pending_present_review_frees_a_full_slot(self):
+        present = self.waiting_contribution("one", "accepted")
+        waiting = self.waiting_contribution("two", "different", requested=False)
+        self.assertNotEqual(present["commit"], self.accepted)
+        with (patch("house.providers.review_queue_changed", return_value=True),
+              patch("house.staffing.review_slots", return_value=1)):
+            with patch.object(delivery, "close_pending_present_review", return_value=False):
+                delivery.queue_review(self.record, self.private)
+            self.assertNotIn("source-review-two", self.record.read_state()["life"]["requests"])
+            delivery.queue_review(self.record, self.private)
+        requests = self.record.read_state()["life"]["requests"]
+        self.assertEqual(requests["source-review-one"]["resolution"], delivery.ALREADY_IN_MAIN)
+        self.assertEqual(requests["source-review-two"]["status"], "pending")
+        self.assertEqual(delivery.review_result(self.private, "one")["contribution"], present["commit"])
+        self.assertIsNone(delivery.review_result(self.private, waiting["run"]))
+
+    def test_pending_present_review_rechecks_assignment_during_closure(self):
+        candidate = self.waiting_contribution("one", "accepted")
+        state = self.record.read_state()
+        unchanged_main = delivery.unchanged_main
+
+        def assign_after_preview(*args, **kwargs):
+            result = unchanged_main(*args, **kwargs)
+            self.assertEqual(result, self.accepted)
+            self.record.append("life", CONTROLLER, {"kind": "run-start", "run": "reviewer",
+                "resident": "reviewer-resident", "agent": "codex", "model": "gpt-6.1-sol",
+                "source_head": self.accepted, "workspace": "residents/reviewer",
+                "policy_revision": "fixture", "mode": "review", "help_request": "source-review-one",
+                "review_lease_seconds": 3600})
+            return result
+
+        with patch.object(delivery, "unchanged_main", side_effect=assign_after_preview):
+            self.assertFalse(delivery.close_pending_present_review(self.record, self.private, state, [candidate]))
+        request = self.record.read_state()["life"]["requests"]["source-review-one"]
+        self.assertEqual(request["status"], "assigned")
+        self.assertIsNone(delivery.review_result(self.private, "one"))
+        self.record.append("life", CONTROLLER, {"kind": "run-finish", "run": "reviewer",
+            "outcome": "interrupted", "exit_code": None, "usage": {}, "elapsed_seconds": 1})
+        state = self.record.read_state()
+        request = state["life"]["requests"]["source-review-one"]
+        self.assertEqual((request["status"], request["review_assignment"]), ("pending", "reviewer"))
+        with patch.object(delivery, "unchanged_main") as probe:
+            self.assertFalse(delivery.close_pending_present_review(self.record, self.private, state, [candidate]))
+        probe.assert_not_called()
+
+    def test_pending_present_review_requeues_if_main_moves_after_resolution(self):
+        candidate = self.waiting_contribution("one", "accepted")
+        state = self.record.read_state()
+        with patch.object(delivery, "close_review"):
+            self.assertTrue(delivery.close_pending_present_review(self.record, self.private, state, [candidate]))
+        self.assertIsNone(delivery.review_result(self.private, "one"))
+        self.commit("base")
+        with (patch("house.providers.review_queue_changed", return_value=True),
+              patch("house.staffing.review_slots", return_value=1)):
+            delivery.queue_review(self.record, self.private)
+        requests = self.record.read_state()["life"]["requests"]
+        retries = [item for key, item in requests.items() if key.startswith(delivery.REVIEW_RETRY_PREFIX)]
+        self.assertEqual([(item["review_run"], item["status"]) for item in retries], [("one", "pending")])
+        self.assertIsNone(delivery.review_result(self.private, "one"))
+
+    def test_pending_present_review_bounds_probes_and_preserves_unreadable_source(self):
+        unreadable = self.waiting_contribution("one", "different")
+        path = self.private / "one/contribution.json"
+        report = json.loads(path.read_text())
+        path.write_text(json.dumps(report | {"base": self.accepted}))
+        present = self.waiting_contribution("two", "accepted")
+        state = self.record.read_state()
+        with (patch.object(delivery, "_PRESENT_PROBE_ATTEMPTS", ProbeCache()),
+              patch.object(delivery, "unchanged_main", wraps=delivery.unchanged_main) as probe):
+            self.assertFalse(delivery.close_pending_present_review(self.record, self.private, state,
+                                                                   [unreadable, present]))
+            self.assertEqual(probe.call_count, 1)
+            self.assertTrue(delivery.close_pending_present_review(self.record, self.private, state,
+                                                                  [unreadable, present]))
+            self.assertEqual(probe.call_count, 2)
+        requests = self.record.read_state()["life"]["requests"]
+        self.assertEqual(requests["source-review-one"]["status"], "pending")
+        self.assertEqual(requests["source-review-two"]["status"], "resolved")
+
+    def test_pending_integrated_review_reuses_the_terminal_receipt(self):
+        self.record.append("life", CONTROLLER, {"kind": "help", "request": "source-review-one",
+            "review_run": "one", "reason": "Review source"})
+        state = self.record.read_state()
+        with patch.object(delivery, "unchanged_main") as probe:
+            self.assertTrue(delivery.close_pending_present_review(self.record, self.private, state, []))
+        probe.assert_not_called()
+        request = self.record.read_state()["life"]["requests"]["source-review-one"]
+        self.assertEqual(request["resolution"], delivery.ALREADY_IN_MAIN)
+        self.assertEqual(delivery.review_result(self.private, "one"), self.report)
 
     def test_only_accepted_commit_pushed_dirty_work_preserved_and_retry_is_local(self):
         later = self.commit("unreviewed")
