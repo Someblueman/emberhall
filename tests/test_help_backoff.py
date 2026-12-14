@@ -250,6 +250,47 @@ class HelpBackoffTests(HouseCase):
         self.assertIsNone(start.args[1])
         self.assertEqual("build", start.kwargs["task_id"])
 
+    def test_tick_reuses_planning_probes_and_rechecks_them_next_tick(self):
+        sources = ("first-source", "second-source", "third-source")
+        for run in sources:
+            room, _ = self.candidate(run)
+            shutil.rmtree(room)
+            self.request("review-" + run, run)
+        self.upgrade()
+
+        with patch.object(source_delivery, "review_evidence_wait",
+                          wraps=source_delivery.review_evidence_wait) as probe:
+            start = self.next_start()
+            self.assertIn(start.args[1], {"review-" + run for run in sources})
+            self.assertCountEqual(sources, [call.args[2] for call in probe.call_args_list])
+            probe.reset_mock()
+            self.next_start()
+            self.assertCountEqual(sources, [call.args[2] for call in probe.call_args_list])
+
+    def test_selected_review_rechecks_real_source_before_admission(self):
+        room, _ = self.candidate("source")
+        self.request("review", "source")
+        self.upgrade()
+        oid = home_work.git(room, "rev-parse", "HEAD:note.txt")
+        blob = room / ".git" / "objects" / oid[:2] / oid[2:]
+        real_start = self.coordinator.start
+
+        def lose_evidence_before_start(*args, **kwargs):
+            self.assertEqual("review", args[1])
+            blob.unlink()
+            return real_start(*args, **kwargs)
+
+        with patch.object(self.coordinator, "start", side_effect=lose_evidence_before_start) as start, \
+                patch.object(source_delivery, "review_evidence_wait",
+                             wraps=source_delivery.review_evidence_wait) as probe, \
+                patch.object(home, "source_head", side_effect=AssertionError("review reached admission")):
+            result = self.coordinator.tick(poll=False)
+
+        start.assert_called_once()
+        self.assertEqual([], result["started"])
+        self.assertEqual(["source", "source"], [call.args[2] for call in probe.call_args_list])
+        self.assertEqual("pending", self.record.read_state()["life"]["requests"]["review"]["status"])
+
     def test_wait_for_current_inspection_evidence_across_restart(self):
         missing = {}
         for run in ("late", "other"):
