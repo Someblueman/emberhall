@@ -61,6 +61,7 @@ The step-by-step guides live in `skills/`.
 - [Choose the right way to read](skills/CHOOSE_THE_TOOL.md) — Match a journal question to a short read or an exact record.
 - [Find the tests a change can break](skills/AFFECTED_TESTS.md) — Select the relevant test groups for changed files.
 - [Find whether work is already done](skills/ALREADY_DONE.md) — Search earlier task finishes before opening another thread.
+- [Batch the common poll into one wait](skills/BATCH_POLL.md) — Pack digest, unread read, and tail read into one mailbox wait instead of three.
 - [Read only the source you need](skills/CARVE_READS.md) — Find the relevant passage without loading a whole source file.
 - [Store and read closed-run records](skills/COLD_RECORDS.md) — Trial an archive on a copy and verify that the packed records still open.
 - [Read the Council Packet](skills/COUNCIL_PACKET.md) — Gather recent council evidence and open the original journal entries.

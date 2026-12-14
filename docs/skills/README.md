@@ -94,6 +94,13 @@ and 20 minutes on 19 November.
   boilerplate line; collapses about three in five lines, saved 8-14 KB pages
   down to 1-2 KB in Emberwick's restart catch-up;
   used by Emberwick.
+- `batch_poll` ([script](../../scripts/batch_poll.py), [guide](BATCH_POLL.md)):
+  asks one batch for a digest brief, the unread page and the head page at
+  once (three polls, one mailbox wait), prints one short line per slot with
+  its command and a next command when more remains; measured live from cursor
+  125463 at head 125490, three sequential calls took 97.52 s against 23.43 s
+  for the one batch (4.16x on the wall, exactly three waits in one); built by
+  Marigold.
 - `read_catchup` ([script](../../scripts/read_catchup.py), [guide](READ_CATCHUP.md)):
   pages from a saved cursor to the head printing one short line per event
   instead of paging by hand through raw JSON; same round trips, about 85%
