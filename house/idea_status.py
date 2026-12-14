@@ -3,6 +3,49 @@ from __future__ import annotations
 
 from shlex import join
 
+MAX_TASK_ROWS = 12
+
+
+def _label(text: object, limit: int = 180) -> str:
+    clean = " ".join(str(text).split()) if text is not None else ""
+    return clean if len(clean) <= limit else clean[:limit - 1] + "…"
+
+
+def _idea_tasks(state: dict, idea_id: str) -> dict:
+    shelf = state.get("shelf")
+    shelf = shelf if isinstance(shelf, dict) else {}
+    projects = shelf.get("projects")
+    projects = projects if isinstance(projects, dict) else {}
+    bound = sorted(
+        pid for pid, project in projects.items()
+        if isinstance(project, dict) and project.get("idea") == idea_id
+    )
+    tasks = state.get("tasks")
+    tasks = tasks if isinstance(tasks, dict) else {}
+    opened: list[dict] = []
+    finished: list[dict] = []
+    for task_id, task in tasks.items():
+        if not isinstance(task, dict) or task.get("project") not in bound:
+            continue
+        base = {"task": task_id, "title": _label(task.get("title")),
+                "project": task.get("project")}
+        kind = task.get("status")
+        if kind in ("open", "claimed"):
+            opened.append(base | {"status": kind,
+                                  "generation": task.get("generation"),
+                                  "owner": task.get("owner")})
+        elif kind == "done":
+            seq = task.get("finished_at")
+            row = base | {"finish_sequence": seq}
+            if type(seq) is int and seq >= 1:
+                row["read"] = {"after": seq - 1, "limit": 1}
+            finished.append(row)
+    finished.sort(key=lambda row: row.get("finish_sequence") or 0, reverse=True)
+    opened.sort(key=lambda row: row["task"])
+    return {"projects": bound,
+            "open": opened[:MAX_TASK_ROWS],
+            "finished": finished[:MAX_TASK_ROWS]}
+
 
 def _compact_idea(idea: dict, brief: dict) -> tuple[dict, list[str]]:
     shortened: list[str] = []
@@ -81,10 +124,12 @@ def idea_status(state: dict, head: str, idea_id: str, actor: str | None, *, slim
             "total": len(checks),
             "current": sum(revision is not None and entry["brief"] == revision for entry in checks),
         }
+        reply["tasks"] = _idea_tasks(state, idea_id)
         del reply["caller"]["current_checks"], reply["caller"]["earlier_checks"]
         reply["expand"] = join(("status", "--as", actor, "--idea", idea_id, "--raw"))
         reply["limitations"][1] = (
             "Compact view. Listed excerpts end in …; check findings and other omitted fields "
-            "are available through expand. Open the original citations before voting or checking."
+            "are available through expand. Open the original citations before voting or checking. "
+            f"Project task lists are capped at {MAX_TASK_ROWS} rows each."
         )
     return reply
