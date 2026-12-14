@@ -134,8 +134,9 @@ def _ends(request: dict, attempts: list[dict]) -> list[tuple[str, float]]:
     """Distinct terminal ends for one request: run decisions plus a terminal
     request state. A run decision paired with the request's own resolution is
     one end, so a resolved request carrying decisions adds no second end."""
-    decisions = sorted({run["review"]["decided_at"] for run in attempts
-                        if "decided_at" in run.get("review", {})})
+    # Separate assignments can share a journal timestamp.
+    decisions = sorted(run["review"]["decided_at"] for run in attempts
+                       if "decided_at" in run.get("review", {}))
     ends = [("decided", at) for at in decisions]
     if request["status"] == "expired":
         ends.append(("expired", request["expired_at"]))
