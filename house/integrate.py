@@ -993,6 +993,11 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                 if accepted["status"] == "tests-failed" and isinstance(accepted.get("diagnostics"), dict):
                     return dict(accepted, diagnostics=retained_failure_diagnostics(private, accepted))
                 return accepted
+        if accepted.get("status") == "tests-timeout":
+            if accepted.get("run") != run or accepted.get("contribution") != report["commit"]:
+                raise ValueError("timeout receipt is inconsistent; preserve it")
+            path.replace(path.with_name("integration-timeout-" + uuid.uuid4().hex + ".json"))
+            accepted = {}
         if after_review and reject is None:
             require_resident_changes(workspace, report["base"], report["commit"])
         assignment = None
@@ -1067,7 +1072,9 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
             if timed_out:
                 receipt["timed_out"] = True
                 diagnostics = failure_diagnostics(log, test_exit)
-                diagnostics.update(kind="timeout", timeout_seconds=900, scope=scope)
+                diagnostics.update(kind="timeout", timeout_seconds=900, scope=scope,
+                                   blocking_command=command)
+                receipt["status"] = "tests-timeout"
                 receipt["diagnostics"] = diagnostics
             elif test_exit:
                 # The exact retained log is the only diagnostic source; no
@@ -1089,7 +1096,7 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                                     lock_fd=lock.fileno(), assignment=assignment)
         if receipt["status"] == "reviewed":
             require_same_review(record.read_state(), run, actor, assignment)
-        else:
+        elif receipt["status"] != "tests-timeout":
             authorize_review_decision(record, path, receipt, actor, receipt["status"], assignment)
         save_result(record, actor, path, receipt)
         return receipt
