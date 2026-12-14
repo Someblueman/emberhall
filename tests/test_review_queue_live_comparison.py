@@ -21,6 +21,70 @@ def arm(start, scale, depth=12, count=20):
     return capture, runs, summary
 
 
+class JournalFixture:
+    def __init__(self, events, through=210):
+        self.events = events
+        self.commits = range(1, through + 1)
+
+    def _verified_state(self):
+        return {}, self.commits, "fixture head"
+
+    def _read_verified_commit_stream(self, commits, start, stop):
+        for sequence in commits[start:stop]:
+            yield sequence, self.events.get(sequence, {"op": "say"})
+
+
+def install(op="renovation-install", previous="a", current="b"):
+    return {"op": op, "data": {"proposal": "fixture-install", "previous_runtime_sha256": previous * 64,
+                              "runtime_sha256": current * 64}}
+
+
+class InstalledQueueComparisonTests(unittest.TestCase):
+    def test_binds_the_recorded_transition_between_windows(self):
+        journal = JournalFixture({100: {"op": "renovation-failed"}, 101: install(), 202: install()})
+        result = review.compare_installed(journal, arm(1, 1), arm(102, .2), install_sequence=101)
+        self.assertEqual(result["verdict"], "pass")
+        self.assertEqual(result["installation"], {"sequence": 101, "proposal": "fixture-install",
+                                                  "before_runtime_sha256": "a" * 64,
+                                                  "after_runtime_sha256": "b" * 64})
+
+    def test_receipt_must_match_both_captured_archives_and_fall_between_windows(self):
+        cases = (
+            ({101: install(previous="c")}, 101, 210, "captured archives differ"),
+            ({101: install(current="c")}, 101, 210, "captured archives differ"),
+            ({100: install()}, 100, 210, "strictly between"),
+            ({102: install()}, 102, 210, "strictly between"),
+            ({101: {"op": "renovation-request"}}, 101, 210, "not a renovation install"),
+            ({101: install()}, 101, 200, "does not cover the after window"),
+        )
+        for events, sequence, through, message in cases:
+            with self.subTest(message=message, sequence=sequence):
+                result = review.compare_installed(JournalFixture(events, through), arm(1, 1), arm(102, .2),
+                                                  install_sequence=sequence)
+                self.assertEqual(result["verdict"], "indeterminate")
+                self.assertIsNone(result["installation"])
+                self.assertIn(message, result["missing"][-1])
+
+    def test_rejects_other_runtime_changes_in_either_window_or_between_them(self):
+        for sequence, op in ((1, "renovation-install"), (103, "owner-migrate"), (203, "renovation-install")):
+            with self.subTest(sequence=sequence, op=op):
+                journal = JournalFixture({101: install(), sequence: install(op, previous="c", current="d")})
+                result = review.compare_installed(journal, arm(1, 1), arm(104, .2), install_sequence=101)
+                self.assertEqual(result["verdict"], "indeterminate")
+                self.assertIn(f"another runtime change at sequence {sequence}", result["missing"][-1])
+
+    def test_bad_install_binding_keeps_observed_safety_failure(self):
+        journal = JournalFixture({101: install(current="c")})
+        before, after = arm(1, 1), arm(102, .8)
+        result = review.compare_installed(journal, before, after, install_sequence=101)
+        self.assertEqual(result["verdict"], "indeterminate")
+        self.assertEqual(result["worst_after_fraction_of_before"], .8)
+        after[0]["safety"]["assigned_reviews_closed_early"] = 1
+        result = review.compare_installed(journal, before, after, install_sequence=101)
+        self.assertEqual(result["verdict"], "fail")
+        self.assertEqual(result["safety"]["assigned_reviews_closed_early"], 1)
+
+
 class QueueComparisonTests(unittest.TestCase):
     def test_disjoint_phase_and_run_depths_are_incomplete(self):
         baseline, candidate = arm(1, 1), arm(101, 0.2)
