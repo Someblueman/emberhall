@@ -13,6 +13,7 @@ BASELINE = (129350, 129654)
 CONTROLLER = "watch-keeper"
 MAILBOX_PREFIX = "house-mailbox-time-v1 "
 INTEGRATION_PREFIX = "house-integration-v1 "
+REJECTION_REQUESTS = ("successful", "failed", "unfinished", "unmeasured")
 
 
 def load_pages(paths):
@@ -36,6 +37,17 @@ def mailbox_wait(observation):
     if observation.get("measured_requests", 0) <= 0:
         return None
     return total - voluntary
+
+
+def rejection_timing(observation):
+    seconds = observation.get("rejection_seconds")
+    counts = {kind: observation.get(f"rejection_{kind}_requests")
+              for kind in REJECTION_REQUESTS}
+    if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < 0:
+        return None
+    if any(type(count) is not int or count < 0 for count in counts.values()):
+        return None
+    return seconds, counts
 
 
 def measure(events, window, size, *, installed_at=None):
@@ -98,6 +110,10 @@ def measure(events, window, size, *, installed_at=None):
     outcome_counts = Counter()
     reject_waits = []
     matched_receipts = partial_reject_waits = 0
+    request_waits = []
+    request_counts = Counter(dict.fromkeys(REJECTION_REQUESTS, 0))
+    incomplete_requests_by_outcome = Counter()
+    observed_request_timing = 0
     cohort = eligible[:size]
     for _, run in cohort:
         decision = outcomes.get(run, {})
@@ -105,11 +121,20 @@ def measure(events, window, size, *, installed_at=None):
         if outcome is None:
             outcome = "expired" if decision else "no_recorded_outcome"
         outcome_counts[outcome] += 1
+        observation = mailboxes.get(run, {})
+        timing = rejection_timing(observation)
+        if timing is not None:
+            seconds, counts = timing
+            observed_request_timing += 1
+            request_counts.update(counts)
+            if counts["successful"] or counts["failed"]:
+                request_waits.append(seconds)
+            if counts["unfinished"] or counts["unmeasured"]:
+                incomplete_requests_by_outcome[outcome] += 1
         if outcome != "rejected":
             continue
         if rejections.get(run) == (decision["reviewer"], decision["target"]):
             matched_receipts += 1
-        observation = mailboxes.get(run, {})
         wait = mailbox_wait(observation)
         if wait is not None:
             reject_waits.append(wait)
@@ -129,6 +154,16 @@ def measure(events, window, size, *, installed_at=None):
         "partial_reject_waits": partial_reject_waits,
         "missing_reject_waits": outcome_counts["rejected"] - len(reject_waits),
         "median_reject_nonvoluntary_mailbox_seconds": median(reject_waits) if reject_waits else None,
+        "explicit_rejection_wait": {
+            "runs_with_observation": observed_request_timing,
+            "runs_without_observation": len(cohort) - observed_request_timing,
+            "request_counts": dict(request_counts),
+            "runs_with_incomplete_requests_by_outcome": dict(incomplete_requests_by_outcome),
+            "timed_runs": len(request_waits),
+            "min_seconds": min(request_waits, default=None),
+            "median_seconds": median(request_waits) if request_waits else None,
+            "max_seconds": max(request_waits, default=None),
+        },
     }
 
 
