@@ -9,6 +9,7 @@ inputs so missing evidence can be distinguished from observed violations.
 from bisect import bisect_left, bisect_right
 
 from scripts.review_queue_live_comparison import number, phase_samples, require
+from scripts.review_queue_pickup_runtime import pickup_runtime_witness
 from scripts.review_queue_pickup_window import export_pickup_window
 from scripts.review_queue_safety_window import _JournalSnapshot, export_safety_window
 
@@ -71,9 +72,10 @@ def assemble_window(record, private, window, captures, *, runtime_sha256, source
             and pickup["window"] == [first, last] and pickup["verified_through"] == last
             and pickup["verified_head"] == commits[last - 1], "pickup and safety journal windows disagree")
 
+    runs = state["life"]["runs"]
     pickup_start, pickup_end = first_at, last_at
     for run in pickup["pickup"]:
-        item = state["life"]["runs"].get(run, {})
+        item = runs.get(run, {})
         require(first <= item.get("ended_sequence", 0) <= last,
                 "archived pickup belongs to a run outside the finish window")
         started, elapsed = item.get("started_at"), item.get("elapsed_seconds")
@@ -82,13 +84,21 @@ def assemble_window(record, private, window, captures, *, runtime_sha256, source
         pickup_end = max(pickup_end, started + elapsed)
 
     ticks, phase = _phase_window(captures, first_at, last_at, pickup_start, pickup_end)
+    pickup_runtime, runtime_error = None, None
+    try:
+        pickup_runtime = pickup_runtime_witness(runs, pickup, captures, runtime_sha256)
+    except ValueError as error:
+        # Keep incomplete windows exportable so the safety findings survive.
+        runtime_error = str(error)
     capture = {"source": source, "runtime_sha256": runtime_sha256,
-               "complete": phase["complete"] and pickup["pickup_complete"],
-               "ticks": ticks, "pickup": pickup["pickup"], "safety": safety["safety"]}
+               "complete": phase["complete"] and pickup_runtime is not None and pickup_runtime["complete"],
+               "ticks": ticks, "pickup": pickup["pickup"], "pickup_runtime": pickup_runtime,
+               "safety": safety["safety"]}
     witness = {
         "window": [first, last], "verified_window_head": pickup["verified_head"],
         "phase_window_at": [first_at, last_at], "required_coverage_at": [pickup_start, pickup_end],
         "phase": phase, "pickup_complete": pickup["pickup_complete"],
-        "missing_pickup": pickup["missing_pickup"], "safety": safety,
+        "missing_pickup": pickup["missing_pickup"], "pickup_runtime_error": runtime_error,
+        "safety": safety,
     }
     return capture, witness
