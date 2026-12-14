@@ -54,6 +54,9 @@ class ReviewAdmissionAuditTests(unittest.TestCase):
             with service_trace.phase(owner, phase):
                 if entries is not None:
                     owner._service_trace.spans[-1]["review_admissions"] = entries
+                else:
+                    # Model a legacy writer: no admission observations key at all.
+                    owner._service_trace.spans[-1].pop("review_admissions", None)
 
         tick(owner)
         return capture(lambda: self.process, ARCHIVE, 1, 1)

@@ -2576,6 +2576,7 @@ class Coordinator:
                 return None
             resident = min(eligible, key=lambda key: (latest_run(state, key)["ended_sequence"], key)) if eligible else (
                 "resident-" + uuid.uuid4().hex)
+        review_readable = None
         if not model_available(state, kind, model, at):
             return None     # this exact route is resting on its quota; the record would refuse the start
         if review_source is not None and providers.help_backoff_changed(state):
@@ -2584,6 +2585,7 @@ class Coordinator:
                     or source_prerequisite_pending(self.record, state, review_source)
                     or review_evidence_wait(self.record, state, review_source, fresh=True)):
                 return None
+            review_readable = True
         run = uuid.uuid4().hex
         path = self.private / run
         path.mkdir(mode=0o700)
@@ -2665,6 +2667,8 @@ class Coordinator:
             if not clean:
                 raise
             return None
+        if review_readable is not None:
+            service_trace.review_admission(self, admission, run, review_readable)
         child = None
         gate_read = gate_write = -1
         try:

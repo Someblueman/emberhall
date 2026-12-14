@@ -75,6 +75,8 @@ class Batch:
         item = {"id": len(self.spans), "parent": self.stack[-1] if self.stack else None,
                 "phase": name, "start": time.monotonic() - self.origin,
                 "wall_start": time.time()}
+        if name == 'admission' and item['parent'] == 0 and self.spans[0]['phase'] == 'tick':
+            item['review_admissions'] = []
         # Real room IDs only. Never serialize an argument, result or exception.
         if isinstance(run, str) and len(run) == 32 and all(c in '0123456789abcdef' for c in run):
             item['run'] = run
@@ -140,6 +142,23 @@ def review_queue_depth(owner, state):
                 'review_run' in request and request['status'] in ('pending', 'assigned')
                 for request in requests.values()
             )
+    except Exception:
+        _fault(batch)
+
+
+def review_admission(owner, receipt, run, readable):
+    """Record an accepted source-review start on its enclosing admission phase."""
+    batch = getattr(owner, '_service_trace', None)
+    try:
+        if batch is None or len(batch.stack) < 2 or receipt.get('replayed'):
+            return
+        observations = batch.spans[batch.stack[1]].get('review_admissions')
+        if observations is None:
+            return
+        if len(observations) >= MAX_SPANS:
+            _fault(batch)
+            return
+        observations.append({'sequence': receipt['sequence'], 'run': run, 'readable': readable})
     except Exception:
         _fault(batch)
 
