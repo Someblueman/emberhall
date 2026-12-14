@@ -427,6 +427,10 @@ class SavingsMetricsAndGateTests(unittest.TestCase):
 
     def test_100000_to_75001_is_below_exact_25_percent_boundary(self):
         state = _snapshot_state(started_seq=50, snapshot_seq=300)
+        _add_round(
+            state, "round-after", started_seq=195, closed_seq=200, closed_at=15_000.0,
+            covered_by="active-house-proj",
+        )
         _add_explorer_run(
             state, "before-1", started_seq=110, started_at=11_000.0,
             usage={"input_tokens": 100_000, "output_tokens": 0},
@@ -588,6 +592,35 @@ class DisposableReplayAndCLITests(HouseCase):
             self.assertEqual(rc, 0)
             cli_report = json.loads(buf.getvalue())
             self.assertEqual(cli_report, report)
+
+            # A later ordinary release followed by an idle coordinator has the same
+            # launch and token counts. The earlier covered release is outside this window.
+            t_quiet = t_rel_after + 2000.0
+            with patch("house.record.time.time", return_value=t_quiet):
+                record.append("shelf", "alice", {
+                    "kind": "explore-start", "round": "r-quiet", "expect": 2,
+                    "token": "t-quiet", "seconds": 3600,
+                })
+                rel_quiet = record.append("shelf", "alice", {
+                    "kind": "explore-release", "round": "r-quiet", "token": "t-quiet",
+                    "reason": "nothing new",
+                })
+            with patch("house.record.time.time", return_value=t_quiet + 468.0):
+                quiet_end = record.append("say", "alice", {"text": "window boundary"})["sequence"]
+
+            quiet_report = meter.measure_repo(
+                self.repo, project_id=project_id,
+                before=(rel_before["sequence"], before_end),
+                after=(rel_quiet["sequence"], quiet_end),
+            )
+            self.assertTrue(quiet_report["matched_active_project"])
+            self.assertEqual(quiet_report["after"]["covered_releases"], 0)
+            self.assertEqual(quiet_report["comparison"]["io_token_reduction_pct"], 100.0)
+            self.assertTrue(quiet_report["comparison"]["fewer_launches"])
+            self.assertTrue(quiet_report["after"]["bench"]["complete"])
+            self.assertFalse(quiet_report["after"]["bench"]["exceeded_backstop"])
+            self.assertEqual(quiet_report["gate"]["status"], "indeterminate")
+            self.assertEqual(quiet_report["gate"]["reasons"], ["after window has no covered-work release"])
 
     def test_bench_below_two_exceeding_30m_backstop_fails_gate(self):
         """Drop condition: bench refill slower than the 30-minute backstop must not pass."""
