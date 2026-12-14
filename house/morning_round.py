@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+import hashlib
 import heapq
+import json
 from pathlib import Path
+import re
 import shutil
 import statistics
 import time
@@ -11,6 +14,15 @@ import time
 from .shelf import active_projects, shelf_ids
 
 MAX_REPLY_BYTES = 1024
+
+# Checkpoint export metadata is small; bound every read the same way the
+# export path bounds it (house.checkpoint.META_LIMIT).
+CHECKPOINT_META_LIMIT = 256_000
+_HEX40 = re.compile(r"^[0-9a-f]{40}$")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_META_NAME = re.compile(r"^evidence/house-checkpoint-([0-9]+)-([A-Za-z0-9-]+)\.json$")
+_PRIVATE_BUNDLE = re.compile(r"^\.git/house-home/checkpoints/([0-9a-f]{64})/checkpoint\.bundle$")
+_PUBLIC_BUNDLE = re.compile(r"^evidence/house-checkpoint-([0-9]+)-([A-Za-z0-9-]+)\.bundle$")
 
 # The 29 November storage report observed about 1 GB a day before mailbox packing.
 MAILBOX_GROWTH_BYTES_PER_DAY = 1_000_000_000
@@ -96,6 +108,151 @@ def covered_measures(state: dict, at: float) -> dict:
         return unknown
 
 
+def _evidence_dir(volume: Path) -> Path | None:
+    """Checkout evidence directory for pinned checkpoint metadata.
+
+    ``status --morning-round`` passes the git common dir (``.git``), so the
+    checkout root is its parent; tests and room-local probes pass the root.
+    """
+    for base in (volume, volume.parent):
+        try:
+            candidate = base / "evidence"
+            if candidate.is_dir():
+                return candidate
+        except OSError:
+            return None
+    return None
+
+
+def _checkpoint_document(body: bytes, pinned: str, filename: str | None,
+                         sequence: int, at: float, house_id: str, name: str) -> dict | None:
+    """Validate one journal-pinned checkpoint export's metadata bytes.
+
+    The pin (a finished task's artifact digest) plus internal consistency
+    with this house and journal establish the claim. A filename alone or a
+    self-asserting ``restored_exact_state_and_events`` flag cannot.
+    """
+    if not body or len(body) > CHECKPOINT_META_LIMIT:
+        return None
+    if hashlib.sha256(body).hexdigest() != pinned:
+        return None
+    try:
+        document = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(document, dict):
+        return None
+    events = document.get("events")
+    if type(events) is not int or not 0 < events <= sequence:
+        return None
+    head, anchor = document.get("head"), document.get("anchor")
+    if not (isinstance(head, str) and _HEX40.match(head) and isinstance(anchor, str) and _HEX40.match(anchor)):
+        return None
+    if document.get("house_id") != house_id:
+        return None
+    if "name" in document and document["name"] != name:
+        return None
+    receipt = document.get("restore_receipt")
+    if not isinstance(receipt, dict):
+        return None
+    if receipt.get("events") != events or receipt.get("head") != head or receipt.get("anchor") != anchor:
+        return None
+    if document.get("restored_exact_state_and_events") is not True:
+        return None
+    bundle_sha = document.get("bundle_sha256")
+    if not (isinstance(bundle_sha, str) and _HEX64.match(bundle_sha)):
+        return None
+    bundle = document.get("bundle")
+    if not isinstance(bundle, str):
+        return None
+    private, public = _PRIVATE_BUNDLE.match(bundle), _PUBLIC_BUNDLE.match(bundle)
+    if filename is None:
+        # The checkpoint.json pointer carries the newest export's bytes but no
+        # key of its own; its bundle path must still follow the export protocol.
+        if private is None and (public is None or int(public.group(1)) != events):
+            return None
+    else:
+        match = _META_NAME.match(filename)
+        if match is None or int(match.group(1)) != events:
+            return None
+        suffix = match.group(2)
+        if _HEX64.match(suffix):
+            if private is None or private.group(1) != suffix:
+                return None
+        elif public is None or public.group(1) != str(events) or public.group(2) != suffix:
+            return None
+    try:
+        first = datetime.fromisoformat(str(document.get("first_event_utc")))
+        last = datetime.fromisoformat(str(document.get("last_event_utc")))
+    except ValueError:
+        return None
+    if first > last:
+        return None
+    last_at = last.timestamp()
+    try:
+        if last_at > at:
+            return None
+    except (OverflowError, ValueError):
+        return None
+    return {"events": events, "age": int(at - last_at), "head": head, "ts": last_at}
+
+
+def checkpoint_measures(state: dict, volume: Path) -> dict:
+    """Newest journal-verified checkpoint prefix, or unknowns.
+
+    Candidates are done-task artifact pins naming export metadata. Each
+    pinned file is read from the checkout and validated; the winner is the
+    longest verified prefix, never the latest finish, so a delayed older
+    export cannot displace a newer one. Any failure yields unknown.
+    """
+    unknown: dict = {"last_checkpoint_events": None, "last_checkpoint_age": None}
+    try:
+        sequence = state.get("sequence")
+        at = state.get("at")
+        house_id = state.get("house_id")
+        name = state.get("name")
+        tasks = state.get("tasks")
+        if type(sequence) is not int or type(at) not in (int, float) or not isinstance(house_id, str) \
+                or not isinstance(name, str) or not isinstance(tasks, dict):
+            return unknown
+        evidence_dir = _evidence_dir(volume)
+        if evidence_dir is None:
+            return unknown
+        best: dict | None = None
+        for task in tasks.values():
+            if not isinstance(task, dict) or task.get("status") != "done":
+                continue
+            artifacts = task.get("artifacts")
+            if not isinstance(artifacts, dict):
+                continue
+            for filename, pin in artifacts.items():
+                if not isinstance(filename, str) or not isinstance(pin, dict):
+                    continue
+                pinned = pin.get("sha256")
+                if not isinstance(pinned, str):
+                    continue
+                is_meta = _META_NAME.match(filename) is not None
+                if filename != "evidence/checkpoint.json" and not is_meta:
+                    continue
+                try:
+                    with (evidence_dir / Path(filename).name).open("rb") as source:
+                        body = source.read(CHECKPOINT_META_LIMIT + 1)
+                except OSError:
+                    continue
+                document = _checkpoint_document(body, pinned, filename if is_meta else None,
+                                                sequence, float(at), house_id, name)
+                if document is None:
+                    continue
+                if best is None or (document["events"], document["ts"], document["head"]) > \
+                        (best["events"], best["ts"], best["head"]):
+                    best = document
+        if best is None:
+            return unknown
+        return {"last_checkpoint_events": best["events"], "last_checkpoint_age": best["age"]}
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        return unknown
+
+
 def review_clock_measures(state: dict) -> dict:
     """Last-30 Review Clock aggregates, or unknowns when the state cannot be measured."""
     unknown: dict = {
@@ -141,6 +298,7 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
     expired_review_count = expired_reviews(state)
     clock = review_clock_measures(state)
     covered = covered_measures(state, observed)
+    checkpoint = checkpoint_measures(state, volume)
     review_install = state.get("maintenance", {}).get("review_install")
     return {
         "observed_at": observed,
@@ -175,6 +333,8 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
         "covered_releases": covered["releases"],
         "explorer_launches": covered["launches"],
         "explorer_tokens": covered["tokens"],
+        "last_checkpoint_events": checkpoint["last_checkpoint_events"],
+        "last_checkpoint_age": checkpoint["last_checkpoint_age"],
     }
 
 
@@ -294,5 +454,13 @@ def report(snapshot: dict | None, mailbox: str, *, checked_at: float | None = No
                      f"{display_count(launches)} Explorer launches, {tokens} tokens.")
         else:
             work += " Covered unknown."
+    if "last_checkpoint_events" in snapshot:
+        checkpoint_events = count(snapshot["last_checkpoint_events"])
+        checkpoint_age = count(snapshot.get("last_checkpoint_age"))
+        if checkpoint_events is not None and checkpoint_age is not None:
+            work += (f" Last verified checkpoint {display_count(checkpoint_events)}"
+                     f" events, {display_count(checkpoint_age)} seconds old.")
+        else:
+            work += " Last verified checkpoint unknown."
     work_attention = bool(expired) or review_read_missing or None in (ready, expired, shelved, choices, projects)
     return [record, mailbox, disk, work], disk_attention or incomplete_record or work_attention
