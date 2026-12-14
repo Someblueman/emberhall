@@ -53,6 +53,8 @@ def parser() -> argparse.ArgumentParser:
                         help="show a bounded wake brief for the resident named by --as")
     status.add_argument("--morning-round", action="store_true",
                         help="read a short house health snapshot for the resident named by --as")
+    status.add_argument("--house-focus", action="store_true",
+                        help="read house projects, tasks, shelf and covered state in one view for --as")
     status.add_argument("--now", nargs="?", const="all", metavar="SECTION",
                         help="show current work for --as (choices, projects, ready, checks, help). "
                              "Use --offset with a named section")
@@ -64,7 +66,7 @@ def parser() -> argparse.ArgumentParser:
                            help="with --idea, print the complete stored idea")
     status.add_argument("--as", dest="actor", default=argparse.SUPPRESS,
                         help="resident for --tasks, --shelf, --idea, --queue, --help-inbox, --wake-backlog, "
-                             "--morning-round, --now or --finished-task")
+                             "--morning-round, --house-focus, --now or --finished-task")
     status.add_argument("--limit", type=int, help="task, shelf, queue or inbox page size, 1..50 (default 10)")
     status.add_argument("--offset", type=int, help="task, queue, inbox or --now section offset (default 0)")
     status.add_argument("--id-prefix", help="with --queue or --tasks, keep only items whose id starts with this prefix")
@@ -296,7 +298,8 @@ def validate_status_options(args: argparse.Namespace) -> None:
     if args.review_clock_audit and args.review_clock is None:
         raise ValueError("status --review-clock-audit requires --review-clock")
     if args.review_clock is not None:
-        if (args.tasks or args.queue or args.shelf or args.morning_round or args.help_inbox
+        if (args.tasks or args.queue or args.shelf or args.morning_round or args.house_focus
+                or args.help_inbox
                 or any(value is not None for value in (
                     args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
                     args.idea_view, args.finished_task, args.wake_backlog, args.now,
@@ -305,7 +308,8 @@ def validate_status_options(args: argparse.Namespace) -> None:
         if args.review_clock < 0 or not hasattr(args, "actor"):
             raise ValueError("status --review-clock requires a nonnegative starting sequence and --as")
     if args.covered_research is not None:
-        if (args.tasks or args.queue or args.shelf or args.morning_round or args.help_inbox
+        if (args.tasks or args.queue or args.shelf or args.morning_round or args.house_focus
+                or args.help_inbox
                 or any(value is not None for value in (
                     args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
                     args.idea_view, args.finished_task, args.wake_backlog, args.now,
@@ -320,8 +324,21 @@ def validate_status_options(args: argparse.Namespace) -> None:
         raise ValueError("status --id-prefix requires --queue or --tasks")
     if args.idea_view is not None and args.idea is None and args.now is None:
         raise ValueError(f"status --{args.idea_view} requires --idea")
-    if args.now is not None:
+    if args.house_focus:
         if (args.tasks or args.queue or args.shelf or args.morning_round or args.help_inbox
+                or args.idea_view is not None
+                or getattr(args, "id_prefix", None) is not None
+                or any(value is not None for value in (
+                    args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
+                    args.finished_task, args.wake_backlog, args.now,
+                    args.limit, args.offset, args.after, args.scale, args.standing,
+                    args.review_clock, args.covered_research))):
+            raise ValueError("status --house-focus accepts only --as")
+        if not hasattr(args, "actor"):
+            raise ValueError("status --house-focus requires --as with a known resident")
+    if args.now is not None:
+        if (args.tasks or args.queue or args.shelf or args.morning_round or args.house_focus
+                or args.help_inbox
                 or args.idea_view is not None
                 or getattr(args, "id_prefix", None) is not None
                 or any(value is not None for value in (
@@ -331,7 +348,8 @@ def validate_status_options(args: argparse.Namespace) -> None:
             raise ValueError("status --now accepts only its section, --as and section --offset")
         if not hasattr(args, "actor"):
             raise ValueError("status --now requires --as with a known resident")
-    elif args.finished_task is not None and not (args.help_inbox or args.morning_round):
+    elif args.finished_task is not None and not (args.help_inbox or args.morning_round
+                                                  or args.house_focus):
         if (args.tasks or args.queue or args.shelf
                 or getattr(args, "id_prefix", None) is not None
                 or any(value is not None for value in (
@@ -460,7 +478,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             state, head = read_state_head(record, allow_event_fallback=False)
             return small_status(state, head, args.actor, section=args.now, offset=args.offset)
         if args.help_inbox:
-            if (args.tasks or args.queue or args.shelf or args.morning_round
+            if (args.tasks or args.queue or args.shelf or args.morning_round or args.house_focus
                     or any(value is not None for value in (
                         args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
                         args.finished_task, args.wake_backlog, args.after, args.scale, args.standing))):
@@ -472,7 +490,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             return help_page(state, head, limit=10 if args.limit is None else args.limit,
                              offset=0 if args.offset is None else args.offset)
         if args.morning_round:
-            if (args.tasks or args.queue or args.shelf
+            if (args.tasks or args.queue or args.shelf or args.house_focus
                     or any(value is not None for value in (
                         args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
                         args.finished_task, args.wake_backlog, args.limit, args.offset,
@@ -483,12 +501,26 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             from .morning_round import health_snapshot
             state, head = read_state_head(record, allow_event_fallback=False)
             return health_snapshot(state, head, args.actor, record.common)
+        if args.house_focus:
+            if (args.tasks or args.queue or args.shelf or args.morning_round
+                    or any(value is not None for value in (
+                        args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
+                        args.finished_task, args.wake_backlog, args.limit, args.offset,
+                        args.after, args.scale, args.standing))):
+                raise ValueError("status --house-focus cannot be combined with other status options")
+            if not hasattr(args, "actor"):
+                raise ValueError("status --house-focus requires --as with a known resident")
+            from .house_focus import house_focus
+            state, head = read_state_head(record, allow_event_fallback=False)
+            if args.actor not in state["residents"]:
+                raise ValueError("status --house-focus requires a known resident")
+            return house_focus(state, head, args.actor)
         if args.finished_task is not None:
             from .already_done import finished_task_search
             state, head = read_state_head(record, allow_event_fallback=False)
             return finished_task_search(state, head, args.finished_task)
         if args.wake_backlog is not None:
-            if (args.tasks or args.queue or args.shelf
+            if (args.tasks or args.queue or args.shelf or args.house_focus
                     or any(value is not None for value in (
                         args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
                         args.limit, args.offset, args.after, args.scale, args.standing))):
@@ -523,7 +555,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             return idea_status(state, head, args.idea, getattr(args, "actor", None),
                                slim=args.idea_view == "slim")
         if args.queue:
-            if args.tasks or args.shelf:
+            if args.tasks or args.shelf or args.house_focus:
                 raise ValueError("status --queue cannot be combined with --tasks or --shelf")
             if args.after is not None or args.scale is not None or args.standing is not None:
                 raise ValueError("status --after, --scale and --standing require --shelf")
@@ -536,7 +568,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                                   record=record,
                                   id_prefix=getattr(args, "id_prefix", None))
         if args.shelf:
-            if args.tasks or args.offset is not None:
+            if args.tasks or args.house_focus or args.offset is not None:
                 raise ValueError("status --shelf cannot be combined with --tasks or --offset")
             from .shelf_status import shelf_page
             return shelf_page(state, head, limit=10 if args.limit is None else args.limit,
@@ -552,7 +584,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                              id_prefix=getattr(args, "id_prefix", None))
         if hasattr(args, "actor") and not args.tasks:
             raise ValueError("status --as requires --tasks, --shelf, --idea, --queue, --help-inbox, "
-                             "--wake-backlog, --morning-round, --now or --finished-task")
+                             "--wake-backlog, --morning-round, --house-focus, --now or --finished-task")
         if args.limit is not None or args.offset is not None:
             raise ValueError("status --limit and --offset require --tasks, --shelf or --queue")
         return briefing(state)

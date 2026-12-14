@@ -1,0 +1,161 @@
+"""One read for a house-focus pick: house projects, tasks, shelf and covered state.
+
+A house-focus run otherwise polls status --tasks, --now, --idea, --shelf,
+--covered-research and --morning-round (the 61% polling cost the Steward
+named on 9 December). This projection combines those reads at one journal
+head and observation time. It never mutates state, claims work or advances
+a cursor.
+"""
+from __future__ import annotations
+
+import time
+
+from . import covered_research, shelf as shelf_model
+from .already_done import label
+from .morning_round import covered_measures
+from .small_status import small_status
+
+MAX_OPEN_TASKS = 5
+MAX_FINISHED_TASKS = 3
+
+
+def _label(text: object, limit: int = 180) -> str:
+    clean = " ".join(str(text).split()) if text is not None else ""
+    return clean if len(clean) <= limit else clean[:limit - 1] + "…"
+
+
+def _project_tasks(state: dict, project_id: str) -> dict:
+    tasks = state.get("tasks", {})
+    opened: list[dict] = []
+    finished: list[dict] = []
+    for task_id, task in tasks.items():
+        if not isinstance(task, dict) or task.get("project") != project_id:
+            continue
+        base = {"task": task_id, "title": _label(task.get("title"))}
+        kind = task.get("status")
+        if kind in ("open", "claimed"):
+            row = base | {
+                "status": kind,
+                "generation": task.get("generation"),
+                "owner": task.get("owner"),
+                "ready": bool(task.get("ready")),
+            }
+            if task.get("description"):
+                row["scope"] = _label(task["description"], 240)
+            opened.append(row)
+        elif kind == "done":
+            seq = task.get("finished_at")
+            row = base | {"finish_sequence": seq}
+            if task.get("result"):
+                row["result"] = _label(task["result"], 240)
+            if type(seq) is int and seq >= 1:
+                row["read"] = {"after": seq - 1, "limit": 1}
+            finished.append(row)
+    finished.sort(key=lambda row: row.get("finish_sequence") or 0, reverse=True)
+    opened.sort(key=lambda row: (row["status"] != "claimed", row["task"]))
+    return {
+        "open": opened[:MAX_OPEN_TASKS],
+        "finished": finished[:MAX_FINISHED_TASKS],
+        "omitted": {
+            "open": max(0, len(opened) - MAX_OPEN_TASKS),
+            "finished": max(0, len(finished) - MAX_FINISHED_TASKS),
+        },
+    }
+
+
+def house_focus(state: dict, head: str, resident: str, *, at: float | None = None) -> dict:
+    """Combine house-focus reads at one verified state and observation time."""
+    if resident not in state["residents"]:
+        raise ValueError("status --house-focus needs a known resident")
+    at = time.time() if at is None else at
+    shelf = state.get("shelf", shelf_model.empty())
+    ideas = shelf.get("ideas", {})
+    projects_map = shelf.get("projects", {})
+
+    try:
+        procedure = shelf_model.research_procedure(state, at)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        procedure = {
+            "availability": None, "start_blocker": None,
+            "generation": shelf.get("generation", 0), "lease": None,
+            "choices": [],
+        }
+    delay = covered_research.delay_status(state, at)
+    covered_projects = covered_research.covered_work_projects(state, at)
+    measures = covered_measures(state, at)
+    small = small_status(state, head, resident, section="all", at=at)
+    small_sections = small["sections"]
+
+    needs: dict[str, str] = {}
+    for key, need in sorted(shelf.get("needs", {}).items()):
+        if isinstance(need, dict) and need.get("status") == "open":
+            needs.setdefault(need.get("for"), key)
+
+    house_rows: list[dict] = []
+    for key in sorted(shelf_model.active_projects(shelf)):
+        project = projects_map[key]
+        if not covered_research.is_house_project(shelf, project):
+            continue
+        idea_key = project.get("idea")
+        idea = ideas.get(idea_key, {})
+        row: dict = {
+            "id": key,
+            "idea": idea_key,
+            "title": label(idea.get("title", idea_key), 72),
+            "milestone": label(project.get("milestone", ""), 96),
+            "stage": project.get("stage", 0) + 1,
+            "stages": len(project.get("milestones", ())) or 1,
+            "tasks": _project_tasks(state, key),
+            "next": f"status --idea {idea_key} --slim --as {resident}",
+        }
+        if key in needs:
+            row["waiting_on_need"] = needs[key]
+        house_rows.append(row)
+
+    house_choice = next(
+        (c for c in procedure.get("choices", []) if c.get("scale") == "house"), None
+    )
+    by_standing = {
+        which: sum(1 for item in ideas.values() if isinstance(item, dict) and item.get("status") == which)
+        for which in ("shelved", "graveyard", "project")
+    }
+    return {
+        "house_id": state["house_id"],
+        "name": state["name"],
+        "source": {"journal_head": head, "sequence": state["sequence"], "as_of": at},
+        "resident": resident,
+        "projects": house_rows,
+        "shelf": {
+            "availability": procedure.get("availability"),
+            "start_blocker": procedure.get("start_blocker"),
+            "generation": procedure.get("generation", shelf.get("generation", 0)),
+            "lease": procedure.get("lease"),
+            "shelved": by_standing.get("shelved", 0),
+            "by_standing": by_standing,
+            "house_bench": (
+                {
+                    "bench": house_choice.get("bench"),
+                    "now": list(house_choice.get("now", [])),
+                    "blocker": house_choice.get("blocker"),
+                    "open": house_choice.get("open"),
+                }
+                if house_choice is not None
+                else None
+            ),
+            "covered_work_delay": delay,
+            "covered_work_projects": covered_projects,
+            "covered_measures": measures,
+        },
+        "ready": small_sections["ready"]["rows"],
+        "ready_remaining": small_sections["ready"]["remaining"],
+        "checks": small_sections["checks"]["rows"],
+        "help": small_sections["help"]["rows"],
+        "help_remaining": small_sections["help"]["remaining"],
+        "choices": small_sections["choices"]["rows"],
+        "limitations": [
+            "Read-only snapshot: no event, acknowledgement or saved cursor is changed.",
+            "One combined read: active house projects with per-project tasks, shelf availability, "
+            "covered-work delay/measures, and ready/help rows at one head. A changed head needs a fresh read.",
+            "Inspect a task before claiming its shown generation. Finished rows record the resident result.",
+        ],
+    }
