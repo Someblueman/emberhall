@@ -27,15 +27,21 @@ class ReviewWaitTest(unittest.TestCase):
     def say(self, actor, prefix, **data):
         return self.add("say", actor, text=prefix + " " + json.dumps(data))
 
-    def reject(self, run, *, wait=None, voluntary=0, unmeasured=0, receipt_actor="reviewer"):
+    def reject(self, run, *, wait=None, voluntary=0, unmeasured=0, receipt_actor="reviewer",
+               **request_timing):
         self.life("review-decided", run=run, outcome="rejected", reviewer="reviewer", target=f"target-{run}")
         self.say(receipt_actor, "house-integration-v1", run=f"target-{run}",
                  status="rejected", review_assignment=run)
         if wait is not None:
             self.say("watch-keeper", "house-mailbox-time-v1", run=run,
                      mailbox_seconds=wait, voluntary_seconds=voluntary,
-                     measured_requests=1, unmeasured_requests=unmeasured)
+                     measured_requests=1, unmeasured_requests=unmeasured, **request_timing)
         return self.finish(run)
+
+    def rejection_timing(self, *, seconds=0, successful=0, failed=0, unfinished=0, unmeasured=0):
+        return dict(rejection_seconds=seconds, rejection_successful_requests=successful,
+                    rejection_failed_requests=failed, rejection_unfinished_requests=unfinished,
+                    rejection_unmeasured_requests=unmeasured)
 
     def test_finish_order_and_typed_outcomes_define_the_cohort(self):
         self.start("slow")
@@ -108,6 +114,51 @@ class ReviewWaitTest(unittest.TestCase):
         self.assertEqual(comparison(before, after), {"observed_reduction_percent": 80,
                          "observed_under_120_seconds": True,
                          "observed_at_least_75_percent_lower": True})
+
+    def test_explicit_request_wait_uses_the_whole_cohort_and_keeps_incomplete_requests_visible(self):
+        self.start("rejected")
+        self.reject("rejected", wait=70, **self.rejection_timing(seconds=10, successful=1))
+        self.start("expired")
+        self.life("review-expired", run="expired")
+        self.say("watch-keeper", "house-mailbox-time-v1", run="expired",
+                 **self.rejection_timing(seconds=30, failed=1, unfinished=1))
+        self.finish("expired")
+        self.start("unmeasured")
+        self.say("watch-keeper", "house-mailbox-time-v1", run="unmeasured",
+                 **self.rejection_timing(unmeasured=1))
+        self.finish("unmeasured")
+        self.start("no-request")
+        self.say("watch-keeper", "house-mailbox-time-v1", run="no-request", **self.rejection_timing())
+        last = self.finish("no-request")
+
+        report = measure(self.events, (1, last), 4)
+        self.assertEqual(report["median_reject_nonvoluntary_mailbox_seconds"], 70)
+        self.assertEqual(report["explicit_rejection_wait"], {
+            "runs_with_observation": 4,
+            "runs_without_observation": 0,
+            "request_counts": {"successful": 1, "failed": 1, "unfinished": 1, "unmeasured": 1},
+            "runs_with_incomplete_requests_by_outcome": {"expired": 1, "no_recorded_outcome": 1},
+            "timed_runs": 2,
+            "min_seconds": 10,
+            "median_seconds": 20,
+            "max_seconds": 30,
+        })
+
+    def test_old_or_invalid_request_fields_do_not_alter_the_baseline_or_add_zero_waits(self):
+        self.start("legacy")
+        self.reject("legacy", wait=500)
+        self.start("invalid")
+        self.reject("invalid", wait=300, **self.rejection_timing(successful=True))
+        self.start("untrusted")
+        self.say("resident", "house-mailbox-time-v1", run="untrusted",
+                 **self.rejection_timing(successful=1))
+        last = self.finish("untrusted")
+
+        report = measure(self.events, (1, last), 3)
+        self.assertEqual(report["median_reject_nonvoluntary_mailbox_seconds"], 400)
+        self.assertEqual(report["explicit_rejection_wait"]["runs_without_observation"], 3)
+        self.assertEqual(report["explicit_rejection_wait"]["timed_runs"], 0)
+        self.assertIsNone(report["explicit_rejection_wait"]["median_seconds"])
 
     def test_overlapping_pages_must_agree(self):
         self.start("review")
