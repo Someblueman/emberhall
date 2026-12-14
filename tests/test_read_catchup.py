@@ -328,6 +328,149 @@ class BatchCatchUpTests(unittest.TestCase):
         self.assertIn("stopped at through 102", err)
 
 
+class CountsTests(unittest.TestCase):
+    def make_events(self, count, actionable_every=37):
+        events = []
+        actionable_ops = ("task", "claim", "finish", "release", "withdraw", "shelf")
+        for index in range(count):
+            sequence = 101 + index
+            if index % actionable_every == 0:
+                op = actionable_ops[(index // actionable_every) % len(actionable_ops)]
+                events.append(ev(sequence, op, "resident-abcdef1234567890",
+                                 task="fallback-task"))
+                continue
+            if index % 5 == 4:
+                events.append(ev(sequence, "life", "watch-keeper",
+                                 kind="run-finish", outcome="success"))
+            elif index % 7 == 6:
+                events.append(ev(sequence, "life", "watch-keeper",
+                                 kind="help", text="review needed"))
+            else:
+                events.append(ev(sequence, "say", "resident-abcdef1234567890",
+                                 text=f"noise line {sequence}"))
+        return events
+
+    def run_cli(self, events, *flags):
+        latest = events[-1]["sequence"] if events else 100
+        after = 100
+        out, err = io.StringIO(), io.StringIO()
+
+        def reply(argv, **kwargs):
+            after_arg = int(argv[argv.index("--after") + 1])
+            limit = int(argv[argv.index("--limit") + 1])
+            start = max(0, after_arg - after)
+            page_events = events[start:start + limit]
+            page = {"through": after_arg + len(page_events),
+                    "has_more": after_arg + len(page_events) < latest,
+                    "latest": latest,
+                    "events": list(page_events)}
+            return read_catchup.subprocess.CompletedProcess(argv, 0, json.dumps(page))
+
+        with patch.object(read_catchup.subprocess, "run", side_effect=reply):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = read_catchup.main(["--as", "alice", "--after", "100", *flags])
+        return rc, out.getvalue(), err.getvalue()
+
+    def actionable_sequences(self, events):
+        return [event["sequence"] for event in events
+                if read_catchup.is_actionable(event)]
+
+    def test_counts_over_thousand_events_pages_at_200_and_matches_per_event(self):
+        events = self.make_events(1258)
+        rc, out, err = self.run_cli(events, "--counts")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertLessEqual(len(out.encode("utf-8")), 8192)
+        counts_lines = out.splitlines()
+        self.assertEqual(counts_lines[0],
+                         f"counts after 100 through {latest(events)} has_more False "
+                         f"latest {latest(events)} pages 7 events 1258")
+        self.assertTrue(counts_lines[1].startswith("by op: "))
+        self.assertTrue(counts_lines[2].startswith("by kind: "))
+        self.assertIn("run-finish=", counts_lines[2])
+        self.assertIn("help=", counts_lines[2])
+        footer = counts_lines[-1]
+        self.assertIn(f"through {latest(events)} has_more False "
+                      f"latest {latest(events)}", footer)
+        self.assertIn("events 1258", footer)
+        shown = {int(line.split(" ", 1)[0]) for line in counts_lines
+                 if line[:1].isdigit()}
+        per_event_rc, per_event_out, _ = self.run_cli(
+            events, "--limit", "50", "--max-pages", "30")
+        self.assertEqual(per_event_rc, 0)
+        per_event_actionable = {
+            int(line.split(" ", 1)[0])
+            for line in per_event_out.splitlines()
+            if line[:1].isdigit()
+            and read_catchup.is_actionable(
+                next(event for event in events
+                     if event["sequence"] == int(line.split(" ", 1)[0])))
+        }
+        self.assertEqual(shown, per_event_actionable)
+        self.assertEqual(shown, set(self.actionable_sequences(events)))
+
+    def test_counts_request_limit_is_200(self):
+        events = self.make_events(450)
+        calls = []
+
+        def reply(argv, **kwargs):
+            calls.append(list(argv))
+            return read_catchup.subprocess.CompletedProcess(argv, 0, json.dumps(
+                {"through": 100, "has_more": False, "latest": 100, "events": []}))
+
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(read_catchup.subprocess, "run", side_effect=reply):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = read_catchup.main(["--as", "alice", "--after", "100", "--counts"])
+        self.assertEqual(rc, 0)
+        self.assertTrue(calls)
+        for argv in calls:
+            self.assertEqual(argv[argv.index("--limit") + 1], "200")
+        self.assertEqual(out.getvalue().splitlines()[-1],
+                         "through 100 has_more False latest 100 pages 1 events 0")
+
+    def test_counts_byte_cap_holds_and_keeps_newest_first_in_sequence_order(self):
+        events = [ev(101 + index, "finish", "resident-abcdef1234567890",
+                     result="done " + "x" * 120)
+                  for index in range(1258)]
+        rc, out, err = self.run_cli(events, "--counts")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertLessEqual(len(out.encode("utf-8")), 8192)
+        lines = out.splitlines()
+        self.assertTrue(any(line.startswith("omitted ") for line in lines))
+        sequences = [int(line.split(" ", 1)[0]) for line in lines
+                     if line[:1].isdigit()]
+        self.assertEqual(sequences, sorted(sequences))
+        self.assertTrue(sequences)
+        self.assertIn("through 1358 has_more False latest 1358 pages 7 events 1258",
+                      lines[-1])
+
+    def test_counts_empty_gap(self):
+        rc, out, err = self.run_cli([], "--counts")
+        self.assertEqual((rc, err), (0, ""))
+        lines = out.splitlines()
+        self.assertEqual(lines[0],
+                         "counts after 100 through 100 has_more False latest 100 "
+                         "pages 1 events 0")
+        self.assertIn("by op: none", lines[1])
+        self.assertIn("by kind: none", lines[2])
+        self.assertIn("actionable 0:", lines[3])
+
+    def test_counts_with_page_is_rejected(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "page.json"
+            path.write_text(json.dumps(PAGE1), encoding="utf-8")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = read_catchup.main(["--page", str(path), "--counts"])
+        self.assertEqual(rc, 2)
+        self.assertIn("--counts needs live paging", err.getvalue())
+
+
+def latest(events):
+    return events[-1]["sequence"]
+
+
 class RealInputShapeTests(unittest.TestCase):
     """Invented shapes matching real journal rows: claim, run outcome, review outcome."""
 
