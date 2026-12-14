@@ -37,13 +37,14 @@ def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = N
         at = time.time()
     if not 1 <= limit <= 50:
         raise ValueError("shelf page limit must be 1..50")
-    from . import shelf as shelf_model
+    from . import life, shelf as shelf_model
     if scale is not None and scale not in shelf_model.scales(state):
         raise ValueError(f"unknown scale: {scale}")
     if standing is not None and standing not in STANDINGS:
         raise ValueError(f"standing must be one of {', '.join(STANDINGS)}")
     shelf = state.get("shelf", {})
     procedure = shelf_model.research_procedure(state, at)
+    delay = procedure["covered_work_delay"]
     ideas = shelf.get("ideas", {})
     covered_work_projects = [
         {"covered_by": key, "title": ideas.get(project.get("idea"), {}).get("title", key),
@@ -65,7 +66,11 @@ def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = N
         "scope": "Ideas on the shelf and in the graveyard, sorted by idea ID; "
                  "compact entries without brief bodies.",
         "explorer": procedure["lease"],
-        "covered_work_delay": procedure["covered_work_delay"],
+        "covered_work_delay": delay,
+        "covered_work_blocks_explorer_demand": (
+            delay is not None and delay["active"]
+            and life.explorer_demand_without_covered_work_delay(state, at) is not None
+        ),
         "covered_work_projects": covered_work_projects,
         "procedure": procedure,
         "open_needs": _open_needs(shelf, shelf_model.PLAIN_MAXIMUM),
@@ -86,5 +91,7 @@ def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = N
             "with status --idea ID --as YOUR-ID.",
             "explorer describes the lease at as_of, not a reservation: claim a round "
             "against explorer.generation; expiry is recorded at the next house event.",
+            "covered_work_blocks_explorer_demand evaluates demand at as_of before staffing "
+            "and provider selection.",
         ],
     }
