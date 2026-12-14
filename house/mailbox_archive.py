@@ -436,7 +436,9 @@ def waiting_from_archive(dest_dir: Path, run: str,
 
     intervals: list[tuple[float, float]] = []
     voluntary: list[tuple[float, float]] = []
+    rejection_intervals: list[tuple[float, float]] = []
     measured = unknown = 0
+    rejection_ok = rejection_failed = rejection_unfinished = rejection_unmeasured = 0
     max_receipt = mailbox.MAX_REQUEST + mailbox.MAX_RESPONSE
     dest = Path(dest_dir)
     _, entries = _load_manifest(dest)
@@ -477,25 +479,47 @@ def waiting_from_archive(dest_dir: Path, run: str,
                 if not isinstance(item, dict):
                     raise ValueError("invalid saved mailbox receipt")
                 begin, stop = item.get("queued_at"), item.get("response_ready_at")
-                if (not work_metrics.finite(begin) or not work_metrics.finite(stop)
-                        or stop < begin or "response" not in item):
+                request = item.get("request", {})
+                argv = request.get("argv") if isinstance(request, dict) else None
+                rejection = work_metrics.is_rejection(argv)
+                if "response" not in item:
                     unknown += 1
+                    if rejection:
+                        rejection_unfinished += 1
+                    continue
+                if (not work_metrics.finite(begin) or not work_metrics.finite(stop)
+                        or stop < begin):
+                    unknown += 1
+                    if rejection:
+                        rejection_unmeasured += 1
                     continue
                 measured += 1
                 interval = (max(start, begin), min(end, stop))
-                if interval[1] >= interval[0]:
+                in_window = interval[1] >= interval[0]
+                if in_window:
                     intervals.append(interval)
-                    request = item.get("request", {})
-                    argv = request.get("argv") if isinstance(request, dict) else None
                     if isinstance(argv, list) and argv[:1] == ["wait"]:
                         voluntary.append(interval)
+                    if rejection:
+                        rejection_intervals.append(interval)
+                if rejection:
+                    response = item.get("response")
+                    if isinstance(response, dict) and response.get("ok") is True:
+                        rejection_ok += 1
+                    else:
+                        rejection_failed += 1
             except mailbox.ERRORS:
                 unknown += 1
     return {"run": run,
             "mailbox_seconds": work_metrics.seconds(intervals),
             "voluntary_seconds": work_metrics.seconds(voluntary),
             "measured_requests": measured,
-            "unmeasured_requests": unknown}
+            "unmeasured_requests": unknown,
+            "rejection_seconds": work_metrics.seconds(rejection_intervals),
+            "rejection_successful_requests": rejection_ok,
+            "rejection_failed_requests": rejection_failed,
+            "rejection_unfinished_requests": rejection_unfinished,
+            "rejection_unmeasured_requests": rejection_unmeasured}
 
 
 def _verify_source_entries(source_dir: Path, entries: list[dict]) -> None:

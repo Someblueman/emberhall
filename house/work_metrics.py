@@ -47,10 +47,34 @@ def finite(value) -> bool:
     return type(value) in (int, float) and math.isfinite(value) and value >= 0
 
 
+def is_rejection(argv) -> bool:
+    """True for an explicit rejection request, without reading its reason or target.
+
+    A rejection request is ``integrate TARGET --reject REASON``. Only the
+    command and the flag select it; the target and reason never enter any
+    returned aggregate.
+    """
+    if not isinstance(argv, list) or not argv or argv[0] != "integrate":
+        return False
+    return any(isinstance(arg, str) and (arg == "--reject" or arg.startswith("--reject="))
+               for arg in argv[1:])
+
+
 def waiting(private, run: str, start: float, end: float) -> dict:
-    """Count completed, timestamped receipts from the live mailbox or its verified archive."""
-    intervals, voluntary = [], []
+    """Count completed, timestamped receipts from the live mailbox or its verified archive.
+
+    Alongside the whole-run counters, a bounded aggregate times explicit
+    rejection requests (``integrate TARGET --reject REASON``). ``rejection_seconds``
+    is the union wait of all measured rejection replies (successful or not);
+    the counts split them into successful replies (``ok`` is true), other
+    replies (a reply that errored), unfinished requests (queued but never
+    answered), and unmeasurable ones (answered without usable timestamps, or
+    answered with an unreadable target flag). No reason, target, raw
+    argument or reply text is returned.
+    """
+    intervals, voluntary, rejection_intervals = [], [], []
     measured = unknown = 0
+    rejection_ok = rejection_failed = rejection_unfinished = rejection_unmeasured = 0
     try:
         with mailbox.directory(private, run, "mailbox") as directory:
             for name in os.listdir(directory):
@@ -61,17 +85,34 @@ def waiting(private, run: str, start: float, end: float) -> dict:
                     if not isinstance(item, dict):
                         raise ValueError("invalid saved mailbox receipt")
                     begin, stop = item.get("queued_at"), item.get("response_ready_at")
-                    if (not finite(begin) or not finite(stop) or stop < begin or "response" not in item):
+                    request = item.get("request", {})
+                    argv = request.get("argv") if isinstance(request, dict) else None
+                    rejection = is_rejection(argv)
+                    if "response" not in item:
                         unknown += 1
+                        if rejection:
+                            rejection_unfinished += 1
+                        continue
+                    if (not finite(begin) or not finite(stop) or stop < begin):
+                        unknown += 1
+                        if rejection:
+                            rejection_unmeasured += 1
                         continue
                     measured += 1
                     interval = (max(start, begin), min(end, stop))
-                    if interval[1] >= interval[0]:
+                    in_window = interval[1] >= interval[0]
+                    if in_window:
                         intervals.append(interval)
-                        request = item.get("request", {})
-                        argv = request.get("argv") if isinstance(request, dict) else None
                         if isinstance(argv, list) and argv[:1] == ["wait"]:
                             voluntary.append(interval)
+                        if rejection:
+                            rejection_intervals.append(interval)
+                    if rejection:
+                        response = item.get("response")
+                        if isinstance(response, dict) and response.get("ok") is True:
+                            rejection_ok += 1
+                        else:
+                            rejection_failed += 1
                 except mailbox.ERRORS:
                     unknown += 1
             # A sweep may have renamed the directory and removed files while
@@ -88,7 +129,11 @@ def waiting(private, run: str, start: float, end: float) -> dict:
             return mailbox_archive.waiting_from_archive(archive_dir, run, start, end)
     return {"run": run, "mailbox_seconds": seconds(intervals),
             "voluntary_seconds": seconds(voluntary), "measured_requests": measured,
-            "unmeasured_requests": unknown}
+            "unmeasured_requests": unknown, "rejection_seconds": seconds(rejection_intervals),
+            "rejection_successful_requests": rejection_ok,
+            "rejection_failed_requests": rejection_failed,
+            "rejection_unfinished_requests": rejection_unfinished,
+            "rejection_unmeasured_requests": rejection_unmeasured}
 
 
 def observe_wait(record, private, run: str, item: dict, elapsed: float) -> None:
@@ -124,9 +169,25 @@ def public_observation(event: dict, runs: dict) -> None:
                     run["assignment"]["help_request"] = request
         else:
             keys = ("mailbox_seconds", "voluntary_seconds", "measured_requests", "unmeasured_requests")
+            rejection_keys = ("rejection_seconds", "rejection_successful_requests",
+                              "rejection_failed_requests", "rejection_unfinished_requests",
+                              "rejection_unmeasured_requests")
             if (all(finite(value.get(k)) for k in keys) and
                     value["voluntary_seconds"] <= value["mailbox_seconds"] and
                     all(type(value[k]) is int for k in keys[2:])):
-                run["waiting"] = {k: value[k] for k in keys}
+                waiting = {k: value[k] for k in keys}
+                # Old observations predate the rejection aggregate; default
+                # the new counters to zero instead of dropping the record.
+                rejection = {k: value.get(k, 0) for k in rejection_keys}
+                if (finite(rejection["rejection_seconds"]) and
+                        all(type(rejection[k]) is int and rejection[k] >= 0
+                            for k in rejection_keys[1:]) and
+                        rejection["rejection_seconds"] <= value["mailbox_seconds"] and
+                        (rejection["rejection_successful_requests"] +
+                         rejection["rejection_failed_requests"]) <= value["measured_requests"] and
+                        (rejection["rejection_unfinished_requests"] +
+                         rejection["rejection_unmeasured_requests"]) <= value["unmeasured_requests"]):
+                    waiting.update(rejection)
+                    run["waiting"] = waiting
     except (ValueError, TypeError):
         return

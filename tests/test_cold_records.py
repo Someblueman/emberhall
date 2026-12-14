@@ -893,7 +893,10 @@ class StandardReaderArchiveTests(unittest.TestCase):
         self.assertEqual(
             work_metrics.waiting(self.private, "never-existed", 0.0, 1000.0),
             {"run": "never-existed", "mailbox_seconds": 0.0, "voluntary_seconds": 0.0,
-             "measured_requests": 0, "unmeasured_requests": 0},
+             "measured_requests": 0, "unmeasured_requests": 0,
+             "rejection_seconds": 0.0, "rejection_successful_requests": 0,
+             "rejection_failed_requests": 0, "rejection_unfinished_requests": 0,
+             "rejection_unmeasured_requests": 0},
         )
         with self.assertRaises(FileNotFoundError):
             mailbox.lookup_receipt(self.private, "never-existed", rid)
