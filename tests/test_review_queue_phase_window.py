@@ -5,12 +5,14 @@ from tempfile import TemporaryDirectory
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from house.record_work import initialize
 from house.service_trace import SLOTS, phase, review_queue_depth, traced
-from scripts.mailbox_installed_capture import Process, capture
+from scripts.mailbox_installed_capture import Capture, Process, ReceiptTiming, ReviewPhases, capture
 from scripts.review_queue_live_comparison import phase_samples
-from scripts.review_queue_phase_window import export_phase_window
+from scripts.review_queue_phase_window import export_journal_phase_window, export_phase_window
+from tests.support import HouseCase
 
 
 @traced("tick", batch=True)
@@ -77,3 +79,66 @@ class ReviewPhaseWindowTests(unittest.TestCase):
         missing_depth = replace(self.second, review_phases=(replace(first_phase, waiting_reviews=None), *rest))
         with self.assertRaisesRegex(ValueError, "missing verified review queue depth"):
             self.export(self.first, missing_depth)
+
+
+class ReviewJournalPhaseWindowTests(HouseCase):
+    def setUp(self):
+        super().setUp()
+        self.archive = "a" * 64
+        origin = self.record.read_state()["at"] + 10
+        self.starts_at = origin + 2
+        self.ends_at = origin + 6
+        self.first = self.say_at(self.starts_at)
+        self.last = self.say_at(self.ends_at)
+        self.say_at(self.ends_at + 10)
+        self.window = self.first["sequence"], self.last["sequence"]
+        self.process = Process(os.getpid(), origin - 1, self.archive, self.root)
+        self.left = self.chunk([(7, origin + 1, None), (8, self.starts_at, 3), (9, origin + 4, 4)])
+        self.right = self.chunk([(10, self.ends_at, 5), (11, origin + 8, None)])
+
+    def say_at(self, clock):
+        with patch("house.record.time.time", return_value=clock):
+            return self.record.append("say", "alice", {"text": "Fixture journal event"})
+
+    def chunk(self, samples):
+        phases = tuple(ReviewPhases(tick, clock, 0.125, 0.25, depth) for tick, clock, depth in samples)
+        receipts = ReceiptTiming(0, 0, (), (), ())
+        return Capture(self.process, (1.0,) * len(phases), (0,) * len(phases), None, self.archive,
+                       "executing-archive", True, receipts, phases)
+
+    def export(self, *chunks, window=None):
+        return export_journal_phase_window(self.record, window or self.window, iter(chunks),
+                                           runtime_sha256=self.archive)
+
+    def test_joins_chunks_inclusive_of_boundaries_and_preserves_guards(self):
+        result = self.export(self.left, self.right)
+        self.assertEqual(result["window"], list(self.window))
+        self.assertEqual(result["verified_head"], self.last["head"])
+        self.assertEqual(result["guard_ticks"], [7, 11])
+        self.assertEqual([(row["tick"], row["waiting_reviews"]) for row in result["ticks"]],
+                         [(8, 3), (9, 4), (10, 5)])
+        self.assertEqual([phase.tick for phase in self.left.review_phases], [7, 8, 9])
+        self.assertEqual([phase.tick for phase in self.right.review_phases], [10, 11])
+
+    def test_refuses_unrelated_or_incomplete_coverage(self):
+        unrelated = self.chunk([(1, self.ends_at + 11, 1), (2, self.ends_at + 12, 1)])
+        empty = self.chunk([(1, self.starts_at - 1, None), (2, self.ends_at + 1, None)])
+        for chunks, error in [((self.left,), "do not bracket"), ((self.right,), "do not bracket"),
+                              ((unrelated,), "do not bracket"), ((empty,), "no source-review phase starts")]:
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                self.export(*chunks)
+        with self.assertRaisesRegex(ValueError, "verified journal does not cover"):
+            self.export(self.left, self.right, window=(self.window[0], self.window[1] + 2))
+
+    def test_refuses_a_missing_tick_even_with_both_guards(self):
+        gap = replace(self.right, review_phases=self.right.review_phases[1:])
+        with self.assertRaisesRegex(ValueError, "ticks are not consecutive"):
+            self.export(self.left, gap)
+
+    def test_refuses_out_of_order_wall_clocks_and_another_process(self):
+        clock_back = self.chunk([(10, self.starts_at - 0.5, 5), (11, self.ends_at + 1, None)])
+        with self.assertRaisesRegex(ValueError, "wall clocks are missing or out of order"):
+            self.export(self.left, clock_back)
+        restart = replace(self.right, process=replace(self.process, pid=self.process.pid + 1))
+        with self.assertRaisesRegex(ValueError, "coordinator instance changed"):
+            self.export(self.left, restart)
