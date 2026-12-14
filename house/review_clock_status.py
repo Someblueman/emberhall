@@ -1,4 +1,4 @@
-"""Measure distinct source-review requests on one journal state."""
+"""Measure distinct source-review requests and their assignments on one journal state."""
 
 from __future__ import annotations
 
@@ -29,6 +29,24 @@ def request_end(request: dict, attempts: list[dict], cutoff: float) -> tuple[str
     # A reviewer who stopped may have a recorded expiry while the same request
     # returns to the queue. The builder still waits for that request.
     return "pending", cutoff
+
+
+def assignment_outcome(attempt: dict, cutoff: float) -> str:
+    review = attempt.get("review")
+    if review is None:
+        return "untracked"
+    decided = "decided_at" in review
+    expired = "expired_at" in review
+    if (decided and expired) or decided != ("outcome" in review):
+        return "invalid"
+    if decided:
+        return "decided"
+    if expired:
+        return "expired"
+    deadline = review.get("deadline")
+    if deadline is None:
+        return "invalid"
+    return "overdue" if deadline <= cutoff else "within_deadline"
 
 
 def _cohort(state: dict, after_sequence: int):
@@ -66,6 +84,8 @@ def measure(state: dict, *, after_sequence: int = 0) -> dict:
 
     window = []
     counts = Counter()
+    assignment_counts = Counter()
+    pending_counts = Counter()
     decision_seconds = []
     wait_seconds = 0.0
     for key, attempts in window_pairs:
@@ -74,6 +94,10 @@ def measure(state: dict, *, after_sequence: int = 0) -> dict:
         elapsed = end - assigned_at
         wait_seconds += elapsed
         counts[outcome] += 1
+        attempt_outcomes = [assignment_outcome(attempt, cutoff) for attempt in attempts]
+        assignment_counts.update(attempt_outcomes)
+        if outcome == "pending":
+            pending_counts[attempt_outcomes[-1]] += 1
         if outcome == "decided":
             decision_seconds.append(elapsed)
         window.append({
@@ -97,6 +121,8 @@ def measure(state: dict, *, after_sequence: int = 0) -> dict:
         "expired": counts["expired"],
         "closed_without_decision": counts["closed_without_decision"],
         "pending": counts["pending"],
+        "assignment_outcomes": dict(assignment_counts),
+        "pending_by_latest_assignment": dict(pending_counts),
         "share_without_decision": round((total - decided) / total, 4) if total else 0.0,
         "median_hours_to_decision": (round(statistics.median(decision_seconds) / 3600, 4)
                                      if decision_seconds else None),

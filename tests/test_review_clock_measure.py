@@ -41,11 +41,13 @@ class ReviewClockMeasureTests(unittest.TestCase):
         assignment(state, "quick", 10, 2, outcome="approved", decided_at=3 * HOUR)
         assignment(state, "slow", 20, 2, outcome="rejected", decided_at=4 * HOUR)
         assignment(state, "expired", 30, 2, deadline=3 * HOUR, expired_at=5 * HOUR)
-        assignment(state, "pending", 40, 3, deadline=6 * HOUR)
+        assignment(state, "pending", 40, 3, deadline=7 * HOUR)
 
         report = measure(state)
         self.assertEqual((report["total"], report["decided"], report["expired"], report["pending"]),
                          (4, 2, 1, 1))
+        self.assertEqual(report["assignment_outcomes"], {"decided": 2, "expired": 1, "overdue": 1})
+        self.assertEqual(report["pending_by_latest_assignment"], {"overdue": 1})
         self.assertEqual(report["share_without_decision"], 0.5)
         self.assertEqual(report["median_hours_to_decision"], 1.5)
         self.assertEqual(report["builder_wait_hours"], 10.0)
@@ -66,6 +68,8 @@ class ReviewClockMeasureTests(unittest.TestCase):
         self.assertEqual(report["total"], 2)
         self.assertEqual(report["window"][0]["assignment_sequences"], [20, 80])
         self.assertEqual(report["window"][1]["outcome"], "pending")
+        self.assertEqual(report["assignment_outcomes"], {"expired": 2, "decided": 1})
+        self.assertEqual(report["pending_by_latest_assignment"], {"expired": 1})
         self.assertEqual(report["median_hours_to_decision"], 4.0)
         self.assertEqual(report["builder_wait_hours"], 7.0)
         self.assertEqual([row["request"] for row in measure(state, after_sequence=20)["window"]],
@@ -85,9 +89,24 @@ class ReviewClockMeasureTests(unittest.TestCase):
 
         report = measure(state)
         self.assertEqual((report["decided"], report["closed_without_decision"]), (1, 1))
+        self.assertEqual(report["assignment_outcomes"], {"untracked": 1, "expired": 1})
         self.assertEqual(report["share_without_decision"], 0.5)
         self.assertEqual(report["median_hours_to_decision"], 2.0)
         self.assertEqual(report["builder_wait_hours"], 3.0)
+
+    def test_assignment_audit_checks_dual_outcomes_and_the_latest_attempt(self):
+        state = fixture_state()
+        state["life"]["requests"] = {
+            "retry": {"review_run": "builder-retry", "status": "assigned"},
+            "both": {"review_run": "builder-both", "status": "resolved", "resolved_at": 5 * HOUR},
+        }
+        assignment(state, "retry", 20, 3, expired_at=4 * HOUR)
+        assignment(state, "retry", 30, 5, deadline=8 * HOUR)
+        assignment(state, "both", 40, 3, expired_at=4 * HOUR, outcome="approved", decided_at=5 * HOUR)
+
+        report = measure(state)
+        self.assertEqual(report["assignment_outcomes"], {"expired": 1, "within_deadline": 1, "invalid": 1})
+        self.assertEqual(report["pending_by_latest_assignment"], {"within_deadline": 1})
 
     def test_cli_prints_last_30_distinct_assigned_requests(self):
         state = fixture_state()
@@ -116,6 +135,8 @@ class ReviewClockMeasureTests(unittest.TestCase):
         self.assertEqual(report["as_of_sequence"], 120)
         self.assertEqual(report["total"], 30)
         self.assertEqual(report["window_size"], 30)
+        self.assertEqual(report["assignment_outcomes"], {"untracked": 28, "decided": 2})
+        self.assertEqual(report["pending_by_latest_assignment"], {"untracked": 28})
         self.assertEqual([row["request"] for row in report["window"]],
                          [f"request-{seq}" for seq in range(3, 33)])
         self.assertEqual(report["share_without_decision"], 0.9333)
@@ -289,14 +310,16 @@ class ReviewClockStatusMailboxTests(test_mailbox.MailboxCase):
                     "resident": "reviewer-resident", "agent": "codex", "model": "gpt-6.1-sol",
                     "source_head": self.base, "workspace": "residents/reviewer",
                     "policy_revision": "synthetic-test-policy", "mode": "review",
-                    "help_request": request})
+                    "help_request": request, "review_lease_seconds": 2 * HOUR})
             with patch("house.record.time.time", return_value=assigned_at + HOUR):
-                self.record.append("life", CONTROLLER, {"kind": "help-resolved", "request": request,
-                    "reason": "The contribution has a terminal integration receipt."})
+                self.record.append("life", CONTROLLER, {"kind": "review-decided", "run": "reviewer",
+                    "reviewer": "reviewer-resident", "target": "builder", "outcome": "approved"})
 
             command = ("status", "--review-clock", str(opened["sequence"]), "--as", self.resident)
             first = self.call(*command)
             self.assertEqual((first["total"], first["decided"], first["expired"]), (1, 1, 0))
+            self.assertEqual(first["assignment_outcomes"], {"decided": 1})
+            self.assertEqual(first["pending_by_latest_assignment"], {})
             self.assertEqual(first["median_hours_to_decision"], 1.0)
             self.assertEqual(first["builder_wait_hours"], 1.0)
             self.assertNotIn("exactly_once", first)
