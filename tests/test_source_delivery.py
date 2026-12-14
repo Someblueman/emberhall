@@ -92,6 +92,51 @@ class SourceDeliveryTests(HouseCase):
         self.assertEqual([event["data"]["run"] for event in events if event["op"] == "life"
                           and event["data"]["kind"] == "review-expired"], ["leased-one", "leased-two"])
 
+    def test_never_taken_help_older_than_48h_leaves_pending_slot(self):
+        # A pending review_run help with no review_assignment is never swept;
+        # queue_review must close it out of the pending slot after 48 hours.
+        now = self.record.read_state()["at"]
+        self.record.append("life", "alice", {"kind": "help", "request": "stale-review",
+                                             "review_run": "one", "reason": "Review source"})
+        state = self.record.read_state()
+        self.assertEqual(state["life"]["requests"]["stale-review"]["status"], "pending")
+        self.assertNotIn("review_assignment", state["life"]["requests"]["stale-review"])
+        self.assertTrue(delivery.under_review(state["life"]["requests"], "one"))
+        # Too young: not closed.
+        self.assertEqual(delivery.close_never_taken_reviews(self.record, state), 0)
+        # Simulate 48+ hours having passed by ageing the request.
+        aged = self.record.read_state()
+        aged["life"]["requests"]["stale-review"]["at"] = now - 49 * 3600
+        self.assertEqual(delivery.close_never_taken_reviews(self.record, aged), 1)
+        # Idempotent replay: second call sees the request already resolved.
+        self.assertEqual(delivery.close_never_taken_reviews(self.record, self.record.read_state()), 0)
+        after = self.record.read_state()
+        self.assertEqual(after["life"]["requests"]["stale-review"]["status"], "resolved")
+        self.assertFalse(delivery.under_review(after["life"]["requests"], "one"))
+        # The contribution is never deleted.
+        self.assertTrue((self.private / "one/contribution.json").exists())
+
+    def test_never_taken_close_skips_assigned_and_actively_reviewed(self):
+        now = self.record.read_state()["at"]
+        self.record.append("life", "alice", {"kind": "help", "request": "old-pending",
+                                             "review_run": "one", "reason": "Review source"})
+        # An assigned request (has review_assignment) is never closed here.
+        self.record.append("life", "alice", {"kind": "help", "request": "assigned-review",
+                                             "review_run": "one", "reason": "Review source"})
+        admission = {"kind": "run-start", "run": "assigned-review", "resident": "resident-assigned",
+                     "agent": "codex", "model": "gpt-6.1-sol", "source_head": self.base,
+                     "workspace": "residents/assigned-review", "policy_revision": "fixture",
+                     "mode": "review", "help_request": "assigned-review", "review_lease_seconds": 3600}
+        self.record.append("life", CONTROLLER, admission)
+        aged = self.record.read_state()
+        aged["life"]["requests"]["old-pending"]["at"] = now - 49 * 3600
+        aged["life"]["requests"]["assigned-review"]["at"] = now - 49 * 3600
+        # One active reviewer covers the target, so even the pending one stays.
+        self.assertEqual(delivery.close_never_taken_reviews(self.record, aged), 0)
+        after = self.record.read_state()
+        self.assertEqual(after["life"]["requests"]["old-pending"]["status"], "pending")
+        self.assertEqual(after["life"]["requests"]["assigned-review"]["status"], "assigned")
+
     def test_only_accepted_commit_pushed_dirty_work_preserved_and_retry_is_local(self):
         later = self.commit("unreviewed")
         (self.repo / "document.txt").write_text("unfinished")
