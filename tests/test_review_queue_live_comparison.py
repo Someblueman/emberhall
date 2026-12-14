@@ -1,0 +1,225 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from scripts import review_queue_live_comparison as review
+
+
+def arm(start, scale, depth=12, count=20):
+    runs = {f"run-{i:02}": scale * 10 for i in range(count)}
+    capture = {
+        "runtime_sha256": ("a" if start == 1 else "b") * 64,
+        "source": "fixture capture", "complete": True,
+        "ticks": [{"tick": 1, "waiting_reviews": depth,
+                   "source_review_seconds": scale * 6, "admission_seconds": scale * 4}],
+        "pickup": {run: {"waiting_reviews": depth, "median_seconds": scale * 10} for run in runs},
+        "safety": {"complete": True, "unreadable_reviews_admitted": 0,
+                   "assigned_reviews_closed_early": 0},
+    }
+    summary = {"window": [start, start + 99], "non_review_runs": count, "unknown_lane_runs": 0}
+    return capture, runs, summary
+
+
+class QueueComparisonTests(unittest.TestCase):
+    def test_disjoint_phase_and_run_depths_are_incomplete(self):
+        baseline, candidate = arm(1, 1), arm(101, 0.2)
+        for capture in (baseline[0], candidate[0]):
+            capture["ticks"][0]["waiting_reviews"] = 13
+        result = review.compare(baseline, candidate)
+        self.assertEqual(result["verdict"], "indeterminate")
+        self.assertTrue(any("median_pickup_seconds at queue depth 13" in item for item in result["missing"]))
+        self.assertTrue(any("median_review_and_admission_seconds at queue depth 12" in item for item in result["missing"]))
+        candidate[0]["safety"]["assigned_reviews_closed_early"] = 1
+        self.assertEqual(review.compare(baseline, candidate)["verdict"], "fail")
+
+    def test_partially_overlapping_phase_and_run_depths_are_incomplete(self):
+        baseline, candidate = arm(1, 1, count=40), arm(101, 0.2, count=40)
+        for capture in (baseline[0], candidate[0]):
+            capture["ticks"].append({**capture["ticks"][0], "tick": 2, "waiting_reviews": 13})
+            for run in list(capture["pickup"])[20:]:
+                capture["pickup"][run]["waiting_reviews"] = 14
+        result = review.compare(baseline, candidate)
+        self.assertEqual(result["verdict"], "indeterminate")
+        self.assertEqual(set(result["timings_by_queue_depth"]), {12, 13, 14})
+        self.assertTrue(any("queue depth 13" in item for item in result["missing"]))
+        self.assertTrue(any("queue depth 14" in item for item in result["missing"]))
+        self.assertEqual(len(result["after_fraction_of_before_by_queue_depth"][12]), 3)
+
+    def test_matches_load_and_accepts_sixty_percent_drop(self):
+        baseline, candidate = arm(1, 1), arm(101, 0.4)
+        baseline[0]["ticks"].append({"tick": 2, "waiting_reviews": 40,
+                                    "source_review_seconds": 100, "admission_seconds": 100})
+        result = review.compare(baseline, candidate)
+        self.assertEqual(result["verdict"], "pass")
+        self.assertEqual(result["matched_ticks_by_queue_depth"], {12: 1})
+        self.assertEqual(result["matched_runs_by_queue_depth"], {12: 20})
+        self.assertEqual(result["before"]["unmatched_ticks"], 1)
+        self.assertEqual(result["after_fraction_of_before_by_queue_depth"][12]["median_pickup_seconds"], 0.4)
+        self.assertEqual(result["worst_after_fraction_of_before"], 0.4)
+
+    def test_requires_comparable_captures_and_enough_non_review_runs(self):
+        for candidate in (arm(101, 0.1, depth=2), arm(101, 0.1, count=19)):
+            with self.subTest(candidate=candidate[2]):
+                result = review.compare(arm(1, 1), candidate)
+                self.assertEqual(result["verdict"], "indeterminate")
+                self.assertTrue(any("comparable non-review runs" in item for item in result["missing"]))
+
+    def test_unequal_run_cohorts_cannot_claim_ninety_nine_percent(self):
+        def biased_baseline():
+            runs = {f"run-{i:02}": (100 if i < 20 else 1) for i in range(100)}
+            capture = {
+                "runtime_sha256": "a" * 64, "source": "fixture capture",
+                "complete": True,
+                "ticks": [{
+                    "tick": i + 1, "waiting_reviews": 12,
+                    "source_review_seconds": (60 if i < 20 else 0.6),
+                    "admission_seconds": (40 if i < 20 else 0.4),
+                } for i in range(100)],
+                "pickup": {run: {"waiting_reviews": 12, "median_seconds": sec}
+                           for run, sec in runs.items()},
+                "safety": {"complete": True, "unreadable_reviews_admitted": 0,
+                           "assigned_reviews_closed_early": 0},
+            }
+            return capture, runs, {"window": [1, 100], "non_review_runs": 100,
+                                   "unknown_lane_runs": 0}
+
+        def fast_after():
+            runs = {f"run-{i:02}": 1 for i in range(20)}
+            capture = {
+                "runtime_sha256": "b" * 64, "source": "fixture capture",
+                "complete": True,
+                "ticks": [{
+                    "tick": i + 1, "waiting_reviews": 12,
+                    "source_review_seconds": 0.6, "admission_seconds": 0.4,
+                } for i in range(20)],
+                "pickup": {run: {"waiting_reviews": 12, "median_seconds": 1}
+                           for run in runs},
+                "safety": {"complete": True, "unreadable_reviews_admitted": 0,
+                           "assigned_reviews_closed_early": 0},
+            }
+            return capture, runs, {"window": [101, 200], "non_review_runs": 20,
+                                   "unknown_lane_runs": 0}
+
+        result = review.compare(biased_baseline(), fast_after())
+        # 80 of 100 baseline observations are already 1 second; the per-depth
+        # median is 1 on both sides, so no improvement can be claimed.
+        self.assertNotEqual(result["verdict"], "pass")
+        before = result["timings_by_queue_depth"][12]["before"]
+        self.assertEqual(before["median_pickup_seconds"], 1)
+        self.assertEqual(before["median_review_and_admission_seconds"], 1)
+        self.assertEqual(before["median_matched_mailbox_seconds"], 1)
+
+    def test_unequal_tick_cohorts_use_per_depth_median(self):
+        baseline, candidate = arm(1, 1), arm(101, 0.1)
+        # Keep runs equal-counted and legitimately faster after, but give the
+        # baseline 100 ticks where only the first 20 are slow. First-20 tick
+        # truncation would hide the 80 fast baseline ticks and claim a pass.
+        baseline[0]["ticks"] = [{
+            "tick": i + 1, "waiting_reviews": 12,
+            "source_review_seconds": (6 if i < 20 else 0.06),
+            "admission_seconds": (4 if i < 20 else 0.04),
+        } for i in range(100)]
+        candidate[0]["ticks"] = [{
+            "tick": i + 1, "waiting_reviews": 12,
+            "source_review_seconds": 0.6, "admission_seconds": 0.4,
+        } for i in range(20)]
+        result = review.compare(baseline, candidate)
+        self.assertNotEqual(result["verdict"], "pass")
+        self.assertEqual(
+            result["timings_by_queue_depth"][12]["before"]["median_review_and_admission_seconds"], 0.1)
+
+    def test_depth_mix_shift_cannot_pass_with_unchanged_per_depth_timings(self):
+        # The depth-mix failure that sank the earlier comparison: baseline 80
+        # slow depth-0 and 20 fast depth-1 observations shrink to 20 slow and
+        # grow to 80 fast in the after window, while per-depth timings on all
+        # three measures are unchanged. Pooled medians fall from 10s to 1s
+        # purely from the mix shift; the stratified verdict must fail.
+        def arm(start, slow, fast):
+            slow_runs = {f"slow-{i:02}": 10 for i in range(slow)}
+            fast_runs = {f"fast-{i:02}": 1 for i in range(fast)}
+            capture = {
+                "runtime_sha256": ("a" if start == 1 else "b") * 64,
+                "source": "fixture capture", "complete": True,
+                "ticks": ([{"tick": i + 1, "waiting_reviews": 0,
+                            "source_review_seconds": 6, "admission_seconds": 4}
+                           for i in range(slow)]
+                          + [{"tick": slow + i + 1, "waiting_reviews": 1,
+                              "source_review_seconds": 0.6, "admission_seconds": 0.4}
+                             for i in range(fast)]),
+                "pickup": ({run: {"waiting_reviews": 0, "median_seconds": 10}
+                            for run in slow_runs}
+                           | {run: {"waiting_reviews": 1, "median_seconds": 1}
+                              for run in fast_runs}),
+                "safety": {"complete": True, "unreadable_reviews_admitted": 0,
+                           "assigned_reviews_closed_early": 0},
+            }
+            return capture, {**slow_runs, **fast_runs}, {"window": [start, start + 99],
+                                                    "non_review_runs": slow + fast,
+                                                    "unknown_lane_runs": 0}
+
+        result = review.compare(arm(1, 80, 20), arm(101, 20, 80))
+        self.assertEqual(result["verdict"], "fail")
+        self.assertEqual(result["matched_ticks_by_queue_depth"], {0: 20, 1: 20})
+        self.assertEqual(result["matched_runs_by_queue_depth"], {0: 20, 1: 20})
+        for depth in (0, 1):
+            for fraction in result["after_fraction_of_before_by_queue_depth"][depth].values():
+                self.assertEqual(fraction, 1)
+        self.assertEqual(result["worst_after_fraction_of_before"], 1)
+
+    def test_rejects_smaller_improvement_and_unsafe_outcome(self):
+        self.assertEqual(review.compare(arm(1, 1), arm(101, 0.41))["verdict"], "fail")
+        candidate = arm(101, 0.2)
+        candidate[0]["safety"]["assigned_reviews_closed_early"] = 1
+        self.assertEqual(review.compare(arm(1, 1), candidate)["verdict"], "fail")
+        self.assertEqual(review.compare((None, {}, {"window": [1, 100]}), candidate)["verdict"], "fail")
+
+    def test_requires_real_zero_counts_and_distinct_archives(self):
+        baseline, candidate = arm(1, 1), arm(101, 0.2)
+        candidate[0]["safety"].pop("unreadable_reviews_admitted")
+        candidate[0]["runtime_sha256"] = baseline[0]["runtime_sha256"]
+        result = review.compare(baseline, candidate)
+        self.assertEqual(result["verdict"], "indeterminate")
+        self.assertEqual(result["safety"]["unreadable_reviews_admitted"], None)
+        self.assertIn("distinct before and after running archives", result["missing"])
+
+    def test_journal_joins_runs_and_skips_late_or_unverified_observations(self):
+        def say(seq, prefix, run, actor="watch-keeper", **data):
+            return {"sequence": seq, "actor": actor, "op": "say",
+                    "data": {"text": prefix + json.dumps({"run": run, **data})}}
+
+        def finish(seq, run):
+            return {"sequence": seq, "actor": "watch-keeper", "op": "life",
+                    "data": {"kind": "run-finish", "run": run}}
+
+        duration = {"mailbox_seconds": 14, "voluntary_seconds": 2,
+                    "measured_requests": 3, "unmeasured_requests": 1}
+        rows = [say(1, review.ASSIGNMENT, "work", lane="work"),
+                say(2, review.ASSIGNMENT, "review", lane="review"),
+                say(3, review.ASSIGNMENT, "late", lane="explore"),
+                say(4, review.ASSIGNMENT, "unknown", actor="someone-else", lane="work"),
+                say(5, review.WAIT, "work", **duration), finish(6, "work"),
+                say(7, review.WAIT, "review", **duration), finish(8, "review"),
+                finish(9, "late"), finish(10, "unknown"), say(11, review.WAIT, "late", **duration)]
+        runs, report = review.journal_runs([{"events": rows[:6]}, {"events": rows[5:]}], (5, 10))
+        self.assertEqual(runs, {"work": 4})
+        self.assertEqual(report["finished_runs"], 4)
+        self.assertEqual(report["non_review_runs"], 2)
+        self.assertEqual(report["unknown_lane_runs"], 1)
+        self.assertEqual(report["unmeasured_requests_in_sample"], 1)
+
+    def test_manifest_requires_consecutive_complete_journal_pages(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            manifest = root / "manifest.json"
+            page = root / "page.json"
+            manifest.write_text(json.dumps({"window": "3:10", "pages": [{"after": 0, "file": page.name}]}))
+            page.write_text(json.dumps({"kinds": ["life:run-finish", "say"], "events": [], "through": 9}))
+            with self.assertRaisesRegex(ValueError, "end inside"):
+                review.read_manifest(manifest)
+            page.write_text(json.dumps({"kinds": ["life:run-finish", "say"], "events": [], "through": 10}))
+            self.assertEqual(review.read_manifest(manifest)[2]["finished_runs"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
