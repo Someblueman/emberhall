@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from house import review_clock_status
+from house import review_clock_attempts, review_clock_status
 from scripts.review_clock_report import build_report
 
 
@@ -78,6 +78,38 @@ class ReviewClockReportTests(unittest.TestCase):
         self.assertIsNone(report["median_hours_to_decision"])
         self.assertEqual(report["builder_wait_hours"], 0.0)
         self.assertEqual(report["exactly_once"]["violations"], [])
+        self.assertTrue(report["attempts"]["available"])
+        self.assertEqual(report["attempts"]["attempts"], 0)
+
+    def test_attempts_track_stopped_and_reassigned_leases(self):
+        report = build_report(_state())
+        attempts = report["attempts"]
+        self.assertTrue(attempts["available"])
+        self.assertEqual(attempts["total"], 30)
+        self.assertEqual(attempts["attempts"], 30)
+        self.assertEqual((attempts["decided"], attempts["expired"]), (9, 1))
+        self.assertEqual(attempts["settled_attempts"], 10)
+        # Pending requests carry a deadline already past at the cutoff.
+        self.assertEqual((attempts["overdue"], attempts["pending"]), (20, 0))
+
+    def test_attempts_show_expired_lease_on_pending_request(self):
+        state = _state(total=1, decided=0, expired=0, pending=1)
+        key = "r-01"
+        state["life"]["runs"]["rev-2"] = {
+            "help_request": key,
+            "started_sequence": 2,
+            "started_at": 5 * HOUR,
+            "review": {"target": f"builder-{key}", "expired_at": 7 * HOUR},
+        }
+        report = build_report(state)
+        # Request-level measure still counts one pending request ...
+        self.assertEqual(report["pending"], 1)
+        # ... while the attempt audit sees the settled expired lease and the
+        # still-open reassignment.
+        attempts = report["attempts"]
+        self.assertEqual((attempts["attempts"], attempts["expired"]), (2, 1))
+        self.assertEqual((attempts["settled_attempts"], attempts["attempts"]), (1, 2))
+        self.assertEqual(attempts["pending"] + attempts["overdue"], 1)
 
     def test_after_sequence_filters_window(self):
         state = _state(total=4, decided=1, expired=1, pending=2)
@@ -93,6 +125,13 @@ class ReviewClockReportTests(unittest.TestCase):
             report = build_report(_state())
         self.assertEqual(report["total"], 30)
         self.assertFalse(report["exactly_once"]["available"])
+
+    def test_attempts_unavailable_without_attempt_function(self):
+        with patch.object(review_clock_attempts, "attempt_ends", None, create=True):
+            report = build_report(_state())
+        self.assertEqual(report["total"], 30)
+        self.assertFalse(report["attempts"]["available"])
+        self.assertEqual(report["attempts"]["attempts"], 0)
 
     def test_cli_round_trip(self):
         state = _state()

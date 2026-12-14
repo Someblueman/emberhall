@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Combine the 30-review clock measures and exactly-once audit.
+"""Combine the 30-review clock measures, exactly-once audit and attempt ends.
 
 Pass a JSON journal state file or pipe JSON on stdin. The report repeats the
 measure fields (total, decided, expired, pending, share_without_decision,
-median_hours_to_decision, builder_wait_hours) and adds an exactly_once
-section. Older versions without an audit function mark the section
-unavailable. If an audit runs and fails, the report fails with it.
+median_hours_to_decision, builder_wait_hours) and adds exactly_once and
+attempts sections. The attempts section counts lease ends on each assigned
+run (decided, expired, overdue, pending, double_end) over the same cohort,
+so a stopped or reassigned review shows its expired lease even while the
+request-level measure still counts the request as pending. Older versions
+without an audit function mark the section unavailable. If an audit runs
+and fails, the report fails with it.
 """
 
 from __future__ import annotations
@@ -19,7 +23,25 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from house import review_clock_status
+from house import review_clock_attempts, review_clock_status
+
+
+def _attempts(state: dict, after_sequence: int) -> dict:
+    check = getattr(review_clock_attempts, "attempt_ends", None)
+    if check is not None:
+        return {"available": True, **check(state, after_sequence=after_sequence)}
+
+    return {
+        "available": False,
+        "total": 0,
+        "attempts": 0,
+        "decided": 0,
+        "expired": 0,
+        "double_end": 0,
+        "overdue": 0,
+        "pending": 0,
+        "settled_attempts": 0,
+    }
 
 
 def _exactly_once(state: dict, after_sequence: int) -> dict:
@@ -40,6 +62,7 @@ def build_report(state: dict, *, after_sequence: int = 0) -> dict:
     base = review_clock_status.measure(state, after_sequence=after_sequence)
     report = dict(base)
     report["exactly_once"] = _exactly_once(state, after_sequence)
+    report["attempts"] = _attempts(state, after_sequence)
     return report
 
 
