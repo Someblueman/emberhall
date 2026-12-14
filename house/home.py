@@ -2427,7 +2427,7 @@ class Coordinator:
         authors = set()
         if "candidate_wake" in request:
             authors.add(state["tasks"]["slim-door-measure-and-trial"]["owner"])
-        from .source_delivery import review_target
+        from .source_delivery import review_evidence_wait, review_result, review_target, source_prerequisite_pending
 
         task_source = review_target({"task": task_id}, state["tasks"])
         review_source = review_target(request, state["tasks"]) or task_source
@@ -2481,6 +2481,12 @@ class Coordinator:
                 "resident-" + uuid.uuid4().hex)
         if not model_available(state, kind, model, at):
             return None     # this exact route is resting on its quota; the record would refuse the start
+        if review_source is not None and providers.help_backoff_changed(state):
+            # Planning can reuse a probe across one tick. Admission still needs current evidence.
+            if (review_result(self.private, review_source)
+                    or source_prerequisite_pending(self.record, state, review_source)
+                    or review_evidence_wait(self.record, state, review_source)):
+                return None
         run = uuid.uuid4().hex
         path = self.private / run
         path.mkdir(mode=0o700)
@@ -3211,10 +3217,19 @@ class Coordinator:
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 write_private(self.private / "reclassified-reports.json",
                               {"error": f"{type(error).__name__}: {error}"[:300], "at": time.time()})
+        from .source_delivery import queue_evidence_probe, queue_review, review_evidence_wait
+        evidence_waits = {}
+
+        def probe_evidence(record, state, run):
+            if run not in evidence_waits:
+                self.service_light_mailboxes()
+                evidence_waits[run] = review_evidence_wait(record, state, run)
+            return evidence_waits[run]
+
         if start and not self.stopping:
-            from .source_delivery import queue_review
             try:
-                service_trace.call(self, "source_review", queue_review, self.record, self.private)
+                with queue_evidence_probe(probe_evidence):
+                    service_trace.call(self, "source_review", queue_review, self.record, self.private)
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 write_private(self.private / "source-review-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
@@ -3247,7 +3262,7 @@ class Coordinator:
                         demand["explore_generation"] = None
                     from .source_delivery import deferred_reviews, integration_inflight
                     demand = review_demand(state, demand, self.private, integration_inflight(self.record, self.private),
-                                           deferred_reviews(self.record, state, at))
+                                           deferred_reviews(self.record, state, at, evidence_wait=probe_evidence))
                     if not demand["wanted_starts"]:
                         break
                     planning = demand.get("planning_projects", {})

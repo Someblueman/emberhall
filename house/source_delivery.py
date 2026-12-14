@@ -1,6 +1,8 @@
 """Queue independent reviews and deliver accepted commits, never private drafts."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import fcntl
 import json
 from pathlib import Path
@@ -111,6 +113,19 @@ def review_evidence_wait(record, state: dict, run: str) -> str | None:
     return None
 
 
+_queue_evidence_wait = ContextVar("queue_evidence_wait", default=None)
+
+
+@contextmanager
+def queue_evidence_probe(probe):
+    """Use the coordinator tick's planning probe during automatic queue maintenance."""
+    token = _queue_evidence_wait.set(probe)
+    try:
+        yield
+    finally:
+        _queue_evidence_wait.reset(token)
+
+
 PREREQUISITE_WAIT = "Waiting for the exact earlier change to be independently accepted into shared source."
 
 
@@ -178,9 +193,11 @@ def active_reviewers(state: dict) -> dict[str, str]:
     return {target: run["resident"] for target, run in first.items()}
 
 
-def deferred_reviews(record, state: dict, at: float) -> dict:
+def deferred_reviews(record, state: dict, at: float, *, evidence_wait=None) -> dict:
     """Derive scheduler waits from completed attempts and current source availability."""
     from .providers import help_backoff_changed
+    if evidence_wait is None:
+        evidence_wait = review_evidence_wait
     backoff = help_backoff_changed(state)
     life = state.get("life", {})
     pending = {key: item["review_run"] for key, item in life.get("requests", {}).items()
@@ -215,7 +232,7 @@ def deferred_reviews(record, state: dict, at: float) -> dict:
             if at < retry_at:
                 deferred[key] = {**detail, "status": "waiting", "retry_at": retry_at}
                 continue
-        if reason := review_evidence_wait(record, state, target):
+        if reason := evidence_wait(record, state, target):
             deferred[key] = {**detail, "status": "blocked", "reason": reason}
     return deferred
 
@@ -442,6 +459,7 @@ def queue_review(record, private: Path) -> None:
     state = record.read_state()
     if not enabled(state):
         return
+    evidence_wait = _queue_evidence_wait.get() or review_evidence_wait
     if sweep_expired_reviews(record, private, state=state):
         state = record.read_state()
     if close_never_taken_reviews(record, state):
@@ -455,7 +473,8 @@ def queue_review(record, private: Path) -> None:
     keeping_up = slots > 0
     if not keeping_up and integration_inflight(record, private):
         return
-    deferred = deferred_reviews(record, state, max(time.time(), state.get("at", time.time())))
+    deferred = deferred_reviews(record, state, max(time.time(), state.get("at", time.time())),
+                                evidence_wait=evidence_wait)
 
     def opened(requests: dict) -> int:
         # After the migration only the coordinator's own review requests fill the slots, so requests a resident
@@ -518,7 +537,7 @@ def queue_review(record, private: Path) -> None:
             continue
         if source_prerequisite_pending(record, state, run):
             continue
-        if backoff and review_evidence_wait(record, state, run):
+        if backoff and evidence_wait(record, state, run):
             continue
         if changed and not (private / run / "integration.json").exists():
             main = unchanged_main(record, state, candidate)
