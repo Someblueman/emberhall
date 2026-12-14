@@ -77,8 +77,8 @@ class MailboxBatchTests(MailboxCase):
         self.assertEqual(len(list(self.responses.glob("*.json"))), 1)
         self.assertEqual([slot["status"] for slot in result["slots"]], ["ok", "ok"])
         wake, digest = [slot["response"]["result"] for slot in result["slots"]]
-        self.assertEqual(digest["source"]["after"], cursor)
         self.assertEqual(digest["cursor"]["through"], wake["sequence"])
+        self.assertEqual(digest["cursor"]["latest"], wake["sequence"])
         self.assertEqual(self.call(*calls[1]["argv"]), digest)
         self.assertEqual(self.collect(self.batch(calls)), result)
         state, events, _ = self.record.read()
