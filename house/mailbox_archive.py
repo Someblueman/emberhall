@@ -39,6 +39,7 @@ import re
 import sys
 import tempfile
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 
 from . import run_transcripts
@@ -72,6 +73,7 @@ __all__ = [
     "file_fingerprint",
     "has_sources",
     "inventory",
+    "iter_receipt_entries",
     "list_entries",
     "lookup_receipt",
     "measure_sizes",
@@ -423,22 +425,14 @@ def list_entries(dest_dir: Path) -> list[dict]:
     return entries
 
 
-def waiting_from_archive(dest_dir: Path, run: str,
-                         start: float, end: float) -> dict:
-    """Work_metrics-style waiting accounting from the archive only.
+def iter_receipt_entries(dest_dir: Path) -> Iterator[tuple[str, bytes | None]]:
+    """Yield verified immediate receipt entries as (request key, bytes).
 
-    Mirrors ``house.work_metrics.waiting`` exactly (union seconds, voluntary
-    wait argv, measured/unmeasured counts) but reads entry bytes from the
-    verified archive. Any missing/corrupt archive state raises
-    :class:`ArchiveCorruptionError`; it never returns an archive-only zero.
+    Oversized receipts yield None for the bytes after their member integrity
+    is checked. Archive corruption raises, including errors late in iteration.
     """
-    from house import mailbox, work_metrics
+    from house import mailbox
 
-    intervals: list[tuple[float, float]] = []
-    voluntary: list[tuple[float, float]] = []
-    rejection_intervals: list[tuple[float, float]] = []
-    measured = unknown = 0
-    rejection_ok = rejection_failed = rejection_unfinished = rejection_unmeasured = 0
     max_receipt = mailbox.MAX_REQUEST + mailbox.MAX_RESPONSE
     dest = Path(dest_dir)
     _, entries = _load_manifest(dest)
@@ -462,6 +456,7 @@ def waiting_from_archive(dest_dir: Path, run: str,
             try:
                 with zf.open(rel) as member:
                     if entry["bytes"] > max_receipt:
+                        data = None
                         size, digest = _stream_fingerprint(member)
                     else:
                         data = member.read(entry["bytes"] + 1)
@@ -471,45 +466,65 @@ def waiting_from_archive(dest_dir: Path, run: str,
                     f"archive entry unreadable: {rel}") from exc
             if size != entry["bytes"] or digest != entry["sha256"]:
                 raise ArchiveCorruptionError(f"entry hash mismatch: {rel}")
-            if size > max_receipt:
+            yield parts[1][:-5], data
+
+
+def waiting_from_archive(dest_dir: Path, run: str,
+                         start: float, end: float) -> dict:
+    """Work_metrics-style waiting accounting from the archive only.
+
+    Mirrors ``house.work_metrics.waiting`` exactly (union seconds, voluntary
+    wait argv, measured/unmeasured counts) but reads entry bytes from the
+    verified archive. Any missing/corrupt archive state raises
+    :class:`ArchiveCorruptionError`; it never returns an archive-only zero.
+    """
+    from house import mailbox, work_metrics
+
+    intervals: list[tuple[float, float]] = []
+    voluntary: list[tuple[float, float]] = []
+    rejection_intervals: list[tuple[float, float]] = []
+    measured = unknown = 0
+    rejection_ok = rejection_failed = rejection_unfinished = rejection_unmeasured = 0
+    for _, data in iter_receipt_entries(dest_dir):
+        if data is None:
+            unknown += 1
+            continue
+        try:
+            item = json.loads(data)
+            if not isinstance(item, dict):
+                raise ValueError("invalid saved mailbox receipt")
+            begin, stop = item.get("queued_at"), item.get("response_ready_at")
+            request = item.get("request", {})
+            argv = request.get("argv") if isinstance(request, dict) else None
+            rejection = work_metrics.is_rejection(argv)
+            if "response" not in item:
                 unknown += 1
-                continue
-            try:
-                item = json.loads(data)
-                if not isinstance(item, dict):
-                    raise ValueError("invalid saved mailbox receipt")
-                begin, stop = item.get("queued_at"), item.get("response_ready_at")
-                request = item.get("request", {})
-                argv = request.get("argv") if isinstance(request, dict) else None
-                rejection = work_metrics.is_rejection(argv)
-                if "response" not in item:
-                    unknown += 1
-                    if rejection:
-                        rejection_unfinished += 1
-                    continue
-                if (not work_metrics.finite(begin) or not work_metrics.finite(stop)
-                        or stop < begin):
-                    unknown += 1
-                    if rejection:
-                        rejection_unmeasured += 1
-                    continue
-                measured += 1
-                interval = (max(start, begin), min(end, stop))
-                in_window = interval[1] >= interval[0]
-                if in_window:
-                    intervals.append(interval)
-                    if isinstance(argv, list) and argv[:1] == ["wait"]:
-                        voluntary.append(interval)
-                    if rejection:
-                        rejection_intervals.append(interval)
                 if rejection:
-                    response = item.get("response")
-                    if isinstance(response, dict) and response.get("ok") is True:
-                        rejection_ok += 1
-                    else:
-                        rejection_failed += 1
-            except mailbox.ERRORS:
+                    rejection_unfinished += 1
+                continue
+            if (not work_metrics.finite(begin) or not work_metrics.finite(stop)
+                    or stop < begin):
                 unknown += 1
+                if rejection:
+                    rejection_unmeasured += 1
+                continue
+            measured += 1
+            interval = (max(start, begin), min(end, stop))
+            in_window = interval[1] >= interval[0]
+            if in_window:
+                intervals.append(interval)
+                if isinstance(argv, list) and argv[:1] == ["wait"]:
+                    voluntary.append(interval)
+                if rejection:
+                    rejection_intervals.append(interval)
+            if rejection:
+                response = item.get("response")
+                if isinstance(response, dict) and response.get("ok") is True:
+                    rejection_ok += 1
+                else:
+                    rejection_failed += 1
+        except mailbox.ERRORS:
+            unknown += 1
     return {"run": run,
             "mailbox_seconds": work_metrics.seconds(intervals),
             "voluntary_seconds": work_metrics.seconds(voluntary),
