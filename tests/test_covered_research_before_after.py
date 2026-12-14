@@ -577,11 +577,24 @@ class DisposableReplayAndCLITests(HouseCase):
                 self.assertEqual(state0["shelf"]["projects"][project_id]["status"], "active")
                 started_seq = state0["shelf"]["projects"][project_id]["started_sequence"]
 
-            # Before window: ordinary release -> repeat automatic Explorer launch at +468s
             t_rel_before = now + 100.0
+            with patch("house.record.time.time", return_value=t_rel_before - 2.0):
+                record.append("shelf", "alice", {
+                    "kind": "explore-start", "round": "r-covered-before", "expect": 0,
+                    "token": "t-covered-before", "seconds": 3600,
+                })
+                earlier_release = record.append("shelf", "alice", {
+                    "kind": "explore-release", "round": "r-covered-before", "token": "t-covered-before",
+                    "reason": "covered by active house project", "covered_by": project_id,
+                })["sequence"]
+            with patch("house.record.time.time", return_value=t_rel_before - 1.0):
+                self.assertIsNone(life.explorer_demand(record.read_state(), t_rel_before - 1.0))
+                carry_in = record.append("say", "alice", {"text": "delay still active"})["sequence"]
+
+            # The ordinary round clears the earlier delay and allows another launch.
             with patch("house.record.time.time", return_value=t_rel_before):
                 record.append("shelf", "alice", {
-                    "kind": "explore-start", "round": "r-before", "expect": 0,
+                    "kind": "explore-start", "round": "r-before", "expect": 1,
                     "token": "t-before", "seconds": 3600,
                 })
                 rel_before = record.append("shelf", "alice", {
@@ -609,11 +622,11 @@ class DisposableReplayAndCLITests(HouseCase):
                 })
             before_end = record.read_state()["sequence"]
 
-            # After window: covered_by release -> demand deferred at +468s (0 repeat launches)
+            # The after window is long enough for all three baseline choices.
             t_rel_after = t_repeat + 400.0
             with patch("house.record.time.time", return_value=t_rel_after):
                 record.append("shelf", "alice", {
-                    "kind": "explore-start", "round": "r-after", "expect": 1,
+                    "kind": "explore-start", "round": "r-after", "expect": 2,
                     "token": "t-after", "seconds": 3600,
                 })
                 rel_after = record.append("shelf", "alice", {
@@ -621,7 +634,7 @@ class DisposableReplayAndCLITests(HouseCase):
                     "reason": "covered by active house project",
                     "covered_by": project_id,
                 })
-            t_check_after = t_rel_after + 468.0
+            t_check_after = t_rel_after + 470.0
             with patch("house.record.time.time", return_value=t_check_after):
                 self.assertIsNone(life.explorer_demand(record.read_state(), t_check_after))
                 after_end = record.append("say", "alice", {"text": "window boundary"})["sequence"]
@@ -649,10 +662,34 @@ class DisposableReplayAndCLITests(HouseCase):
             })
             self.assertEqual(report["comparison"]["io_token_reduction_pct"], 100.0)
             self.assertTrue(report["after"]["bench"]["observed"])
-            self.assertEqual(report["after"]["bench"]["seconds_below_two"], 468.0)
+            self.assertEqual(report["after"]["bench"]["seconds_below_two"], 470.0)
             self.assertFalse(report["after"]["bench"]["exceeded_backstop"])
             self.assertEqual(report["gate"]["status"], "met")
             self.assertTrue(report["gate"]["met"])
+            self.assertIsNone(report["before"]["opening_delay_release_sequence"])
+
+            for start, release_count, reason in (
+                (earlier_release, 1, "before window contains a covered-work release"),
+                (carry_in, 0, "before window starts during a covered-work delay"),
+            ):
+                with self.subTest(reason=reason):
+                    blocked = meter.measure_repo(
+                        self.repo, project_id=project_id,
+                        before=(start, before_end),
+                        after=(rel_after["sequence"], after_end),
+                    )
+                    self.assertTrue(blocked["matched_active_project"])
+                    self.assertEqual(blocked["before"]["covered_releases"], release_count)
+                    self.assertEqual(blocked["before"]["explorer_launches"], 1)
+                    self.assertEqual(blocked["before"]["tokens"]["reported_io_tokens"], 110_000)
+                    self.assertEqual(blocked["after"]["explorer_launches"], 0)
+                    self.assertEqual(blocked["after"]["tokens"]["reported_io_tokens"], 0)
+                    self.assertEqual(blocked["gate"]["status"], "indeterminate")
+                    self.assertFalse(blocked["gate"]["met"])
+                    self.assertEqual(blocked["gate"]["reasons"], [reason])
+                    self.assertEqual(
+                        blocked["before"]["opening_delay_release_sequence"], earlier_release,
+                    )
 
             # CLI --repo smoke test produces identical JSON
             buf = io.StringIO()
@@ -672,7 +709,7 @@ class DisposableReplayAndCLITests(HouseCase):
             t_quiet = t_rel_after + 2000.0
             with patch("house.record.time.time", return_value=t_quiet):
                 record.append("shelf", "alice", {
-                    "kind": "explore-start", "round": "r-quiet", "expect": 2,
+                    "kind": "explore-start", "round": "r-quiet", "expect": 3,
                     "token": "t-quiet", "seconds": 3600,
                 })
                 rel_quiet = record.append("shelf", "alice", {
