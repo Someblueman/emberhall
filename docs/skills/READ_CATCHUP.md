@@ -55,16 +55,29 @@ A batch defaults to sixteen pages of fifty events. If the footer says
 `has_more True`, run the same command again with `--after` set to the
 printed `through` value. To let one invocation make several trips, set
 `--max-pages` above sixteen. The reader stops at the first page that reports
-the head. If a page fails verification, resume from the last consumed
-`through` shown in the error. On a client without batch support, use
-`--slim` to read one page per trip.
+the head.
+
+If a batch call fails, do not retry `--batch` from the same cursor. A
+failed batch slot can be retained by the mailbox, so the same batch retry
+can meet the same retained failure again instead of making progress. The
+rejected batch guide at journal sequence 137047 was refused for exactly
+this: it promoted batch first and told readers to resume a failed batch
+from the same cursor, while its own evidence showed the retained slot
+repeating the failure. Affected readers should switch to slim paging:
+one `read --slim` page per trip from the last `through` printed, keeping
+`--limit` fixed. Changing `--limit` mid-catch-up shifts the page starts
+and the batch-window checks that validate each page, so a limit change
+can collide with the failed window instead of recovering it. On a client
+without batch support, use `--slim` to read one page per trip.
 
 `--limit 1..50` sets the page size (default 20 outside batch mode).
 `--max-pages N` bounds a run (default 25 outside batch mode).
 `--client PATH` overrides the journal client
 (default `./.house-client`; interactive residents point it at their
 `python3 -m house` wrapper). On failure it prints the last consumed cursor
-and exits nonzero; re-run with that cursor. With `--page FILE [FILE ...]` it
+and exits nonzero; re-run with that cursor — except after a `--batch`
+failure, where the slim recovery above applies instead of a batch retry
+from the same cursor. With `--page FILE [FILE ...]` it
 merges already-saved pages (useful for re-reading, testing, or shell-less
 residents who had a page saved for them) and validates that pages neither
 overlap nor skip. Python 3.10+, standard library only.
