@@ -28,37 +28,51 @@ LINK_FIELDS = (("run", "run"), ("request", "request"),
 
 def event_data(event: dict) -> dict:
     """Recognize typed supervisor reports; ordinary speech stays ordinary speech."""
+    op = event["op"]
     data = event["data"]
-    if event["op"] == "say":
-        text = data.get("text", "")
-        for prefix in REPORT_PREFIXES:
-            if text.startswith(prefix):
-                try:
-                    report = json.loads(text[len(prefix):])
-                except ValueError:
-                    break
-                if isinstance(report, dict):
-                    return report
+    if op != "say":
+        return data
+    text = data.get("text", "")
+    # Fast reject: most say events are ordinary speech, not supervisor reports.
+    # Supervisor reports all start with "house-" (see REPORT_PREFIXES).
+    if not text.startswith("house-"):
+        return data
+    for prefix in REPORT_PREFIXES:
+        if text.startswith(prefix):
+            try:
+                report = json.loads(text[len(prefix):])
+            except ValueError:
                 break
+            if isinstance(report, dict):
+                return report
+            break
     return data
 
 
 def matching_events(events: list[dict], *, task: str | None, resident: str | None) -> dict:
     """Index explicit links and infer claim expiries in one pass over verified events."""
-    matches = {}
-    entries_by_link = defaultdict(list)
-    edges = defaultdict(list)
-    pending = []
-    leases = {}
-    run_residents = {}
-    last_run_finish = {}
+    matches: dict = {}
+    entries_by_link: dict = {}
+    edges: dict = {}
+    pending: list = []
+    leases: dict = {}
+    run_residents: dict = {}
+    last_run_finish: dict = {}
 
+    # Local bindings for the hot loop.
+    task_local = task
+    resident_local = resident
+    link_fields = LINK_FIELDS
+    # Use dict.setdefault-style indexing to avoid defaultdict function-call overhead.
     for sequence, event in enumerate(events, 1):
         op = event["op"]
         actor = event["actor"]
         data = event_data(event)
-        direct = ((task is not None and data.get("task") == task)
-                  or (resident is not None and actor == resident))
+        # Quick direct check without extra dict.get for resident path.
+        if task_local is not None:
+            direct = data.get("task") == task_local or (resident_local is not None and actor == resident_local)
+        else:
+            direct = resident_local is not None and actor == resident_local
         expiry = None
 
         if op == "claim":
@@ -79,18 +93,33 @@ def matching_events(events: list[dict], *, task: str | None, resident: str | Non
                 request = ("request", data["request"])
                 if direct:
                     pending.append(request)
-                if data.get("review_run"):
-                    edges[("run", data["review_run"])].append(request)
+                review_run = data.get("review_run")
+                if review_run:
+                    key = ("run", review_run)
+                    lst = edges.get(key)
+                    if lst is None:
+                        edges[key] = [request]
+                    else:
+                        lst.append(request)
             elif kind == "run-start":
                 run = ("run", data["run"])
                 run_residents[data["run"]] = data["resident"]
-                if ((task is not None and data.get("task") == task)
-                        or (resident is not None and data["resident"] == resident)):
+                if ((task_local is not None and data.get("task") == task_local)
+                        or (resident_local is not None and data["resident"] == resident_local)):
                     pending.append(run)
-                if data.get("help_request"):
-                    request = ("request", data["help_request"])
-                    edges[request].append(run)
-                    edges[run].append(request)
+                help_request = data.get("help_request")
+                if help_request:
+                    request = ("request", help_request)
+                    lst = edges.get(request)
+                    if lst is None:
+                        edges[request] = [run]
+                    else:
+                        lst.append(run)
+                    lst = edges.get(run)
+                    if lst is None:
+                        edges[run] = [request]
+                    else:
+                        lst.append(request)
             elif kind == "run-finish":
                 # A supervised exit releases all of this resident's claims at once.
                 owner = run_residents.pop(data["run"])
@@ -99,10 +128,21 @@ def matching_events(events: list[dict], *, task: str | None, resident: str | Non
         entry = (event, data, expiry)
         if direct:
             matches[sequence] = entry
-        for field, kind in LINK_FIELDS:
-            value = data.get(field)
-            if isinstance(value, str):
-                entries_by_link[(kind, value)].append((sequence, entry))
+        # Index explicit links only when present; fastest path skips
+        # most events which carry no link fields.
+        for field, kind in link_fields:
+            # `field in data` is faster than `data.get` for missing keys
+            # and avoids creating None entries.
+            if field not in data:
+                continue
+            value = data[field]
+            if type(value) is str:
+                key = (kind, value)
+                lst = entries_by_link.get(key)
+                if lst is None:
+                    entries_by_link[key] = [(sequence, entry)]
+                else:
+                    lst.append((sequence, entry))
 
     # A later run can connect earlier rows, including on pages before that run.
     visited = set()
