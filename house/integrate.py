@@ -98,12 +98,12 @@ def inspection_diff_command(report: dict) -> list[str]:
             "--no-renames", "--no-color", report["base"], report["commit"], "--"]
 
 
-def probe_inspection_diff(workspace: Path, report: dict) -> None:
+def probe_inspection_diff(workspace: Path, report: dict, *, fresh: bool = False) -> None:
     """Check the current committed diff without retaining its output or fetching objects."""
     from .review_probe_cache import workspace_fingerprint, PROBE_CACHE
 
     key = (report["base"], report["commit"])
-    if PROBE_CACHE.lookup(key, workspace_fingerprint(workspace)):
+    if not fresh and PROBE_CACHE.lookup(key, workspace_fingerprint(workspace)):
         return
     try:
         subprocess.run(inspection_diff_command(report), cwd=workspace, stdout=subprocess.DEVNULL,
@@ -113,7 +113,8 @@ def probe_inspection_diff(workspace: Path, report: dict) -> None:
     except (OSError, subprocess.SubprocessError):
         PROBE_CACHE.fail(key)
         raise
-    PROBE_CACHE.store(key, workspace_fingerprint(workspace))
+    if not fresh:
+        PROBE_CACHE.store(key, workspace_fingerprint(workspace))
 
 
 def require_resident_changes(workspace: Path, base: str, commit: str) -> None:

@@ -2485,7 +2485,7 @@ class Coordinator:
             # Planning can reuse a probe across one tick. Admission still needs current evidence.
             if (review_result(self.private, review_source)
                     or source_prerequisite_pending(self.record, state, review_source)
-                    or review_evidence_wait(self.record, state, review_source)):
+                    or review_evidence_wait(self.record, state, review_source, fresh=True)):
                 return None
         run = uuid.uuid4().hex
         path = self.private / run

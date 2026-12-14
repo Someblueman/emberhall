@@ -291,6 +291,33 @@ class HelpBackoffTests(HouseCase):
         self.assertEqual(["source", "source"], [call.args[2] for call in probe.call_args_list])
         self.assertEqual("pending", self.record.read_state()["life"]["requests"]["review"]["status"])
 
+    def test_selected_review_bypasses_warm_probe_after_blob_corruption(self):
+        room, _ = self.candidate("source")
+        self.request("review", "source")
+        self.upgrade()
+        oid = home_work.git(room, "rev-parse", "HEAD:note.txt")
+        blob = room / ".git" / "objects" / oid[:2] / oid[2:]
+        original = blob.stat()
+        real_start = self.coordinator.start
+
+        def corrupt_evidence_before_start(*args, **kwargs):
+            self.assertEqual("review", args[1])
+            replacement = room / "corrupt-blob"
+            replacement.write_bytes(b"\0" * original.st_size)
+            os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+            replacement.replace(blob)
+            return real_start(*args, **kwargs)
+
+        with patch.object(self.coordinator, "start", side_effect=corrupt_evidence_before_start) as start, \
+                patch.object(home, "source_head", side_effect=AssertionError("review reached admission")):
+            rooms = set(self.coordinator.private.iterdir())
+            result = self.coordinator.tick(poll=False)
+
+        start.assert_called_once()
+        self.assertEqual([], result["started"])
+        self.assertEqual("pending", self.record.read_state()["life"]["requests"]["review"]["status"])
+        self.assertFalse(any(path.is_dir() for path in set(self.coordinator.private.iterdir()) - rooms))
+
     def test_wait_for_current_inspection_evidence_across_restart(self):
         missing = {}
         for run in ("late", "other"):
