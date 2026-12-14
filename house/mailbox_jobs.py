@@ -469,6 +469,18 @@ def lane(record: Record, item: dict) -> str:
     return action_lane(action_args(record, item))
 
 
+def reject_target(record: Record, item: dict) -> str | None:
+    """Target run of an explicit rejection, else None. Rejections are worker-lane
+    work; the tick lets one run beside a publish of another contribution."""
+    try:
+        args = action_args(record, item)
+    except (*ERRORS, SystemExit):
+        return None
+    if args.command == "integrate" and args.reject is not None and not args.inspect:
+        return args.target
+    return None
+
+
 def action_lane(args) -> str:
     if args.command == "checkpoint":
         return "checkpoint"
@@ -518,13 +530,37 @@ def lane_slots(name: str, state: dict) -> int:
     return SLOTS[name]
 
 
+# Rejections may start beside the one serialized worker when they target other
+# contributions; integration itself still serializes decisions with its locks.
+MAX_PARALLEL_REJECTS = 2
+
+
+def _worker_targets_distinct(record: Record, items: list[dict]) -> bool:
+    """Overflow is allowed only for rejections of other contributions: at most one
+    non-rejection worker, plus rejections with distinct targets that differ from it."""
+    args = [action_args(record, item) for item in items]
+    def is_reject(parsed) -> bool:
+        return parsed.command == "integrate" and parsed.reject is not None and not parsed.inspect
+    rejects = [parsed.target for parsed in args if is_reject(parsed)]
+    basis = [parsed for parsed in args if not is_reject(parsed)]
+    if len(basis) > 1 or len(rejects) > MAX_PARALLEL_REJECTS:
+        return False
+    if len(set(rejects)) != len(rejects):
+        return False
+    return not (basis and basis[0].command == "integrate" and basis[0].target in rejects)
+
+
 def _running_lanes(record: Record, all_jobs: list[dict]) -> tuple[list[dict], dict[str, int]]:
     running = [item for item in all_jobs if item["status"] == "running"]
     occupied: dict[str, int] = {}
+    workers: dict[str, list[dict]] = {}
     for item in running:
         name = lane(record, item)
         occupied[name] = occupied.get(name, 0) + 1
-        if occupied[name] > SLOTS[name]:
+        workers.setdefault(name, []).append(item)
+        if occupied[name] > SLOTS[name] and not (
+                name == "worker" and occupied[name] <= SLOTS[name] + MAX_PARALLEL_REJECTS
+                and _worker_targets_distinct(record, workers[name])):
             raise ValueError("more trusted action workers recorded in a lane than it has slots")
     inspections = occupied.get("inspection", 0)
     # More than three is only impossible before the review-queue upgrade; after the lighter-load upgrade, up to six
@@ -667,11 +703,30 @@ def _tick(record: Record, root: Path, *, launch_new: bool, inspection_runs: set[
                     "waited_seconds": round(waited),
                     "error": f"inspect request waited {round(waited)} seconds in queue; retry with a new request"})
                 continue
-        if occupied.get(name, 0) >= SLOTS[name]:
+        parallel = False
+        if (name == "worker" and args.command == "integrate" and args.reject is not None
+                and not args.inspect and occupied.get(name, 0) >= SLOTS[name]):
+            # A rejection of another contribution may start beside the serialized
+            # worker; integration still serializes decisions with its own locks.
+            busy = []
+            for entry in all_jobs:
+                if entry["status"] != "running":
+                    continue
+                try:
+                    if lane(record, entry) == "worker":
+                        busy.append(action_args(record, entry))
+                except (*ERRORS, SystemExit):
+                    continue
+            busy_rejects = [parsed for parsed in busy if parsed.command == "integrate"
+                            and parsed.reject is not None and not parsed.inspect]
+            targets = {parsed.target for parsed in busy if parsed.command == "integrate"}
+            parallel = (args.target not in targets
+                        and len(busy_rejects) < MAX_PARALLEL_REJECTS)
+        if not parallel and occupied.get(name, 0) >= SLOTS[name]:
             continue
         state = _state(record)
         limit = lane_slots(name, state)
-        if occupied.get(name, 0) >= limit:
+        if not parallel and occupied.get(name, 0) >= limit:
             continue
         run = state.get("life", {}).get("runs", {}).get(item["run"], {})
         if run.get("status") != "active" or run.get("resident") != item["resident"]:
@@ -719,7 +774,8 @@ def _tick(record: Record, root: Path, *, launch_new: bool, inspection_runs: set[
                     busy_readers.add(slot)
                     launched = True
             else:
-                launched = start(record, item, name, processes, limit=limit)
+                overflow = SLOTS[name] + MAX_PARALLEL_REJECTS + 1 if parallel else limit
+                launched = start(record, item, name, processes, limit=overflow)
         if launched:
             occupied[name] = occupied.get(name, 0) + 1
     record._mailbox_jobs_pending = any(item["status"] != "done" for item in all_jobs)
