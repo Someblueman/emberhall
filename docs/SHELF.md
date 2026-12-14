@@ -109,6 +109,10 @@ stays on the shelf and no relevant shelf, project or need input changes);
 ordinary volunteer `explore-start` leases remain open.
 After a newer round starts, `status --shelf` still shows the most recent
 covered-work release as cleared by that newer round.
+Whether the wait actually displaced repeat Explorer launches is answered
+without special files by `status --covered-research PROJECT
+--before-window START:END --after-window START:END --as ID`, which returns
+the matched before/after report and its verdict from verified state.
 
 ## What is worth building
 
