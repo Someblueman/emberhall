@@ -35,6 +35,12 @@ def parser() -> argparse.ArgumentParser:
                         help="measure the last 30 source reviews first assigned after this sequence")
     status.add_argument("--review-clock-audit", action="store_true",
                         help="include exactly-once outcome counts with --review-clock")
+    status.add_argument("--covered-research", metavar="PROJECT",
+                        help="measure matched before/after windows for the covered-work waiting verdict")
+    status.add_argument("--before-window", metavar="START:END",
+                        help="before window for --covered-research (inclusive sequence bounds)")
+    status.add_argument("--after-window", metavar="START:END",
+                        help="after window for --covered-research (inclusive sequence bounds)")
     status.add_argument("--tasks", action="store_true",
                         help="page through queued open and claimed tasks, without finished history")
     status.add_argument("--finished-task", metavar="WORDS",
@@ -272,6 +278,19 @@ def _read_page_and_state(
     raise ValueError("journal head kept moving; retry the read")
 
 
+def _covered_window(raw: str) -> tuple[int, int]:
+    parts = raw.split(":")
+    if len(parts) != 2:
+        raise ValueError("covered-research window must be START:END")
+    try:
+        start, end = int(parts[0]), int(parts[1])
+    except ValueError as error:
+        raise ValueError("covered-research window bounds must be integers") from error
+    if start < 1 or end < start:
+        raise ValueError("covered-research window must satisfy 1 <= START <= END")
+    return start, end
+
+
 def validate_status_options(args: argparse.Namespace) -> None:
     """Check status options that can be rejected without reading the journal."""
     if args.review_clock_audit and args.review_clock is None:
@@ -285,6 +304,18 @@ def validate_status_options(args: argparse.Namespace) -> None:
             raise ValueError("status --review-clock accepts only its starting sequence, --as and --review-clock-audit")
         if args.review_clock < 0 or not hasattr(args, "actor"):
             raise ValueError("status --review-clock requires a nonnegative starting sequence and --as")
+    if args.covered_research is not None:
+        if (args.tasks or args.queue or args.shelf or args.morning_round or args.help_inbox
+                or any(value is not None for value in (
+                    args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
+                    args.idea_view, args.finished_task, args.wake_backlog, args.now,
+                    args.limit, args.offset, args.after, args.scale, args.standing,
+                    args.review_clock))):
+            raise ValueError("status --covered-research accepts only its project, --before-window, --after-window and --as")
+        if args.before_window is None or args.after_window is None or not hasattr(args, "actor"):
+            raise ValueError("status --covered-research requires --before-window, --after-window and --as")
+    elif args.before_window is not None or args.after_window is not None:
+        raise ValueError("status --before-window and --after-window require --covered-research")
     if getattr(args, "id_prefix", None) is not None and not getattr(args, "queue", False):
         raise ValueError("status --id-prefix requires --queue")
     if args.idea_view is not None and args.idea is None and args.now is None:
@@ -408,6 +439,18 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                     "ok": audit["ok"],
                     "violations_by_kind": dict(Counter(row["kind"] for row in audit["violations"])),
                 }
+            return report | {"journal_head": head}
+        if args.covered_research is not None:
+            from .covered_research_windows import build_report
+
+            state, events, head = record.read()
+            if args.actor not in state["residents"]:
+                raise ValueError("status --covered-research requires a known resident")
+            report = build_report(
+                state, project_id=args.covered_research,
+                before=_covered_window(args.before_window),
+                after=_covered_window(args.after_window),
+                events=events)
             return report | {"journal_head": head}
         if args.now is not None:
             from .small_status import small_status

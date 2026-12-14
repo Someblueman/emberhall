@@ -14,7 +14,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from house import covered_research, life, shelf
+from house import covered_research, covered_research_windows, life, shelf
 from house.record import Record
 from scripts import covered_research_before_after as meter
 from tests import test_covered_research
@@ -447,8 +447,8 @@ class SavingsMetricsAndGateTests(unittest.TestCase):
                    "exceeded_backstop": False}
             for name in active
         }
-        with patch.object(meter, "_is_full_journal_events", return_value=True), patch.object(
-            meter, "_replay_windows_single_pass", return_value=(active, observed_bench)
+        with patch.object(covered_research_windows, "_is_full_journal_events", return_value=True), patch.object(
+            covered_research_windows, "_replay_windows_single_pass", return_value=(active, observed_bench)
         ):
             report = meter.build_report(
                 state, project_id="active-house-proj", before=(100, 150), after=(200, 260),
