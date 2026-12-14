@@ -305,3 +305,70 @@ class MergeWakeBriefTests(MailboxCase):
         self.assertEqual(calls[0]["argv"],
                          ["status", "--wake-backlog", "121391", "--as", self.resident])
         self.assertIn("status", mailbox.BATCH_COMMANDS)
+
+
+class BatchStatusSafetyTests(MailboxCase):
+    """Full-history status variants must never run inline inside a batch."""
+
+    def batch(self, calls, request="123abc-status-safety"):
+        return self.start("batch", "--as", self.resident, "--request", request,
+                          "--data", json.dumps(calls))
+
+    def test_full_history_status_rejected_at_the_gate(self):
+        import house.record as record_module
+        calls = [
+            {"label": "expensive", "argv": ["status", "--covered-research",
+                                            "house-choice-20261213-covered-research-or-leaf-row",
+                                            "--before-window", "1:10", "--after-window", "11:20",
+                                            "--as", self.resident]},
+        ]
+        with patch.object(record_module.Record, "read", side_effect=AssertionError("full history read")):
+            with self.assertRaisesRegex(ValueError, "full journal history"):
+                mailbox.batch_calls({"calls": calls}, self.record.root, self.workspace, self.resident)
+
+    def test_since_status_rejected_at_the_gate(self):
+        calls = [
+            {"label": "expensive", "argv": ["status", "--since", "10",
+                                            "--base-at", "0", "--base-sha256", "0" * 64,
+                                            "--as", self.resident]},
+        ]
+        with self.assertRaisesRegex(ValueError, "full journal history"):
+            mailbox.batch_calls({"calls": calls}, self.record.root, self.workspace, self.resident)
+
+    def test_slow_full_history_status_cannot_stall_mailbox_service(self):
+        import house.record as record_module
+        self.record.append("arrive", self.resident, {"name": "Fixture"})
+        screens = 0
+
+        def counting_read(record, *args, **kwargs):
+            nonlocal screens
+            screens += 1
+            raise AssertionError("full history read must not run during batch validation")
+
+        calls = [
+            {"label": "digest-first", "argv": ["digest", "--as", self.resident, "--limit", "5"]},
+            {"label": "expensive", "argv": ["status", "--covered-research",
+                                            "house-choice-20261213-covered-research-or-leaf-row",
+                                            "--before-window", "1:10", "--after-window", "11:20",
+                                            "--as", self.resident]},
+        ]
+        process = self.batch(calls)
+        with patch.object(record_module.Record, "read", counting_read):
+            errors = self.collect(process, success=False)
+        self.assertEqual(screens, 0)
+        self.assertIn("full journal history", errors)
+        # service continues: an ordinary batch right after still serves.
+        ok_calls = [{"label": "digest-first", "argv": ["digest", "--as", self.resident, "--limit", "5"]}]
+        result = self.collect(self.batch(ok_calls, request="123abc-status-safety-ok"))
+        self.assertEqual([slot["status"] for slot in result["slots"]], ["ok"])
+
+    def test_supported_status_matches_solo_result(self):
+        self.record.append("arrive", self.resident, {"name": "Fixture"})
+        head = self.record.read()[0]["sequence"]
+        argv = ["status", "--wake-backlog", str(head), "--as", self.resident]
+        calls = [{"label": "brief", "argv": argv}]
+        result = self.collect(self.batch(calls))
+        self.assertEqual([slot["status"] for slot in result["slots"]], ["ok"])
+        batched = result["slots"][0]["response"]["result"]
+        solo = self.call(*argv)
+        self.assertEqual(batched, solo)
