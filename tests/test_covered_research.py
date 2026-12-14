@@ -178,6 +178,27 @@ def need_payload(need_id: str, target: str) -> dict:
 
 
 class CoveredResearchReducerTests(unittest.TestCase):
+    def test_house_research_explains_the_idea_threshold(self):
+        state = build_state()
+        ideas = state["shelf"]["ideas"]
+        ideas["kept-house-2"] = copy.deepcopy(ideas["kept-house-1"])
+        start = {"kind": "explore-start", "round": "bench-test", "expect": 0,
+                 "token": "bench-test-token", "seconds": 3600}
+        message = "house research opens when fewer than 2 kept house ideas are waiting"
+
+        procedure = shelf_page(state, "head", at=state["at"])["procedure"]
+        self.assertFalse(procedure["availability"])
+        self.assertEqual(procedure["start_blocker"], message)
+        with self.assertRaisesRegex(ValueError, message):
+            apply_shelf(state, start)
+
+        ideas["kept-house-2"]["status"] = "graveyard"
+        procedure = shelf_page(state, "head", at=state["at"])["procedure"]
+        self.assertTrue(procedure["availability"])
+        self.assertIsNone(procedure["start_blocker"])
+        apply_shelf(state, start)
+        self.assertEqual(state["shelf"]["explorer"], "bench-test")
+
     def test_ordinary_explore_release_preserves_immediate_demand(self):
         state = build_state()
         start_and_release(state, round_id="r-plain", covered_by=None)
