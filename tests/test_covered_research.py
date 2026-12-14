@@ -451,6 +451,28 @@ class CoveredResearchReducerTests(unittest.TestCase):
         self.assertIn("house-proj-1", text)
         self.assertIn(f"sequence {rel_seq}", text)
 
+    def test_shelf_distinguishes_an_active_delay_from_blocked_explorer_demand(self):
+        state = build_state()
+        self.assertFalse(shelf_page(state, "head", at=state["at"])["covered_work_blocks_explorer_demand"])
+        start_and_release(state)
+        closed_at = state["at"]
+        state["life"] = {"runs": {"earlier-admission": {
+            "status": "active", "started_at": closed_at - 60, "explore_generation": 0,
+        }}}
+        reservation_expires = closed_at - 60 + life.EXPLORER_ADMISSION_SECONDS
+        delay_expires = closed_at + covered_research.DELAY_SECONDS
+
+        for at, active, blocks, demand in (
+            (reservation_expires - 1, True, False, None),
+            (reservation_expires, True, True, None),
+            (delay_expires, False, False, 1),
+        ):
+            with self.subTest(at=at):
+                page = shelf_page(state, "head", at=at)
+                self.assertEqual(active, page["covered_work_delay"]["active"])
+                self.assertEqual(blocks, page["covered_work_blocks_explorer_demand"])
+                self.assertEqual(demand, life.explorer_demand(state, at))
+
 
 def _seed_house_journal(now: float):
     """Return an apply_event wrapper that seeds a realistic active house-project journal at foundation."""
@@ -548,6 +570,7 @@ class CoveredResearchJournalAndCoordinatorTests(HouseCase):
                     record=restarted,
                 )
             self.assertEqual(page["covered_work_delay"], cli_page["covered_work_delay"])
+            self.assertTrue(cli_page["covered_work_blocks_explorer_demand"])
             self.assertNotIn("token", json.dumps(cli_page["covered_work_delay"]))
 
             # At +30 minutes, automatic Explorer demand resumes cleanly.

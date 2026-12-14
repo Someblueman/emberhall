@@ -232,8 +232,9 @@ def explorer_owner(state: dict, at: float) -> str | None:
     return None
 
 
-def explorer_demand(state: dict, at: float) -> int | None:
-    from . import covered_research, shelf, shelf_gate
+def explorer_demand_without_covered_work_delay(state: dict, at: float) -> int | None:
+    """Evaluate Explorer demand without the covered-work delay, for shelf reporting."""
+    from . import shelf, shelf_gate
     from .maintenance import EXPLORER_SCOPE
     if (EXPLORER_SCOPE not in state.get("maintenance", {}).get("migrations", {})
             or not shelf_gate.enabled(state) or shelf_gate.policy(state) is None):
@@ -244,13 +245,20 @@ def explorer_demand(state: dict, at: float) -> int | None:
     version = shelf_gate.SUPPORTED_POLICIES[digest(state["council"]["rules"][rule]["text"])]
     if not shelf.research_open(state, record, at, version):
         return None
-    if covered_research.admission_delay(state, at) is not None:
-        return None
     if explorer_owner(state, at) is not None:
         return None
     if any(explorer_reserved(run, at) for run in state.get("life", {}).get("runs", {}).values()):
         return None
     return record["generation"]
+
+
+def explorer_demand(state: dict, at: float) -> int | None:
+    from . import covered_research
+
+    generation = explorer_demand_without_covered_work_delay(state, at)
+    if generation is not None and covered_research.admission_delay(state, at) is not None:
+        return None
+    return generation
 
 
 TARGETED_SCOPE = "targeted-resident-wakes-20261114"
