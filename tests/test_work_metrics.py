@@ -9,6 +9,10 @@ from house.life import CONTROLLER
 from tests.test_mailbox import MailboxCase
 
 
+def rejection_argv(reason="DO-NOT-EXPORT-REASON", target="DO-NOT-EXPORT-TARGET"):
+    return ["integrate", target, "--reject", reason]
+
+
 class WorkMetricsTests(MailboxCase):
     def test_real_mailbox_timing_includes_queue_delay_and_retry_is_stable(self):
         self.arrive()
@@ -43,8 +47,56 @@ class WorkMetricsTests(MailboxCase):
             (directory / (str(index).zfill(64) + ".json")).write_text(json.dumps(item))
         report = work_metrics.waiting(self.private, self.run, 10, 30)
         self.assertEqual(report, {"run": self.run, "mailbox_seconds": 20, "voluntary_seconds": 10,
-                                  "measured_requests": 2, "unmeasured_requests": 2})
+                                  "measured_requests": 2, "unmeasured_requests": 2,
+                                  "rejection_seconds": 0, "rejection_successful_requests": 0,
+                                  "rejection_failed_requests": 0, "rejection_unfinished_requests": 0,
+                                  "rejection_unmeasured_requests": 0})
         self.assertEqual(work_metrics.seconds([(1, 9), (2, 3), (7, 10)]), 9)
+
+    def test_rejection_selector_needs_flag_only(self):
+        self.assertTrue(work_metrics.is_rejection(rejection_argv()))
+        self.assertTrue(work_metrics.is_rejection(rejection_argv()[:2] + ["--reject=plain"]))
+        self.assertFalse(work_metrics.is_rejection(["integrate", "target", "--publish"]))
+        self.assertFalse(work_metrics.is_rejection(["integrate", "target", "--reject-extra", "x"]))
+        self.assertFalse(work_metrics.is_rejection(["review", "target", "--reject", "x"]))
+        self.assertFalse(work_metrics.is_rejection("integrate"))
+        self.assertFalse(work_metrics.is_rejection([]))
+
+    def test_rejection_aggregate_splits_outcomes_without_leaking_args(self):
+        directory = self.private / self.run / "mailbox"
+        directory.mkdir(parents=True, exist_ok=True)
+        samples = [
+            # Successful rejection reply, waited 10..20.
+            {"queued_at": 10, "response_ready_at": 20,
+             "response": {"ok": True, "result": {"status": "rejected"}},
+             "request": {"argv": rejection_argv()}},
+            # Errored rejection reply, waited 15..25 (union 10..25 = 15).
+            {"queued_at": 15, "response_ready_at": 25,
+             "response": {"ok": False, "error": "DO-NOT-EXPORT-ERROR"},
+             "request": {"argv": rejection_argv(reason="OTHER-SECRET", target="OTHER-TARGET")}},
+            # Queued but never answered: unfinished.
+            {"queued_at": 30, "first_seen": 30, "request": {"argv": rejection_argv()}},
+            # Answered without usable timestamps: unmeasurable.
+            {"queued_at": None, "response": {"ok": True},
+             "request": {"argv": rejection_argv()}},
+            # Ordinary measured request, not a rejection.
+            {"queued_at": 10, "response_ready_at": 12, "response": {"ok": True},
+             "request": {"argv": ["read"]}},
+        ]
+        for index, item in enumerate(samples):
+            (directory / (str(index).zfill(64) + ".json")).write_text(json.dumps(item))
+        report = work_metrics.waiting(self.private, self.run, 0, 100)
+        self.assertEqual(report["rejection_seconds"], 15)
+        self.assertEqual(report["rejection_successful_requests"], 1)
+        self.assertEqual(report["rejection_failed_requests"], 1)
+        self.assertEqual(report["rejection_unfinished_requests"], 1)
+        self.assertEqual(report["rejection_unmeasured_requests"], 1)
+        self.assertEqual(report["measured_requests"], 3)
+        self.assertEqual(report["unmeasured_requests"], 2)
+        blob = json.dumps(report)
+        for secret in ("DO-NOT-EXPORT-REASON", "DO-NOT-EXPORT-TARGET",
+                       "DO-NOT-EXPORT-ERROR", "OTHER-SECRET", "OTHER-TARGET"):
+            self.assertNotIn(secret, blob)
 
     def test_public_finish_survives_native_failure_without_future_leak_or_log_text(self):
         self.arrive()
@@ -75,6 +127,47 @@ class WorkMetricsTests(MailboxCase):
         self.assertEqual(before["runs"][0]["finished_tasks"], [])
         self.assertEqual(history["frames"][before["seq"] - 1], before)
         self.assertNotIn("DO-NOT-EXPORT", json.dumps(history))
+
+    def test_public_observation_accepts_old_and_new_shapes(self):
+        runs = {self.run: {}}
+        old = {"run": self.run, "mailbox_seconds": 2, "voluntary_seconds": 0,
+               "measured_requests": 1, "unmeasured_requests": 0}
+        work_metrics.public_observation(
+            {"op": "say", "actor": CONTROLLER,
+             "data": {"text": work_metrics.WAIT_PREFIX + json.dumps(old)}}, runs)
+        self.assertEqual(runs[self.run]["waiting"]["rejection_seconds"], 0)
+        big = dict(old, rejection_seconds=99, rejection_successful_requests=1,
+                   rejection_failed_requests=0, rejection_unfinished_requests=0,
+                   rejection_unmeasured_requests=0)
+        work_metrics.public_observation(
+            {"op": "say", "actor": CONTROLLER,
+             "data": {"text": work_metrics.WAIT_PREFIX + json.dumps(big)}}, runs)
+        self.assertEqual(runs[self.run]["waiting"]["rejection_seconds"], 0)
+
+    def test_rejection_aggregate_matches_between_live_and_archive(self):
+        import shutil
+        from house import mailbox_archive
+
+        directory = self.private / self.run / "mailbox"
+        directory.mkdir(parents=True, exist_ok=True)
+        samples = [
+            {"queued_at": 10, "response_ready_at": 20,
+             "response": {"ok": True, "result": {"status": "rejected"}},
+             "request": {"argv": rejection_argv()}},
+            {"queued_at": 30, "first_seen": 30,
+             "request": {"argv": rejection_argv(reason="ARCHIVE-SECRET")}},
+        ]
+        for index, item in enumerate(samples):
+            (directory / (str(index).zfill(64) + ".json")).write_text(json.dumps(item))
+        live = work_metrics.waiting(self.private, self.run, 0, 100)
+        self.assertEqual(live["rejection_successful_requests"], 1)
+        self.assertEqual(live["rejection_unfinished_requests"], 1)
+        run_dir = self.private / self.run
+        mailbox_archive.migrate_closed_run(run_dir)
+        shutil.rmtree(run_dir / "mailbox")
+        archived = work_metrics.waiting(self.private, self.run, 0, 100)
+        self.assertEqual(archived, live)
+        self.assertNotIn("ARCHIVE-SECRET", json.dumps(archived))
 
     def test_waiting_and_lookup_read_verified_archive_after_originals_removed(self):
         import shutil
