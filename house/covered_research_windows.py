@@ -6,6 +6,8 @@ Project: house-choice-20261213-covered-research-or-leaf-row
 Compares two non-overlapping closed sequence windows against verified
 journal state and reports whether the covered-work delay displaced repeat
 Explorer launches. The after window must contain a covered-work release.
+Full history also allows a sample of blocked demand at an event timestamp
+or reservation expiry. A sample reflects the demand policy, before staffing.
 The script CLI in
 ``scripts/covered_research_before_after.py`` and the coordinator read-only
 ``status --covered-research`` mode both feed this core.
@@ -15,7 +17,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from . import covered_research, shelf as shelf_model
+from . import covered_research, life, shelf as shelf_model
 from . import record as record_mod
 
 REPORT_FORMAT = "covered-research-before-after-v1"
@@ -107,12 +109,28 @@ def _idea_expiry_between(state: dict | None, start_at: float, end_at: float) -> 
     return sorted(expired)
 
 
+def _demand_sample(state: dict, at: float, seq: int, after_start: int) -> dict | None:
+    delay = covered_research.admission_delay(state, at)
+    if delay is None or delay["released_sequence"] < after_start:
+        return None
+    if life.explorer_demand_without_covered_work_delay(state, at) is None:
+        return None
+    return {
+        "after_sequence": seq,
+        "at": at,
+        "release_sequence": delay["released_sequence"],
+        "covered_by": delay["covered_by"],
+    }
+
+
 def _replay_windows_single_pass(
     by_seq: dict[int, dict],
     project_id: str,
     windows: dict[str, tuple[int, int]],
+    *,
+    after_demand: dict | None = None,
 ) -> tuple[dict[str, dict], dict[str, dict]]:
-    """Single-pass full journal replay computing exact project activity and bench metrics."""
+    """Replay project activity, bench metrics, and optional after-window demand."""
     max_seq = max(end for _, end in windows.values())
     activity: dict[str, dict | None] = {name: None for name in windows}
     act_meta: dict[str, dict] = {
@@ -124,6 +142,10 @@ def _replay_windows_single_pass(
                "prev_at": None, "prev_below": None, "uncertain": []}
         for name in windows
     }
+    demand_window = windows.get("after") if after_demand is not None else None
+    last_release_at = None
+    previous_at = None
+    demand_sample = None
 
     state: dict | None = None
     prior: list[dict] = []
@@ -132,6 +154,25 @@ def _replay_windows_single_pass(
         at_raw = event.get("at")
         at_ok = _finite_number(at_raw)
         at = float(at_raw) if at_ok else None
+
+        observe_demand = (
+            demand_window is not None and demand_sample is None
+            and demand_window[0] <= seq <= demand_window[1] and at is not None
+        )
+        if (
+            observe_demand and last_release_at is not None and previous_at is not None
+            and last_release_at <= previous_at < last_release_at + covered_research.DELAY_SECONDS
+        ):
+            # The journal state is constant between these events, but a reservation
+            # can expire there. Use the previous state and keep the next event out.
+            reservation_expiry = max(
+                (run["started_at"] + life.EXPLORER_ADMISSION_SECONDS
+                 for run in state.get("life", {}).get("runs", {}).values()
+                 if life.explorer_reserved(run, previous_at)),
+                default=None,
+            )
+            if reservation_expiry is not None and previous_at < reservation_expiry < at:
+                demand_sample = _demand_sample(state, reservation_expiry, seq - 1, demand_window[0])
 
         # Accumulate bench duration before applying the event at `seq`.
         for name, (start_seq, end_seq) in windows.items():
@@ -155,6 +196,15 @@ def _replay_windows_single_pass(
         state = record_mod.apply_event(state, event, prior_events=prior)
         prior.append(event)
         shelf = state.get("shelf", {})
+
+        if observe_demand and demand_sample is None:
+            data = event["data"] if event["op"] == "shelf" else {}
+            if data.get("kind") == "explore-release" and isinstance(data.get("covered_by"), str):
+                last_release_at = at
+            if (last_release_at is not None
+                    and last_release_at <= at < last_release_at + covered_research.DELAY_SECONDS):
+                demand_sample = _demand_sample(state, at, seq, demand_window[0])
+        previous_at = at
 
         for name, (start_seq, end_seq) in windows.items():
             if not (start_seq <= seq <= end_seq):
@@ -273,6 +323,11 @@ def _replay_windows_single_pass(
             "max_continuous_seconds_below_two": round(acc["below_max"], 3),
             "exceeded_backstop": acc["below_max"] > BACKSTOP_SECONDS if not acc["uncertain"] else None,
         }
+    if after_demand is not None and demand_window is not None:
+        after_demand.update(
+            status="observed" if demand_sample is not None else "not_observed",
+            sample=demand_sample,
+        )
     return final_activity, final_bench
 
 
@@ -777,9 +832,11 @@ def build_report(
         raise ValueError("before window must strictly precede after window without overlap")
 
     by_seq = _event_index(events)
+    after_demand = {"status": "unavailable", "sample": None}
     if _is_full_journal_events(by_seq, after_end):
         replayed_act, replayed_bench = _replay_windows_single_pass(
-            by_seq, project_id, {"before": (before_start, before_end), "after": (after_start, after_end)}
+            by_seq, project_id, {"before": (before_start, before_end), "after": (after_start, after_end)},
+            after_demand=after_demand,
         )
         before_act, after_act = replayed_act["before"], replayed_act["after"]
         before_bench_override, after_bench_override = replayed_bench["before"], replayed_bench["after"]
@@ -810,6 +867,7 @@ def build_report(
         events=None if after_bench_override is not None else events,
         _bench_override=after_bench_override,
     )
+    after_metrics["replayed_demand_block"] = after_demand
 
     before_io = before_metrics["tokens"]["reported_io_tokens"]
     after_io = after_metrics["tokens"]["reported_io_tokens"]
