@@ -60,6 +60,10 @@ BATCH_LABEL = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
 MAX_BATCH_CALLS = 16
 
 
+class _MailboxEntryChanged(ValueError):
+    """The opened entry changed before its bytes could be accepted."""
+
+
 @contextmanager
 def directory(root: Path, *parts: str, create=False):
     fd = os.open(root, DIRECTORY)
@@ -88,8 +92,10 @@ def read_json(fd: int, name: str, limit: int):
             raw = stream.read(limit + 1)
         after = os.fstat(handle)
         identity = lambda item: (item.st_dev, item.st_ino, item.st_size, item.st_mtime_ns, item.st_ctime_ns)
-        if identity(before) != identity(after) or len(raw) > limit:
+        if len(raw) > limit:
             raise ValueError("mailbox entry changed while reading")
+        if identity(before) != identity(after):
+            raise _MailboxEntryChanged("mailbox entry changed while reading")
         return json.loads(raw)
     finally:
         os.close(handle)
@@ -794,21 +800,28 @@ def exchange(workspace: Path, request: dict, signature: str, timeout: float, *, 
             except FileNotFoundError:
                 pass
         submitted = False
-        try:
-            existing = read_json(requests, name, MAX_REQUEST)
-            if existing != request:
-                raise ValueError("mailbox request id reused with different content")
-        except FileNotFoundError:
-            write_json(requests, name, request, MAX_REQUEST)
-            submitted = True
         deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                existing = read_json(requests, name, MAX_REQUEST)
+            except _MailboxEntryChanged:
+                # The coordinator can retire the envelope while it is open.
+                time.sleep(0.1)
+                continue
+            except FileNotFoundError:
+                write_json(requests, name, request, MAX_REQUEST)
+                submitted = True
+            else:
+                if existing != request:
+                    raise ValueError("mailbox request id reused with different content")
+            break
         while time.monotonic() < deadline:
             try:
                 # Inspect the version before reading. A concurrent atomic
                 # replacement can then delay a reply by one poll at most.
                 existing_reply = reply_version() if previous_reply is not None else None
                 response = read_json(responses, name, MAX_RESPONSE)
-            except FileNotFoundError:
+            except (FileNotFoundError, _MailboxEntryChanged):
                 time.sleep(0.1)
                 continue
             if not isinstance(response, dict) or response.get("id") != key:
