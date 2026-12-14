@@ -13,6 +13,8 @@ import unittest
 from unittest.mock import patch
 
 from house import covered_research_windows, life
+from house.__main__ import parser, run
+from house.mailbox_jobs import ColdInspection, ReaderRecord
 from house.record import Record
 from scripts import covered_research_before_after as meter
 from tests import test_covered_research, test_mailbox
@@ -24,7 +26,7 @@ class CoveredResearchStatusMailboxTests(test_mailbox.MailboxCase):
         now = time.time()
         seed = test_covered_research._seed_house_journal(now)
         project_id = "house-proj-1"
-        with patch("house.record.apply_event", side_effect=seed):
+        with patch("house.record.apply_event", side_effect=seed) as apply_event:
             # A Record replays incrementally; a fresh one replays from the
             # foundation through the seed, exactly like the peer case in
             # tests.test_covered_research_before_after.
@@ -101,12 +103,30 @@ class CoveredResearchStatusMailboxTests(test_mailbox.MailboxCase):
                        "--after-window", f"{rel_after['sequence']}:{after_end}",
                        "--as", self.resident)
             reply = self.call(*command)
-            state, events, head = record.read()
+            apply_event.reset_mock()
+            state, events, head = Record(self.repo).read()
+            before = (rel_before["sequence"], before_end)
+            after = (rel_after["sequence"], after_end)
             expected = covered_research_windows.build_report(
-                state, project_id=project_id,
-                before=(rel_before["sequence"], before_end),
-                after=(rel_after["sequence"], after_end),
-                events=events)
+                state, project_id=project_id, before=before, after=after, events=events)
+            self.assertEqual(apply_event.call_count, state["sequence"] + after_end)
+
+            apply_event.reset_mock()
+            args = parser().parse_args(["--repo", str(self.repo), *command])
+            self.assertEqual(run(args, record=Record(self.repo)), reply)
+            self.assertEqual(apply_event.call_count, state["sequence"] + after_end - before[0] + 1)
+
+            reader = ReaderRecord(self.repo)
+            reader.inspection = True
+            with patch("house.mailbox_jobs.warm_workers_changed", return_value=False):
+                with self.assertRaises(ColdInspection):
+                    run(args, record=reader)
+            with patch("house.mailbox_jobs.warm_workers_changed", return_value=True):
+                reader.read_state()
+                apply_event.reset_mock()
+                self.assertEqual(run(args, record=reader), reply)
+                self.assertEqual(apply_event.call_count, after_end)
+
             self.assertEqual(reply, expected | {"journal_head": head})
             self.assertEqual(reply["format"], "covered-research-before-after-v1")
             self.assertEqual(reply["project_match"]["status"], "matched")

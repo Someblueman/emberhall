@@ -205,6 +205,7 @@ def _replay_windows_single_pass(
     windows: dict[str, tuple[int, int]],
     *,
     admission_evidence: dict | None = None,
+    replay_base: dict | None = None,
 ) -> tuple[dict[str, dict], dict[str, dict]]:
     """Replay project activity, bench metrics, and optional admission evidence."""
     max_seq = max(end for _, end in windows.values())
@@ -217,12 +218,13 @@ def _replay_windows_single_pass(
     baseline_window = windows.get("before") if admission_evidence is not None else None
     demand_window = windows.get("after") if admission_evidence is not None else None
     last_release_at = None
-    previous_at = None
+    previous_at = replay_base["at"] if replay_base is not None else None
     demand_sample = None
 
-    state: dict | None = None
-    prior: list[dict] = []
-    for seq in range(1, max_seq + 1):
+    state = replay_base
+    base_sequence = state["sequence"] if state is not None else 0
+    prior = [by_seq[seq] for seq in range(1, base_sequence + 1)]
+    for seq in range(base_sequence + 1, max_seq + 1):
         event = by_seq[seq]
         at_raw = event.get("at")
         at_ok = _finite_number(at_raw)
@@ -857,8 +859,13 @@ def build_report(
     before: tuple[int, int],
     after: tuple[int, int],
     events: list[dict] | None = None,
+    _replay_base: dict | None = None,
 ) -> dict:
-    """Compare matched active-project before and after sequence windows."""
+    """Compare matched active-project before and after sequence windows.
+
+    The status reader may supply its disposable verified state immediately
+    before the older window. The replay consumes that state in place.
+    """
     if not isinstance(state, dict):
         raise ValueError("journal state must be a JSON object")
     if not isinstance(project_id, str) or not project_id.strip():
@@ -874,7 +881,7 @@ def build_report(
     if _is_full_journal_events(by_seq, after_end):
         replayed_act, replayed_bench = _replay_windows_single_pass(
             by_seq, project_id, {"before": (before_start, before_end), "after": (after_start, after_end)},
-            admission_evidence=admission_evidence,
+            admission_evidence=admission_evidence, replay_base=_replay_base,
         )
         before_act, after_act = replayed_act["before"], replayed_act["after"]
         before_bench_override, after_bench_override = replayed_bench["before"], replayed_bench["after"]

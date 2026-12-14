@@ -296,6 +296,38 @@ class Record:
         state, events, head = self._verified_read()
         return copy.deepcopy(state), copy.deepcopy(events), head
 
+    def _verify_for_worker(self, verify, *, extension_only: bool):
+        """Run verification, with additional worker checks in ReaderRecord."""
+        return verify(extension_only=extension_only)
+
+    def read_with_replay_base(self, after: int) -> tuple[dict, list[dict], str, dict | None]:
+        """Return isolated head state, events, head ID and optionally prefix state.
+
+        The prefix and head belong to the same verified journal chain.
+        """
+        require(type(after) is int and after >= 0, "invalid replay base sequence")
+        if after == 0:
+            return (*self.read(), None)
+
+        def verify(*, extension_only: bool):
+            head, _, commits = self._load_chain()
+            kept = getattr(self, "_replay", None)
+            extends = kept is not None and self._extends_replay(kept, commits)
+            require(not extension_only or kept is None or extends,
+                    "journal no longer extends retained replay")
+            if after >= len(commits):
+                state, events = self._replay_from(commits, 0, None, [])
+                return state, events, head, None
+            state, events = self._replay_from(commits, 0, None, [], stop=after)
+            if extends and len(kept["commits"]) == len(commits):
+                events.extend(self._read_verified_events_slice(commits, after, len(commits)))
+                return copy.deepcopy(kept["state"]), events, head, state
+            base = copy.deepcopy(state)
+            state, events = self._replay_from(commits, after, state, events)
+            return state, events, head, base
+
+        return self._verify_for_worker(verify, extension_only=False)
+
     def read_state(self) -> dict:
         """Perform a verified event-free state read, copying only the state a caller uses."""
         if self._uses_legacy_read_hook():
@@ -549,6 +581,12 @@ class Record:
             # The checkpoint is optional. The verified Git state is still usable.
             pass
 
+    @staticmethod
+    def _extends_replay(kept: dict, commits: list[str]) -> bool:
+        previous = kept["commits"]
+        return (len(previous) <= len(commits) and commits[len(previous) - 1] == previous[-1]
+                and commits[:len(previous)] == previous)
+
     def _verified_state(self, *, extension_only: bool = False) -> tuple[dict, list[str], str]:
         """Internal borrowed event-free state replay; public readers must copy before returning it.
 
@@ -561,9 +599,7 @@ class Record:
         kept = getattr(self, "_replay", None)
         self._replay = None
         kept_events = None
-        if (kept is not None and len(kept["commits"]) <= len(commits)
-                and commits[len(kept["commits"]) - 1] == kept["commits"][-1]
-                and commits[:len(kept["commits"])] == kept["commits"]):
+        if kept is not None and self._extends_replay(kept, commits):
             done, state = len(kept["commits"]), kept["state"]
             kept_events = kept.get("events")
         else:
@@ -609,9 +645,7 @@ class Record:
         head, _, commits = self._load_chain()
         kept = getattr(self, "_replay", None)
         self._replay = None
-        if (kept is not None and len(kept["commits"]) <= len(commits)
-                and commits[len(kept["commits"]) - 1] == kept["commits"][-1]
-                and commits[:len(kept["commits"])] == kept["commits"]):
+        if kept is not None and self._extends_replay(kept, commits):
             done, state = len(kept["commits"]), kept["state"]
             events = (
                 kept["events"]
@@ -626,12 +660,12 @@ class Record:
         return state, events, head
 
     def _replay_from(self, commits: list[str], done: int, state: dict | None,
-                     events: list[dict]) -> tuple[dict, list[dict]]:
-        """Verify and apply commits[done:] on top of a replay of commits[:done]."""
-        if done == len(commits):
+                     events: list[dict], *, stop: int | None = None) -> tuple[dict, list[dict]]:
+        """Verify and apply commits[done:stop] on top of a replay of commits[:done]."""
+        if done == (len(commits) if stop is None else stop):
             assert state is not None
             return state, events
-        for _, event in self._read_verified_commit_stream(commits, done):
+        for _, event in self._read_verified_commit_stream(commits, done, stop):
             record_work.bump(self, 2)
             state = apply_event(state, event, prior_events=events)
             events.append(event)

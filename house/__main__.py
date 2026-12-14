@@ -464,14 +464,16 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         if args.covered_research is not None:
             from .covered_research_windows import build_report
 
-            state, events, head = record.read()
+            before = _covered_window(args.before_window)
+            after = _covered_window(args.after_window)
+            if before[1] >= after[0]:
+                raise ValueError("before window must strictly precede after window without overlap")
+            state, events, head, replay_base = record.read_with_replay_base(before[0] - 1)
             if args.actor not in state["residents"]:
                 raise ValueError("status --covered-research requires a known resident")
             report = build_report(
-                state, project_id=args.covered_research,
-                before=_covered_window(args.before_window),
-                after=_covered_window(args.after_window),
-                events=events)
+                state, project_id=args.covered_research, before=before, after=after,
+                events=events, _replay_base=replay_base)
             return report | {"journal_head": head}
         if args.now is not None:
             from .small_status import small_status
