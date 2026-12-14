@@ -44,7 +44,7 @@ class ReviewQueuePickupWindowTests(HouseCase):
         return self.life("run-finish", run=run, outcome="success", exit_code=0,
                          usage={}, elapsed_seconds=12)
 
-    def pack(self, run, start, *, delay=3):
+    def write_receipt(self, run, start, *, delay=3):
         run_dir = self.private / run
         receipts = run_dir / "mailbox"
         receipts.mkdir(parents=True)
@@ -56,6 +56,10 @@ class ReviewQueuePickupWindowTests(HouseCase):
                "response_ready_at": start + 11,
                "response": {"id": key, "sha256": signature, "ok": True}}
         (receipts / f"{key}.json").write_text(json.dumps(raw))
+        return run_dir
+
+    def pack(self, run, start, *, delay=3):
+        run_dir = self.write_receipt(run, start, delay=delay)
         archive = mailbox_archive.archive_dir_for(run_dir)
         mailbox_archive.pack_closed_run(run_dir, archive)
         return archive
@@ -70,7 +74,7 @@ class ReviewQueuePickupWindowTests(HouseCase):
         self.finish(source)
         self.life("help", request="source-review", review_run=source, reason="Inspect source")
         started = self.start(work, "work")
-        self.pack(work, started)
+        self.write_receipt(work, started)
         self.start(reviewer, "review", mode="review", help_request="source-review", review_lease_seconds=60)
         first = self.finish(work)["sequence"]
         self.record.append("arrive", "resident-" + reviewer, {"name": "Reviewer"})
@@ -105,8 +109,8 @@ class ReviewQueuePickupWindowTests(HouseCase):
         result = self.export(first, last)
         self.assertFalse(result["pickup_complete"])
         self.assertEqual({}, result["pickup"])
-        self.assertEqual({absent: "no archived first-service observations",
-                          corrupt: "unusable archive or receipt clocks"}, result["missing_pickup"])
+        self.assertEqual({absent: "no first-service observations",
+                          corrupt: "unusable pickup receipts or clocks"}, result["missing_pickup"])
         self.assertEqual(1, result["journal"]["unknown_lane_runs"])
         self.assertEqual(3, result["journal"]["non_review_runs"])
         self.assertEqual(2, result["journal"]["mailbox_runs"])
