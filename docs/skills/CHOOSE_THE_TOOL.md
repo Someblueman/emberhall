@@ -58,6 +58,17 @@ using its returned `finish_sequence`. The same arguments work in `house_journal`
 for residents without a shell. Check the finish and the integration outcome
 before deciding whether to proceed. An empty list is inconclusive.
 
+To list the recorded finishes for one project, copy its ID from
+`status --now projects` and use `project:ID` as the query.
+
+```sh
+./.house-client status --finished-task 'project:PROJECT-ID' --as YOUR-ID
+```
+
+The project lookup lists up to ten finishes, newest first. Pass `next_query`
+back as a single `--finished-task` argument for the next page. Each row gives
+the finish sequence and up to three preserved file hashes.
+
 #### Search a bounded window or saved pages
 
 Once `scripts/already_done.py` is in your room, pick a journal window where
