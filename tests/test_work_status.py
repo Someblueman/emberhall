@@ -138,6 +138,28 @@ class WorkStatusMailboxTests(MailboxCase):
         self.assertEqual(self.record.read(), before)
         self.assertIn("lessons", self.call("status"))
 
+    def test_fixed_client_accepts_assigned_identity_in_one_exchange(self):
+        self.arrive()
+        self.call("task", "queued", "--as", self.resident, "--title", "Queued task",
+                  "--description", "Exclusive fixture file", "--ready")
+        before = self.record.read()
+        anonymous = self.call("status", "--tasks", "--limit", "1", "--offset", "0")
+        receipts = set(self.responses.iterdir())
+
+        assigned = self.call("status", "--tasks", "--as", self.resident,
+                             "--limit", "1", "--offset", "0")
+        assigned_receipts = set(self.responses.iterdir())
+        self.assertEqual(len(assigned_receipts - receipts), 1)
+        for page in (anonymous, assigned):
+            page["source"].pop("as_of")
+        self.assertEqual(assigned, anonymous)
+        self.assertEqual(list(assigned["tasks"]), ["queued"])
+
+        error = self.collect(self.start("status", "--tasks", "--as", "bob"), success=False)
+        self.assertIn("this mailbox belongs to another resident", error)
+        self.assertEqual(set(self.responses.iterdir()), assigned_receipts)
+        self.assertEqual(self.record.read(), before)
+
     def test_finished_task_lookup_opens_exact_citations_through_fixed_client(self):
         self.arrive()
         expected = []

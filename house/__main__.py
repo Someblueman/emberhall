@@ -63,7 +63,7 @@ def parser() -> argparse.ArgumentParser:
     idea_view.add_argument("--raw", dest="idea_view", action="store_const", const="raw",
                            help="with --idea, print the complete stored idea")
     status.add_argument("--as", dest="actor", default=argparse.SUPPRESS,
-                        help="resident for --shelf, --idea, --queue, --help-inbox, --wake-backlog, "
+                        help="resident for --tasks, --shelf, --idea, --queue, --help-inbox, --wake-backlog, "
                              "--morning-round, --now or --finished-task")
     status.add_argument("--limit", type=int, help="task, shelf, queue or inbox page size, 1..50 (default 10)")
     status.add_argument("--offset", type=int, help="task, queue, inbox or --now section offset (default 0)")
@@ -544,11 +544,13 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         if args.after is not None or args.scale is not None or args.standing is not None:
             raise ValueError("status --after, --scale and --standing require --shelf")
         if args.tasks:
+            if hasattr(args, "actor") and args.actor not in state["residents"]:
+                raise ValueError("status --tasks needs a known resident when using --as")
             from .work_status import task_page
             return task_page(state, head, limit=10 if args.limit is None else args.limit,
                              offset=0 if args.offset is None else args.offset)
-        if hasattr(args, "actor"):
-            raise ValueError("status --as requires --shelf, --idea, --queue, --help-inbox, "
+        if hasattr(args, "actor") and not args.tasks:
+            raise ValueError("status --as requires --tasks, --shelf, --idea, --queue, --help-inbox, "
                              "--wake-backlog, --morning-round, --now or --finished-task")
         if args.limit is not None or args.offset is not None:
             raise ValueError("status --limit and --offset require --tasks, --shelf or --queue")
