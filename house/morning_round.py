@@ -28,6 +28,10 @@ _PUBLIC_BUNDLE = re.compile(r"^evidence/house-checkpoint-([0-9]+)-([A-Za-z0-9-]+
 MAILBOX_GROWTH_BYTES_PER_DAY = 1_000_000_000
 STORAGE_BUFFER_DAYS = 7
 
+# A waiting source review is overdue once it has waited longer than this.
+# The council ratification window is 24 hours, and anything older is stuck.
+REVIEW_OVERDUE_SECONDS = 24 * 60 * 60
+
 
 def session_cost(state: dict) -> tuple[int | float | None, int]:
     """Median total tokens over the newest finished sessions with recorded totals."""
@@ -42,17 +46,37 @@ def session_cost(state: dict) -> tuple[int | float | None, int]:
     return statistics.median(run["usage"]["total_tokens"] for run in recent), len(recent)
 
 
-def review_wait(state: dict, observed: float) -> tuple[int | None, int | None]:
-    """Open independent source reviews and the oldest wait in seconds."""
+def _waiting_reviews(state: dict) -> list[dict] | None:
+    """Open independent source reviews, or None when the history is missing."""
     requests = state.get("life", {}).get("requests")
     if requests is None:
+        return None
+    return [request for request in requests.values()
+            if request.get("status") in ("pending", "assigned") and "review_run" in request]
+
+
+def review_wait(state: dict, observed: float) -> tuple[int | None, int | None]:
+    """Open independent source reviews and the oldest wait in seconds.
+
+    This two-value shape is a contract: existing review-queue tools unpack
+    exactly these two values. Overdue counts use overdue_reviews instead.
+    """
+    waiting = _waiting_reviews(state)
+    if waiting is None:
         return None, None
-    waiting = [request for request in requests.values()
-               if request.get("status") in ("pending", "assigned") and "review_run" in request]
     if not waiting:
         return 0, None
     oldest = max(0, int(observed - min(item["at"] for item in waiting)))
     return len(waiting), oldest
+
+
+def overdue_reviews(state: dict, observed: float) -> int | None:
+    """Waiting source reviews older than the overdue threshold, or None."""
+    waiting = _waiting_reviews(state)
+    if waiting is None:
+        return None
+    waits = [max(0, int(observed - item["at"])) for item in waiting]
+    return sum(1 for wait in waits if wait > REVIEW_OVERDUE_SECONDS)
 
 
 def expired_reviews(state: dict) -> int:
@@ -294,6 +318,7 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
     inputs = recent_session_inputs(state)
     median_total, runs_sampled = session_cost(state)
     reviews, oldest_review_wait = review_wait(state, observed)
+    overdue_review_count = overdue_reviews(state, observed)
     expired_review_count = expired_reviews(state)
     clock = review_clock_measures(state)
     covered = covered_measures(state, observed)
@@ -320,6 +345,7 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
         "install_queued": 1 if isinstance(review_install, dict) and review_install else 0,
         "waiting_reviews": reviews,
         "oldest_review_wait": oldest_review_wait,
+        "overdue_reviews": overdue_review_count,
         "expired_reviews": expired_review_count,
         "review_clock_total": clock["total"],
         "review_clock_decided": clock["decided"],
@@ -408,12 +434,14 @@ def report(snapshot: dict | None, mailbox: str, *, checked_at: float | None = No
     if expired:
         work = "Waiting work needs attention. " + work
     review_read_missing = "waiting_reviews" in snapshot and count(snapshot["waiting_reviews"]) is None
+    overdue = None
     if any(field in snapshot for field in ("session_median", "install_queued", "waiting_reviews",
-                                             "expired_reviews")):
+                                             "expired_reviews", "overdue_reviews")):
         median = display_count(snapshot.get("session_median"))
         runs, finished = (count(snapshot.get(field)) for field in ("session_runs", "session_finished"))
-        queued, reviews, oldest = (count(snapshot.get(field))
-                                   for field in ("install_queued", "waiting_reviews", "oldest_review_wait"))
+        queued, reviews, oldest, overdue = (count(snapshot.get(field))
+                                            for field in ("install_queued", "waiting_reviews", "oldest_review_wait",
+                                                          "overdue_reviews"))
         coverage = f"{display_count(runs)} runs"
         if finished is not None:
             coverage = f"{display_count(runs)} of {finished} finished sessions reporting"
@@ -422,7 +450,7 @@ def report(snapshot: dict | None, mailbox: str, *, checked_at: float | None = No
             total = display_count(snapshot["median_session_tokens"])
             sampled = display_count(count(snapshot.get("runs_sampled")))
             work += f" Median total {total} tokens over {sampled} reporting sessions."
-        age = f", oldest {display_count(oldest)} seconds" if reviews else ""
+        age = f", oldest {display_count(oldest)} seconds, overdue {display_count(overdue)}" if reviews else ""
         work += f" Install queue {display_count(queued)}. Reviews waiting {display_count(reviews)}{age}."
         expired_review_count = count(snapshot.get("expired_reviews"))
         if expired_review_count is None:
@@ -461,5 +489,5 @@ def report(snapshot: dict | None, mailbox: str, *, checked_at: float | None = No
                      f" events, {display_count(checkpoint_age)} seconds old.")
         else:
             work += " Last verified checkpoint unknown."
-    work_attention = bool(expired) or review_read_missing or None in (ready, expired, shelved, choices, projects)
+    work_attention = bool(expired) or bool(overdue) or review_read_missing or None in (ready, expired, shelved, choices, projects)
     return [record, mailbox, disk, work], disk_attention or incomplete_record or work_attention
