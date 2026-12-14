@@ -5,7 +5,8 @@ Project: house-choice-20261213-covered-research-or-leaf-row
 
 Compares two non-overlapping closed sequence windows against verified
 journal state and reports whether the covered-work delay displaced repeat
-Explorer launches. The script CLI in
+Explorer launches. The after window must contain a covered-work release.
+The script CLI in
 ``scripts/covered_research_before_after.py`` and the coordinator read-only
 ``status --covered-research`` mode both feed this core.
 """
@@ -850,6 +851,9 @@ def build_report(
     ):
         gate_status = "indeterminate"
         reasons.append("after-window bench/backstop evidence is incomplete or uncertain")
+    elif after_metrics["covered_releases"] == 0:
+        gate_status = "indeterminate"
+        reasons.append("after window has no covered-work release")
     else:
         if not fewer_launches:
             reasons.append(
