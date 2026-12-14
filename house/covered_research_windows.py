@@ -5,7 +5,8 @@ Project: house-choice-20261213-covered-research-or-leaf-row
 
 Compares two non-overlapping closed sequence windows against verified
 journal state and reports whether the covered-work delay displaced repeat
-Explorer launches. The after window must contain a covered-work release and
+Explorer launches. The before window must be free of covered-work releases
+and carry-in delays. The after window must contain a covered-work release and
 must last at least as long as the before window in verified wall-clock
 duration; otherwise the report exposes both durations and withholds the
 passing verdict.
@@ -203,9 +204,9 @@ def _replay_windows_single_pass(
     project_id: str,
     windows: dict[str, tuple[int, int]],
     *,
-    after_demand: dict | None = None,
+    admission_evidence: dict | None = None,
 ) -> tuple[dict[str, dict], dict[str, dict]]:
-    """Replay project activity, bench metrics, and optional after-window demand."""
+    """Replay project activity, bench metrics, and optional admission evidence."""
     max_seq = max(end for _, end in windows.values())
     activity: dict[str, dict | None] = {name: None for name in windows}
     act_meta: dict[str, dict] = {
@@ -213,7 +214,8 @@ def _replay_windows_single_pass(
         for name in windows
     }
     benches = {name: _Bench() for name in windows}
-    demand_window = windows.get("after") if after_demand is not None else None
+    baseline_window = windows.get("before") if admission_evidence is not None else None
+    demand_window = windows.get("after") if admission_evidence is not None else None
     last_release_at = None
     previous_at = None
     demand_sample = None
@@ -253,6 +255,11 @@ def _replay_windows_single_pass(
         state = record_mod.apply_event(state, event, prior_events=prior)
         prior.append(event)
         shelf = state.get("shelf", {})
+
+        if baseline_window is not None and seq == baseline_window[0] and at is not None:
+            delay = covered_research.admission_delay(state, at)
+            if delay is not None:
+                admission_evidence["opening_delay_release_sequence"] = delay["released_sequence"]
 
         if observe_demand and demand_sample is None:
             data = event["data"] if event["op"] == "shelf" else {}
@@ -373,8 +380,8 @@ def _replay_windows_single_pass(
         final_activity[name]["window_start_at"] = start_at
         final_activity[name]["duration_seconds"] = duration_seconds
         final_bench[name] = benches[name].report()
-    if after_demand is not None and demand_window is not None:
-        after_demand.update(
+    if demand_window is not None:
+        admission_evidence["after_demand"].update(
             status="observed" if demand_sample is not None else "not_observed",
             sample=demand_sample,
         )
@@ -863,10 +870,11 @@ def build_report(
 
     by_seq = _event_index(events)
     after_demand = {"status": "unavailable", "sample": None}
+    admission_evidence = {"opening_delay_release_sequence": None, "after_demand": after_demand}
     if _is_full_journal_events(by_seq, after_end):
         replayed_act, replayed_bench = _replay_windows_single_pass(
             by_seq, project_id, {"before": (before_start, before_end), "after": (after_start, after_end)},
-            after_demand=after_demand,
+            admission_evidence=admission_evidence,
         )
         before_act, after_act = replayed_act["before"], replayed_act["after"]
         before_bench_override, after_bench_override = replayed_bench["before"], replayed_bench["after"]
@@ -907,6 +915,7 @@ def build_report(
         events=None if after_bench_override is not None else events,
         _bench_override=after_bench_override,
     )
+    before_metrics["opening_delay_release_sequence"] = admission_evidence["opening_delay_release_sequence"]
     after_metrics["replayed_demand_block"] = after_demand
     if before_metrics.get("duration_seconds") is None:
         before_metrics["duration_seconds"] = before_act.get("duration_seconds")
@@ -950,6 +959,12 @@ def build_report(
     elif before_io <= 0:
         gate_status = "indeterminate"
         reasons.append("before window has zero reported Explorer input+output tokens")
+    elif before_metrics["covered_releases"] > 0:
+        gate_status = "indeterminate"
+        reasons.append("before window contains a covered-work release")
+    elif before_metrics["opening_delay_release_sequence"] is not None:
+        gate_status = "indeterminate"
+        reasons.append("before window starts during a covered-work delay")
     elif (
         not after_metrics["bench"].get("observed")
         or not after_metrics["bench"].get("complete")
