@@ -29,6 +29,21 @@ def is_house_project(shelf: dict, project: dict) -> bool:
     return isinstance(idea, dict) and idea.get("scale") == "house"
 
 
+def covered_work_projects(state: dict, at: float) -> list[dict]:
+    """Project references and short descriptions for the shelf read and Explorer assignment."""
+    from . import shelf as shelf_model
+
+    shelf = state.get("shelf", {})
+    ideas = shelf.get("ideas", {})
+    return [
+        {"covered_by": key, "title": ideas.get(project.get("idea"), {}).get("title", key),
+         "milestone": project.get("milestone", "")[:240]}
+        for key, project in sorted(shelf.get("projects", {}).items())
+        if (project.get("status") == "active" and is_house_project(shelf, project)
+            and at < shelf_model.project_expiry(state, project))
+    ]
+
+
 def validate_covered_by(state: dict, shelf: dict, value: object) -> str:
     """Validate an opt-in covered_by reference on explore-release."""
     from . import shelf as shelf_model

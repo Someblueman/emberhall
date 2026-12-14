@@ -1715,7 +1715,7 @@ def explorer_procedure_text(state: dict, at: float | None = None, *, procedure: 
     explore-start, explore-publish, explore-release and choice-open outcomes. Names the assigned scope
     versus the payloads the command accepts, so a house-only round is never told to bring outward ideas.
     """
-    from . import shelf as shelf_model
+    from . import covered_research, shelf as shelf_model
     proc = shelf_model.research_procedure(state, at) if procedure is None else procedure
     pub, lease, governing = proc["publication"], proc["lease"], proc["governing"]
     scope = proc["assigned_scope"]
@@ -1747,7 +1747,13 @@ def explorer_procedure_text(state: dict, at: float | None = None, *, procedure: 
         lines.append(f"{choice['scale']}: open now {'yes' if choice['open'] else 'no'}.")
     rules = ([proc["rule"]] if proc["rule"] else []) + governing
     lines.append(f"Governed by {', '.join(rules) or 'the base rule'}.")
-    return " ".join(lines) + "\n"
+    text = " ".join(lines) + "\n"
+    if "house" in scope:
+        projects = covered_research.covered_work_projects(state, proc["at"])
+        if projects:
+            text += "Eligible covered-work projects and their milestone excerpts at this journal read:\n"
+            text += "\n".join(json.dumps(project) for project in projects) + "\n"
+    return text
 
 
 def deep_prompt(state: dict, assigned: dict, *, slim: bool = False) -> str:
