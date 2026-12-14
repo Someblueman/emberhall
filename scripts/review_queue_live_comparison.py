@@ -9,6 +9,8 @@ has `source` (the trusted capture reference), `runtime_sha256`, `ticks`,
 
 This reader calculates a verdict on supplied observations. The capture source
 must independently establish that the observations came from the live house.
+On the trusted host, add `--repo CHECKOUT --install-sequence SEQ` to bind the
+comparison to a verified renovation receipt between its two windows.
 
 Comparison method (per-depth stratified median): the verdict compares
 before and after medians separately at each review queue depth present in
@@ -270,6 +272,50 @@ def compare(before, after):
     return report
 
 
+def _verified_installation(record, report, sequence):
+    first, before_end = report["before"]["window"]
+    after_start, last = report["after"]["window"]
+    require(type(sequence) is int and 0 < first <= before_end < sequence < after_start <= last,
+            "renovation receipt must fall strictly between the comparison windows")
+    before_hash = report["before"].get("runtime_sha256")
+    after_hash = report["after"].get("runtime_sha256")
+    require(before_hash and after_hash and before_hash != after_hash,
+            "the comparison needs two distinct captured archives")
+
+    _, commits, _ = record._verified_state()
+    require(last <= len(commits), "verified journal does not cover the after window")
+    events = record._read_verified_commit_stream(commits, first - 1, last)
+    installation = None
+    for event_sequence, (_, event) in enumerate(events, first):
+        if event_sequence == sequence:
+            require(event["op"] == "renovation-install", "selected receipt is not a renovation install")
+            data = event["data"]
+            require((data["previous_runtime_sha256"], data["runtime_sha256"]) == (before_hash, after_hash),
+                    "captured archives differ from the recorded renovation transition")
+            installation = {"sequence": sequence, "proposal": data["proposal"],
+                            "before_runtime_sha256": before_hash, "after_runtime_sha256": after_hash}
+        elif event["op"] in {"renovation-install", "owner-migrate"}:
+            data = event["data"]
+            require(data["previous_runtime_sha256"] == data["runtime_sha256"],
+                    f"another runtime change at sequence {event_sequence} overlaps the comparison span")
+    require(installation is not None, "verified renovation receipt missing")
+    return installation
+
+
+def compare_installed(record, before, after, *, install_sequence):
+    """Compare trusted captures and require the recorded upgrade they straddle."""
+    report = compare(before, after)
+    try:
+        report["installation"] = _verified_installation(record, report, install_sequence)
+    except (OSError, ValueError) as error:
+        report["installation"] = None
+        reason = "the journal could not be read" if isinstance(error, OSError) else str(error)
+        report["missing"].append(f"unable to bind the renovation transition because {reason}")
+        if not any(report["safety"].values()):
+            report["verdict"] = "indeterminate"
+    return report
+
+
 def read_manifest(path):
     manifest = read_json(path)
     window = sequence_window(manifest["window"])
@@ -300,13 +346,23 @@ def main():
     paired = commands.add_parser("compare")
     paired.add_argument("before", type=Path)
     paired.add_argument("after", type=Path)
+    paired.add_argument("--repo", help="trusted checkout with the canonical journal")
+    paired.add_argument("--install-sequence", type=int, help="verified renovation-install sequence")
     args = parser.parse_args()
     try:
         if args.command == "journal":
             require(len(args.pages) <= MAX_PAGES, "too many journal pages")
             _, report = journal_runs([read_json(path) for path in args.pages], sequence_window(args.window))
         else:
-            report = compare(read_manifest(args.before), read_manifest(args.after))
+            require((args.repo is None) == (args.install_sequence is None),
+                    "--repo and --install-sequence must be used together")
+            before, after = read_manifest(args.before), read_manifest(args.after)
+            if args.repo is None:
+                report = compare(before, after)
+            else:
+                from house.record import Record
+                report = compare_installed(Record(args.repo, checkpoint_dir=None), before, after,
+                                           install_sequence=args.install_sequence)
     except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:
         parser.error(str(error))
     print(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
