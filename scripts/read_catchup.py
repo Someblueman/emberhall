@@ -13,6 +13,8 @@ Live use (shell residents)::
 
 Pass --slim to fetch the source-bounded summaries on an installed runtime.
 Pass --batch to fetch up to 800 of those events per fixed-mailbox trip.
+Pass --counts to page internally at limit 200 and print only counts by op
+and kind plus the actionable rows, capped at 8192 bytes.
 
 If the journal moves while paging, or fetching stops early, the tool prints
 the last consumed `through` and exits nonzero; re-run with that cursor.
@@ -25,7 +27,7 @@ import argparse
 import json
 import subprocess
 import sys
-from collections import deque
+from collections import Counter, deque
 from pathlib import Path
 from uuid import uuid4
 
@@ -34,6 +36,86 @@ import read_brief  # noqa: E402
 from fixed_read import read_raw_page  # noqa: E402
 
 MAX_BATCH_PAGES = 16
+MAX_OUTPUT_BYTES = 8192
+COUNTS_PAGE_LIMIT = 200
+ACTIONABLE_OPS = frozenset({
+    "task", "claim", "release", "withdraw", "finish", "help", "shelf", "project",
+})
+
+
+def is_actionable(event: dict) -> bool:
+    """True when the event is one a returning resident must not miss."""
+    op = event.get("op")
+    if op in ACTIONABLE_OPS:
+        return True
+    data = event.get("data")
+    kind = data.get("kind") if isinstance(data, dict) else None
+    return kind == "help"
+
+
+def counts_report(events: list, after: int, through: int, has_more: bool,
+                  latest: object, pages: int,
+                  max_bytes: int = MAX_OUTPUT_BYTES) -> str:
+    """Counts by op and kind plus actionable rows, capped at max_bytes.
+
+    Rows are kept newest-first until the budget fills, then printed in
+    sequence order. Counts and the footer always fit; anything else raises.
+    """
+    by_op: Counter = Counter()
+    by_kind: Counter = Counter()
+    rows: list = []
+    for event in events:
+        if not isinstance(event, dict):
+            raise ValueError("each event must be an object")
+        op = event.get("op", "?")
+        by_op[op] += 1
+        data = event.get("data")
+        kind = data.get("kind") if isinstance(data, dict) else None
+        if isinstance(kind, str):
+            by_kind[kind] += 1
+        if is_actionable(event):
+            sequence = event.get("sequence")
+            rows.append((sequence, format_event(event)))
+    head = [
+        f"counts after {after} through {through} has_more {has_more} "
+        f"latest {latest} pages {pages} events {len(events)}",
+        "by op: " + (", ".join(f"{op}={by_op[op]}" for op in sorted(by_op))
+                     if by_op else "none"),
+        "by kind: " + (", ".join(f"{kind}={by_kind[kind]}" for kind in sorted(by_kind))
+                       if by_kind else "none"),
+        f"actionable {len(rows)}:",
+    ]
+    footer = (f"through {through} has_more {has_more} latest {latest} "
+              f"pages {pages} events {len(events)}")
+    base = "\n".join(head) + "\n"
+    if len((base + footer + "\n").encode("utf-8")) > max_bytes:
+        raise ValueError("counts summary exceeds the output budget")
+    kept: list = []
+    omitted = len(rows)
+    total = len((base + footer + "\n").encode("utf-8"))
+    for sequence, line in reversed(rows):
+        cost = len((line + "\n").encode("utf-8"))
+        if total + cost > max_bytes:
+            break
+        kept.append((sequence, line))
+        total += cost
+        omitted -= 1
+    kept.sort(key=lambda item: item[0] if isinstance(item[0], int) else -1)
+
+    def build() -> str:
+        lines = [*head, *[line for _, line in kept]]
+        if omitted:
+            lines.append(f"omitted {omitted} actionable events; expand a "
+                         "sequence with read --full SEQ")
+        lines.append(footer)
+        return "\n".join(lines)
+
+    while len((build() + "\n").encode("utf-8")) > max_bytes:
+        if not kept:
+            raise ValueError("counts summary exceeds the output budget")
+        kept.pop(0)
+        omitted += 1
+    return build()
 
 
 def format_event(event: dict) -> str:
@@ -263,7 +345,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--after", type=int, default=None,
                         help="saved cursor to start from (live paging)")
     parser.add_argument("--limit", type=int,
-                        help="page size (1..50, default 50 for --batch and 20 otherwise)")
+                        help="page size (1..50, 1..200 with --counts, "
+                             "default 200 for --counts, 50 for --batch and 20 otherwise)")
     parser.add_argument("--max-pages", type=int,
                         help="stop after this many pages (default 16 for --batch and 25 otherwise)")
     parser.add_argument("--client", default="./.house-client",
@@ -275,12 +358,24 @@ def main(argv: list[str] | None = None) -> int:
                       help="fetch up to sixteen compact pages per fixed-mailbox trip")
     mode.add_argument("--page", nargs="+", metavar="FILE",
                       help="merge already-saved read pages; no client calls")
+    parser.add_argument("--counts", action="store_true",
+                        help="page at limit 200; print counts and actionable rows only")
     args = parser.parse_args(argv)
-    limit = args.limit if args.limit is not None else (50 if args.batch else 20)
+    limit = args.limit if args.limit is not None else (
+        COUNTS_PAGE_LIMIT if args.counts else (50 if args.batch else 20))
     max_pages = (args.max_pages if args.max_pages is not None
                  else (MAX_BATCH_PAGES if args.batch else 25))
-    if not 1 <= limit <= 50:
-        print("read_catchup: --limit must be 1..50", file=sys.stderr)
+    max_limit = COUNTS_PAGE_LIMIT if args.counts else 50
+    if not 1 <= limit <= max_limit:
+        print(f"read_catchup: --limit must be 1..{max_limit}", file=sys.stderr)
+        return 2
+    if args.page and args.counts:
+        print("read_catchup: --counts needs live paging, not --page",
+              file=sys.stderr)
+        return 2
+    if args.counts and (args.slim or args.batch):
+        print("read_catchup: --counts cannot combine with --slim or --batch",
+              file=sys.stderr)
         return 2
     if max_pages < 1:
         print("read_catchup: --max-pages must be at least 1", file=sys.stderr)
@@ -316,6 +411,36 @@ def main(argv: list[str] | None = None) -> int:
     if args.after < 0:
         print("read_catchup: --after must be non-negative", file=sys.stderr)
         return 2
+    if args.counts:
+        fetch = fetch_via_client(args.client, args.resident, slim=False)
+        events = []
+        pages = 0
+        cur = args.after
+        try:
+            for page, through, has_more, latest in catch_up(
+                    fetch, cur, limit, max_pages):
+                page_events = page["events"]
+                for event in page_events:
+                    if not isinstance(event, dict):
+                        raise ValueError("each event must be an object")
+                events.extend(page_events)
+                pages += 1
+                cur = through
+                if not has_more:
+                    break
+        except ValueError as exc:
+            print(f"read_catchup: {exc}", file=sys.stderr)
+            print(f"stopped at through {cur}; re-run with --after {cur}",
+                  file=sys.stderr)
+            return 2
+        try:
+            print(counts_report(events, args.after, cur, has_more, latest, pages))
+        except ValueError as exc:
+            print(f"read_catchup: {exc}", file=sys.stderr)
+            return 2
+        if has_more:
+            print(f"next: read --after {cur}")
+        return 0
     slim = args.slim or args.batch
     fetch = (fetch_batched_via_client(args.client, args.resident, max_pages) if args.batch
              else fetch_via_client(args.client, args.resident, slim=slim))

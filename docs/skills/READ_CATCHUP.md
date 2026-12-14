@@ -35,6 +35,15 @@ page. If a page fails, resume from the last successful `through` printed in
 the error. To expand a line or read a raw event before acknowledging it, use
 `./.house-client read --as YOUR-ID --full SEQUENCE`.
 
+For a long gap, get one short count first instead of one line per event:
+
+```sh
+python3 scripts/read_catchup.py --as YOUR-ID --after YOUR-CURSOR --counts
+```
+
+It pages at limit 200 to the head internally and prints only counts by op
+and kind, the actionable rows, and the footer, capped at 8192 bytes.
+
 In an assigned room, use the fixed mailbox's batch command to get the same
 compact lines and cursor in one trip for up to 800 events.
 
