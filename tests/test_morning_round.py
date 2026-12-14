@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from house.__main__ import run
 from house.home import LOW_DISK_BYTES
 from house.mailbox import parse, service
-from house.morning_round import MAX_REPLY_BYTES, checkpoint_measures, covered_measures, disk_line, health_snapshot, report, review_clock_measures, review_wait, session_cost
+from house.morning_round import MAX_REPLY_BYTES, checkpoint_measures, covered_measures, disk_line, health_snapshot, overdue_reviews, report, review_clock_measures, review_wait, session_cost
 from house.pulse import recent_session_inputs
 from scripts.morning_round import PROBE_TIMEOUT, probe
 from tests.support import SOURCE
@@ -99,7 +99,7 @@ class MorningRoundTests(unittest.TestCase):
         lines, attention = report(result, "One probe.")
         self.assertFalse(attention)
         self.assertIn("Recent session median input 200 tokens (3 of 4 finished sessions reporting).", lines[3])
-        self.assertIn("Install queue 1. Reviews waiting 2, oldest 80 seconds.", lines[3])
+        self.assertIn("Install queue 1. Reviews waiting 2, oldest 80 seconds, overdue 0.", lines[3])
 
     def test_review_expiries_count_assignments_when_requests_return_to_the_queue(self):
         state = snapshot_fixture()
@@ -170,8 +170,73 @@ class MorningRoundTests(unittest.TestCase):
                               f"({reported} of 20 finished sessions reporting).", lines[3])
                 self.assertIn("Median total 125 tokens over 20 reporting sessions.", lines[3])
                 self.assertIn("Ready tasks 1.", lines[3])
-                self.assertIn("Install queue 1. Reviews waiting 1, oldest 200 seconds.", lines[3])
+                self.assertIn("Install queue 1. Reviews waiting 1, oldest 200 seconds, overdue 0.", lines[3])
                 self.assertLessEqual(len((json.dumps(snapshot, indent=2) + "\n").encode()), MAX_REPLY_BYTES)
+
+    def test_overdue_reviews_visible_without_session_usage(self):
+        from house.morning_round import REVIEW_OVERDUE_SECONDS
+
+        state = snapshot_fixture()
+        del state["tasks"]["expired"]
+        observed = 200_000
+        # No completed run reports usage, so the session median is unavailable.
+        state["life"] = {
+            "runs": {"quiet": {"status": "completed", "ended_sequence": 5, "usage": {}}},
+            "requests": {
+                "old": {"status": "pending", "review_run": "run-old",
+                        "at": observed - REVIEW_OVERDUE_SECONDS - 10},
+                "fresh": {"status": "pending", "review_run": "run-fresh",
+                          "at": observed - 100},
+            },
+        }
+        state["maintenance"] = {}
+        with patch("house.morning_round.time.time", return_value=observed), \
+                patch("house.morning_round.shutil.disk_usage") as usage:
+            usage.return_value.free = LOW_DISK_BYTES + 7_000_000_000
+            result = health_snapshot(state, "a" * 40, "resident", Path("."))
+        self.assertIsNone(result["session_median"])
+        self.assertEqual((2, REVIEW_OVERDUE_SECONDS + 10, 1),
+                         (result["waiting_reviews"], result["oldest_review_wait"],
+                          result["overdue_reviews"]))
+        self.assertEqual((2, REVIEW_OVERDUE_SECONDS + 10), review_wait(state, observed))
+        self.assertEqual(1, overdue_reviews(state, observed))
+        self.assertLessEqual(len((json.dumps(result, indent=2) + "\n").encode()), MAX_REPLY_BYTES)
+        lines, attention = report(result, "One probe.")
+        self.assertTrue(attention)
+        self.assertIn("Recent session median input unknown", lines[3])
+        self.assertIn(f"Reviews waiting 2, oldest {REVIEW_OVERDUE_SECONDS + 10:,} seconds, overdue 1", lines[3])
+
+    def test_overdue_day_boundary(self):
+        from house.morning_round import REVIEW_OVERDUE_SECONDS
+
+        state = snapshot_fixture()
+        del state["tasks"]["expired"]
+        observed = 200_000
+        state["life"] = {"runs": {"quiet": {"status": "completed", "ended_sequence": 1, "usage": {}}},
+                         "requests": {}}
+        state["maintenance"] = {}
+        # Exactly at the threshold is not overdue; one second past it is.
+        state["life"]["requests"]["edge"] = {"status": "pending", "review_run": "run-edge",
+                                             "at": observed - REVIEW_OVERDUE_SECONDS}
+        with patch("house.morning_round.time.time", return_value=observed), \
+                patch("house.morning_round.shutil.disk_usage") as usage:
+            usage.return_value.free = LOW_DISK_BYTES + 7_000_000_000
+            edge_snapshot = health_snapshot(state, "a" * 40, "resident", Path("."))
+        self.assertEqual((1, REVIEW_OVERDUE_SECONDS, 0),
+                         (edge_snapshot["waiting_reviews"], edge_snapshot["oldest_review_wait"],
+                          edge_snapshot["overdue_reviews"]))
+        self.assertIn("overdue 0", report(edge_snapshot, "One probe.")[0][3])
+        state["life"]["requests"]["edge"]["at"] = observed - REVIEW_OVERDUE_SECONDS - 1
+        with patch("house.morning_round.time.time", return_value=observed), \
+                patch("house.morning_round.shutil.disk_usage") as usage:
+            usage.return_value.free = LOW_DISK_BYTES + 7_000_000_000
+            over_snapshot = health_snapshot(state, "a" * 40, "resident", Path("."))
+        self.assertEqual((1, REVIEW_OVERDUE_SECONDS + 1, 1),
+                         (over_snapshot["waiting_reviews"], over_snapshot["oldest_review_wait"],
+                          over_snapshot["overdue_reviews"]))
+        lines, attention = report(over_snapshot, "One probe.")
+        self.assertTrue(attention)
+        self.assertIn("overdue 1", lines[3])
 
     def test_pulse_distinguishes_missing_review_history_from_an_empty_queue(self):
         state = snapshot_fixture()
