@@ -108,8 +108,10 @@ def _effective_expiry(state: dict, project: dict) -> float:
     return expiry
 
 
-def _idea_expiry_between(state: dict | None, start_at: float, end_at: float) -> list[str]:
-    """Find kept shelf ideas whose eligibility changes between two journal timestamps."""
+def _idea_expiry_between(
+    state: dict | None, start_at: float, end_at: float, *, candidates: list[str] | None = None
+) -> list[str]:
+    """Find unfrozen shelf ideas whose deadlines fall in the interval."""
     if not isinstance(state, dict) or end_at <= start_at:
         return []
     shelf = state.get("shelf")
@@ -121,14 +123,65 @@ def _idea_expiry_between(state: dict | None, start_at: float, end_at: float) -> 
         if isinstance(choice, dict) and choice.get("status") == "open"
         for idea_key in choice.get("candidates", ())
     }
+    ideas = shelf.get("ideas", {})
+    keys = ideas if candidates is None else candidates
     expired = []
-    for key, idea in shelf.get("ideas", {}).items():
+    for key in keys:
+        idea = ideas[key]
         if not isinstance(idea, dict) or idea.get("status") != "shelved" or key in frozen:
             continue
         due = shelf_model.brief_due(state, idea)
         if _finite_number(due) and start_at < float(due) <= end_at:
             expired.append(key)
     return sorted(expired)
+
+
+class _Bench:
+    def __init__(self) -> None:
+        self.at: float | None = None
+        self.kept: list[str] = []
+        self.total = 0.0
+        self.continuous = 0.0
+        self.longest = 0.0
+        self.uncertainty: list[str] = []
+
+    def advance(self, state: dict | None, at: float | None, seq: int) -> None:
+        if at is None or (self.at is not None and at < self.at):
+            self.uncertainty.append(f"invalid journal timestamp at sequence {seq}")
+            return
+        if self.at is None or state is None:
+            return
+
+        shortfall_at = self.at
+        if len(self.kept) >= BENCH_TARGET:
+            self.continuous = 0.0
+            expired = _idea_expiry_between(state, self.at, at, candidates=self.kept)
+            allowed_expiries = len(self.kept) - BENCH_TARGET
+            if len(expired) <= allowed_expiries:
+                return
+            # The bench crosses the threshold only once before the next event.
+            ideas = state["shelf"]["ideas"]
+            deadlines = sorted(shelf_model.brief_due(state, ideas[key]) for key in expired)
+            shortfall_at = deadlines[allowed_expiries]
+
+        seconds = at - shortfall_at
+        self.total += seconds
+        self.continuous += seconds
+        self.longest = max(self.longest, self.continuous)
+
+    def observe(self, state: dict, at: float) -> None:
+        self.at = at
+        self.kept = covered_research.kept_house_candidates(state, state.get("shelf", {}), at)
+
+    def report(self) -> dict:
+        return {
+            "observed": True,
+            "complete": not self.uncertainty,
+            "uncertainty": self.uncertainty,
+            "seconds_below_two": round(self.total, 3),
+            "max_continuous_seconds_below_two": round(self.longest, 3),
+            "exceeded_backstop": self.longest > BACKSTOP_SECONDS if not self.uncertainty else None,
+        }
 
 
 def _demand_sample(state: dict, at: float, seq: int, after_start: int) -> dict | None:
@@ -159,11 +212,7 @@ def _replay_windows_single_pass(
         name: {"started": None, "closed": None, "end_at": None, "expiry": None}
         for name in windows
     }
-    bench_acc: dict[str, dict] = {
-        name: {"below_total": 0.0, "below_current": 0.0, "below_max": 0.0,
-               "prev_at": None, "prev_below": None, "uncertain": []}
-        for name in windows
-    }
+    benches = {name: _Bench() for name in windows}
     demand_window = windows.get("after") if after_demand is not None else None
     last_release_at = None
     previous_at = None
@@ -196,24 +245,10 @@ def _replay_windows_single_pass(
             if reservation_expiry is not None and previous_at < reservation_expiry < at:
                 demand_sample = _demand_sample(state, reservation_expiry, seq - 1, demand_window[0])
 
-        # Accumulate bench duration before applying the event at `seq`.
+        # The previous shelf state supplies the deadlines up to this event.
         for name, (start_seq, end_seq) in windows.items():
-            if start_seq < seq <= end_seq and at is not None:
-                acc = bench_acc[name]
-                if acc["prev_at"] is not None and acc["prev_below"] is not None:
-                    expired = _idea_expiry_between(state, acc["prev_at"], at)
-                    if expired:
-                        acc["uncertain"].append(
-                            f"idea expiry between journal events {seq - 1} and {seq}: {', '.join(expired)}"
-                        )
-                    dt = max(0.0, at - acc["prev_at"])
-                    if acc["prev_below"]:
-                        acc["below_total"] += dt
-                        acc["below_current"] += dt
-                        if acc["below_current"] > acc["below_max"]:
-                            acc["below_max"] = acc["below_current"]
-                    else:
-                        acc["below_current"] = 0.0
+            if start_seq <= seq <= end_seq:
+                benches[name].advance(state, at, seq)
 
         state = record_mod.apply_event(state, event, prior_events=prior)
         prior.append(event)
@@ -232,9 +267,7 @@ def _replay_windows_single_pass(
             if not (start_seq <= seq <= end_seq):
                 continue
             if at is not None:
-                kept_count = len(covered_research.kept_house_candidates(state, shelf, at))
-                bench_acc[name]["prev_below"] = kept_count < BENCH_TARGET
-                bench_acc[name]["prev_at"] = at
+                benches[name].observe(state, at)
 
             if activity[name] is not None:
                 continue
@@ -339,15 +372,7 @@ def _replay_windows_single_pass(
         start_at, _end_at, duration_seconds = _window_times(by_seq, start_seq, end_seq)
         final_activity[name]["window_start_at"] = start_at
         final_activity[name]["duration_seconds"] = duration_seconds
-        acc = bench_acc[name]
-        final_bench[name] = {
-            "observed": True,
-            "complete": not acc["uncertain"],
-            "uncertainty": acc["uncertain"],
-            "seconds_below_two": round(acc["below_total"], 3),
-            "max_continuous_seconds_below_two": round(acc["below_max"], 3),
-            "exceeded_backstop": acc["below_max"] > BACKSTOP_SECONDS if not acc["uncertain"] else None,
-        }
+        final_bench[name] = benches[name].report()
     if after_demand is not None and demand_window is not None:
         after_demand.update(
             status="observed" if demand_sample is not None else "not_observed",
@@ -649,45 +674,20 @@ def _measure_bench_from_events(
     """Replay full journal events to measure exact time below the two-idea house bench."""
     state: dict | None = None
     prior: list[dict] = []
-    below_total = 0.0
-    below_current = 0.0
-    below_max = 0.0
-    prev_at: float | None = None
-    prev_below: bool | None = None
-    uncertainty: list[str] = []
+    bench = _Bench()
 
     for seq in range(1, end_seq + 1):
         event = by_seq[seq]
-        at = float(event["at"])
-        if seq > start_seq and prev_at is not None and prev_below is not None:
-            expired = _idea_expiry_between(state, prev_at, at)
-            if expired:
-                uncertainty.append(
-                    f"idea expiry between journal events {seq - 1} and {seq}: {', '.join(expired)}"
-                )
-            dt = max(0.0, at - prev_at)
-            if prev_below:
-                below_total += dt
-                below_current += dt
-                if below_current > below_max:
-                    below_max = below_current
-            else:
-                below_current = 0.0
+        at_raw = event.get("at")
+        at = float(at_raw) if _finite_number(at_raw) else None
+        if seq >= start_seq:
+            bench.advance(state, at, seq)
         state = record_mod.apply_event(state, event, prior_events=prior)
         prior.append(event)
-        if seq >= start_seq:
-            kept_count = len(covered_research.kept_house_candidates(state, state["shelf"], at))
-            prev_below = kept_count < BENCH_TARGET
-            prev_at = at
+        if seq >= start_seq and at is not None:
+            bench.observe(state, at)
 
-    return {
-        "observed": True,
-        "complete": not uncertainty,
-        "uncertainty": uncertainty,
-        "seconds_below_two": round(below_total, 3),
-        "max_continuous_seconds_below_two": round(below_max, 3),
-        "exceeded_backstop": below_max > BACKSTOP_SECONDS if not uncertainty else None,
-    }
+    return bench.report()
 
 
 def measure_window(

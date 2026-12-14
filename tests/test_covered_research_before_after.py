@@ -485,33 +485,53 @@ class SavingsMetricsAndGateTests(unittest.TestCase):
         self.assertEqual(report["gate"]["status"], "not_met")
         self.assertFalse(report["gate"]["met"])
 
-    def test_idea_expiry_between_events_makes_backstop_uncertain(self):
-        state = _snapshot_state(started_seq=50, snapshot_seq=300)
-        idea = {
-            "status": "shelved", "shelved_at": 1_000.0,
-            "scale": "house", "history": [],
-        }
-        # The no-brief deadline falls strictly between the observed timestamps.
-        since = shelf.open_since(state)  # keep fixture's migration basis explicit
-        self.assertIsNotNone(since)
-        idea["shelved_at"] = float(since)
-        state["shelf"]["ideas"]["expires-between-events"] = idea
-        expiry = shelf.brief_due(state, idea)
-        self.assertIsNotNone(expiry)
-        found = meter._idea_expiry_between(state, float(expiry) - 10, float(expiry) + 10)
-        self.assertEqual(found, ["expires-between-events"])
-
+    def _bench_reports(self, state, *times):
         events = {
-            1: {"sequence": 1, "op": "found", "at": float(expiry) - 10},
-            2: {"sequence": 2, "op": "say", "at": float(expiry) + 10},
+            seq: {"sequence": seq, "op": "found" if seq == 1 else "say", "at": at}
+            for seq, at in enumerate(times, start=1)
         }
-        with patch.object(meter.record_mod, "apply_event", return_value=state), patch.object(
-            meter.covered_research, "kept_house_candidates", side_effect=[["a", "b"], ["a"]]
-        ):
-            _, bench = meter._replay_windows_single_pass(events, "active-house-proj", {"after": (1, 2)})
-        self.assertFalse(bench["after"]["complete"])
-        self.assertIsNone(bench["after"]["exceeded_backstop"])
-        self.assertIn("idea expiry between journal events", bench["after"]["uncertainty"][0])
+        window = (1, len(events))
+        with patch.object(meter.record_mod, "apply_event", return_value=state):
+            _, bench = meter._replay_windows_single_pass(events, "active-house-proj", {"after": window})
+            standalone = covered_research_windows._measure_bench_from_events(events, *window)
+        self.assertEqual(bench["after"], standalone)
+        return standalone
+
+    def test_kept_idea_expiry_counts_exact_time_below_the_backstop(self):
+        state = _snapshot_state(deadline=300_000.0)
+        # Before house-improvement filtering, a checked brief without a worth
+        # field could still count until its deadline.
+        del state["maintenance"]["migrations"][shelf.HOUSE_IMPROVES]
+        for index, key in enumerate(("first", "second")):
+            _add_kept_house_idea(state, key, shelved_seq=40 + index, shelved_at=4000.0 + 10 * index,
+                                 keep_seqs=(42, 43, 44))
+            del state["shelf"]["ideas"][key]["brief"]["worth"]
+        expiry = shelf.brief_due(state, state["shelf"]["ideas"]["second"])
+        self.assertEqual(len(covered_research.kept_house_candidates(state, state["shelf"], expiry - 20)), 3)
+        for duration in (1799, 1800, 1801):
+            with self.subTest(duration=duration):
+                bench = self._bench_reports(state, expiry - 20, expiry + 500, expiry + duration)
+                self.assertTrue(bench["complete"])
+                self.assertEqual(bench["seconds_below_two"], duration)
+                self.assertEqual(bench["max_continuous_seconds_below_two"], duration)
+                self.assertEqual(bench["exceeded_backstop"], duration > 1800)
+
+    def test_frozen_and_unkept_expiry_leave_the_bench_full(self):
+        state = _snapshot_state(deadline=300_000.0)
+        del state["maintenance"]["migrations"][shelf.HOUSE_IMPROVES]
+        _add_kept_house_idea(state, "frozen", shelved_seq=40, shelved_at=4000.0, keep_seqs=(41, 42, 43))
+        frozen = state["shelf"]["ideas"]["frozen"]
+        del frozen["brief"]["worth"]
+        state["shelf"]["choices"]["open-choice"] = {"status": "open", "candidates": ["frozen"]}
+        expiry = shelf.brief_due(state, frozen)
+        unkept = {"status": "shelved", "shelved_at": expiry - shelf.UNASKED_SECONDS,
+                  "scale": "small", "history": []}
+        state["shelf"]["ideas"]["unkept"] = unkept
+        self.assertEqual(shelf.brief_due(state, unkept), expiry)
+        bench = self._bench_reports(state, expiry - 10, expiry + 1801)
+        self.assertTrue(bench["complete"])
+        self.assertEqual(bench["seconds_below_two"], 0)
+        self.assertFalse(bench["exceeded_backstop"])
 
 
 class DisposableReplayAndCLITests(HouseCase):
