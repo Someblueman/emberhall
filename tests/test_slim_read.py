@@ -79,6 +79,31 @@ class SlimReadTests(HouseCase):
                 self.assertIn(message, self.cli(*args, success=False))
         self.assertEqual(self.record.read(), before)
 
+    def test_slim_default_page_is_100_events_while_raw_stays_50(self):
+        for index in range(150):
+            self.record.append('say', 'bob', {'text': f'Note {index}. ' + 'y' * 400})
+        slim = self.cli('read', '--as', 'alice', '--after', '0', '--slim')
+        self.assertEqual(len(slim['lines']), 100)
+        self.assertEqual(slim['cursor']['event_count'], 100)
+        self.assertTrue(slim['cursor']['has_more'])
+        self.assertIn('--limit 100 --slim', slim['next'])
+        raw = self.cli('read', '--as', 'alice', '--after', '0')
+        self.assertEqual(len(raw['events']), 50)
+        self.assertTrue(raw['has_more'])
+        explicit = self.cli('read', '--as', 'alice', '--after', '0', '--limit', '7', '--slim')
+        self.assertEqual(len(explicit['lines']), 7)
+
+    def test_slim_lines_are_capped_at_140_characters(self):
+        self.record.append('learn', 'bob',
+                           {'lesson': 'a-very-long-lesson-name-' + 'x' * 60,
+                            'key': 'cap-probe', 'evidence': 'z' * 300,
+                            'claim': 'y' * 300})
+        slim = self.cli('read', '--as', 'alice', '--after', '0', '--limit', '50', '--slim')
+        for line in slim['lines']:
+            self.assertLessEqual(len(line), 140)
+        capped = [line for line in slim['lines'] if '(+more; read --full' in line]
+        self.assertTrue(capped)
+
     def _exchange(self, data, request='slim-request'):
         from house import custodian
         state = self.record.read_state()

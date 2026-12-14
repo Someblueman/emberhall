@@ -476,6 +476,8 @@ def build_wake_snapshot(
 
 SLIM_DETAIL_LIMIT = 90
 
+SLIM_LINE_LIMIT = 140
+
 
 def _slim_detail(detail: str, sequence: int) -> str:
     """Collapse one detail to one short line, capping at about 90 characters.
@@ -508,7 +510,11 @@ def slim_lines(payload: Any) -> dict[str, Any]:
                 parts.append(f"{key}={summary[key]}")
         if summary.get("detail"):
             parts.append(_slim_detail(summary["detail"], summary["sequence"]))
-        lines.append(" | ".join(parts))
+        line = " | ".join(parts)
+        if len(line) > SLIM_LINE_LIMIT:
+            marker = f"... (+more; read --full {summary['sequence']})"
+            line = line[:SLIM_LINE_LIMIT - len(marker)].rstrip() + marker
+        lines.append(line)
     return {
         "cursor": cursor,
         "lines": lines,
