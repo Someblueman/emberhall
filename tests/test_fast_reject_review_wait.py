@@ -115,6 +115,20 @@ class ReviewWaitTest(unittest.TestCase):
                          "observed_under_120_seconds": True,
                          "observed_at_least_75_percent_lower": True})
 
+    def test_comparison_requires_a_matching_receipt_for_each_rejection(self):
+        self.start("old")
+        old_end = self.reject("old", wait=500)
+        new_start = self.start("new")
+        new_end = self.reject("new", wait=100, receipt_actor="someone-else")
+
+        before = measure(self.events, (1, old_end), 1)
+        after = measure(self.events, (new_start, new_end), 1)
+        self.assertTrue(after["cohort_complete"])
+        self.assertEqual(after["outcomes"], {"rejected": 1})
+        self.assertEqual(after["matched_rejection_receipts"], 0)
+        self.assertEqual(after["median_reject_nonvoluntary_mailbox_seconds"], 100)
+        self.assertIsNone(comparison(before, after))
+
     def test_explicit_request_wait_uses_the_whole_cohort_and_keeps_incomplete_requests_visible(self):
         self.start("rejected")
         self.reject("rejected", wait=70, **self.rejection_timing(seconds=10, successful=1))
