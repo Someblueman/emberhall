@@ -9,11 +9,10 @@ Trace batches may carry runtime provenance stamped by the coordinator at startup
 observed archive and reports which binding produced the timings, so a source-tree
 disposable coordinator is never mistaken for the executing archive.
 
-Private mailbox receipts under the observed process's private directory are joined
-to mailbox.service spans and exported as bounded timing aggregates only. Request
-keys, run identifiers, command arguments and filesystem paths never appear in a
-Capture. Receipts that fall outside the captured tick window - including retained
-historical run directories - are counted, never joined and never rejected.
+Private mailbox receipts are joined to mailbox.service spans and exported as
+bounded timing aggregates. Receipts outside the captured tick window are only
+counted. Review admission observations retain the run and journal sequence for
+the trusted host's journal join.
 """
 from dataclasses import dataclass
 import hashlib
@@ -23,7 +22,7 @@ import re
 import statistics
 import stat
 
-from house.service_trace import MAX_BYTES, RUNTIME_BINDINGS, SLOTS
+from house.service_trace import MAX_BYTES, MAX_SPANS, RUNTIME_BINDINGS, SLOTS
 from scripts.mailbox_attributable_comparison import counter, require, validate_batches
 
 TOLERANCE = 0.001
@@ -85,6 +84,13 @@ class ReviewPhases:
 
 
 @dataclass(frozen=True)
+class ReviewAdmission:
+    sequence: int
+    run: str
+    readable: bool
+
+
+@dataclass(frozen=True)
 class Capture:
     process: Process
     elapsed: tuple[float, ...]
@@ -95,6 +101,7 @@ class Capture:
     runtime_embedded: bool
     receipts: ReceiptTiming
     review_phases: tuple[ReviewPhases, ...] | None = None
+    review_admissions: tuple[ReviewAdmission, ...] | None = None
 
     def review_tick_rows(self, depth_at=None):
         """Use the verified queue depth at the entry to each review phase.
@@ -133,6 +140,30 @@ def _review_phases(batches):
         samples.append(ReviewPhases(batch["tick"], review["wall_start"],
                                     review["elapsed"], admission["elapsed"], depth))
     return tuple(samples)
+
+
+def _review_admissions(batches):
+    rows = []
+    observed = False
+    for batch in batches:
+        admission_phases = [span for span in batch["spans"]
+                            if span["phase"] == "admission" and span["parent"] == 0]
+        for span in batch["spans"]:
+            if "review_admissions" not in span:
+                continue
+            require(len(admission_phases) == 1 and span is admission_phases[0],
+                    "review admissions must belong to the tick's admission phase")
+            entries = span["review_admissions"]
+            require(isinstance(entries, list) and len(entries) <= MAX_SPANS,
+                    "invalid review admission observations")
+            observed = True
+            for entry in entries:
+                require(isinstance(entry, dict) and entry.keys() == {"sequence", "run", "readable"}
+                        and type(entry["sequence"]) is int and entry["sequence"] > 0
+                        and isinstance(entry["run"], str) and RUN_NAME.fullmatch(entry["run"])
+                        and type(entry["readable"]) is bool, "invalid review admission observation")
+                rows.append(ReviewAdmission(**entry))
+    return tuple(rows) if observed else None
 
 
 def read_slot(directory, tick):
@@ -397,7 +428,7 @@ def capture(observe_process, expected_archive, first_tick, last_tick, *, observe
     return Capture(before, tuple(row["spans"][0]["elapsed"] for row in ordered),
                    tuple(row["spans"][0]["record_work"]["replay_apply_attempts"]
                          for row in ordered), workload, before.runtime_sha256,
-                   runtime_binding, embedded, timing, _review_phases(ordered))
+                   runtime_binding, embedded, timing, _review_phases(ordered), _review_admissions(ordered))
 
 
 def compare(baseline, candidate):
