@@ -10,7 +10,7 @@ from house.service_trace import SLOTS
 from scripts.mailbox_installed_capture import Process, capture
 from scripts.review_queue_live_comparison import phase_samples
 from scripts.review_queue_safety_window import export_safety_window
-from scripts.review_queue_trace_retention import load_chunks, retain_chunk
+from scripts.review_queue_trace_retention import collect_chunks, load_chunks, retain_chunk
 from tests.test_review_queue_safety_window import ARCHIVE, REVIEWER, SECOND_REVIEWER, journal
 
 
@@ -56,6 +56,66 @@ class ReviewTraceRetentionTests(unittest.TestCase):
     def retain(self, first, last=None, observer=None, archive=ARCHIVE):
         return retain_chunk(self.destination, observer or (lambda: self.process),
                             archive, first, first if last is None else last)
+
+    def collect(self, first, last, **options):
+        return collect_chunks(self.destination, lambda: self.process, ARCHIVE, first, last, **options)
+
+    def test_one_collection_keeps_twenty_four_ticks_across_rotation(self):
+        now = 0
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+            self.write_tick(int(now))
+
+        refs = list(self.collect(1, 24, timeout=30, clock=lambda: now, sleep=advance))
+        self.assertEqual(now, 24)
+        self.assertEqual(len(refs), 3)
+        captures = load_chunks(refs, ARCHIVE, 1, 24)
+        self.assertEqual([row["tick"] for sample in captures for row in sample.review_tick_rows()],
+                         list(range(1, 25)))
+        with self.assertRaisesRegex(ValueError, "missing or rotated"):
+            capture(lambda: self.process, ARCHIVE, 1, 8)
+
+    def test_collection_stops_on_rotation_or_restart_and_preserves_prior_chunk(self):
+        for interruption in ("rotation", "restart"):
+            with self.subTest(interruption=interruption):
+                original_process = self.process
+                for tick in range(1, 9):
+                    self.write_tick(tick)
+                chunks = self.collect(1, 16, timeout=30, clock=lambda: 0)
+                first = next(chunks)
+                if interruption == "rotation":
+                    self.write_tick(25)
+                    error = "rotated before"
+                else:
+                    self.process = replace(self.process, pid=456)
+                    error = "coordinator changed"
+                with self.assertRaisesRegex(ValueError, error):
+                    next(chunks)
+                sample, = load_chunks([first], ARCHIVE, 1, 8)
+                self.assertEqual(sample.review_tick_rows()[-1]["tick"], 8)
+                self.assertEqual(list(self.destination.iterdir()), [first.path])
+                self.process = original_process
+
+    def test_collection_waits_for_a_partial_slot_and_honors_the_deadline(self):
+        slot = self.process.private / "coordinator-phases-0.json"
+        slot.write_text('{"tick":')
+        slot.chmod(0o600)
+        now = 0
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+            if now == 1:
+                self.write_tick(1)
+
+        refs = list(self.collect(1, 1, timeout=2, clock=lambda: now, sleep=advance))
+        self.assertEqual(len(refs), 1)
+        with self.assertRaisesRegex(ValueError, "timed out"):
+            list(self.collect(2, 2, timeout=.25, clock=lambda: now, sleep=advance))
+        self.assertEqual(now, 1.25)
+        self.assertEqual(list(self.destination.iterdir()), [refs[0].path])
 
     def test_more_than_a_ring_survives_rotation_for_phase_and_safety_exports(self):
         for tick in range(1, 25):

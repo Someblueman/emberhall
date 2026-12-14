@@ -1,5 +1,6 @@
 """Retain verified review traces on the coordinator host before rotation."""
 
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 import hashlib
 import json
@@ -8,6 +9,7 @@ from pathlib import Path
 import re
 import stat
 from tempfile import NamedTemporaryFile
+import time
 
 from house.service_trace import SLOTS
 from scripts.mailbox_attributable_comparison import validate_batches
@@ -41,24 +43,35 @@ def _interval(first, last):
             "expected inclusive positive tick bounds")
 
 
-def _capture_trace(observe_process, archive, first, last):
-    require(last - first < SLOTS, "requested ticks exceed ring capacity")
+def _observe_archive(observe_process, archive):
     process = observe_process()
     require(isinstance(process, Process) and type(process.pid) is int and process.pid > 0
             and is_number(process.started_at) and process.started_at > 0
             and isinstance(archive, str) and re.fullmatch(r"[0-9a-f]{64}", archive)
             and process.runtime_sha256 == archive, "running archive identity mismatch")
-    ticks = range(first, last + 1)
+    return process
+
+
+@contextmanager
+def _trace_directory(process):
     directory = os.open(process.private, DIR_FLAGS)
     try:
         info = os.fstat(directory)
         require(info.st_uid == os.geteuid() and not info.st_mode & 0o077,
                 "trace directory is not private")
+        yield directory
+    finally:
+        os.close(directory)
+
+
+def _capture_trace(observe_process, archive, first, last):
+    require(last - first < SLOTS, "requested ticks exceed ring capacity")
+    process = _observe_archive(observe_process, archive)
+    ticks = range(first, last + 1)
+    with _trace_directory(process) as directory:
         raw = tuple(read_slot(directory, tick) for tick in ticks)
         require(raw == tuple(read_slot(directory, tick) for tick in ticks),
                 "trace changed during capture")
-    finally:
-        os.close(directory)
     require(observe_process() == process, "running coordinator changed during capture")
 
     batches = [json.loads(data) for data in raw]
@@ -124,6 +137,56 @@ def retain_chunk(destination, observe_process, archive, first_tick, last_tick):
     data = json.dumps(body, separators=(",", ":"), allow_nan=False).encode()
     require(len(data) <= MAX_CHUNK_BYTES, "retained trace chunk exceeds its byte limit")
     return _publish(Path(destination), f"review-ticks-{first_tick}-{last_tick}.json", data)
+
+
+def _slot_tick(directory, tick, process):
+    try:
+        row = json.loads(read_slot(directory, tick))
+    except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
+        # The coordinator may still be writing this slot.
+        return 0
+    if (isinstance(row, dict) and row.get("pid") == process.pid
+            and is_number(row.get("wall_start")) and row["wall_start"] >= process.started_at
+            and type(row.get("tick")) is int):
+        return row["tick"]
+    return 0
+
+
+def collect_chunks(destination, observe_process, archive, first_tick, last_tick, *,
+                   timeout, poll_seconds=1, clock=time.monotonic, sleep=time.sleep):
+    """Follow one live coordinator and yield each saved chunk in tick order.
+
+    The host pins the executing archive and selects the tick interval. Consume
+    this iterator as ticks finish. An interrupted collection leaves each chunk
+    already yielded available by its original path and digest.
+    """
+    _interval(first_tick, last_tick)
+    chunk_size = SLOTS // 2  # Leave half the ring for progress during capture.
+    require(last_tick - first_tick + 1 <= chunk_size * MAX_CHUNKS,
+            "requested interval exceeds the retained chunk limit")
+    require(is_number(timeout) and timeout > 0 and is_number(poll_seconds) and poll_seconds > 0,
+            "expected positive collection timeout and polling interval")
+    process = _observe_archive(observe_process, archive)
+    deadline = clock() + timeout
+
+    def observe_pinned():
+        require(observe_process() == process, "running coordinator changed during collection")
+        return process
+
+    for first in range(first_tick, last_tick + 1, chunk_size):
+        last = min(last_tick, first + chunk_size - 1)
+        while True:
+            observe_pinned()
+            require(clock() < deadline, f"timed out waiting for review ticks {first}–{last}")
+            with _trace_directory(process) as directory:
+                seen_last = _slot_tick(directory, last, process)
+                seen_first = _slot_tick(directory, first, process) if first != last else seen_last
+            require(seen_first <= first and seen_last <= last,
+                    f"review trace rotated before ticks {first}–{last} could be retained")
+            if seen_last == last:
+                break
+            sleep(max(0, min(poll_seconds, deadline - clock())))
+        yield retain_chunk(destination, observe_pinned, archive, first, last)
 
 
 def _load(chunk):
