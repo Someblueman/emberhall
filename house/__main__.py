@@ -376,7 +376,10 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             if len(page["events"]) != 1 or page["events"][0].get("sequence") != args.full:
                 raise ValueError("invalid full-event sequence")
             return {"sequence": args.full, "event": page["events"][0], "journal_head": head}
-        limit = 50 if args.limit is None else args.limit
+        if args.limit is None:
+            limit = 100 if (command == "read" and getattr(args, "slim", False)) else 50
+        else:
+            limit = args.limit
         if command == "digest":
             from .digest import build_digest, build_wake_snapshot
 
