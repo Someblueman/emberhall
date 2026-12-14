@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from house import council, home, life
 from house.record import Record
+from house.shelf_status import shelf_page
 from tests import test_council, test_explorer_dispatch, test_home
 from tests.support import HouseCase
 
@@ -54,6 +55,30 @@ class ExplorerRaceTests(HouseCase):
         demand = life.workload(self.record.read()[0], time.time())
         self.assertEqual(0, demand["explore_generation"])
         self.assertEqual(self.record.read()[0], Record(self.repo).read()[0])
+
+
+class ExplorerAssignmentTests(unittest.TestCase):
+    def test_house_assignment_shows_the_same_eligible_projects_as_the_shelf(self):
+        from tests.test_covered_research import build_state
+
+        state = build_state()
+        at = state["at"]
+        projects = state["shelf"]["projects"]
+        active = projects["house-proj-1"]
+        active["milestone"] = "Reduce repeated work.\n" + "More detail. " * 30
+        projects["expired-house"] = active | {"deadline": at}
+        projects["finished-house"] = active | {"status": "done"}
+        projects["outward-project"] = active | {"idea": "outward-idea", "slot": "small"}
+
+        def assignment_projects(at):
+            prompt = home.explorer_procedure_text(state, at=at)
+            return [json.loads(line) for line in prompt.splitlines() if line.startswith('{"covered_by":')]
+
+        visible = assignment_projects(at)
+        self.assertEqual(["house-proj-1"], [row["covered_by"] for row in visible])
+        self.assertEqual(shelf_page(state, "fixture", at=at)["covered_work_projects"], visible)
+        self.assertEqual(240, len(visible[0]["milestone"]))
+        self.assertEqual([], assignment_projects(active["deadline"]))
 
 
 @unittest.skipIf(os.environ.get("EMBERHALL_CANDIDATE_SANDBOX") == "1",

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import time
 
-from .covered_research import is_house_project
+from .covered_research import covered_work_projects
 
 STANDINGS = ("shelved", "graveyard", "project")
 
@@ -46,13 +46,6 @@ def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = N
     procedure = shelf_model.research_procedure(state, at)
     delay = procedure["covered_work_delay"]
     ideas = shelf.get("ideas", {})
-    covered_work_projects = [
-        {"covered_by": key, "title": ideas.get(project.get("idea"), {}).get("title", key),
-         "milestone": project.get("milestone", "")[:240]}
-        for key, project in sorted(shelf.get("projects", {}).items())
-        if (project.get("status") == "active" and is_house_project(shelf, project)
-            and at < shelf_model.project_expiry(state, project))
-    ]
     names = sorted(key for key, idea in ideas.items()
                    if (standing is None or idea.get("status") == standing)
                    and (scale is None or shelf_model.scale(idea) == scale))
@@ -71,7 +64,7 @@ def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = N
             delay is not None and delay["active"]
             and life.explorer_demand_without_covered_work_delay(state, at) is not None
         ),
-        "covered_work_projects": covered_work_projects,
+        "covered_work_projects": covered_work_projects(state, at),
         "procedure": procedure,
         "open_needs": _open_needs(shelf, shelf_model.PLAIN_MAXIMUM),
         "ideas": {key: _entry(ideas[key], shelf_model.scale) for key in shown},
