@@ -11,12 +11,14 @@ the real blocking lock and terminal replay. This is a fixture repair only.
 import fcntl
 import json
 import os
+import subprocess
 import time
 import unittest
 from unittest.mock import patch
 
 from house import home, mailbox_jobs, source_delivery
-from house.home_work import contribution, room
+from house.home_work import contribution, git, room
+from house.integrate import integrate
 from tests.test_mailbox import MailboxCase
 from house.home import Coordinator
 
@@ -49,17 +51,7 @@ class ContentionTests(MailboxCase):
 
     def waiting_worker_survives_requester_exit(self):
         author = 'contention-author'
-        self.record.append('life', 'watch-keeper', {'kind': 'run-start', 'run': author,
-            'resident': 'author', 'agent': 'codex', 'model': 'gpt-6.1-sol',
-            'source_head': self.base, 'workspace': 'residents/' + author,
-            'policy_revision': 'fixture', 'mode': 'work'})
-        self.record.append('arrive', 'author', {'name': 'Author'})
-        workspace = room(self.record, self.private, author, self.base)
-        (workspace / 'note.md').write_text('A contribution.\n')
-        (self.private / author).mkdir()
-        contribution(workspace, self.base, self.private / author / 'contribution.json', journal_artifacts={})
-        self.record.append('life', 'watch-keeper', {'kind': 'run-finish', 'run': author,
-            'outcome': 'success', 'exit_code': 0, 'usage': {}, 'elapsed_seconds': 1})
+        self.stopped_contribution(author)
         admitted = self.admission_runtime()
         argv = ['integrate', author, '--as', self.resident, '--reject', 'Retain this rejection.']
         with (self.private / 'integration.lock').open('a+b') as lock:
@@ -80,6 +72,54 @@ class ContentionTests(MailboxCase):
         self.assertEqual(mailbox_jobs.enqueue(self.record, self.run, argv, 'contention-request'), job)
         self.assertEqual(mailbox_jobs.result(self.record, job), result)
         self.assertFalse(source_delivery.integration_inflight(self.record, self.private))
+
+    def stopped_contribution(self, author):
+        self.record.append('life', 'watch-keeper', {'kind': 'run-start', 'run': author,
+            'resident': 'author', 'agent': 'codex', 'model': 'gpt-6.1-sol',
+            'source_head': self.base, 'workspace': 'residents/' + author,
+            'policy_revision': 'fixture', 'mode': 'work'})
+        self.record.append('arrive', author, {'name': author})
+        workspace = room(self.record, self.private, author, self.base)
+        (workspace / 'note.md').write_text('A contribution.\n')
+        (self.private / author).mkdir()
+        contribution(workspace, self.base, self.private / author / 'contribution.json', journal_artifacts={})
+        self.record.append('life', 'watch-keeper', {'kind': 'run-finish', 'run': author,
+            'outcome': 'success', 'exit_code': 0, 'usage': {}, 'elapsed_seconds': 1})
+
+    def test_other_rejection_finishes_inside_candidate_checks(self):
+        self.stopped_contribution('testing-author')
+        self.stopped_contribution('rejected-author')
+
+        def check(command, **kwargs):
+            with self.assertRaisesRegex(ValueError, 'reviewing this contribution'):
+                integrate(self.record, 'testing-author', self.resident, reject='Same contribution.')
+            result = integrate(self.record, 'rejected-author', self.resident, reject='Other contribution.')
+            self.assertEqual(result['status'], 'rejected')
+            self.assertTrue((self.private / 'rejected-author' / 'integration.json').is_file())
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch('house.integrate.check_plan', return_value=('fixture', [['check']])), \
+             patch('house.integrate.test_sandbox.run', side_effect=check) as checks:
+            result = integrate(self.record, 'testing-author', self.resident, publish=True)
+        checks.assert_called_once()
+        self.assertEqual(result['status'], 'integrated')
+
+    def test_source_move_during_checks_leaves_no_stale_decision(self):
+        self.stopped_contribution('testing-author')
+
+        def check(command, **kwargs):
+            git(self.repo, '-c', 'commit.gpgsign=false', '-c', 'user.name=Test',
+                '-c', 'user.email=test@local', 'commit', '--allow-empty', '-m', 'Move shared source')
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch('house.integrate.check_plan', return_value=('fixture', [['check']])), \
+             patch('house.integrate.test_sandbox.run', side_effect=check):
+            with self.assertRaisesRegex(ValueError, 'shared source changed during review; candidate retained'):
+                integrate(self.record, 'testing-author', self.resident, publish=True)
+        self.assertFalse((self.private / 'testing-author' / 'integration.json').exists())
+        self.assertEqual(len(list(self.private.glob('integration-*.tests.log'))), 1)
+        result = integrate(self.record, 'testing-author', self.resident, reject='Fresh decision.')
+        self.assertEqual(result['status'], 'rejected')
 
     def admission_runtime(self):
         # Observe admission in the real worker before ending its requester.

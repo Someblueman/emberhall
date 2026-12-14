@@ -916,8 +916,15 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
     # after that requester exits, just like an already-running acceptance test.
     job = bool(os.environ.get("EMBERHALL_ACTION_JOB"))
     source(record, run, actor, allow_absent_workspace=True)
-    with (private / "integration.lock").open("a+b") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | (0 if job else fcntl.LOCK_NB))
+    lock_mode = fcntl.LOCK_EX | (0 if job else fcntl.LOCK_NB)
+    with ((private / run / "decision.lock").open("a+b") as decision_lock,
+          (private / "integration.lock").open("a+b") as lock):
+        try:
+            mode = lock_mode if reject is None else fcntl.LOCK_EX | fcntl.LOCK_NB
+            fcntl.flock(decision_lock.fileno(), mode)
+        except BlockingIOError:
+            raise ValueError("another integration action is reviewing this contribution; retry after it finishes") from None
+        fcntl.flock(lock.fileno(), lock_mode)
         state = record.read_state()
         after_review = install_after_review(state)
         if after_review:
@@ -1024,6 +1031,10 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
             test_exit = 0
             timed_out = False
             log = candidate.parent / (candidate.name + ".tests.log")
+            prior_receipt = path.read_bytes() if path.exists() else None
+            # These checks touch only the disposable clone. Keep the contribution
+            # lock so an unrelated rejection can finish without racing this one.
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
             try:
                 with log.open("w") as output:
                     output.write("Acceptance scope: " + scope + "\n")
@@ -1039,6 +1050,15 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                 # error: record it so the review ends and can be retried.
                 timed_out = True
                 test_exit = 124
+            finally:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            if git(record.root, "rev-parse", "HEAD") != head:
+                raise ValueError("shared source changed during review; candidate retained")
+            if (path.read_bytes() if path.exists() else None) != prior_receipt:
+                raise ValueError("integration receipt changed during review; candidate retained")
+            _, current_report = source(record, run, actor, admitted=job)
+            if (current_report["base"], current_report["commit"]) != (report["base"], report["commit"]):
+                raise ValueError("contribution identity changed during review; candidate retained")
             actual_head = git(candidate, "rev-parse", "HEAD")
             dirty = bool(git(candidate, "status", "--porcelain", "--untracked-files=all"))
             unchanged = actual_head == receipt["candidate_head"] and not dirty

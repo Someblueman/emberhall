@@ -963,6 +963,54 @@ class CheckpointLaneTests(MailboxCase):
         self.assertEqual("checkpoint.lock", started["slot"])
         self.assertEqual("queued", mailbox_jobs.read(second)["status"])
 
+    def test_two_rejections_start_while_publish_holds_worker_slot(self):
+        publish = self.enqueue("publish", ["integrate", self.run, "--as", self.resident, "--publish"])
+        item = mailbox_jobs.read(publish)
+        item.update(status="running", started_at=time.time(), slot="worker.lock")
+        mailbox_jobs.write(publish, item)
+        rejects = [self.enqueue(f"reject-{index}",
+                   ["integrate", f"contribution-{index}", "--as", self.resident, "--reject", "No."])
+                   for index in range(3)]
+        item = mailbox_jobs.read(rejects[0])
+        item.update(status="running", started_at=time.time(), slot="worker-1.lock")
+        mailbox_jobs.write(rejects[0], item)
+        jobs_dir = self.private / "jobs"
+
+        with (jobs_dir / "worker.lock").open("a+b") as worker_lock, \
+             (jobs_dir / "worker-1.lock").open("a+b") as overflow_lock, \
+             patch.object(mailbox_jobs.subprocess, "Popen", return_value=Mock(pid=123)) as spawn:
+            fcntl.flock(worker_lock.fileno(), fcntl.LOCK_EX)
+            fcntl.flock(overflow_lock.fileno(), fcntl.LOCK_EX)
+            mailbox_jobs.tick(self.record)
+
+        spawn.assert_called_once()
+        self.assertEqual(mailbox_jobs.read(publish)["status"], "running")
+        jobs = [mailbox_jobs.read(path) for path in rejects]
+        self.assertCountEqual([job["status"] for job in jobs], ["running", "running", "queued"])
+        self.assertEqual({job["slot"] for job in jobs if job["status"] == "running"},
+                         {"worker-1.lock", "worker-2.lock"})
+
+    def test_same_contribution_rejection_waits_for_running_one(self):
+        first = self.enqueue("reject-a", ["integrate", "contribution-a", "--as", self.resident, "--reject", "No."])
+        item = mailbox_jobs.read(first)
+        item.update(status="running", started_at=time.time(), slot="worker.lock")
+        mailbox_jobs.write(first, item)
+        same = self.enqueue("reject-b", ["integrate", "contribution-a", "--as", self.resident, "--reject", "No."])
+        other = self.enqueue("reject-c", ["integrate", "contribution-b", "--as", self.resident, "--reject", "No."])
+        lock_path = self.private / "jobs" / "worker.lock"
+
+        with lock_path.open("a+b") as lock, \
+             patch.object(mailbox_jobs.subprocess, "Popen", return_value=Mock(pid=123)) as spawn:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            mailbox_jobs.tick(self.record)
+
+        spawn.assert_called_once()
+        self.assertEqual(mailbox_jobs.read(first)["status"], "running")
+        self.assertEqual(mailbox_jobs.read(same)["status"], "queued")
+        started = mailbox_jobs.read(other)
+        self.assertEqual("running", started["status"])
+        self.assertEqual("worker-1.lock", started["slot"])
+
     def test_checkpoint_blocks_sleep_and_legacy_install_drain(self):
         path = self.checkpoint("checkpoint-only")
         item = mailbox_jobs.read(path)
