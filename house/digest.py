@@ -270,8 +270,17 @@ def _summarize_event(ev: dict[str, Any], telemetry: tuple[str, dict[str, Any]] |
     return summary
 
 
-def build_digest(payloads: list[Any]) -> dict[str, Any]:
-    """Build a structured offline digest from one or more journal/read JSON payloads."""
+def build_digest(
+    payloads: list[Any],
+    *,
+    wake_snapshot: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a structured offline digest from one or more journal/read JSON payloads.
+
+    Offline callers pass only ``payloads`` and receive a pure projection of those
+    payloads with no journal or caller-frame inspection. Live CLI/mailbox callers
+    pass an explicit ``wake_snapshot`` built at the same verified journal head.
+    """
     events, cursor = _extract_events_and_meta(payloads)
 
     statements: list[dict[str, Any]] = []
@@ -316,7 +325,7 @@ def build_digest(payloads: list[Any]) -> dict[str, Any]:
     if cursor["gaps"]:
         limitations.append(f"Sequence gaps detected in supplied events: {cursor['gaps']}.")
 
-    return {
+    result: dict[str, Any] = {
         "cursor": cursor,
         "claims_and_tasks": claims_and_tasks,
         "project_choices": project_choices,
@@ -328,6 +337,141 @@ def build_digest(payloads: list[Any]) -> dict[str, Any]:
         "other_operations": other_operations,
         "limitations": limitations,
     }
+    if wake_snapshot is not None:
+        for section in ("ready", "projects", "help"):
+            if section in wake_snapshot:
+                result[section] = wake_snapshot[section]
+    return result
+
+
+WAKE_SNAPSHOT_MAX_BYTES = 4096
+WAKE_READY_LIMIT = 5
+WAKE_PROJECTS_LIMIT = 5
+WAKE_PROJECT_TASKS_LIMIT = 5
+WAKE_HELP_LIMIT = 5
+
+
+def _project_open_tasks(
+    tasks: dict[str, Any], project: str, at: float
+) -> tuple[list[dict[str, Any]], int]:
+    """Open and claimed tasks for one active project, with generation and expiry/ready flags."""
+    rows: list[dict[str, Any]] = []
+    for task_id, task in tasks.items():
+        if task.get("project") != project or task.get("status") not in ("open", "claimed"):
+            continue
+        claimed = task["status"] == "claimed"
+        until = task.get("until")
+        expired = bool(claimed and until is not None and until <= at)
+        rows.append({
+            "id": task_id,
+            "status": task["status"],
+            "generation": task["generation"],
+            "ready": bool(task.get("ready")),
+            "expired": expired,
+            "owner": task.get("owner"),
+        })
+    rows.sort(
+        key=lambda row: (
+            row["status"] == "claimed" and not row["expired"],
+            not row["ready"],
+            row["id"],
+        )
+    )
+    shown = rows[:WAKE_PROJECT_TASKS_LIMIT]
+    return shown, len(rows) - len(shown)
+
+
+def _wake_projects(
+    state: dict[str, Any], shelf: dict[str, Any], resident: str, at: float
+) -> list[dict[str, Any]]:
+    import shlex
+
+    from . import shelf as shelf_model
+    from .already_done import label
+
+    needs: dict[str, str] = {}
+    for key, need in sorted(shelf.get("needs", {}).items()):
+        if need.get("status") == "open":
+            needs.setdefault(need["for"], key)
+    tasks = state.get("tasks", {})
+    rows: list[dict[str, Any]] = []
+    for key in sorted(shelf_model.active_projects(shelf)):
+        project = shelf["projects"][key]
+        idea = project["idea"]
+        title = shelf.get("ideas", {}).get(idea, {}).get("title", idea)
+        open_tasks, open_tasks_remaining = _project_open_tasks(tasks, key, at)
+        row: dict[str, Any] = {
+            "id": key,
+            "title": label(title, 72),
+            "milestone": label(project["milestone"], 96),
+            "stage": project.get("stage", 0) + 1,
+            "stages": len(project.get("milestones", ())) or 1,
+            "open_tasks": open_tasks,
+            "open_tasks_remaining": open_tasks_remaining,
+            "next": shlex.join(["status", "--idea", idea, "--slim", "--as", resident]),
+        }
+        if key in needs:
+            row["waiting_on_need"] = needs[key]
+        rows.append(row)
+    return rows
+
+
+def build_wake_snapshot(
+    state: dict[str, Any],
+    resident: str,
+    *,
+    at: float | None = None,
+    max_bytes: int = WAKE_SNAPSHOT_MAX_BYTES,
+) -> dict[str, Any]:
+    """Build bounded ready/projects/help wake snapshot sections from one verified state."""
+    import time
+
+    from . import shelf as shelf_model
+    from .small_status import _help, _ready
+
+    observed_at = time.time() if at is None else at
+    shelf = state.get("shelf") or shelf_model.empty()
+    all_ready = _ready(state, shelf, resident, observed_at)
+    all_projects = _wake_projects(state, shelf, resident, observed_at)
+    all_help = _help(state, resident)
+
+    pending: dict[str, list[dict[str, Any]]] = {
+        "ready": all_ready[:WAKE_READY_LIMIT],
+        "projects": all_projects[:WAKE_PROJECTS_LIMIT],
+        "help": all_help[:WAKE_HELP_LIMIT],
+    }
+    snapshot: dict[str, dict[str, Any]] = {
+        "ready": {"rows": [], "remaining": len(all_ready)},
+        "projects": {"rows": [], "remaining": len(all_projects)},
+        "help": {"rows": [], "remaining": len(all_help)},
+    }
+
+    def fits() -> bool:
+        return len(json.dumps(snapshot, indent=2).encode("utf-8")) + 1 <= max_bytes
+
+    while pending:
+        for name in tuple(pending):
+            section = snapshot[name]
+            index = len(section["rows"])
+            if index >= len(pending[name]):
+                del pending[name]
+                continue
+            row = pending[name][index]
+            if name == "projects":
+                row = dict(row)
+                row["open_tasks"] = list(row["open_tasks"])
+            section["rows"].append(row)
+            section["remaining"] -= 1
+            if not fits():
+                if name == "projects":
+                    while row["open_tasks"] and not fits():
+                        row["open_tasks"].pop()
+                        row["open_tasks_remaining"] += 1
+                if not fits():
+                    section["rows"].pop()
+                    section["remaining"] += 1
+                    del pending[name]
+    return snapshot
 
 
 SLIM_DETAIL_LIMIT = 90
@@ -420,6 +564,83 @@ def _fmt_telemetry(items: list[dict[str, Any]], error_seqs: set[int]) -> list[st
     return lines
 
 
+def _fmt_ready(section: dict[str, Any]) -> list[str]:
+    rows = section.get("rows", ())
+    remaining = section.get("remaining", 0)
+    if not rows:
+        lines = ["- (none)"]
+    else:
+        lines = []
+        for row in rows:
+            owner = row.get("owner") or "unclaimed"
+            line = f"- `{row['id']}` (gen {row['generation']}, owner={owner})"
+            if row.get("work"):
+                line += f": {row['work']}"
+            lines.append(line)
+    if remaining:
+        lines.append(f"- ... and {remaining} more")
+    return lines
+
+
+def _fmt_projects(section: dict[str, Any]) -> list[str]:
+    rows = section.get("rows", ())
+    remaining = section.get("remaining", 0)
+    if not rows:
+        lines = ["- (none)"]
+    else:
+        lines = []
+        for row in rows:
+            header = f"- `{row['id']}` — {row['title']} (stage {row['stage']}/{row['stages']}): {row['milestone']}"
+            if row.get("waiting_on_need"):
+                header += f" [waiting on need: {row['waiting_on_need']}]"
+            lines.append(header)
+            open_tasks = row.get("open_tasks", ())
+            open_remaining = row.get("open_tasks_remaining", 0)
+            for task in open_tasks:
+                ready_flag = "yes" if task["ready"] else "no"
+                expired_flag = "yes" if task["expired"] else "no"
+                owner_part = f", owner={task['owner']}" if task.get("owner") else ""
+                lines.append(
+                    f"  - `{task['id']}` (gen {task['generation']}, {task['status']}, "
+                    f"ready={ready_flag}, expired={expired_flag}{owner_part})"
+                )
+            if open_remaining:
+                lines.append(f"  - ... and {open_remaining} more open task(s)")
+            elif not open_tasks:
+                lines.append("  - (no open tasks)")
+    if remaining:
+        lines.append(f"- ... and {remaining} more")
+    return lines
+
+
+def _fmt_help(section: dict[str, Any]) -> list[str]:
+    rows = section.get("rows", ())
+    remaining = section.get("remaining", 0)
+    if not rows:
+        lines = ["- (none)"]
+    else:
+        lines = []
+        for row in rows:
+            line = f"- `{row['id']}` ({row['status']})"
+            if row.get("reason"):
+                line += f": {row['reason']}"
+            lines.append(line)
+    if remaining:
+        lines.append(f"- ... and {remaining} more")
+    return lines
+
+
+def _fmt_wake_snapshot(digest: dict[str, Any]) -> list[str]:
+    lines: list[str] = []
+    if "ready" in digest:
+        lines.extend(["", "## Ready Queue", *_fmt_ready(digest["ready"])])
+    if "projects" in digest:
+        lines.extend(["", "## Active Projects", *_fmt_projects(digest["projects"])])
+    if "help" in digest:
+        lines.extend(["", "## Pending Help", *_fmt_help(digest["help"])])
+    return lines
+
+
 def format_markdown(digest: dict[str, Any]) -> str:
     """Render a digest dictionary as concise GitHub-flavored Markdown."""
     c = digest["cursor"]
@@ -431,6 +652,7 @@ def format_markdown(digest: dict[str, Any]) -> str:
         f"- Events: {c['event_count']} (first={c['first_sequence']}, last={c['last_sequence']})",
         f"- Through: {c['through']} | Latest: {c['latest']} | has_more: {c['has_more']}",
         f"- Gaps: {c['gaps'] if c['gaps'] else 'none'}",
+        *_fmt_wake_snapshot(digest),
         "",
         "## Accepted Claims, Releases, Tasks & Finishes",
         *_fmt_items(digest["claims_and_tasks"]),
