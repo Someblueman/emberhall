@@ -53,10 +53,23 @@ class CoveredResearchStatusMailboxTests(test_mailbox.MailboxCase):
                 self.assertIsNotNone(gen_before)
                 cur = record.read_state()
                 record.append("life", "watch-keeper", {
+                    "kind": "run-start", "run": "exp-failed", "resident": "resident-exp-2",
+                    "agent": "codex", "model": "gpt-6.1-sol", "mode": "work",
+                    "source_head": "a" * 40, "policy_revision": cur["rule_revision"],
+                    "workspace": "residents/exp-failed", "explore_generation": gen_before,
+                })
+                record.append("life", "watch-keeper", {
+                    "kind": "run-finish", "run": "exp-failed", "outcome": "failed",
+                    "exit_code": None, "elapsed_seconds": 0.0, "usage": {},
+                })
+                record.append("life", "watch-keeper", {
                     "kind": "run-start", "run": "exp-before-1", "resident": "resident-exp-1",
                     "agent": "codex", "model": "gpt-6.1-sol", "mode": "work",
                     "source_head": "a" * 40, "policy_revision": cur["rule_revision"],
                     "workspace": "residents/exp-before-1", "explore_generation": gen_before,
+                })
+                record.append("life", "watch-keeper", {
+                    "kind": "run-launched", "run": "exp-before-1", "pgid": 101,
                 })
                 record.append("life", "watch-keeper", {
                     "kind": "run-finish", "run": "exp-before-1", "outcome": "success",
@@ -97,6 +110,8 @@ class CoveredResearchStatusMailboxTests(test_mailbox.MailboxCase):
             self.assertEqual(reply, expected | {"journal_head": head})
             self.assertEqual(reply["format"], "covered-research-before-after-v1")
             self.assertEqual(reply["project_match"]["status"], "matched")
+            self.assertEqual(reply["before"]["explorer_run_ids"], ["exp-before-1"])
+            self.assertEqual(reply["before"]["tokens"]["missing_usage_runs"], 0)
             self.assertEqual(reply["gate"]["status"], "met")
             self.assertEqual(record.read()[2], before_head)  # read-only: journal unchanged
 

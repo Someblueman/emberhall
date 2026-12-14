@@ -699,7 +699,7 @@ def measure_window(
     events: list[dict] | None = None,
     _bench_override: dict | None = None,
 ) -> dict:
-    """Measure Explorer launches, tokens, runtime, kept ideas, and bench in [start_seq, end_seq]."""
+    """Measure Explorer runs by recorded launch, plus kept ideas and bench in the window."""
     start_seq, end_seq = _validate_window((start_seq, end_seq), "measurement")
     by_seq = _event_index(events)
 
@@ -720,8 +720,8 @@ def measure_window(
             continue
         if "explore_generation" not in run:
             continue
-        started_seq = run.get("started_sequence")
-        if not _positive_int(started_seq) or not (start_seq <= started_seq <= end_seq):
+        launched_seq = run.get("launched_sequence")
+        if not _positive_int(launched_seq) or not (start_seq <= launched_seq <= end_seq):
             continue
         explorer_run_ids.append(run_id)
         if run.get("status") != "completed":

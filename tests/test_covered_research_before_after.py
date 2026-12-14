@@ -47,6 +47,7 @@ def _add_explorer_run(
         "status": status,
         "started_at": started_at,
         "started_sequence": started_seq,
+        "launched_sequence": started_seq + 1,
     }
     if status == "completed":
         record["ended_sequence"] = ended_seq if ended_seq is not None else started_seq + 2
@@ -321,6 +322,24 @@ class ActiveProjectMatchingTests(unittest.TestCase):
 
 
 class SavingsMetricsAndGateTests(unittest.TestCase):
+    def test_launch_and_usage_belong_to_the_window_with_the_launch_receipt(self):
+        state = _snapshot_state(started_seq=50, snapshot_seq=300)
+        _add_explorer_run(state, "failed-reservation", started_seq=95, started_at=10_000.0)
+        del state["life"]["runs"]["failed-reservation"]["launched_sequence"]
+        _add_explorer_run(
+            state, "launched", started_seq=100, started_at=10_010.0,
+            usage={"input_tokens": 8000, "output_tokens": 2000},
+        )
+
+        before = meter.measure_window(state, 90, 100)
+        self.assertEqual(before["explorer_launches"], 0)
+        self.assertEqual(before["tokens"]["missing_usage_runs"], 0)
+        self.assertEqual(before["tokens"]["reported_io_tokens"], 0)
+
+        after = meter.measure_window(state, 101, 101)
+        self.assertEqual(after["explorer_run_ids"], ["launched"])
+        self.assertEqual(after["tokens"]["reported_io_tokens"], 10_000)
+
     def test_matched_windows_met_with_cached_and_kept_ideas_tracked_separately(self):
         state = _snapshot_state(started_seq=50, snapshot_seq=300)
         _add_round(state, "round-before", started_seq=95, closed_seq=100, closed_at=10_500.0)
@@ -561,6 +580,9 @@ class DisposableReplayAndCLITests(HouseCase):
                     "workspace": "residents/exp-before-1", "explore_generation": gen_before,
                 })
                 record.append("life", "watch-keeper", {
+                    "kind": "run-launched", "run": "exp-before-1", "pgid": 101,
+                })
+                record.append("life", "watch-keeper", {
                     "kind": "run-finish", "run": "exp-before-1", "outcome": "success",
                     "exit_code": 0, "elapsed_seconds": 300.0,
                     "usage": {"input_tokens": 100_000, "output_tokens": 10_000, "cached_input_tokens": 25_000},
@@ -689,6 +711,9 @@ class DisposableReplayAndCLITests(HouseCase):
                     "workspace": "residents/exp-before-1", "explore_generation": gen_before,
                 })
                 record.append("life", "watch-keeper", {
+                    "kind": "run-launched", "run": "exp-before-1", "pgid": 101,
+                })
+                record.append("life", "watch-keeper", {
                     "kind": "run-finish", "run": "exp-before-1", "outcome": "success",
                     "exit_code": 0, "elapsed_seconds": 300.0,
                     "usage": {"input_tokens": 100_000, "output_tokens": 10_000, "cached_input_tokens": 25_000},
@@ -753,11 +778,14 @@ class DisposableReplayAndCLITests(HouseCase):
                 state = record.read_state()
                 generation = life.explorer_demand(state, reservation_at)
                 self.assertIsNotNone(generation)
-                reservation = record.append("life", "watch-keeper", {
+                record.append("life", "watch-keeper", {
                     "kind": "run-start", "run": "exp-reserved", "resident": "resident-exp-1",
                     "agent": "codex", "model": "gpt-6.1-sol", "mode": "work",
                     "source_head": "a" * 40, "policy_revision": state["rule_revision"],
                     "workspace": "residents/exp-reserved", "explore_generation": generation,
+                })
+                launch = record.append("life", "watch-keeper", {
+                    "kind": "run-launched", "run": "exp-reserved", "pgid": 101,
                 })
             release_at = reservation_at + 10.0
             with patch("house.record.time.time", return_value=release_at):
@@ -783,7 +811,7 @@ class DisposableReplayAndCLITests(HouseCase):
                     "usage": {"input_tokens": 100_000, "output_tokens": 10_000},
                 })
 
-            before = (before_seq, reservation["sequence"])
+            before = (before_seq, launch["sequence"])
             report = meter.measure_repo(
                 self.repo, project_id=project_id,
                 before=before, after=(release_seq, before_expiry),
@@ -834,6 +862,9 @@ class DisposableReplayAndCLITests(HouseCase):
                     "agent": "codex", "model": "gpt-6.1-sol", "mode": "work",
                     "source_head": "b" * 40, "policy_revision": cur_b["rule_revision"],
                     "workspace": "residents/exp-b1", "explore_generation": gen_b,
+                })
+                record.append("life", "watch-keeper", {
+                    "kind": "run-launched", "run": "exp-b1", "pgid": 101,
                 })
                 record.append("life", "watch-keeper", {
                     "kind": "run-finish", "run": "exp-b1", "outcome": "success",
@@ -890,6 +921,9 @@ class DisposableReplayAndCLITests(HouseCase):
                     "agent": "codex", "model": "gpt-6.1-sol", "mode": "work",
                     "source_head": "c" * 40, "policy_revision": cur_b["rule_revision"],
                     "workspace": "residents/exp-c1", "explore_generation": gen_b,
+                })
+                record.append("life", "watch-keeper", {
+                    "kind": "run-launched", "run": "exp-c1", "pgid": 101,
                 })
                 record.append("life", "watch-keeper", {
                     "kind": "run-finish", "run": "exp-c1", "outcome": "success",
