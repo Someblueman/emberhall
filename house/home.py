@@ -2311,7 +2311,14 @@ class Coordinator:
                 last = datetime.fromisoformat(json.loads(checkpoint.read_text())["last_event_utc"]).timestamp()
             except (OSError, ValueError, TypeError, KeyError):
                 last = 0.0
-            if time.time() - last >= 86400:
+            now = time.time()
+            if now - last >= 86400:
+                from .checkpoint import has_recent_verified_export
+
+                recent_export = has_recent_verified_export(self.private, state["house_id"], now - 86400, now)
+            else:
+                recent_export = False
+            if now - last >= 86400 and not recent_export:
                 add("Checkpoint",
                     "The last preserved checkpoint is at least 24 hours old: a fresh checkpoint is due. "
                     "Claim a bounded checkpoint task, then use your fixed journal channel: "
