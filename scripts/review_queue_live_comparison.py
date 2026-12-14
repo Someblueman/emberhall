@@ -5,7 +5,9 @@ and say. Use `compare BEFORE.json AFTER.json` on two manifests.
 Each manifest has `window` (inclusive sequence bounds as FIRST:LAST) and
 `pages` (consecutive raw reads with `after` and manifest-relative `file`). Optional `capture`
 has `source` (the trusted capture reference), `runtime_sha256`, `ticks`,
-`pickup` and `safety`. See the baseline artifact for the capture fields.
+`pickup` and `safety`. See the baseline artifact for the capture fields. Keep
+the trusted host's `pickup_runtime` witness in each live capture, or pass the
+original pickup and phase evidence to `compare` on the trusted host.
 
 This reader calculates a verdict on supplied observations. The capture source
 must independently establish that the observations came from the live house.
@@ -159,7 +161,14 @@ def matched_counts(before, after):
             for depth in sorted(before.keys() & after.keys())}
 
 
-def compare(before, after):
+def compare(before, after, *, record=None, pickup_evidence=None):
+    """Compare arms with attached pickup witnesses or bind both on the trusted host.
+
+    For direct binding, supply the verified record and a pair of
+    (pickup export, ordered phase captures) tuples in before/after order.
+    """
+    require((record is None) == (pickup_evidence is None),
+            "pickup lifetime binding requires both a record and evidence for both windows")
     base_capture, base_runs, base = before
     next_capture, next_runs, new = after
     require(base["window"][1] < new["window"][0], "before and after journal windows overlap")
@@ -179,7 +188,12 @@ def compare(before, after):
         missing.append("trusted phase, pickup and safety capture for both windows")
         return report
 
-    for capture, runs, arm in ((base_capture, base_runs, base), (next_capture, next_runs, new)):
+    if pickup_evidence is not None:
+        from scripts.review_queue_pickup_runtime import bind_pickup_runtime
+
+    evidence_by_arm = (None, None) if pickup_evidence is None else pickup_evidence
+    for (label, (capture, runs, arm)), evidence in zip(
+            (("before", before), ("after", after)), evidence_by_arm, strict=True):
         runtime = capture.get("runtime_sha256", "")
         source = capture.get("source")
         require(isinstance(runtime, str) and re.fullmatch(r"[0-9a-f]{64}", runtime)
@@ -190,6 +204,23 @@ def compare(before, after):
         if (arm["pickup_runs"] != len(runs) or len(runs) != arm["non_review_runs"]
                 or arm["unknown_lane_runs"] or capture.get("complete") is not True):
             missing.append(f"complete observations for the window {arm['window']}")
+        witness = capture.get("pickup_runtime")
+        if pickup_evidence is not None:
+            try:
+                bound, _, _ = bind_pickup_runtime(record, (capture, runs, arm), *evidence)
+                witness = bound["pickup_runtime"]
+            except (OSError, ValueError) as error:
+                reason = "unable to read the trusted journal" if isinstance(error, OSError) else str(error)
+                missing.append(f"{label} pickup lifetime evidence: {reason}")
+                continue
+        if witness is not None:
+            report.setdefault("pickup_runtime", {})[label] = witness
+            outside = witness["outside_process"]
+            if outside:
+                reasons = ", ".join(sorted(set(outside.values())))
+                missing.append(f"{label} pickup runs cross the coordinator lifetime ({reasons})")
+            elif witness["complete"] is not True or witness["verified_through"] != arm["window"][1]:
+                missing.append(f"complete pickup lifetime evidence for the {label} window")
 
     base_phases, next_phases = phase_samples(base_capture), phase_samples(next_capture)
     matched = matched_counts(base_phases, next_phases)

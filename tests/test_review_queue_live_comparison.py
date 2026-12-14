@@ -221,5 +221,79 @@ class QueueComparisonTests(unittest.TestCase):
             self.assertEqual(review.read_manifest(manifest)[2]["finished_runs"], 0)
 
 
+class PickupLifetimeComparisonTests(unittest.TestCase):
+    def fixture(self, after_scale=0.4):
+        from types import SimpleNamespace
+
+        from scripts.mailbox_installed_capture import Capture, Process, ReceiptTiming, ReviewPhases
+
+        items = {}
+        before, after = arm(1, 1), arm(101, after_scale)
+        commits = [f"{sequence:040x}" for sequence in range(1, 201)]
+        evidence = []
+        for capture, runs, summary in (before, after):
+            first, last = summary["window"]
+            for run in tuple(runs):
+                key = f"{first}-{run}"
+                runs[key] = runs.pop(run)
+                capture["pickup"][key] = capture["pickup"].pop(run)
+                items[key] = {"started_at": first + 10, "elapsed_seconds": 40,
+                              "ended_at": first + 55, "ended_sequence": first + 55}
+            archive = capture["runtime_sha256"]
+            process = Process(first, first + 5, archive, None)
+            phases = (ReviewPhases(1, first + 60, 1, 1, 12),)
+            chunk = Capture(process, (), (), None, archive, "executing-archive", True,
+                            ReceiptTiming(0, 0, (), (), ()), phases)
+            export = {"window": [first, last], "verified_through": last,
+                      "verified_head": commits[last - 1], "pickup": capture["pickup"],
+                      "pickup_complete": True}
+            evidence.append((export, (chunk,)))
+        record = SimpleNamespace(_verified_state=lambda: ({"life": {"runs": items}}, commits, commits[-1]))
+        return before, after, items, {"record": record, "pickup_evidence": evidence}
+
+    def test_trusted_lifetime_binding_keeps_sixty_percent_improvement(self):
+        before, after, _, trusted = self.fixture()
+        report = review.compare(before, after, **trusted)
+        self.assertEqual(report["verdict"], "pass")
+        self.assertEqual(report["worst_after_fraction_of_before"], 0.4)
+        self.assertEqual(report["matched_runs_by_queue_depth"], {12: 20})
+        self.assertTrue(all(witness["complete"] for witness in report["pickup_runtime"].values()))
+
+    def test_crossing_either_lifetime_blocks_both_timing_verdicts(self):
+        for label, key, clock, value, reason in (
+                ("before", "1-run-00", "started_at", 5, "run began before coordinator start"),
+                ("after", "101-run-00", "ended_at", 162, "run extends beyond last coordinator observation")):
+            for after_scale in (0.4, 0.41):
+                with self.subTest(label=label, after_scale=after_scale):
+                    before, after, items, trusted = self.fixture(after_scale)
+                    items[key][clock] = value
+                    report = review.compare(before, after, **trusted)
+                    self.assertEqual(report["verdict"], "indeterminate")
+                    self.assertEqual(report["pickup_runtime"][label]["outside_process"], {key: reason})
+                    self.assertIn(f"{label} pickup runs cross the coordinator lifetime ({reason})",
+                                  report["missing"])
+                    self.assertNotIn("worst_after_fraction_of_before", report)
+
+    def test_exported_witness_reaches_comparison_and_safety_still_fails(self):
+        from scripts.review_queue_pickup_runtime import bind_pickup_runtime
+
+        before, after, items, trusted = self.fixture()
+        items["101-run-00"]["started_at"] = 105
+        bound = bind_pickup_runtime(trusted["record"], after, *trusted["pickup_evidence"][1])
+        exported = json.loads(json.dumps(bound[0]))
+        report = review.compare(before, (exported, *bound[1:]))
+        self.assertEqual(report["verdict"], "indeterminate")
+        self.assertIn("after pickup runs cross the coordinator lifetime (run began before coordinator start)",
+                      report["missing"])
+        for key in ("unreadable_reviews_admitted", "assigned_reviews_closed_early"):
+            with self.subTest(safety=key):
+                after[0]["safety"][key] = 1
+                report = review.compare(before, after, **trusted)
+                self.assertEqual(report["verdict"], "fail")
+                self.assertEqual(report["safety"][key], 1)
+                self.assertTrue(report["pickup_runtime"]["after"]["outside_process"])
+                after[0]["safety"][key] = 0
+
+
 if __name__ == "__main__":
     unittest.main()
