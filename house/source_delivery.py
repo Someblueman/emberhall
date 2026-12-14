@@ -13,6 +13,7 @@ import time
 from .life import CONTROLLER
 from .model import require
 from .review_clock import DEFAULT_REVIEW_LEASE_SECONDS, pending_review
+from .review_probe_cache import ProbeCache
 
 SOURCE_REPOSITORY = "Someblueman/emberhall"  # Current source URL; council history retains the former name.
 
@@ -262,6 +263,7 @@ STALE_REVIEW_PENDING = "stale-review-pending.json"
 STALE_REASON = "Went unreviewed for 72 hours. Resubmit on current main if it still matters."
 ALREADY_IN_MAIN = "Already in shared source."
 REVIEW_RETRY_PREFIX = "source-review-retry-"
+_PRESENT_PROBE_ATTEMPTS = ProbeCache()
 # A source-review help nobody ever took has no review_deadline and no lease to
 # sweep, so it can hold a review slot forever. Close it out of the pending slot
 # once it is older than this, so the 72-hour stale close can write its receipt.
@@ -325,7 +327,7 @@ def expire_stale_reviews(record, private: Path, candidates: list[dict]) -> None:
             close_review(record, private, candidate, head, STALE_REASON)
 
 
-def unchanged_main(record, state: dict, candidate: dict) -> str | None:
+def unchanged_main(record, state: dict, candidate: dict, *, main: str | None = None) -> str | None:
     """Return the exact main commit only if a clean merge produces its tree."""
     from .integrate import contribution_source, merge_preview
 
@@ -333,7 +335,8 @@ def unchanged_main(record, state: dict, candidate: dict) -> str | None:
     if not state["life"]["runs"][run].get("source_head"):
         return None
     try:
-        main = git(record.root, "rev-parse", "--verify", "refs/heads/main")
+        if main is None:
+            main = git(record.root, "rev-parse", "--verify", "refs/heads/main")
         workspace, report = contribution_source(record, run, state)
         if report["commit"] != candidate["commit"]:
             return None
@@ -388,6 +391,15 @@ def automatic_review_key(record, private: Path, state: dict, candidate: dict,
         if expired.get("status") != "completed":
             return None
         return REVIEW_RETRY_PREFIX + str(expired["started_sequence"])
+    if previous and previous.get("resolution") == ALREADY_IN_MAIN:
+        # A crash or a moved main can interrupt creation of the terminal receipt
+        # after the pending help is resolved. Re-evaluate the candidate normally.
+        previous_key = next((key for key, item in state["life"]["requests"].items()
+                             if item is previous), previous.get("request"))
+        resolution = (state["receipts"].get(f"source-review-present-{previous_key}-resolved")
+                      if previous_key is not None else None)
+        if resolution is not None:
+            return REVIEW_RETRY_PREFIX + str(resolution)
     if approved:
         return REVIEW_RETRY_PREFIX + str(runs[approved["review_assignment"]]["started_sequence"])
     # A fresh reviewer can stop after archiving the obsolete receipt and
@@ -454,6 +466,81 @@ def close_never_taken_reviews(record, state: dict) -> int:
     return closed
 
 
+def _main_head(record) -> str | None:
+    root = getattr(record, "root", None)
+    if root is None:
+        return None  # Without a source repository no presence decision is possible.
+    try:
+        return git(root, "rev-parse", "--verify", "refs/heads/main")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def close_pending_present_review(record, private: Path, state: dict, candidates: list[dict]) -> bool:
+    """Free one untouched automatic review place backed by a fresh presence check."""
+    requests = state["life"]["requests"]
+    reviewers = active_reviewers(state)
+    assigned = {item.get("review_run") for item in requests.values() if item["status"] == "assigned"}
+    by_run = {candidate["run"]: candidate for candidate in candidates}
+    main = None
+    probed = False
+    for run, request in automatic_reviews(requests).items():
+        if (request["status"] != "pending" or "review_assignment" in request
+                or run in reviewers or run in assigned):
+            continue
+        key = next((item_key for item_key, item in requests.items() if item is request), None)
+        if key is None:
+            continue  # Without the request key there is no safe help to resolve.
+        terminal = review_result(private, run)
+        present = terminal is not None and (
+            terminal["status"] == "integrated" or terminal.get("reason") == ALREADY_IN_MAIN)
+        candidate = by_run.get(run)
+        if not present:
+            if (probed or candidate is None or not isinstance(candidate["commit"], str)
+                    or (private / run / "integration.json").exists()):
+                continue
+            if main is None:
+                main = _main_head(record)
+                if main is None:
+                    probed = True
+                    continue
+            attempt = (str(private / run), main + ":" + candidate["commit"])
+            if _PRESENT_PROBE_ATTEMPTS.lookup(attempt):
+                continue
+            # Bound the extra Git work to one merge preview per tick. Recent
+            # attempts only defer probes. They never supply a closure decision.
+            probed = True
+            _PRESENT_PROBE_ATTEMPTS.store(attempt)
+            if (source_prerequisite_pending(record, state, run)
+                    or unchanged_main(record, state, candidate, main=main) is None):
+                continue
+
+        def check(current: dict) -> None:
+            live = current["life"]["requests"]
+            if (live.get(key) != request or run in active_reviewers(current)
+                    or any(item.get("review_run") == run and item["status"] == "assigned"
+                           for item in live.values())):
+                raise ReviewClosureChanged
+            if present:
+                if review_result(private, run) != terminal:
+                    raise ReviewClosureChanged
+            elif _main_head(record) != main:
+                raise ReviewClosureChanged
+
+        with (private / "integration.lock").open("a+b") as lock:
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                record.append("life", CONTROLLER,
+                              {"kind": "help-resolved", "request": key, "reason": ALREADY_IN_MAIN},
+                              f"source-review-present-{key}-resolved", check=check)
+            except (BlockingIOError, ReviewClosureChanged):
+                continue
+            if not present:
+                close_review(record, private, candidate, main, ALREADY_IN_MAIN)
+        return True
+    return False
+
+
 def queue_review(record, private: Path) -> None:
     from .home import pending_contributions
     state = record.read_state()
@@ -476,8 +563,7 @@ def queue_review(record, private: Path) -> None:
     keeping_up = slots > 0
     if not keeping_up and integration_inflight(record, private):
         return
-    deferred = deferred_reviews(record, state, max(time.time(), state.get("at", time.time())),
-                                evidence_wait=evidence_wait)
+    deferred = {}
 
     def opened(requests: dict) -> int:
         # After the migration only the coordinator's own review requests fill the slots, so requests a resident
@@ -488,14 +574,23 @@ def queue_review(record, private: Path) -> None:
                    for key, r in requests.items())
 
     requests = state["life"]["requests"]
+    limit = max(1, slots)
+    if not changed:
+        deferred = deferred_reviews(record, state, max(time.time(), state.get("at", time.time())),
+                                    evidence_wait=evidence_wait)
+        if opened(requests) >= limit:
+            return  # Before the Steward's migration of 30 November, one review assignment at a time.
+    candidates = pending_contributions(private, skip_unreadable=backoff)
+    if changed:
+        if close_pending_present_review(record, private, state, candidates):
+            state = record.read_state()
+            requests = state["life"]["requests"]
+        deferred = deferred_reviews(record, state, max(time.time(), state.get("at", time.time())),
+                                    evidence_wait=evidence_wait)
     automatic = automatic_reviews(requests)
     reviewers = active_reviewers(state)
-    limit = max(1, slots)
-    if not changed and opened(requests) >= limit:
-        return  # Before the Steward's migration of 30 November, one review assignment at a time.
     runs = state["life"]["runs"]
     closing = {}
-    candidates = pending_contributions(private, skip_unreadable=backoff)
     if keeping_up:
         # Run IDs are random. Use the recorded completion order.
         candidates.sort(key=lambda c: (runs.get(c["run"], {}).get("ended_sequence", 0), c["run"]), reverse=changed)
@@ -518,7 +613,8 @@ def queue_review(record, private: Path) -> None:
             # The completion time is not the age of a review that had to wait for a prerequisite.
             elif ("source_prerequisite" not in item and item.get("ended_at", cutoff) < cutoff
                   and not under_review(requests, run) and run not in reviewers
-                  and automatic.get(run, {}).get("status") != "expired"):
+                  and automatic.get(run, {}).get("status") != "expired"
+                  and automatic.get(run, {}).get("resolution") != ALREADY_IN_MAIN):
                 closing[run] = candidate
         if closing:
             expire_stale_reviews(record, private, list(closing.values()))
@@ -581,7 +677,7 @@ def queue_review(record, private: Path) -> None:
             "Leave a brief journal handoff and sleep after this bounded review; no redundant report file.")
         if key.startswith(REVIEW_RETRY_PREFIX) and key != "source-review-" + run:
             sequence = key[len(REVIEW_RETRY_PREFIX):]
-            reason = f"Fresh review after the assignment at journal sequence {sequence}. " + reason
+            reason = f"Fresh review following journal sequence {sequence}. " + reason
         try:
             record.append("life", CONTROLLER, {"kind": "help", "request": key,
                 "review_run": run, "reason": reason, "lease_seconds": DEFAULT_REVIEW_LEASE_SECONDS}, key)
