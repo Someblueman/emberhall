@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from house.__main__ import run
 from house.home import LOW_DISK_BYTES
 from house.mailbox import parse, service
-from house.morning_round import MAX_REPLY_BYTES, disk_line, health_snapshot, report, review_clock_measures, review_wait, session_cost
+from house.morning_round import MAX_REPLY_BYTES, covered_measures, disk_line, health_snapshot, report, review_clock_measures, review_wait, session_cost
 from house.pulse import recent_session_inputs
 from scripts.morning_round import PROBE_TIMEOUT, probe
 from tests.support import SOURCE
@@ -275,6 +275,51 @@ class MorningRoundTests(unittest.TestCase):
             "warning_floor_bytes": LOW_DISK_BYTES, "session_median": 1, "install_queued": 0,
             "waiting_reviews": 0, "expired_reviews": 0,
         }, "Mailbox.")[0][3])
+
+    def covered_state(self, *, at=1000.0, covered_by="p1", closed_at=900.0):
+        return {
+            "sequence": 100, "at": at, "tasks": {},
+            "maintenance": {"migrations": {}},
+            "shelf": {
+                "ideas": {"h1": {"status": "shelved", "scale": "house"}},
+                "projects": {"p1": {"status": "active", "slot": "house", "started_sequence": 10, "deadline": 1000000.0}},
+                "choices": {}, "needs": {},
+                "rounds": {"r1": {"status": "released", "covered_by": covered_by, "owner": "res",
+                                  "closed_at": closed_at, "closed_sequence": 90, "started_sequence": 80}},
+                "explorer": None, "generation": 1,
+            },
+            "life": {"runs": {} },
+        }
+
+    def test_covered_measures_show_active_delay_and_explorer_tokens(self):
+        state = self.covered_state(at=1000.0)
+        state["life"]["runs"] = {
+            "e1": {"status": "completed", "explore_generation": 1, "usage": {"total_tokens": 1000}},
+            "e2": {"status": "completed", "explore_generation": 1, "usage": {"total_tokens": 500}},
+            "w1": {"status": "completed", "usage": {"total_tokens": 99999}},
+        }
+        measures = covered_measures(state, 1000.0)
+        self.assertEqual((1, 1, 1, 1500), (measures["active"], measures["releases"],
+                                            measures["launches"], measures["tokens"]))
+        self.assertEqual(measures["remaining_seconds"], 1700)
+        self.assertIn("Covered hold 1,700 seconds", report({
+            "observed_at": 1, "last_event_at": 1, "sequence": 1, "ready": 0, "expired": 0,
+            "shelved": 0, "open_choices": 0, "active_projects": 0, "free_bytes": LOW_DISK_BYTES + 7_000_000_000,
+            "warning_floor_bytes": LOW_DISK_BYTES, "session_median": 1, "install_queued": 0,
+            "waiting_reviews": 0, "expired_reviews": 0,
+            "covered_active": 1, "covered_remaining": 1700, "covered_releases": 1,
+            "explorer_launches": 1, "explorer_tokens": 1500,
+        }, "Mailbox.")[0][3])
+
+    def test_covered_measures_no_hold_after_expiry(self):
+        state = self.covered_state(at=5000.0)
+        measures = covered_measures(state, 5000.0)
+        self.assertEqual((0, 0), (measures["active"], measures["remaining_seconds"]))
+        self.assertEqual((1, 1), (measures["releases"], measures["launches"]))
+
+    def test_covered_measures_unknown_without_shelf(self):
+        measures = covered_measures({"life": {"runs": {}}}, 1000.0)
+        self.assertEqual((None, None, None), (measures["active"], measures["launches"], measures["tokens"]))
 
     def test_incident_replay_names_the_fault_without_inventing_readings(self):
         replay = subprocess.run([sys.executable, "scripts/morning_round.py", "replay"],
