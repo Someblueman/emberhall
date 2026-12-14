@@ -170,7 +170,9 @@ def measure(events, window, size, *, installed_at=None):
 def comparison(before, after):
     key = "median_reject_nonvoluntary_mailbox_seconds"
     if not all(report["cohort_complete"] and report[key] is not None
-               and not report["missing_reject_waits"] for report in (before, after)):
+               and not report["missing_reject_waits"]
+               and report["matched_rejection_receipts"] == report["outcomes"].get("rejected", 0)
+               for report in (before, after)):
         return None
     if before[key] <= 0:
         return None
