@@ -55,7 +55,8 @@ ID = re.compile(r"[0-9a-f]{64}")
 RUN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 ERRORS = (OSError, ValueError, KeyError, TypeError, RecursionError)
-BATCH_COMMANDS = frozenset({"wake", "read", "digest", "receipt", "claim", "renew", "say", "finish", "release"})
+BATCH_COMMANDS = frozenset({"wake", "read", "digest", "receipt", "claim", "renew", "say", "finish", "release",
+                            "status"})
 BATCH_LABEL = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
 MAX_BATCH_CALLS = 16
 
@@ -848,6 +849,63 @@ def exchange(workspace: Path, request: dict, signature: str, timeout: float, *, 
     raise ValueError("coordinator reply timed out; retained mailbox id " + key)
 
 
+def wake_brief_calls(resident: str, cursor: int) -> list:
+    """Two read-only calls joined in one exchange: the backlog brief (unread
+    count plus the claimable and review queue) and the first slim read page
+    (the next-page pointer). One client command, one coordinator pickup.
+    """
+    return [
+        {"label": "brief", "argv": ["status", "--wake-backlog", str(cursor), "--as", resident]},
+        {"label": "page", "argv": ["read", "--slim", "--after", str(cursor), "--as", resident]},
+    ]
+
+
+def merge_wake_brief(resident: str, cursor: int, brief: dict, page: dict) -> dict:
+    """Combine one brief slot and one first-page slot into the wake answer.
+
+    The page already carries its own continuation pointer (``next``); relay
+    it unchanged and add nothing older. Reading acknowledges nothing.
+    """
+    return {
+        "after": cursor,
+        "head_sequence": brief["head_sequence"],
+        "unread": brief["gap"],
+        "next_page": page.get("next"),
+        "brief": brief,
+        "first_page": page,
+        "note": ("One exchange returned the unread count, the next page pointer and the "
+                 "queue. Page on with read --after <through> --limit 50 --slim; "
+                 "read --full SEQ gives one exact event."),
+    }
+
+
+def wake_brief(workspace: Path, resident: str, argv: list[str]) -> dict:
+    command = ArgumentParser(prog=".house-client wake-brief")
+    command.add_argument("--as", dest="actor", required=True)
+    command.add_argument("--request", required=True, help="stable batch alias")
+    command.add_argument("--after", dest="after", required=True, type=int,
+                         help="your saved sleep cursor (journal sequence)")
+    args = command.parse_args(argv[1:])
+    if args.actor != resident or not BATCH_LABEL.fullmatch(args.request):
+        raise ValueError("wake-brief requires the assigned actor and a lowercase request alias")
+    if args.after < 0:
+        raise ValueError("wake-brief cursor must be a non-negative journal sequence")
+    request = {"version": 2, "id": fingerprint(["batch", args.request]),
+               "calls": wake_brief_calls(resident, args.after)}
+    batch_calls(request, workspace, workspace, resident)
+    reply = exchange(workspace, request, fingerprint(request), 120, raw=True)
+    result = reply["result"]
+    if result["results_omitted"] or len(result["slots"]) != 2:
+        raise ValueError("wake-brief response exceeded the single-exchange bound; page with read")
+    by_label = {}
+    for slot in result["slots"]:
+        try:
+            by_label[slot["label"]] = slot["response"]["result"]
+        except (KeyError, TypeError):
+            raise ValueError("wake-brief got an incomplete batch reply") from None
+    return merge_wake_brief(resident, args.after, by_label["brief"], by_label["page"])
+
+
 def submit_batch(workspace: Path, resident: str, argv: list[str]) -> dict:
     command = ArgumentParser(prog=".house-client " + argv[0])
     command.add_argument("--as", dest="actor", required=True)
@@ -872,11 +930,14 @@ def submit_batch(workspace: Path, resident: str, argv: list[str]) -> dict:
 def client_main(workspace: Path, resident: str, argv: list[str]) -> int:
     try:
         if argv in (["--help"], ["-h"]):
-            print("Emberhall resident mailbox. Commands: " + ", ".join(sorted(ALLOWED | {"batch", "batch-result"})))
+            print("Emberhall resident mailbox. Commands: " + ", ".join(sorted(ALLOWED | {"batch", "batch-result", "wake-brief"})))
             print("Use COMMAND --help for arguments. The coordinator pins your identity and source room.")
             return 0
         if argv and argv[0] in {"batch", "batch-result"}:
             print(json.dumps(submit_batch(workspace, resident, argv), indent=2))
+            return 0
+        if argv and argv[0] == "wake-brief":
+            print(json.dumps(wake_brief(workspace, resident, argv), indent=2))
             return 0
         if argv and argv[0] in ALLOWED and any(arg in {"--help", "-h"} for arg in argv):
             if argv[0] == "read":

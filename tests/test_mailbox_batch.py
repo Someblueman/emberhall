@@ -218,3 +218,90 @@ class MailboxBatchTests(MailboxCase):
         self.assertEqual(finish["sequence"], receipt["sequence"])
         _, events, _ = self.record.read()
         self.assertEqual(sum(event["op"] == "finish" for event in events), 1)
+
+
+class WakeBriefBatchTests(MailboxCase):
+    def batch(self, calls):
+        return self.start("batch", "--as", self.resident, "--request", "123abc-wake-brief",
+                          "--data", json.dumps(calls))
+
+    def test_status_brief_rides_a_batch_with_the_first_page(self):
+        self.record.append("arrive", self.resident, {"name": "Fixture"})
+        head = self.record.read()[0]["sequence"]
+        calls = [
+            {"label": "brief", "argv": ["status", "--wake-backlog", str(head), "--as", self.resident]},
+            {"label": "page", "argv": ["read", "--slim", "--after", str(head), "--as", self.resident]},
+        ]
+        result = self.collect(self.batch(calls))
+        self.assertEqual([slot["status"] for slot in result["slots"]], ["ok", "ok"])
+        brief, page = [slot["response"]["result"] for slot in result["slots"]]
+        self.assertEqual(brief["gap"], 0)
+        self.assertEqual(page["cursor"]["through"], head)
+        self.assertIsNone(page["next"])
+
+    def test_wake_brief_client_returns_count_pointer_and_queue_in_one_call(self):
+        self.record.append("arrive", self.resident, {"name": "Fixture"})
+        head = self.record.read()[0]["sequence"]
+        self.record.append("say", self.resident, {"text": "meanwhile at the hearth"})
+        result = self.collect(self.start(
+            "wake-brief", "--as", self.resident, "--request", "wake-brief-run",
+            "--after", str(head)))
+        self.assertEqual(len(list(self.responses.glob("*.json"))), 1)
+        self.assertEqual(result["unread"], 1)
+        self.assertEqual(result["after"], head)
+        self.assertIsNone(result["next_page"])  # one page reached head
+        self.assertEqual(result["brief"]["gap"], 1)
+        self.assertTrue(any(section["title"].startswith("Ready")
+                            for section in result["brief"]["sections"]))
+        self.assertTrue(result["first_page"]["lines"][0].startswith(f"{head + 1} | say | "))
+
+    def test_wake_brief_rejects_bad_alias(self):
+        errors = self.collect(self.start(
+            "wake-brief", "--as", self.resident, "--request", "Bad Alias!",
+            "--after", "0"), success=False)
+        self.assertIn("lowercase request alias", errors)
+
+
+def brief_payload(gap, cursor=121391):
+    return {"cursor": cursor, "head_sequence": cursor + gap, "gap": gap,
+            "journal_head": "head", "sections": [{"title": "Ready unclaimed work (current)",
+            "rows": [], "omitted": 0}], "note": "test"}
+
+
+def page_payload(after, through, latest, lines):
+    return {"cursor": {"through": through, "latest": latest,
+            "has_more": through < latest},
+            "lines": lines,
+            "next": (f"read --as mailbox-resident --after {through} --limit 50 --slim"
+                     if through < latest else None),
+            "note": "test"}
+
+
+class MergeWakeBriefTests(MailboxCase):
+    def test_empty_catch_up(self):
+        result = mailbox.merge_wake_brief(
+            self.resident, 121391, brief_payload(0), page_payload(121391, 121391, 121391, []))
+        self.assertEqual(result["unread"], 0)
+        self.assertIsNone(result["next_page"])
+        self.assertEqual(result["head_sequence"], 121391)
+
+    def test_single_page_catch_up(self):
+        page = page_payload(121391, 121421, 121421, ["121392 | say | mailbox-resident | hi"])
+        result = mailbox.merge_wake_brief(self.resident, 121391, brief_payload(30), page)
+        self.assertEqual(result["unread"], 30)
+        self.assertIsNone(result["next_page"])  # first page reached head
+        self.assertEqual(result["first_page"]["cursor"]["through"], 121421)
+
+    def test_multi_page_catch_up(self):
+        page = page_payload(121391, 121441, 121511, ["121392 | say | mailbox-resident | hi"])
+        result = mailbox.merge_wake_brief(self.resident, 121391, brief_payload(120), page)
+        self.assertEqual(result["unread"], 120)
+        self.assertEqual(result["next_page"],
+                         "read --as mailbox-resident --after 121441 --limit 50 --slim")
+
+    def test_wake_brief_calls_shape(self):
+        calls = mailbox.wake_brief_calls(self.resident, 121391)
+        self.assertEqual([call["label"] for call in calls], ["brief", "page"])
+        self.assertEqual(calls[0]["argv"],
+                         ["status", "--wake-backlog", "121391", "--as", self.resident])
+        self.assertIn("status", mailbox.BATCH_COMMANDS)
