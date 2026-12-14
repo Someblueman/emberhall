@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from house import mailbox, mailbox_archive
 from scripts.review_queue_archived_pickup import pickup_row
@@ -31,30 +32,71 @@ class ReviewQueueArchivedPickupTests(unittest.TestCase):
             "response": {"id": key, "sha256": signature, "ok": ok},
         }
 
-    def pack(self, *receipts):
+    def write_receipts(self, *receipts):
         for receipt in receipts:
             key = receipt["request"]["id"]
             (self.receipts / f"{key}.json").write_text(json.dumps(receipt))
+
+    def pack(self, *receipts):
+        self.write_receipts(*receipts)
         mailbox_archive.pack_closed_run(self.run_dir, self.archive)
-        for path in self.receipts.iterdir():
+        retired = self.receipts.rename(self.run_dir / ".mailbox-retired")
+        for path in retired.iterdir():
             path.unlink()
-        self.receipts.rmdir()
+        retired.rmdir()
 
     def pickup(self, depth=2):
         return pickup_row(self.private, self.run, started_at=5, ended_at=50,
                           waiting_reviews=depth)
 
     def test_first_service_median_excludes_wait_and_includes_failed_reply(self):
-        self.pack(self.receipt(1, first=12, ready=40),
-                  self.receipt(2, argv=["integrate", "kept-private"], first=16, ok=False),
-                  self.receipt(3, argv=["wait", "--seconds", "30"], first=20, ready=45))
-        self.assertEqual(self.pickup(), {"waiting_reviews": 2, "median_seconds": 4})
+        self.write_receipts(self.receipt(1, first=12, ready=40),
+                            self.receipt(2, argv=["integrate", "kept-private"], first=16, ok=False),
+                            self.receipt(3, argv=["wait", "--seconds", "30"], first=20, ready=45))
+        warm = self.pickup()
+        self.assertEqual(warm, {"waiting_reviews": 2, "median_seconds": 4})
+        self.pack()
+        self.assertEqual(self.pickup(), warm)
         self.assertIsNone(self.pickup(None))
 
     def test_missing_archive_and_wait_only_are_unknown(self):
         self.assertIsNone(self.pickup())
-        self.pack(self.receipt(1, argv=["wait"]))
+        self.write_receipts(self.receipt(1, argv=["wait"]))
         self.assertIsNone(self.pickup())
+        self.pack()
+        self.assertIsNone(self.pickup())
+
+    def test_cutover_discards_partial_mailbox_scan(self):
+        self.write_receipts(self.receipt(1), self.receipt(2, first=18))
+        read_json = mailbox.read_json
+
+        def move_after_read(directory, name, limit):
+            receipt = read_json(directory, name, limit)
+            self.pack()
+            return receipt
+
+        with patch.object(mailbox, "read_json", side_effect=move_after_read):
+            self.assertEqual(self.pickup(), {"waiting_reviews": 2, "median_seconds": 5})
+
+    def test_incomplete_warm_receipt_refuses_partial_median(self):
+        incomplete = self.receipt(2)
+        incomplete.pop("first_seen")
+        self.write_receipts(self.receipt(1), incomplete)
+        with self.assertRaisesRegex(ValueError, "unusable mailbox pickup receipt"):
+            self.pickup()
+
+    def test_mailbox_change_without_archive_refuses_partial_median(self):
+        self.write_receipts(self.receipt(1))
+        read_json = mailbox.read_json
+
+        def add_after_read(directory, name, limit):
+            receipt = read_json(directory, name, limit)
+            self.write_receipts(self.receipt(2, first=18))
+            return receipt
+
+        with patch.object(mailbox, "read_json", side_effect=add_after_read):
+            with self.assertRaisesRegex(ValueError, "changed during collection"):
+                self.pickup()
 
     def test_out_of_run_clock_refuses_partial_median(self):
         self.pack(self.receipt(1), self.receipt(2, first=51, ready=52))

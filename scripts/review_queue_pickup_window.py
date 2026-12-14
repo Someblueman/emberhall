@@ -1,6 +1,6 @@
-"""Export archived pickup observations for a verified journal finish window.
+"""Export first-service pickup observations for a verified journal finish window.
 
-Run on the trusted host that owns the journal and closed-run mailbox archives.
+Run on the trusted host that owns the journal and finished-run mailboxes.
 The caller still needs to bind the observations to the installed runtime and
 collect phase and safety evidence for the review queue comparison.
 """
@@ -57,10 +57,10 @@ def export_pickup_window(record, private, window):
                 row = pickup_row(private, run, started_at=start, ended_at=start + item["elapsed_seconds"],
                                  waiting_reviews=depth["depths"][run])
             except (OSError, ValueError):
-                missing[run] = "unusable archive or receipt clocks"
+                missing[run] = "unusable pickup receipts or clocks"
                 continue
             if row is None:
-                missing[run] = "no archived first-service observations"
+                missing[run] = "no first-service observations"
             else:
                 pickup[run] = row
 
@@ -79,7 +79,7 @@ def export_pickup_window(record, private, window):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True, help="trusted source checkout with its attached journal")
-    parser.add_argument("--private-dir", required=True, type=Path, help="trusted closed-run archive parent")
+    parser.add_argument("--private-dir", required=True, type=Path, help="trusted finished-run mailbox parent")
     parser.add_argument("window", help="inclusive journal finish window, FIRST:LAST")
     args = parser.parse_args(argv)
     try:
