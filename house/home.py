@@ -119,6 +119,103 @@ def inspect(record: Record) -> dict:
     return status
 
 
+def _deferred_signature(record, state: dict, at: float, evidence_waits: dict) -> str:
+    """Hash every input deferred_reviews reads, so a shared scan never goes stale.
+
+    The projection mirrors the scheduler decision exactly: pending and assigned
+    requests, run status and ordering, run tasks, review targets with deadline
+    outcomes, attempt backoffs, prerequisite pins, reviewer membership, the
+    backoff flag, integration-result files, the main ref and observed evidence
+    waits. Any change that can flip a deferred decision changes this digest.
+    """
+    life = state.get("life", {})
+    requests = life.get("requests", {})
+    runs = life.get("runs", {})
+    tasks = state.get("tasks", {})
+    backoff = providers.help_backoff_changed(state)
+    pending = {key: item.get("review_run") for key, item in requests.items()
+               if item.get("status") == "pending" and "review_run" in item}
+    attempts = {}
+    if backoff:
+        for run in runs.values():
+            key = run.get("help_request")
+            if key in pending and run["status"] != "active":
+                count, last_end = attempts.get(key, (0, 0))
+                attempts[key] = (count + 1, max(last_end, run["ended_at"]))
+    retry = {}
+    for key in pending:
+        count, last_end = attempts.get(key, (0, 0))
+        delayed = count >= 2 and at < last_end + 3 * 3600 * (2 ** min(count - 2, 3))
+        retry[key] = [count, delayed]
+
+    def run_projection(run: dict) -> list:
+        review = run.get("review") or {}
+        prerequisite = run.get("source_prerequisite") or {}
+        return [run.get("status"), run.get("started_sequence"), run.get("ended_at"),
+                run.get("help_request"), run.get("task"), run.get("resident"),
+                review.get("target"), review.get("deadline"),
+                at >= review["deadline"] if "deadline" in review else None,
+                "expired_at" not in review, "outcome" not in review,
+                prerequisite.get("run"), prerequisite.get("source")]
+
+    def file_digest(run: str) -> list:
+        digests = []
+        for name in ("integration.json", "contribution.json"):
+            try:
+                digests.append(hashlib.sha256(
+                    (record.common / "house-home" / run / name).read_bytes()).hexdigest())
+            except OSError:
+                digests.append(None)
+        return digests
+
+    observed_runs = {item.get("review_run") for item in requests.values()}
+    observed_runs |= {run.get("source_prerequisite", {}).get("run")
+                      for run in runs.values() if run.get("source_prerequisite")}
+    file_runs = sorted(run for run in observed_runs if run)
+    ref_stamp = []
+    for name in ("refs/heads/main", "packed-refs"):
+        try:
+            stamp = os.stat(record.root / ".git" / name)
+            ref_stamp.append([stamp.st_mtime_ns, stamp.st_size])
+        except OSError:
+            ref_stamp.append(None)
+    projection = {
+        "backoff": backoff,
+        "migrations": sorted(state.get("maintenance", {}).get("migrations", [])),
+        "requests": {key: [item.get("status"), item.get("review_run"), item.get("run"),
+                           item.get("review_assignment"), item.get("review_deadline"),
+                           item.get("task")]
+                     for key, item in sorted(requests.items())},
+        "runs": {key: run_projection(run) for key, run in sorted(runs.items())},
+        "tasks": {key: [item.get("status"), item.get("review_run")]
+                  for key, item in sorted(tasks.items())},
+        "residents": sorted(state.get("residents", {})),
+        "retry": {key: retry[key] for key in sorted(retry)},
+        "files": {run: file_digest(run) for run in file_runs},
+        "refs": ref_stamp,
+        "evidence": {run: evidence_waits[run] for run in sorted(evidence_waits)
+                      if run in file_runs},
+    }
+    canonical = json.dumps(projection, sort_keys=True, separators=(",", ":"),
+                           default=str)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def _cached_deferred(record, state: dict, at: float, probe, cache: dict,
+                     evidence_waits: dict) -> dict:
+    """Share one deferred-review scan across a coordinator round while inputs hold."""
+    from .source_delivery import deferred_reviews
+    signature = _deferred_signature(record, state, at, evidence_waits)
+    if signature in cache:
+        return cache[signature]
+    result = deferred_reviews(record, state, at, evidence_wait=probe)
+    after = _deferred_signature(record, state, at, evidence_waits)
+    cache[signature] = result
+    if after != signature:
+        cache[after] = result
+    return result
+
+
 def choose_provider(state: dict, now: float, preferred: str | None = None, *,
                     exploring: bool = False, reviewing: bool = False, ballot_task: dict | None = None,
                     tied_families: list[str] | None = None) -> str | None:
@@ -3219,6 +3316,7 @@ class Coordinator:
                               {"error": f"{type(error).__name__}: {error}"[:300], "at": time.time()})
         from .source_delivery import queue_review, queue_review_observers, review_evidence_wait
         evidence_waits = {}
+        deferred_cache = {}
 
         def probe_evidence(record, state, run):
             if run not in evidence_waits:
@@ -3262,9 +3360,10 @@ class Coordinator:
                     repairing = shelf_model.house_only(state)
                     if repairing and not shelf_model.house_research(state):
                         demand["explore_generation"] = None
-                    from .source_delivery import deferred_reviews, integration_inflight
+                    from .source_delivery import integration_inflight
                     demand = review_demand(state, demand, self.private, integration_inflight(self.record, self.private),
-                                           deferred_reviews(self.record, state, at, evidence_wait=probe_evidence))
+                                           _cached_deferred(self.record, state, at, probe_evidence,
+                                                            deferred_cache, evidence_waits))
                     if not demand["wanted_starts"]:
                         break
                     planning = demand.get("planning_projects", {})
