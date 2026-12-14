@@ -303,11 +303,20 @@ def result(record: Record, job: str):
         item["status"] != "done" and (item["created_at"], item["id"]) < order
         for item in jobs(record)
     )
-    status = "queue-wait" if metadata["status"] == "queued" else "timeout"
-    return {"ok": True, "result": {"run": args.target, "status": status,
-            "retryable": True, "detail": ("Inspection remains queued." if status == "queue-wait"
-            else "Inspection is still running; its result is not yet available."),
-            "wait_seconds": int(wait_seconds), "jobs_ahead": jobs_ahead}}
+    queued = metadata["status"] == "queued"
+    reply = {
+        "run": args.target,
+        "status": "queue-wait" if queued else "timeout",
+        "retryable": True,
+        "detail": ("Inspection remains queued." if queued
+                   else "Inspection is still running; its result is not yet available."),
+        "wait_seconds": int(wait_seconds),
+        "jobs_ahead": jobs_ahead,
+    }
+    if queued:
+        obstacles = getattr(record, "_mailbox_dispatch_obstacles", {})
+        reply["dispatch_reason"] = obstacles.get(job, "no-observation")
+    return {"ok": True, "result": reply}
 
 
 def jobs(record: Record):
@@ -581,6 +590,7 @@ def tick(record: Record, *, launch_new: bool = True, inspection_runs: set[str] |
     if not root.exists():
         # Validate the job snapshot without creating a dispatch lock for an idle house.
         _running_lanes(record, jobs(record))
+        record._mailbox_dispatch_obstacles = {}
         record._mailbox_jobs_pending = False
         return
     with (root / "dispatch.lock").open("a+b") as lock:
@@ -682,6 +692,7 @@ def _tick(record: Record, root: Path, *, launch_new: bool, inspection_runs: set[
         return
     pending = _dispatch_order(record, [item for item in all_jobs if item["status"] == "queued"
                                       and (inspection_runs is None or item["run"] in inspection_runs)])
+    obstacles: dict[str, str] = {}
     for item in pending:
         try:
             args = action_args(record, item)
@@ -723,10 +734,14 @@ def _tick(record: Record, root: Path, *, launch_new: bool, inspection_runs: set[
             parallel = (args.target not in targets
                         and len(busy_rejects) < MAX_PARALLEL_REJECTS)
         if not parallel and occupied.get(name, 0) >= SLOTS[name]:
+            if name == "inspection":
+                obstacles[item["id"]] = "lane-full"
             continue
         state = _state(record)
         limit = lane_slots(name, state)
         if not parallel and occupied.get(name, 0) >= limit:
+            if name == "inspection":
+                obstacles[item["id"]] = "lane-full"
             continue
         run = state.get("life", {}).get("runs", {}).get(item["run"], {})
         if run.get("status") != "active" or run.get("resident") != item["resident"]:
@@ -778,6 +793,16 @@ def _tick(record: Record, root: Path, *, launch_new: bool, inspection_runs: set[
                 launched = start(record, item, name, processes, limit=overflow)
         if launched:
             occupied[name] = occupied.get(name, 0) + 1
+        elif name == "inspection" and item["status"] == "queued":
+            obstacles[item["id"]] = "worker-unavailable"
+    if inspection_runs is None:
+        # A full dispatch pass replaces the observations; reap-only passes
+        # above keep the last ones, and a filtered poll only rewrites the
+        # jobs it actually considered.
+        record._mailbox_dispatch_obstacles = obstacles
+    else:
+        record._mailbox_dispatch_obstacles = {
+            **getattr(record, "_mailbox_dispatch_obstacles", {}), **obstacles}
     record._mailbox_jobs_pending = any(item["status"] != "done" for item in all_jobs)
 
 

@@ -5,7 +5,7 @@ import time
 import zipfile
 from unittest.mock import patch
 
-from house import mailbox_jobs, providers
+from house import mailbox, mailbox_jobs, providers
 from house.home_work import contribution, room
 from house.integrate import inspect_contribution, workspace_path
 from house.record import Record
@@ -193,6 +193,54 @@ def execute(record, workspace, resident, run, argv, requestid):
         (self.workspace / "proceed").touch()
         for job in looks:
             self.assertTrue(self.wait_result(job)["ok"])
+
+    def test_queued_reply_reports_last_dispatch_obstacle(self):
+        argv = ["integrate", self.author, "--as", self.resident, "--inspect"]
+        key = self.raw(argv)
+        mailbox.service(self.record, self.private, self.run)
+        job = mailbox_jobs.jobs(self.record)[0]["id"]
+        now = time.time()
+        wait_seconds = mailbox_jobs.INSPECT_REPLY_SECONDS + 10
+        metadata = self.metadata(job)
+        metadata["created_at"] = now - wait_seconds
+        mailbox_jobs.write(self.private / "jobs" / job / "job.json", metadata)
+
+        def assert_reason(reason):
+            reply = mailbox_jobs.result(self.record, job)["result"]
+            self.assertEqual(reply["status"], "queue-wait")
+            self.assertEqual(reply["dispatch_reason"], reason)
+            self.assertEqual(reply["wait_seconds"], wait_seconds)
+            self.assertEqual(reply["jobs_ahead"], 0)
+
+        with patch.object(mailbox_jobs.time, "time", return_value=now):
+            assert_reason("no-observation")
+            for slots in (mailbox_jobs.LEGACY_INSPECTION_SLOTS, mailbox_jobs.SLOTS["inspection"]):
+                with self.subTest(slots=slots), patch.object(
+                    mailbox_jobs, "_running_lanes", return_value=([], {"inspection": slots})
+                ), patch.object(mailbox_jobs, "start") as start:
+                    mailbox_jobs.tick(self.record)
+                    start.assert_not_called()
+                    assert_reason("lane-full")
+
+            with patch.object(mailbox_jobs, "start", return_value=False) as start:
+                mailbox_jobs.tick(self.record)
+                start.assert_called_once()
+            assert_reason("worker-unavailable")
+            mailbox_jobs.tick(self.record, launch_new=False)
+            assert_reason("worker-unavailable")
+            self.assertEqual(mailbox.service(self.record, self.private, self.run), 1)
+
+        reply = mailbox_jobs.read(self.responses / (key + ".json"))["result"]
+        self.assertEqual(reply["dispatch_reason"], "worker-unavailable")
+        self.assertEqual(reply["wait_seconds"], wait_seconds)
+        self.assertEqual(reply["jobs_ahead"], 0)
+
+        completed = {"ok": True, "result": {"status": "inspection"}}
+        mailbox_jobs.complete(self.record, self.metadata(job), completed)
+        self.raw(argv, key=key)
+        self.assertEqual(mailbox.service(self.record, self.private, self.run), 1)
+        self.assertEqual(mailbox_jobs.read(self.responses / (key + ".json"))["result"],
+                         completed["result"])
 
     def test_lane_reparses_entire_fixed_command_and_ignores_stored_labels(self):
         base = ["integrate", self.author, "--as", self.resident]
