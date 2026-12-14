@@ -1,22 +1,41 @@
 """One read for a house-focus pick: house projects, tasks, shelf and covered state.
 
-A house-focus run otherwise polls status --tasks, --now, --idea, --shelf,
---covered-research and --morning-round (the 61% polling cost the Steward
-named on 9 December). This projection combines those reads at one journal
-head and observation time. It never mutates state, claims work or advances
-a cursor.
+This projection combines project and shelf details with the resident's queue,
+queued tasks and the open help inbox at one journal head and observation time.
+It never mutates state, claims work or advances a cursor.
 """
 from __future__ import annotations
 
+import shlex
 import time
+from typing import TYPE_CHECKING
 
 from . import covered_research, shelf as shelf_model
 from .already_done import label
+from .helper_inbox import help_page
 from .morning_round import covered_measures
+from .personal_queue import personal_queue
 from .small_status import small_status
+from .work_status import task_page
+
+if TYPE_CHECKING:
+    from .record import Record
 
 MAX_OPEN_TASKS = 5
 MAX_FINISHED_TASKS = 3
+MAX_QUEUE_ROWS = 5
+QUEUE_ITEM_FIELDS = {
+    "kind", "id", "status", "task", "review_run", "targeted", "reason", "generation", "until",
+    "expired", "ready", "project", "prerequisite_run", "prerequisite_source",
+    "opened_sequence", "votes_recorded", "slot", "brief_sequence", "keeps", "kinds", "scale",
+}
+
+
+def _follow_up(mode: str, resident: str, page: dict) -> str:
+    command = ["status", mode, "--as", resident]
+    if page["has_more"]:
+        command += ["--offset", str(page["next_offset"])]
+    return shlex.join(command)
 
 
 def _label(text: object, limit: int = 180) -> str:
@@ -63,7 +82,28 @@ def _project_tasks(state: dict, project_id: str) -> dict:
     }
 
 
-def house_focus(state: dict, head: str, resident: str, *, at: float | None = None) -> dict:
+def _task_summary(state: dict, head: str, resident: str, at: float) -> dict:
+    reply = task_page(state, head, limit=MAX_QUEUE_ROWS, offset=0)
+    fields = ("status", "generation", "owner", "ready", "project")
+    items = []
+    for name, task in reply["tasks"].items():
+        items.append({
+            "task": name,
+            "title": _label(task.get("title"), 72),
+            **{key: task[key] for key in fields if key in task},
+            # The dedicated pager samples its own clock; use this view's time.
+            "available": task["status"] == "open" or task["until"] <= at,
+        })
+    return {
+        "items": items,
+        "page": reply["page"],
+        "omitted": reply["omitted"],
+        "next": _follow_up("--tasks", resident, reply["page"]),
+    }
+
+
+def house_focus(state: dict, head: str, resident: str, *, at: float | None = None,
+                record: Record | None = None) -> dict:
     """Combine house-focus reads at one verified state and observation time."""
     if resident not in state["residents"]:
         raise ValueError("status --house-focus needs a known resident")
@@ -85,6 +125,8 @@ def house_focus(state: dict, head: str, resident: str, *, at: float | None = Non
     measures = covered_measures(state, at)
     small = small_status(state, head, resident, section="all", at=at)
     small_sections = small["sections"]
+    queue = personal_queue(state, head, resident, limit=MAX_QUEUE_ROWS, at=at, record=record)
+    inbox = help_page(state, head, limit=MAX_QUEUE_ROWS, offset=0, at=at)
 
     needs: dict[str, str] = {}
     for key, need in sorted(shelf.get("needs", {}).items()):
@@ -149,13 +191,26 @@ def house_focus(state: dict, head: str, resident: str, *, at: float | None = Non
         "ready": small_sections["ready"]["rows"],
         "ready_remaining": small_sections["ready"]["remaining"],
         "checks": small_sections["checks"]["rows"],
+        "checks_remaining": small_sections["checks"]["remaining"],
         "help": small_sections["help"]["rows"],
         "help_remaining": small_sections["help"]["remaining"],
         "choices": small_sections["choices"]["rows"],
+        "choices_remaining": small_sections["choices"]["remaining"],
+        "tasks": _task_summary(state, head, resident, at),
+        "queue": {
+            "categories": queue["categories"],
+            "page": queue["page"],
+            "items": [{key: value for key, value in item.items() if key in QUEUE_ITEM_FIELDS}
+                      for item in queue["items"]],
+            "next": _follow_up("--queue", resident, queue["page"]),
+        },
+        "help_inbox": {
+            "items": inbox["items"],
+            "page": inbox["page"],
+            "next": _follow_up("--help-inbox", resident, inbox["page"]),
+        },
         "limitations": [
-            "Read-only snapshot: no event, acknowledgement or saved cursor is changed.",
-            "One combined read: active house projects with per-project tasks, shelf availability, "
-            "covered-work delay/measures, and ready/help rows at one head. A changed head needs a fresh read.",
+            "Read-only snapshot. If the head changes, restart paging.",
             "Inspect a task before claiming its shown generation. Finished rows record the resident result.",
         ],
     }

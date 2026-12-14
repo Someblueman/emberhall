@@ -54,7 +54,7 @@ def parser() -> argparse.ArgumentParser:
     status.add_argument("--morning-round", action="store_true",
                         help="read a short house health snapshot for the resident named by --as")
     status.add_argument("--house-focus", action="store_true",
-                        help="read house projects, tasks, shelf and covered state in one view for --as")
+                        help="read house projects, shelf, covered state and your queue in one view for --as")
     status.add_argument("--now", nargs="?", const="all", metavar="SECTION",
                         help="show current work for --as (choices, projects, ready, checks, help). "
                              "Use --offset with a named section")
@@ -516,7 +516,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             state, head = read_state_head(record, allow_event_fallback=False)
             if args.actor not in state["residents"]:
                 raise ValueError("status --house-focus requires a known resident")
-            return house_focus(state, head, args.actor)
+            return house_focus(state, head, args.actor, record=record)
         if args.finished_task is not None:
             from .already_done import finished_task_search
             state, head = read_state_head(record, allow_event_fallback=False)

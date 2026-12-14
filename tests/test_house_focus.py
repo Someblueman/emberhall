@@ -2,9 +2,15 @@
 import copy
 import json
 import unittest
+from unittest.mock import patch
 
+from house import life
+from house.__main__ import parser, run
 from house.house_focus import house_focus
+from house.home_work import contribution, git, room
+from house.source_delivery import PREREQUISITE_WAIT
 from tests.support import HouseCase
+from tests.test_project_work import start_data
 
 
 def _state():
@@ -34,7 +40,7 @@ def _state():
                        "owner": None, "project": "house-proj", "ready": True,
                        "description": "Own house/example.py."},
             "claimed-1": {"title": "Claimed work", "status": "claimed", "generation": 2,
-                          "owner": "bob", "project": "house-proj"},
+                          "owner": "bob", "project": "house-proj", "until": at + 100},
             "done-1": {"title": "Done work", "status": "done", "finished_at": 9,
                        "project": "house-proj", "result": "ok"},
             "done-2": {"title": "Older done", "status": "done", "finished_at": 8,
@@ -69,6 +75,10 @@ class HouseFocusTests(unittest.TestCase):
                          ["house-proj"])
         self.assertEqual(reply["shelf"]["covered_measures"]["releases"], 0)
         self.assertEqual([r["id"] for r in reply["ready"]], ["open-1", "other"])
+        for kind in ("brief", "prerequisite"):
+            category = reply["queue"]["categories"][kind]
+            self.assertFalse(category["available"])
+            self.assertTrue(category["reason"])
         json.dumps(reply)
         self.assertEqual(state, before)
 
@@ -87,6 +97,43 @@ class HouseFocusTests(unittest.TestCase):
         self.assertEqual(tasks["finished"][0]["task"], "done-x4")
         self.assertEqual(tasks["omitted"]["finished"], 4)
 
+    def test_combined_view_reports_rows_hidden_by_caps(self):
+        state = _state()
+        for index in range(30):
+            state["tasks"][f"owned-{index:02}"] = {
+                "status": "claimed", "owner": "alice", "title": "Owned", "until": 1797270100.0,
+            }
+            state["shelf"]["choices"][f"choice-{index:02}"] = {
+                "status": "open", "candidates": [], "votes": {}, "opened_sequence": index,
+            }
+            state["life"]["requests"][f"help-{index:02}"] = {
+                "status": "pending", "resident": "bob", "at": 1797270000.0, "reason": "Check the work",
+            }
+        checks = [{"id": f"check-{index:02}", "title": "Idea to check"} for index in range(80)]
+        with patch("house.small_status._checks", return_value=checks):
+            reply = house_focus(state, "head", "alice", at=1797270000.0)
+
+        queue = reply["queue"]
+        self.assertEqual(queue["categories"]["claim"]["total"], 30)
+        self.assertEqual(queue["categories"]["claim"]["shown"], 0)
+        self.assertEqual(len(queue["items"]), 5)
+        self.assertTrue(queue["page"]["has_more"])
+        self.assertEqual(queue["next"], "status --queue --as alice --offset 5")
+        tasks = reply["tasks"]
+        self.assertEqual(tasks["page"]["total"], 33)
+        self.assertEqual(tasks["page"]["shown"], 5)
+        self.assertFalse(tasks["items"][0]["available"])
+        self.assertEqual(tasks["omitted"]["done"], 2)
+        self.assertEqual(tasks["next"], "status --tasks --as alice --offset 5")
+        inbox = reply["help_inbox"]
+        self.assertEqual(inbox["page"]["total"], 30)
+        self.assertEqual(inbox["page"]["shown"], 5)
+        self.assertEqual(inbox["next"], "status --help-inbox --as alice --offset 5")
+        self.assertGreater(reply["choices_remaining"], 0)
+        self.assertEqual(len(reply["choices"]) + reply["choices_remaining"], 30)
+        self.assertGreater(reply["checks_remaining"], 0)
+        self.assertEqual(len(reply["checks"]) + reply["checks_remaining"], len(checks))
+
 
 class HouseFocusCLITests(HouseCase):
     def test_cli_returns_combined_view(self):
@@ -99,3 +146,66 @@ class HouseFocusCLITests(HouseCase):
         self.assertIn("shelf", reply)
         self.assertIn("ready", reply)
         json.dumps(reply)
+
+    def test_cli_and_dedicated_queue_agree_about_pending_source(self):
+        self.record.append("arrive", life.CONTROLLER, {"name": "Clock"})
+        git(self.repo, "-c", "commit.gpgsign=false", "-c", "user.name=Fixture",
+            "-c", "user.email=fixture@local", "commit", "--allow-empty", "-qm", "Base")
+        base = git(self.repo, "rev-parse", "HEAD")
+        private = self.record.common / "house-home"
+        private.mkdir()
+        sources = {}
+        self.record.append("task", "alice", {"task": "house-work", "title": "House work",
+            "description": "Own one source file.", "ready": True})
+        self.record.append("life", "bob", {"kind": "help", "request": "help-with-work",
+            "reason": "Another resident can take this task.", "task": "house-work"})
+
+        for name in ("earlier", "later"):
+            resident = f"resident-{name}"
+            self.record.append("life", life.CONTROLLER, start_data(name, source_head=base))
+            self.record.append("arrive", resident, {"name": name})
+            if name == "later":
+                self.record.append("life", resident, {"kind": "source-prerequisite", "run": name,
+                    "prerequisite_run": "earlier", "prerequisite_source": sources["earlier"]})
+            checkout = room(self.record, private, name, base)
+            (checkout / f"{name}.txt").write_text(f"{name}\n")
+            report = contribution(checkout, base, private / name / "contribution.json", journal_artifacts={})
+            sources[name] = report["commit"]
+            self.record.append("life", life.CONTROLLER, {"kind": "run-finish", "run": name,
+                "outcome": "success", "exit_code": 0, "usage": {}, "elapsed_seconds": 1})
+
+        def status(option, *extra):
+            args = parser().parse_args(["--repo", str(self.repo), "status", option,
+                                        "--as", "resident-later", *extra])
+            return run(args, record=self.record)
+
+        state, events, head = self.record.read()
+        with patch("time.time", return_value=state["at"] + 1):
+            combined = status("--house-focus")
+            dedicated = status("--queue")
+            tasks = status("--tasks")
+            inbox = status("--help-inbox")
+
+        self.assertEqual(combined["source"]["journal_head"], head)
+        self.assertEqual(combined["source"], {key: dedicated["source"][key] for key in combined["source"]})
+        expected_wait = {"kind": "prerequisite", "id": "later", "reason": PREREQUISITE_WAIT,
+                         "prerequisite_run": "earlier", "prerequisite_source": sources["earlier"]}
+        for queue in (combined["queue"], dedicated):
+            self.assertEqual(queue["categories"]["prerequisite"], {"available": True, "total": 1, "shown": 1})
+            self.assertIn(expected_wait, queue["items"])
+        self.assertEqual(combined["tasks"]["page"]["total"], tasks["page"]["total"])
+        self.assertEqual(combined["tasks"]["items"][0]["available"], tasks["tasks"]["house-work"]["available"])
+        self.assertEqual(combined["help_inbox"]["items"], inbox["items"])
+        self.assertEqual(self.record.read(), (state, events, head))
+
+        for index in range(5):
+            name = f"queued-{index}"
+            self.record.append("task", "alice", {"task": name, "title": "Queued work",
+                "description": "Own one source file."})
+            self.record.append("claim", "resident-later", {"task": name, "expect": 0,
+                "token": f"fixture-token-{index}", "seconds": 300})
+        combined_queue = status("--house-focus")["queue"]
+        self.assertEqual(combined_queue["categories"]["prerequisite"],
+                         {"available": True, "total": 1, "shown": 0})
+        self.assertEqual(combined_queue["next"], "status --queue --as resident-later --offset 5")
+        self.assertEqual(status("--queue", "--offset", "5")["items"], [expected_wait])
