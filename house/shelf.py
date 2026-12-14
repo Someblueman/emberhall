@@ -367,6 +367,8 @@ def research_start_blocker(state: dict, shelf: dict, at: float, selection_versio
     if active_explorer_round(state, shelf, at) is not None:
         return "another Explorer is active"
     if not research_open(state, shelf, at, selection_version):
+        if house_research(state) and flow_since(state) is not None:
+            return f"house research opens when fewer than {bench(state, 'house')} kept house ideas are waiting"
         return ("the shelf is full and a research round started recently; build instead"
                 if open_since(state) is not None else "shelf is full; build instead")
     return None
