@@ -97,8 +97,8 @@ def require_review_before_deadline(state: dict, target: str, actor: str) -> str 
     return None
 
 
-def review_evidence_wait(record, state: dict, run: str) -> str | None:
-    """Probe the stopped run's current inspection input without trusting prior readiness."""
+def review_evidence_wait(record, state: dict, run: str, *, fresh: bool = False) -> str | None:
+    """Check a stopped run's inspection input, bypassing the diff cache at admission."""
     from .integrate import contribution_source, probe_inspection_diff
     if state["life"]["runs"].get(run, {}).get("status") != "completed":
         return "Contribution source is unavailable."
@@ -107,7 +107,7 @@ def review_evidence_wait(record, state: dict, run: str) -> str | None:
     except (OSError, ValueError, subprocess.SubprocessError):
         return "Contribution source is unavailable."
     try:
-        probe_inspection_diff(workspace, report)
+        probe_inspection_diff(workspace, report, fresh=fresh)
     except (OSError, subprocess.SubprocessError):
         return "Contribution diff is unavailable for inspection."
     return None
