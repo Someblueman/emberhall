@@ -504,6 +504,27 @@ class DisposableReplayAndCLITests(HouseCase):
         record.append("sleep", "bob", {"through": seq, "note": "ready for Explorer assignment"})
         return record
 
+    def test_replay_from_foundation_without_shelf_completes(self):
+        """Windows starting at 1 must not crash before the first shelf event.
+
+        Regression: the foundation projection has no shelf key, so the meter's
+        replay once raised KeyError on the missing ideas table.
+        """
+        now = time.time()
+        with patch("house.record.time.time", return_value=now):
+            self.record.append("life", "alice", {"kind": "identity", "agent": "codex", "model": "gpt-6.1-sol"})
+            self.record.append("life", "bob", {"kind": "identity", "agent": "codex", "model": "gpt-6.1-sol"})
+        seq = self.record.read_state()["sequence"]
+        report = meter.measure_repo(
+            self.repo,
+            project_id="house-proj-1",
+            before=(1, 2),
+            after=(3, seq),
+        )
+        self.assertFalse(report["matched_active_project"])
+        self.assertNotEqual(report["project_match"]["status"], "matched")
+        self.assertFalse(report["gate"]["met"])
+
     def test_disposable_record_replay_verifies_project_activity_and_bench_time(self):
         """Full disposable journal trial comparing ordinary release vs covered_by release."""
         now = time.time()

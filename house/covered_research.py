@@ -63,6 +63,8 @@ def kept_house_candidates(state: dict, shelf: dict, at: float) -> list[str]:
     """Kept, house-eligible shelved house ideas that have not expired by ``at``."""
     from . import shelf as shelf_model
 
+    if not isinstance(shelf.get("ideas"), dict):
+        return []
     frozen = {
         idea_key
         for choice in shelf.get("choices", {}).values()
