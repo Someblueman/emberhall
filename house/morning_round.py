@@ -56,10 +56,9 @@ def review_wait(state: dict, observed: float) -> tuple[int | None, int | None]:
 
 
 def expired_reviews(state: dict) -> int:
-    """Recorded review expiries: builders freed to repair or reclaim."""
-    requests = state.get("life", {}).get("requests", {})
-    return sum(1 for request in requests.values()
-               if request.get("status") == "expired" and "review_run" in request)
+    """Count recorded assignment expiries, including reviews returned to the queue."""
+    runs = state.get("life", {}).get("runs", {})
+    return sum("expired_at" in run.get("review", {}) for run in runs.values())
 
 
 def covered_measures(state: dict, at: float) -> dict:
@@ -428,7 +427,7 @@ def report(snapshot: dict | None, mailbox: str, *, checked_at: float | None = No
         expired_review_count = count(snapshot.get("expired_reviews"))
         if expired_review_count is None:
             expired_review_count = 0
-        work += f" Reviews expired {display_count(expired_review_count)}."
+        work += f" Expired review assignments {display_count(expired_review_count)}."
         clock_total = count(snapshot.get("review_clock_total"))
         clock_decided = count(snapshot.get("review_clock_decided"))
         share = snapshot.get("review_clock_share")

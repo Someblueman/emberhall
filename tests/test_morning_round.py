@@ -101,6 +101,38 @@ class MorningRoundTests(unittest.TestCase):
         self.assertIn("Recent session median input 200 tokens (3 of 4 finished sessions reporting).", lines[3])
         self.assertIn("Install queue 1. Reviews waiting 2, oldest 80 seconds.", lines[3])
 
+    def test_review_expiries_count_assignments_when_requests_return_to_the_queue(self):
+        state = snapshot_fixture()
+        state["life"] = {
+            "runs": {
+                "stopped": {"status": "completed", "ended_sequence": 40,
+                            "review": {"expired_at": 170, "expiry_reason": "reviewer stopped"}},
+                "late": {"status": "active",
+                         "review": {"expired_at": 180, "expiry_reason": "deadline reached"}},
+                "superseded": {"status": "active",
+                               "review": {"expired_at": 190, "expiry_reason": "another assignment decided"}},
+                "decided": {"status": "active", "review": {"decided_at": 190, "outcome": "approved"}},
+                "pending": {"status": "active", "review": {"deadline": 240}},
+                "legacy": {"status": "completed", "ended_sequence": 41},
+            },
+            "requests": {
+                "requeued": {"status": "pending", "review_run": "a", "at": 150,
+                             "review_assignment": "stopped"},
+                "expired": {"status": "expired", "review_run": "b", "at": 160,
+                            "review_assignment": "late"},
+                "resolved": {"status": "resolved", "review_run": "c", "at": 165,
+                             "review_assignment": "superseded"},
+            },
+        }
+        with patch("house.morning_round.time.time", return_value=200):
+            snapshot = health_snapshot(state, "a" * 40, "resident", Path("."))
+
+        self.assertEqual(3, snapshot["expired_reviews"])
+        self.assertEqual((1, 50), (snapshot["waiting_reviews"], snapshot["oldest_review_wait"]))
+        self.assertLessEqual(len((json.dumps(snapshot, indent=2) + "\n").encode()), MAX_REPLY_BYTES)
+        lines, _ = report(snapshot, "One probe.")
+        self.assertIn("Expired review assignments 3.", lines[3])
+
     def test_pulse_shares_the_input_window_and_keeps_total_usage_separate(self):
         state = snapshot_fixture()
         del state["tasks"]["expired"]
