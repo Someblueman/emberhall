@@ -4,14 +4,18 @@ from __future__ import annotations
 import time
 
 
-def task_page(state: dict, head: str, *, limit: int, offset: int) -> dict:
+def task_page(state: dict, head: str, *, limit: int, offset: int, id_prefix: str | None = None) -> dict:
     if not 1 <= limit <= 50 or offset < 0:
         raise ValueError("task page limit must be 1..50 and offset must be nonnegative")
+    if id_prefix is not None and not isinstance(id_prefix, str):
+        raise ValueError("id-prefix must be a string")
     at = time.time()
     tasks = state["tasks"]
+    prefix = id_prefix or ""
     names = sorted(name for name, task in tasks.items()
-                   if task["status"] == "claimed" or
-                   (task["status"] == "open" and task.get("ready", False)))
+                   if name.startswith(prefix) and
+                   (task["status"] == "claimed" or
+                    (task["status"] == "open" and task.get("ready", False))))
     fields = ("title", "plain", "description", "status", "generation", "owner", "until",
               "ready", "project", "ballot_choice", "helper", "review_run")
     page = {}
