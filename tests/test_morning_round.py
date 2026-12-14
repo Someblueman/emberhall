@@ -1,8 +1,11 @@
 """Bounded Morning Round snapshots, one-probe reporting, and incident replay."""
+from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -10,7 +13,7 @@ from unittest.mock import Mock, patch
 from house.__main__ import run
 from house.home import LOW_DISK_BYTES
 from house.mailbox import parse, service
-from house.morning_round import MAX_REPLY_BYTES, covered_measures, disk_line, health_snapshot, report, review_clock_measures, review_wait, session_cost
+from house.morning_round import MAX_REPLY_BYTES, checkpoint_measures, covered_measures, disk_line, health_snapshot, report, review_clock_measures, review_wait, session_cost
 from house.pulse import recent_session_inputs
 from scripts.morning_round import PROBE_TIMEOUT, probe
 from tests.support import SOURCE
@@ -320,6 +323,184 @@ class MorningRoundTests(unittest.TestCase):
     def test_covered_measures_unknown_without_shelf(self):
         measures = covered_measures({"life": {"runs": {}}}, 1000.0)
         self.assertEqual((None, None, None), (measures["active"], measures["launches"], measures["tokens"]))
+
+    def _metadata_bytes(self, *, events, head, anchor, last_at, house_id="h1",
+                        name="House", key, restored=True, bundle_sha=None, receipt=None,
+                        legacy=False):
+        first = datetime.fromtimestamp(last_at - 100, timezone.utc).isoformat()
+        last = datetime.fromtimestamp(last_at, timezone.utc).isoformat()
+        if legacy:
+            document = {
+                "house_id": house_id, "events": events,
+                "head": head, "anchor": anchor,
+                "bundle": f"evidence/house-checkpoint-{events}-{key}.bundle",
+                "bundle_sha256": bundle_sha or "b" * 64,
+                "first_event_utc": first, "last_event_utc": last,
+                "restored_exact_state_and_events": restored,
+                "restore_receipt": receipt or {"head": head, "anchor": anchor, "events": events},
+            }
+        else:
+            document = {
+                "house_id": house_id, "name": name, "events": events,
+                "head": head, "anchor": anchor,
+                "bundle": f".git/house-home/checkpoints/{key}/checkpoint.bundle",
+                "bundle_sha256": bundle_sha or "b" * 64, "bundle_bytes": 10,
+                "first_event_utc": first, "last_event_utc": last,
+                "restored_exact_state_and_events": restored,
+                "restore_receipt": receipt or {"head": head, "anchor": anchor, "events": events},
+            }
+        return (json.dumps(document, sort_keys=True, indent=2) + "\n").encode()
+
+    def _checkpoint_checkout(self, tmp, at, files, pins):
+        evidence = tmp / "evidence"
+        evidence.mkdir()
+        for filename, body in files.items():
+            (evidence / Path(filename).name).write_bytes(body)
+        return {
+            "sequence": 200, "at": at, "house_id": "h1", "name": "House",
+            "tasks": {
+                "ckpt": {"status": "done",
+                         "artifacts": {name: {"sha256": pins[name]} for name in pins}},
+            },
+        }
+
+    def test_checkpoint_picks_longest_verified_prefix_not_latest_finish(self):
+        key_new, key_old = "1" * 64, "2" * 64
+        head_new, head_old = "a" * 40, "b" * 40
+        anchor = "c" * 40
+        body_new = self._metadata_bytes(events=90, head=head_new, anchor=anchor, last_at=1000.0, key=key_new)
+        body_old = self._metadata_bytes(events=60, head=head_old, anchor=anchor, last_at=900.0, key=key_old)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            files = {
+                "evidence/house-checkpoint-90-" + key_new + ".json": body_new,
+                "evidence/house-checkpoint-60-" + key_old + ".json": body_old,
+            }
+            state = self._checkpoint_checkout(tmp, 1100.0, files, {})
+            # Two finishes: the newer prefix finished first, the older later.
+            # Finish order must not win; prefix length must.
+            tasks = {}
+            for task_id, name, body, finished_at in (
+                    ("ckpt-new", "evidence/house-checkpoint-90-" + key_new + ".json", body_new, 150),
+                    ("ckpt-old", "evidence/house-checkpoint-60-" + key_old + ".json", body_old, 180)):
+                tasks[task_id] = {"status": "done", "finished_at": finished_at,
+                                  "artifacts": {name: {"sha256": hashlib.sha256(body).hexdigest()}}}
+            state["tasks"] = tasks
+            measures = checkpoint_measures(state, tmp)
+        self.assertEqual((90, 100), (measures["last_checkpoint_events"], measures["last_checkpoint_age"]))
+        lines, _ = report({
+            "observed_at": 1, "last_event_at": 1, "sequence": 200, "ready": 0, "expired": 0,
+            "shelved": 0, "open_choices": 0, "active_projects": 0,
+            "free_bytes": LOW_DISK_BYTES + 7_000_000_000,
+            "last_checkpoint_events": 90, "last_checkpoint_age": 100,
+        }, "Mailbox.")
+        self.assertIn("Last verified checkpoint 90 events, 100 seconds old.", lines[3])
+
+    def test_checkpoint_accepts_legacy_public_bundle_export(self):
+        anchor = "e" * 40
+        body = self._metadata_bytes(events=42, head="0" * 40, anchor=anchor, last_at=3000.0,
+                                    key="afternoon20261115", legacy=True)
+        name = "evidence/house-checkpoint-42-afternoon20261115.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            state = self._checkpoint_checkout(tmp, 3100.0, {name: body},
+                                              {name: hashlib.sha256(body).hexdigest()})
+            measures = checkpoint_measures(state, tmp)
+        self.assertEqual((42, 100), (measures["last_checkpoint_events"], measures["last_checkpoint_age"]))
+
+    def test_checkpoint_pointer_file_verified_when_pinned(self):
+        key = "5" * 64
+        anchor = "a" * 40
+        body = self._metadata_bytes(events=131, head="5" * 40, anchor=anchor, last_at=2000.0, key=key)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            state = self._checkpoint_checkout(tmp, 2100.0, {"evidence/checkpoint.json": body},
+                                              {"evidence/checkpoint.json": hashlib.sha256(body).hexdigest()})
+            measures = checkpoint_measures(state, tmp)
+        self.assertEqual((131, 100), (measures["last_checkpoint_events"], measures["last_checkpoint_age"]))
+
+    def test_checkpoint_rejects_fabricated_unpinned_or_mismatched_metadata(self):
+        key = "6" * 64
+        anchor = "b" * 40
+        good = self._metadata_bytes(events=80, head="6" * 40, anchor=anchor, last_at=1000.0, key=key)
+        cases = []
+        # Not pinned in the journal: correct-looking file, no pin.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            state = self._checkpoint_checkout(tmp, 1100.0,
+                                              {"evidence/house-checkpoint-80-" + key + ".json": good}, {})
+            cases.append(checkpoint_measures(state, tmp))
+        # Pinned sha does not match file bytes (edited OR fabricated content).
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            fake = self._metadata_bytes(events=9999, head="7" * 40, anchor=anchor, last_at=1000.0, key="7" * 64)
+            state = self._checkpoint_checkout(tmp, 1100.0,
+                                              {"evidence/house-checkpoint-9999-" + "7" * 64 + ".json": fake},
+                                              {"evidence/house-checkpoint-9999-" + "7" * 64 + ".json": hashlib.sha256(good).hexdigest()})
+            cases.append(checkpoint_measures(state, tmp))
+        # Filename claims 9999 events but content says 80 (self-asserting filename).
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            state = self._checkpoint_checkout(tmp, 1100.0,
+                                              {"evidence/house-checkpoint-9999-" + key + ".json": good},
+                                              {"evidence/house-checkpoint-9999-" + key + ".json": hashlib.sha256(good).hexdigest()})
+            cases.append(checkpoint_measures(state, tmp))
+        # Other house's identity.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            foreign = self._metadata_bytes(events=80, head="8" * 40, anchor=anchor, last_at=1000.0, key="8" * 64,
+                                           house_id="other", name="Other")
+            name = "evidence/house-checkpoint-80-" + "8" * 64 + ".json"
+            state = self._checkpoint_checkout(tmp, 1100.0, {name: foreign}, {name: hashlib.sha256(foreign).hexdigest()})
+            cases.append(checkpoint_measures(state, tmp))
+        # Prefix beyond this journal, and a future export timestamp.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            future = self._metadata_bytes(events=5000, head="9" * 40, anchor=anchor, last_at=99_999.0, key="9" * 64)
+            name = "evidence/house-checkpoint-5000-" + "9" * 64 + ".json"
+            state = self._checkpoint_checkout(tmp, 1100.0, {name: future}, {name: hashlib.sha256(future).hexdigest()})
+            cases.append(checkpoint_measures(state, tmp))
+        for measures in cases:
+            self.assertEqual((None, None), (measures["last_checkpoint_events"], measures["last_checkpoint_age"]))
+
+    def test_checkpoint_unknown_on_malformed_receipts_without_crashing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "evidence").mkdir()
+            variants = [
+                {"sequence": 200, "at": 1100.0, "house_id": "h1", "name": "House",
+                 "tasks": {"t": {"status": "done", "artifacts": ["not", "a", "dict"]}}},
+                {"sequence": 200, "at": 1100.0, "house_id": "h1", "name": "House",
+                 "tasks": {"t": {"status": "done", "artifacts": {"evidence/checkpoint.json": "not-a-dict"}}}},
+                {"sequence": 200, "at": 1100.0, "house_id": "h1", "name": "House",
+                 "tasks": {"t": {"status": "done", "artifacts": {"evidence/checkpoint.json": {"sha256": 42}}}}},
+                {"sequence": 200, "at": 1100.0, "house_id": "h1", "name": "House",
+                 "tasks": {"t": "not-a-task-dict"}},
+                {"sequence": 200, "at": 1100.0, "house_id": "h1", "name": "House", "tasks": {"t": {"status": "open"}}},
+                {"at": 1100.0, "tasks": {}},
+                {"sequence": "200", "at": 1100.0, "house_id": "h1", "name": "House", "tasks": {}},
+            ]
+            for state in variants:
+                with self.subTest(state=str(state)[:60]):
+                    measures = checkpoint_measures(state, tmp)
+                    self.assertEqual((None, None), (measures["last_checkpoint_events"], measures["last_checkpoint_age"]))
+            # Non-object JSON content pinned by a finish must not crash either.
+            body = b"[1, 2, 3]"
+            (tmp / "evidence" / "checkpoint.json").write_bytes(body)
+            state = {"sequence": 200, "at": 1100.0, "house_id": "h1", "name": "House",
+                     "tasks": {"t": {"status": "done",
+                                     "artifacts": {"evidence/checkpoint.json": {"sha256": hashlib.sha256(body).hexdigest()}}}}}
+            measures = checkpoint_measures(state, tmp)
+            self.assertEqual((None, None), (measures["last_checkpoint_events"], measures["last_checkpoint_age"]))
+        lines, attention = report({
+            "observed_at": 1, "last_event_at": 1, "sequence": 1, "ready": 0, "expired": 0,
+            "shelved": 0, "open_choices": 0, "active_projects": 0,
+            "free_bytes": LOW_DISK_BYTES + 7_000_000_000,
+            "warning_floor_bytes": LOW_DISK_BYTES,
+            "last_checkpoint_events": None, "last_checkpoint_age": None,
+        }, "Mailbox.")
+        self.assertFalse(attention)
+        self.assertIn("Last verified checkpoint unknown.", lines[3])
 
     def test_incident_replay_names_the_fault_without_inventing_readings(self):
         replay = subprocess.run([sys.executable, "scripts/morning_round.py", "replay"],
