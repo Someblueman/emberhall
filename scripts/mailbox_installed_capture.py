@@ -76,6 +76,14 @@ class ReceiptTiming:
 
 
 @dataclass(frozen=True)
+class ReviewPhases:
+    tick: int
+    source_review_wall_start: float
+    source_review_seconds: float
+    admission_seconds: float
+
+
+@dataclass(frozen=True)
 class Capture:
     process: Process
     elapsed: tuple[float, ...]
@@ -85,6 +93,41 @@ class Capture:
     runtime_binding: str | None
     runtime_embedded: bool
     receipts: ReceiptTiming
+    review_phases: tuple[ReviewPhases, ...] | None = None
+
+    def review_tick_rows(self, depth_at):
+        """Join verified depths observed immediately before each review phase.
+
+        depth_at(process, tick, wall_start) must return the count of open
+        source reviews at that boundary, or None when it cannot establish it.
+        The caller supplies depth provenance separately from the phase trace.
+        """
+        require(self.review_phases is not None, "incomplete review and admission phase pairs")
+        rows = []
+        for phase in self.review_phases:
+            depth = depth_at(self.process, phase.tick, phase.source_review_wall_start)
+            require(type(depth) is int and depth >= 0,
+                    f"missing verified review queue depth at tick {phase.tick}")
+            rows.append({"tick": phase.tick, "waiting_reviews": depth,
+                         "source_review_seconds": phase.source_review_seconds,
+                         "admission_seconds": phase.admission_seconds})
+        return rows
+
+
+def _review_phases(batches):
+    samples = []
+    names = ("source_review", "admission")
+    for batch in batches:
+        phases = [span for span in batch["spans"] if span["phase"] in names]
+        if (tuple(span["phase"] for span in phases) != names
+                or any(span["parent"] != 0 for span in phases)):
+            return None
+        review, admission = phases
+        if review["end"] > admission["start"]:
+            return None
+        samples.append(ReviewPhases(batch["tick"], review["wall_start"],
+                                    review["elapsed"], admission["elapsed"]))
+    return tuple(samples)
 
 
 def read_slot(directory, tick):
@@ -349,7 +392,7 @@ def capture(observe_process, expected_archive, first_tick, last_tick, *, observe
     return Capture(before, tuple(row["spans"][0]["elapsed"] for row in ordered),
                    tuple(row["spans"][0]["record_work"]["replay_apply_attempts"]
                          for row in ordered), workload, before.runtime_sha256,
-                   runtime_binding, embedded, timing)
+                   runtime_binding, embedded, timing, _review_phases(ordered))
 
 
 def compare(baseline, candidate):

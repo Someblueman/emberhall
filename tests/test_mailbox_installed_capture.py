@@ -10,6 +10,7 @@ import unittest
 from house.record_work import FIELDS, initialize
 from house.service_trace import SLOTS, traced
 from scripts.mailbox_installed_capture import Process, Workload, capture, compare
+from scripts.review_queue_live_comparison import phase_samples
 
 
 class InstalledCaptureTests(unittest.TestCase):
@@ -73,6 +74,19 @@ class InstalledCaptureTests(unittest.TestCase):
                        expected or self.process.runtime_sha256, first, last,
                        observe_workload=workload)
 
+    def write_review_tick(self, tick, *names):
+        wall = 1000 + tick
+        counters = dict.fromkeys(FIELDS, 0)
+        spans = [dict(id=0, parent=None, phase="tick", start=0, end=.25,
+                      elapsed=.25, wall_start=wall, wall_end=wall + .25,
+                      failed=False, record_work=counters)]
+        boundaries = (.03125, .0625, .125, .21875)
+        for index, (name, start, end) in enumerate(zip(names, boundaries, boundaries[1:]), 1):
+            spans.append(dict(id=index, parent=0, phase=name, start=start, end=end,
+                              elapsed=end - start, wall_start=wall + start, wall_end=wall + end,
+                              failed=False, record_work=counters))
+        self.write_tick(tick, spans=spans)
+
     def test_actual_trace_writer_output_is_accepted_under_fixture_provenance(self):
         record = SimpleNamespace()
         initialize(record)
@@ -87,6 +101,42 @@ class InstalledCaptureTests(unittest.TestCase):
         sample = self.grab(1, 1, process=lambda: process)
         self.assertEqual(sample.replay_attempts, (0,))
         self.assertIsNone(sample.workload)
+        self.assertIsNone(sample.review_phases)
+
+    def test_review_phase_pairs_join_depths_at_the_phase_boundary_across_ring_wrap(self):
+        for tick in (16, 17):
+            self.write_review_tick(tick, "source_review", "admission")
+        depths = {1016.03125: 2, 1017.03125: 0}
+
+        def depth_at(process, tick, wall_start):
+            self.assertEqual(process, self.process)
+            self.assertEqual(wall_start, 1000 + tick + .03125)
+            return depths[wall_start]
+
+        rows = self.grab().review_tick_rows(depth_at)
+        self.assertEqual(phase_samples({"ticks": rows}),
+                         {2: [(16, .03125, .0625)], 0: [(17, .03125, .0625)]})
+
+    def test_missing_duplicate_or_reversed_review_phases_leave_the_capture_incomplete(self):
+        self.write_review_tick(16, "source_review", "admission")
+        for names in (("admission",), ("source_review",),
+                      ("source_review", "source_review", "admission"),
+                      ("admission", "source_review")):
+            with self.subTest(names=names):
+                self.write_review_tick(17, *names)
+                sample = self.grab()
+                self.assertEqual(sample.elapsed, (.25, .25))
+                with self.assertRaisesRegex(ValueError, "incomplete review and admission"):
+                    sample.review_tick_rows(lambda *_: self.fail("incomplete phase pair was used"))
+
+    def test_unverified_depth_cannot_produce_review_tick_rows(self):
+        for tick in (16, 17):
+            self.write_review_tick(tick, "source_review", "admission")
+        sample = self.grab()
+        for depth in (None, True, -1):
+            with self.subTest(depth=depth):
+                with self.assertRaisesRegex(ValueError, "missing verified review queue depth at tick 17"):
+                    sample.review_tick_rows(lambda _, tick, __: 0 if tick == 16 else depth)
 
     def test_wrap_is_ordered_and_overwritten_ticks_are_refused(self):
         self.write_tick(16)
