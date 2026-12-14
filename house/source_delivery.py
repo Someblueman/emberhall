@@ -245,6 +245,12 @@ STALE_REVIEW_PENDING = "stale-review-pending.json"
 STALE_REASON = "Went unreviewed for 72 hours. Resubmit on current main if it still matters."
 ALREADY_IN_MAIN = "Already in shared source."
 REVIEW_RETRY_PREFIX = "source-review-retry-"
+# A source-review help nobody ever took has no review_deadline and no lease to
+# sweep, so it can hold a review slot forever. Close it out of the pending slot
+# once it is older than this, so the 72-hour stale close can write its receipt.
+NEVER_TAKEN_REVIEW_SECONDS = 48 * 3600
+NEVER_TAKEN_REASON = ("Never taken for review after 48 hours with no active reviewer; "
+                      "closed from the pending slot so the stale close can proceed.")
 
 
 def under_review(requests: dict, run: str) -> bool:
@@ -393,12 +399,52 @@ def prepared_approval(state: dict, candidate: dict, path: Path) -> dict | None:
     return None
 
 
+def close_never_taken_reviews(record, state: dict) -> int:
+    """Close never-taken source-review helps out of the pending review slot.
+
+    A pending help with no review_assignment never received a run, so it has no
+    review_deadline for sweep_expired_reviews and blocks the 72-hour stale close
+    via under_review. Resolving it through help-resolved frees the slot and lets
+    the stale close write its rejection receipt. The contribution is never deleted.
+    Returns how many requests were closed.
+    """
+    # Both the request age and the observation are journal times, so compare
+    # them directly; wall-clock time would look ancient against replay fixtures.
+    # Without a journal observation time age cannot be proven, so skip.
+    observed = state.get("at")
+    if not isinstance(observed, (int, float)):
+        return 0
+    cutoff = observed - NEVER_TAKEN_REVIEW_SECONDS
+    reviewers = active_reviewers(state)
+    closed = 0
+    for key, request in list(state["life"]["requests"].items()):
+        if (request.get("status") != "pending" or "review_run" not in request
+                or "review_assignment" in request):
+            continue
+        created = request.get("at")
+        if not isinstance(created, (int, float)) or created > cutoff:
+            continue
+        if request["review_run"] in reviewers:
+            continue
+        try:
+            record.append("life", CONTROLLER,
+                          {"kind": "help-resolved", "request": key,
+                           "reason": NEVER_TAKEN_REASON},
+                          f"source-review-never-taken-{key}-closed")
+        except ValueError:
+            continue  # Already resolved or expired by a concurrent pass.
+        closed += 1
+    return closed
+
+
 def queue_review(record, private: Path) -> None:
     from .home import pending_contributions
     state = record.read_state()
     if not enabled(state):
         return
     if sweep_expired_reviews(record, private, state=state):
+        state = record.read_state()
+    if close_never_taken_reviews(record, state):
         state = record.read_state()
     from .providers import help_backoff_changed, review_queue_changed
     from .home import write_private
