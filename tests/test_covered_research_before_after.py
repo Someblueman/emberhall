@@ -445,7 +445,8 @@ class SavingsMetricsAndGateTests(unittest.TestCase):
         active = {
             name: {"status": "active", "reason": "fixture", "project": "active-house-proj",
                    "window": list(window), "started_sequence": 50, "closed_sequence": None,
-                   "window_end_at": 0.0, "project_expiry": 50_000.0}
+                   "window_end_at": 0.0, "window_start_at": 0.0, "duration_seconds": 1000.0,
+                   "project_expiry": 50_000.0}
             for name, window in (("before", (100, 150)), ("after", (200, 260)))
         }
         observed_bench = {
@@ -656,6 +657,88 @@ class DisposableReplayAndCLITests(HouseCase):
             self.assertFalse(quiet_report["after"]["bench"]["exceeded_backstop"])
             self.assertEqual(quiet_report["gate"]["status"], "indeterminate")
             self.assertEqual(quiet_report["gate"]["reasons"], ["after window has no covered-work release"])
+
+    def test_shorter_after_window_is_indeterminate_and_equal_length_still_passes(self):
+        """Duration regression: a 468s win must not pass against a 60s after window."""
+        now = time.time()
+        seed = test_covered_research._seed_house_journal(now)
+        project_id = "house-proj-1"
+        with patch("house.record.apply_event", side_effect=seed):
+            with patch("house.record.time.time", return_value=now):
+                record = self._prepare_seeded_record(now)
+
+            t_rel_before = now + 100.0
+            with patch("house.record.time.time", return_value=t_rel_before):
+                record.append("shelf", "alice", {
+                    "kind": "explore-start", "round": "r-before", "expect": 0,
+                    "token": "t-before", "seconds": 3600,
+                })
+                rel_before = record.append("shelf", "alice", {
+                    "kind": "explore-release", "round": "r-before", "token": "t-before",
+                    "reason": "nothing new",
+                })
+            t_repeat = t_rel_before + 468.0
+            with patch("house.record.time.time", return_value=t_repeat):
+                gen_before = life.explorer_demand(record.read_state(), t_repeat)
+                self.assertIsNotNone(gen_before)
+                cur = record.read_state()
+                record.append("life", "watch-keeper", {
+                    "kind": "run-start", "run": "exp-before-1", "resident": "resident-exp-1",
+                    "agent": "codex", "model": "gpt-6.1-sol", "mode": "work",
+                    "source_head": "a" * 40, "policy_revision": cur["rule_revision"],
+                    "workspace": "residents/exp-before-1", "explore_generation": gen_before,
+                })
+                record.append("life", "watch-keeper", {
+                    "kind": "run-finish", "run": "exp-before-1", "outcome": "success",
+                    "exit_code": 0, "elapsed_seconds": 300.0,
+                    "usage": {"input_tokens": 100_000, "output_tokens": 10_000, "cached_input_tokens": 25_000},
+                })
+            before_end = record.read_state()["sequence"]
+
+            t_rel_after = t_repeat + 400.0
+            with patch("house.record.time.time", return_value=t_rel_after):
+                record.append("shelf", "alice", {
+                    "kind": "explore-start", "round": "r-after", "expect": 1,
+                    "token": "t-after", "seconds": 3600,
+                })
+                rel_after = record.append("shelf", "alice", {
+                    "kind": "explore-release", "round": "r-after", "token": "t-after",
+                    "reason": "covered by active house project",
+                    "covered_by": project_id,
+                })
+
+            with patch("house.record.time.time", return_value=t_rel_after + 60.0):
+                short_end = record.append("say", "alice", {"text": "short boundary"})["sequence"]
+            with patch("house.record.time.time", return_value=t_rel_after + 468.0):
+                long_end = record.append("say", "alice", {"text": "long boundary"})["sequence"]
+
+            short_report = meter.measure_repo(
+                self.repo, project_id=project_id,
+                before=(rel_before["sequence"], before_end),
+                after=(rel_after["sequence"], short_end),
+            )
+            self.assertTrue(short_report["matched_active_project"])
+            self.assertEqual(short_report["comparison"]["before_duration_seconds"], 468.0)
+            self.assertEqual(short_report["comparison"]["after_duration_seconds"], 60.0)
+            self.assertEqual(short_report["before"]["duration_seconds"], 468.0)
+            self.assertEqual(short_report["after"]["duration_seconds"], 60.0)
+            # Launch and token counts alone would pass; the short after window withholds it.
+            self.assertTrue(short_report["comparison"]["fewer_launches"])
+            self.assertEqual(short_report["comparison"]["io_token_reduction_pct"], 100.0)
+            self.assertEqual(short_report["gate"]["status"], "indeterminate")
+            self.assertFalse(short_report["gate"]["met"])
+            self.assertTrue(any("shorter" in reason for reason in short_report["gate"]["reasons"]))
+
+            long_report = meter.measure_repo(
+                self.repo, project_id=project_id,
+                before=(rel_before["sequence"], before_end),
+                after=(rel_after["sequence"], long_end),
+            )
+            self.assertTrue(long_report["matched_active_project"])
+            self.assertEqual(long_report["comparison"]["before_duration_seconds"], 468.0)
+            self.assertEqual(long_report["comparison"]["after_duration_seconds"], 468.0)
+            self.assertEqual(long_report["gate"]["status"], "met")
+            self.assertTrue(long_report["gate"]["met"])
 
     def test_replay_samples_reservation_expiry_between_events(self):
         now = time.time()

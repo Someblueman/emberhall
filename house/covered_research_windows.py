@@ -5,7 +5,10 @@ Project: house-choice-20261213-covered-research-or-leaf-row
 
 Compares two non-overlapping closed sequence windows against verified
 journal state and reports whether the covered-work delay displaced repeat
-Explorer launches. The after window must contain a covered-work release.
+Explorer launches. The after window must contain a covered-work release and
+must last at least as long as the before window in verified wall-clock
+duration; otherwise the report exposes both durations and withholds the
+passing verdict.
 Full history also allows a sample of blocked demand at an event timestamp
 or reservation expiry. A sample reflects the demand policy, before staffing.
 The script CLI in
@@ -67,6 +70,25 @@ def _event_index(events: list[dict] | None) -> dict[int, dict] | None:
             raise ValueError(f"duplicate event sequence {seq}")
         by_seq[seq] = event
     return by_seq
+
+
+def _window_times(
+    by_seq: dict[int, dict] | None, start_seq: int, end_seq: int
+) -> tuple[float | None, float | None, float | None]:
+    """Verified wall-clock bounds for a closed sequence window, or Nones when unknown."""
+    if by_seq is None:
+        return None, None, None
+    start_event = by_seq.get(start_seq)
+    end_event = by_seq.get(end_seq)
+    start_at = float(start_event["at"]) if (
+        isinstance(start_event, dict) and _finite_number(start_event.get("at"))
+    ) else None
+    end_at = float(end_event["at"]) if (
+        isinstance(end_event, dict) and _finite_number(end_event.get("at"))
+    ) else None
+    if start_at is None or end_at is None or end_at < start_at:
+        return start_at, end_at, None
+    return start_at, end_at, round(end_at - start_at, 3)
 
 
 def _is_full_journal_events(by_seq: dict[int, dict] | None, upto: int) -> bool:
@@ -314,6 +336,9 @@ def _replay_windows_single_pass(
                 "window_end_at": meta["end_at"],
                 "project_expiry": meta["expiry"],
             }
+        start_at, _end_at, duration_seconds = _window_times(by_seq, start_seq, end_seq)
+        final_activity[name]["window_start_at"] = start_at
+        final_activity[name]["duration_seconds"] = duration_seconds
         acc = bench_acc[name]
         final_bench[name] = {
             "observed": True,
@@ -784,8 +809,13 @@ def measure_window(
             "snapshot_kept_house_candidates": snap_kept,
         }
 
+    _start_at, _end_at, _duration_seconds = _window_times(by_seq, start_seq, end_seq)
+
     return {
         "window": [start_seq, end_seq],
+        "window_start_at": _start_at,
+        "window_end_at": _end_at,
+        "duration_seconds": _duration_seconds,
         "explorer_launches": len(explorer_run_ids),
         "explorer_run_ids": explorer_run_ids,
         "active_explorer_runs": active_runs,
@@ -846,6 +876,16 @@ def build_report(
         before_bench_override = None
         after_bench_override = None
 
+    for act, (win_start, win_end) in (
+        (before_act, (before_start, before_end)),
+        (after_act, (after_start, after_end)),
+    ):
+        act_start_at, _act_end_at, act_duration = _window_times(by_seq, win_start, win_end)
+        if "window_start_at" not in act:
+            act["window_start_at"] = act_start_at
+        if "duration_seconds" not in act:
+            act["duration_seconds"] = act_duration
+
     statuses = {before_act["status"], after_act["status"]}
     if statuses == {"active"}:
         match_status = "matched"
@@ -868,6 +908,14 @@ def build_report(
         _bench_override=after_bench_override,
     )
     after_metrics["replayed_demand_block"] = after_demand
+    if before_metrics.get("duration_seconds") is None:
+        before_metrics["duration_seconds"] = before_act.get("duration_seconds")
+        before_metrics["window_start_at"] = before_act.get("window_start_at")
+    if after_metrics.get("duration_seconds") is None:
+        after_metrics["duration_seconds"] = after_act.get("duration_seconds")
+        after_metrics["window_start_at"] = after_act.get("window_start_at")
+    before_duration = before_metrics.get("duration_seconds")
+    after_duration = after_metrics.get("duration_seconds")
 
     before_io = before_metrics["tokens"]["reported_io_tokens"]
     after_io = after_metrics["tokens"]["reported_io_tokens"]
@@ -912,6 +960,14 @@ def build_report(
     elif after_metrics["covered_releases"] == 0:
         gate_status = "indeterminate"
         reasons.append("after window has no covered-work release")
+    elif before_duration is None or after_duration is None:
+        gate_status = "indeterminate"
+        reasons.append("verified wall-clock duration is unavailable for one or both windows")
+    elif after_duration < before_duration:
+        gate_status = "indeterminate"
+        reasons.append(
+            f"after window duration {after_duration}s is shorter than before window duration {before_duration}s"
+        )
     else:
         if not fewer_launches:
             reasons.append(
@@ -951,6 +1007,8 @@ def build_report(
             "run_minutes_delta": round(
                 after_metrics["explorer_run_minutes"] - before_metrics["explorer_run_minutes"], 4
             ),
+            "before_duration_seconds": before_duration,
+            "after_duration_seconds": after_duration,
             "usage_complete": usage_complete,
         },
         "gate": {
