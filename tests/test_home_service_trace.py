@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from house import home, mailbox, record as record_module, service_trace
 from scripts.warm_mailbox_coordinator_capture import validate_batches
+from tests import test_help_backoff as review_fixtures
 from tests import test_home_mailbox_fairness as fixtures
 
 
@@ -26,6 +27,30 @@ class TraceUnitTests(unittest.TestCase):
         span, = owner._service_trace.spans
         self.assertEqual(2, span['waiting_reviews'])
         self.assertNotIn('private-source-id', json.dumps(span))
+
+    def test_review_admissions_attach_only_to_the_tick_admission_phase(self):
+        owner = SimpleNamespace(_service_trace=service_trace.Batch())
+        reviewer = 'a' * 32
+        receipt = {'sequence': 7, 'replayed': False, 'request': 'private-request'}
+        with service_trace.phase(owner, 'tick'):
+            with service_trace.phase(owner, 'source_review'):
+                service_trace.review_admission(owner, receipt, reviewer, True)
+            with service_trace.phase(owner, 'admission'):
+                with service_trace.phase(owner, 'admission.start'):
+                    service_trace.review_admission(owner, receipt, reviewer, True)
+                    service_trace.review_admission(owner, receipt | {'replayed': True}, reviewer, True)
+        observed = [span['review_admissions'] for span in owner._service_trace.spans
+                    if 'review_admissions' in span]
+        self.assertEqual([[{'sequence': 7, 'run': reviewer, 'readable': True}]], observed)
+
+    def test_review_admission_overflow_marks_trace_incomplete(self):
+        batch = service_trace.Batch()
+        owner = SimpleNamespace(_service_trace=batch)
+        with service_trace.phase(owner, 'tick'), service_trace.phase(owner, 'admission'):
+            for sequence in range(1, service_trace.MAX_SPANS + 2):
+                service_trace.review_admission(owner, {'sequence': sequence}, 'a' * 32, True)
+        self.assertEqual(service_trace.MAX_SPANS, len(batch.spans[1]['review_admissions']))
+        self.assertTrue(batch.faulted)
 
     def test_retention_encoding_and_work_are_bounded(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -147,6 +172,61 @@ class TraceUnitTests(unittest.TestCase):
             batch = service_trace.Batch()
             self.assertIsNone(batch.runtime_sha256)
             self.assertIsNone(batch.runtime_binding)
+
+
+class ReviewAdmissionTraceTests(unittest.TestCase):
+    def test_readability_is_written_only_for_the_accepted_start(self):
+        for outcome in ('accepted', 'unreadable', 'rejected', 'unchecked'):
+            with self.subTest(outcome=outcome):
+                self.check_admission(outcome)
+
+    def check_admission(self, outcome):
+        fixture = review_fixtures.HelpBackoffTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        coordinator = fixture.coordinator
+        self.addCleanup(coordinator.close)
+        if outcome == 'unreadable':
+            fixture.start('source')
+            fixture.finish('source')
+        else:
+            fixture.candidate('source')
+        fixture.request('review', 'source')
+        if outcome != 'unchecked':
+            fixture.upgrade()
+        initial_sequence = fixture.record.read_state()['sequence']
+
+        @service_trace.traced('tick', batch=True)
+        def tick(owner):
+            with service_trace.phase(owner, 'admission'):
+                return service_trace.call(owner, 'admission.start', owner.start, 'codex', 'review')
+
+        original_life = coordinator.life
+
+        def record_life(kind, run, **data):
+            if outcome == 'rejected' and kind == 'run-start':
+                raise ValueError('help already taken')
+            return original_life(kind, run, **data)
+
+        with patch.object(coordinator, 'life', side_effect=record_life), \
+             patch.object(coordinator, 'cooldown'), \
+             patch.object(home.home_work, 'room', side_effect=OSError('stop before starting a process')):
+            run = tick(coordinator)
+        batch_path = coordinator.private / 'coordinator-phases-0.json'
+        batch = json.loads(batch_path.read_text())
+        admission = next(span for span in batch['spans'] if span['phase'] == 'admission')
+        events = fixture.record.read()[1][initial_sequence:]
+        starts = [(sequence, event['data']['run']) for sequence, event in enumerate(events, initial_sequence + 1)
+                  if event['op'] == 'life' and event['data']['kind'] == 'run-start']
+        if outcome in ('accepted', 'unchecked'):
+            [(sequence, recorded_run)] = starts
+            self.assertEqual(run, recorded_run)
+            expected = [{'sequence': sequence, 'run': run, 'readable': True}] if outcome == 'accepted' else []
+            self.assertEqual(expected, admission['review_admissions'])
+        else:
+            self.assertIsNone(run)
+            self.assertEqual([], starts)
+            self.assertEqual([], admission['review_admissions'])
 
 
 class CoordinatorTraceTests(fixtures.MailboxFairnessTests):
