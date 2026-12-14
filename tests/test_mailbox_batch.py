@@ -114,6 +114,39 @@ class MailboxBatchTests(MailboxCase):
         self.calls[7]["argv"][3] = "0"
         self.assertIn("reused with different content", self.collect(self.batch(), success=False))
 
+    def test_exchange_retries_request_retirement_and_reply_replacement(self):
+        key = mailbox.alias_id("123abc-replaced-batch")
+        name = key + ".json"
+        request = {"version": 2, "id": key, "calls": self.calls}
+        signature = mailbox.fingerprint(request)
+        reply = {"id": key, "sha256": signature, "ok": True, "result": "old"}
+        request_path, reply_path = self.requests / name, self.responses / name
+
+        with mailbox.directory(self.requests) as requests, mailbox.directory(self.responses) as responses:
+            mailbox.write_json(requests, name, request, mailbox.MAX_REQUEST)
+            mailbox.write_json(responses, name, reply, mailbox.MAX_RESPONSE)
+            request_inode, reply_inode = request_path.stat().st_ino, reply_path.stat().st_ino
+            fstat = mailbox.os.fstat
+            retired = replaced = False
+
+            def change_open_entry(handle):
+                nonlocal retired, replaced
+                info = fstat(handle)
+                if info.st_ino == request_inode and not retired:
+                    retired = True
+                    request_path.unlink()
+                if info.st_ino == reply_inode and not replaced:
+                    replaced = True
+                    mailbox.write_json(responses, name, dict(reply, result="current"), mailbox.MAX_RESPONSE)
+                return info
+
+            with patch.object(mailbox.os, "fstat", side_effect=change_open_entry):
+                result = mailbox.exchange(self.workspace, request, signature, timeout=2)
+
+        self.assertTrue(retired and replaced)
+        self.assertEqual(json.loads(request_path.read_text()), request)
+        self.assertEqual(result, "current")
+
     def test_prevalidation_prevents_work_when_a_late_actor_is_wrong(self):
         self.calls[-1]["argv"][2] = "other-resident"
         before = self.record.read()[2]
