@@ -81,6 +81,44 @@ def read_file(fd: int, name: str, limit: int) -> tuple[bytes, list]:
         os.close(handle)
 
 
+def _fresh_export(fd: int, house_id: str, cutoff: float, now: float) -> bool:
+    job, _ = read_file(fd, "job.json", META_LIMIT)
+    receipt = json.loads(job)["receipt"]
+    if receipt["restored_exact_state_and_events"] is not True:
+        return False
+    raw, _ = read_file(fd, "checkpoint.json", META_LIMIT)
+    if sha(raw) != receipt["metadata_sha256"]:
+        return False
+    document = json.loads(raw)
+    last = datetime.fromisoformat(document["last_event_utc"])
+    if document["house_id"] != house_id or last.tzinfo is None or not cutoff < last.timestamp() <= now:
+        return False
+    bundle = os.stat("checkpoint.bundle", dir_fd=fd, follow_symlinks=False)
+    return stat.S_ISREG(bundle.st_mode) and 0 < bundle.st_size == receipt["bundle_bytes"]
+
+
+def has_recent_verified_export(private: Path, house_id: str, cutoff: float, now: float) -> bool:
+    """Find a completed export without reading its bundle or a resident's room."""
+    root = private / "checkpoints"
+    try:
+        with directory(root) as parent, os.scandir(parent) as entries:
+            for entry in entries:
+                if re.fullmatch(r"[0-9a-f]{64}", entry.name) is None:
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                    if not stat.S_ISDIR(info.st_mode) or info.st_mtime < cutoff:
+                        continue
+                    with directory(root / entry.name) as fd:
+                        if _fresh_export(fd, house_id, cutoff, now):
+                            return True
+                except (OSError, ValueError, TypeError, KeyError, OverflowError):
+                    continue
+    except OSError:
+        pass
+    return False
+
+
 def write_new(fd: int, name: str, body: bytes) -> list:
     handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
     with os.fdopen(handle, "wb") as output:

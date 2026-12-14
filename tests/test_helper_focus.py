@@ -12,7 +12,7 @@ from house.home import Coordinator
 class HelperFocusTests(unittest.TestCase):
     def prompt(self, workspace, agent, model):
         assigned = {"agent": agent, "model": model, "task": "work", "task_generation": 0}
-        state = {"residents": {}, "tasks": {"work": {"title": "Work", "description": "Bounded work"}},
+        state = {"house_id": "fixture-house", "residents": {}, "tasks": {"work": {"title": "Work", "description": "Bounded work"}},
                  "life": {"runs": {"run": assigned}}}
         coordinator = object.__new__(Coordinator)
         coordinator.record = SimpleNamespace(read=lambda: (state, [], None))

@@ -9,6 +9,7 @@ import time
 from unittest.mock import patch
 
 from house import checkpoint
+from house.home import Coordinator
 from house.home_work import git, room
 from house.record import ANCHOR, REF, Record
 from house.record_archive import prepare_archive
@@ -72,6 +73,59 @@ class ResidentCheckpointTests(HouseCase):
         self.assertFalse(list(self.job().glob("restore-*")))
         self.assertFalse((self.workspace / "evidence/checkpoint.json").exists())
         self.assertFalse((self.workspace / "docs/RESUME.md").exists())
+
+    def test_wake_reminder_uses_completed_export_while_source_copy_is_stale(self):
+        runtime = self.root / "inert.pyz"
+        runtime.touch()
+        coordinator = Coordinator(self.record, runtime)
+        self.addCleanup(coordinator.close)
+        evidence = self.workspace / "evidence"
+        evidence.mkdir()
+        shared = evidence / "checkpoint.json"
+        stale = '{"last_event_utc":"2000-01-01T00:00:00+00:00"}'
+        shared.write_text(stale)
+        state = self.record.read_state()
+
+        def reminders():
+            previous = {"run": "previous-fixture-wake", "outcome": "success"}
+            with (patch("house.home.active_prompt", return_value="Inert fixture"),
+                  patch("house.home.latest_run", return_value=previous)):
+                prompt = coordinator.prompt(state, self.run, self.resident, self.workspace,
+                                            self.workspace / ".house-client", None)
+            return prompt.count("a fresh checkpoint is due")
+
+        self.assertEqual(reminders(), 1)
+        with patch("house.course.enabled", return_value=True):
+            self.create()
+        with patch("house.checkpoint.has_recent_verified_export", return_value=False):
+            self.assertEqual(reminders(), 1)
+        with patch("house.checkpoint.read_file", wraps=checkpoint.read_file) as opened:
+            self.assertEqual(reminders(), 0)
+        self.assertEqual([call.args[1] for call in opened.call_args_list], ["job.json", "checkpoint.json"])
+        self.assertEqual(shared.read_text(), stale)
+        self.assertEqual(self.record.read_state(), state)
+
+        job = self.job()
+        receipt = job / "job.json"
+        completed = receipt.read_bytes()
+        incomplete = json.loads(completed)
+        del incomplete["receipt"]
+        receipt.write_text(json.dumps(incomplete))
+        self.assertEqual(reminders(), 1)
+        receipt.write_bytes(completed)
+
+        metadata = job / "checkpoint.json"
+        verified = metadata.read_bytes()
+        metadata.write_bytes(verified + b"\n")
+        self.assertEqual(reminders(), 1)
+        metadata.write_bytes(verified)
+        self.assertFalse(checkpoint.has_recent_verified_export(coordinator.private, "other-house", time.time() - 86400, time.time()))
+        tomorrow = time.time() + 86401
+        os.utime(job, (tomorrow, tomorrow))
+        with patch("house.home.time.time", return_value=tomorrow):
+            self.assertEqual(reminders(), 1)
+        (job / "checkpoint.bundle").unlink()
+        self.assertEqual(reminders(), 1)
 
     def test_completed_retry_and_known_result_outlive_claim_without_new_effects(self):
         result = self.create()
