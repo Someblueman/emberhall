@@ -111,9 +111,61 @@ class WorkStatusTests(HouseCase):
             with self.subTest(words=words):
                 error = self.cli("status", "--finished-task", words, success=False)
                 self.assertIn("--finished-task needs specific words", error)
+        for selector in ("project:", "project:clock before:0", "project:clock extra words"):
+            with self.subTest(selector=selector):
+                error = self.cli("status", "--finished-task", selector, success=False)
+                self.assertIn("use project:PROJECT", error)
+        error = self.cli("status", "--finished-task", "project:unknown", success=False)
+        self.assertIn("unknown project: unknown", error)
 
 
 class WorkStatusMailboxTests(MailboxCase):
+    def test_fixed_client_lists_exact_project_finishes_and_continues_by_sequence(self):
+        self.arrive()
+        before = self.record.read()
+        state = self.record.read_state()
+        state["sequence"] = 100
+        state["shelf"] = {"projects": {"clock": {}, "clock-extra": {}}}
+        digest = "f" * 64
+
+        def finished(sequence, project="clock"):
+            return {"project": project, "status": "done", "finished_at": sequence,
+                    "title": "Review clock trial", "artifacts": {"result.txt": {"sha256": digest}}}
+
+        state["tasks"] = {f"work-{sequence}": finished(sequence) for sequence in range(20, 25)}
+        state["tasks"].update({
+            "work-20": dict(finished(20), artifacts={}),
+            "unrelated": finished(30, "clock-extra"),
+            "unfinished": {"project": "clock", "status": "claimed"},
+        })
+
+        def lookup(query):
+            return self.call("status", "--finished-task", query, "--as", self.resident)
+
+        def sequences(reply):
+            return [row["finish_sequence"] for row in reply["candidates"]]
+
+        with patch.object(self.record, "read_state", return_value=state):
+            first = lookup("project:clock")
+            self.assertEqual(sequences(first), [24, 23, 22, 21, 20])
+            self.assertEqual(first["project"], "clock")
+            self.assertIsNone(first["next_query"])
+            self.assertEqual(first["candidates"][0]["read"], {"after": 23, "limit": 1})
+            self.assertEqual(first["candidates"][0]["artifact_sha256"], {"result.txt": digest})
+            self.assertEqual(first["candidates"][-1]["artifact_sha256"], {})
+            self.assertEqual(sequences(lookup("review clock trial")), [30, 24, 23])
+            self.assertEqual(sequences(lookup("Review Clock")), [30, 24, 23])
+
+            state["tasks"].update({f"work-{n}": finished(n) for n in range(31, 38)})
+            older = lookup("project:clock")
+            self.assertEqual(sequences(older), [37, 36, 35, 34, 33, 32, 31, 24, 23, 22])
+            state["tasks"]["later"] = finished(38)
+            last = lookup(older["next_query"])
+            self.assertEqual(sequences(last), [21, 20])
+            self.assertIsNone(last["next_query"])
+
+        self.assertEqual(self.record.read(), before)
+
     def test_fixed_client_tasks_accepts_as(self):
         self.arrive()
         self.call("task", "queued", "--as", self.resident, "--title", "queued",
