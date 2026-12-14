@@ -166,7 +166,13 @@ class JobTests(MailboxCase):
             mailbox.service(self.record, self.private, self.run)
             reply = json.loads((self.responses / (key + ".json")).read_text())
             self.assertTrue(reply["ok"])
-            self.assertEqual(reply["result"], {
+            queued = reply["result"]
+            self.assertEqual({key for key in queued} - {"dispatch_reason"}, {
+                "run", "status", "retryable", "detail", "wait_seconds", "jobs_ahead"})
+            self.assertIn(queued.get("dispatch_reason"),
+                          ("no-observation", "lane-full", "worker-unavailable"))
+            queued.pop("dispatch_reason")
+            self.assertEqual(queued, {
                 "run": "old-review", "status": "queue-wait", "retryable": True,
                 "detail": "Inspection remains queued.", "wait_seconds": wait_seconds, "jobs_ahead": 2,
             })
