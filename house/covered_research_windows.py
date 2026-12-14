@@ -981,7 +981,13 @@ def build_report(
             reasons.append(
                 f"bench stayed below {BENCH_TARGET} kept ideas for {after_metrics['bench']['max_continuous_seconds_below_two']}s (> {BACKSTOP_SECONDS}s backstop)"
             )
-        gate_status = "met" if not reasons else "not_met"
+        if reasons:
+            gate_status = "not_met"
+        elif after_demand["status"] != "observed":
+            gate_status = "indeterminate"
+            reasons.append("after window has no observed covered-work demand block")
+        else:
+            gate_status = "met"
 
     return {
         "format": REPORT_FORMAT,

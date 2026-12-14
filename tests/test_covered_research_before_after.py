@@ -740,7 +740,7 @@ class DisposableReplayAndCLITests(HouseCase):
             self.assertEqual(long_report["gate"]["status"], "met")
             self.assertTrue(long_report["gate"]["met"])
 
-    def test_replay_samples_reservation_expiry_between_events(self):
+    def test_savings_gate_requires_demand_sample_at_reservation_expiry(self):
         now = time.time()
         seed = test_covered_research._seed_house_journal(now)
         project_id = "house-proj-1"
@@ -753,7 +753,7 @@ class DisposableReplayAndCLITests(HouseCase):
                 state = record.read_state()
                 generation = life.explorer_demand(state, reservation_at)
                 self.assertIsNotNone(generation)
-                record.append("life", "watch-keeper", {
+                reservation = record.append("life", "watch-keeper", {
                     "kind": "run-start", "run": "exp-reserved", "resident": "resident-exp-1",
                     "agent": "codex", "model": "gpt-6.1-sol", "mode": "work",
                     "source_head": "a" * 40, "policy_revision": state["rule_revision"],
@@ -777,17 +777,29 @@ class DisposableReplayAndCLITests(HouseCase):
                 before_expiry = record.append("say", "alice", {"text": "still reserved"})["sequence"]
             with patch("house.record.time.time", return_value=release_at + covered_research.DELAY_SECONDS):
                 after_hold = record.append("say", "alice", {"text": "hold has ended"})["sequence"]
+                record.append("life", "watch-keeper", {
+                    "kind": "run-finish", "run": "exp-reserved", "outcome": "success",
+                    "exit_code": 0, "elapsed_seconds": 1810.0,
+                    "usage": {"input_tokens": 100_000, "output_tokens": 10_000},
+                })
 
+            before = (before_seq, reservation["sequence"])
             report = meter.measure_repo(
                 self.repo, project_id=project_id,
-                before=(before_seq, before_seq), after=(release_seq, before_expiry),
+                before=before, after=(release_seq, before_expiry),
             )
             self.assertEqual(report["after"]["replayed_demand_block"], {
                 "status": "not_observed", "sample": None,
             })
+            self.assertEqual(report["after"]["covered_releases"], 1)
+            self.assertTrue(report["comparison"]["fewer_launches"])
+            self.assertEqual(report["comparison"]["io_token_reduction_pct"], 100.0)
+            self.assertEqual(report["gate"]["status"], "indeterminate")
+            self.assertEqual(report["gate"]["reasons"], ["after window has no observed covered-work demand block"])
+
             report = meter.measure_repo(
                 self.repo, project_id=project_id,
-                before=(before_seq, before_seq), after=(release_seq, after_hold),
+                before=before, after=(release_seq, after_hold),
             )
             self.assertEqual(report["after"]["replayed_demand_block"], {
                 "status": "observed",
@@ -796,6 +808,7 @@ class DisposableReplayAndCLITests(HouseCase):
                     "release_sequence": release_seq, "covered_by": project_id,
                 },
             })
+            self.assertEqual(report["gate"]["status"], "met")
 
     def test_bench_below_two_exceeding_30m_backstop_fails_gate(self):
         """Drop condition: bench refill slower than the 30-minute backstop must not pass."""
