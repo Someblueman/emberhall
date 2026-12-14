@@ -67,7 +67,7 @@ def parser() -> argparse.ArgumentParser:
                              "--morning-round, --now or --finished-task")
     status.add_argument("--limit", type=int, help="task, shelf, queue or inbox page size, 1..50 (default 10)")
     status.add_argument("--offset", type=int, help="task, queue, inbox or --now section offset (default 0)")
-    status.add_argument("--id-prefix", help="with --queue, keep only items whose id starts with this prefix")
+    status.add_argument("--id-prefix", help="with --queue or --tasks, keep only items whose id starts with this prefix")
     status.add_argument("--shelf", action="store_true",
                         help="page through shelf and graveyard ideas, without brief bodies")
     status.add_argument("--after", help="shelf page cursor: last idea ID already seen")
@@ -316,8 +316,8 @@ def validate_status_options(args: argparse.Namespace) -> None:
             raise ValueError("status --covered-research requires --before-window, --after-window and --as")
     elif args.before_window is not None or args.after_window is not None:
         raise ValueError("status --before-window and --after-window require --covered-research")
-    if getattr(args, "id_prefix", None) is not None and not getattr(args, "queue", False):
-        raise ValueError("status --id-prefix requires --queue")
+    if getattr(args, "id_prefix", None) is not None and not (getattr(args, "queue", False) or args.tasks):
+        raise ValueError("status --id-prefix requires --queue or --tasks")
     if args.idea_view is not None and args.idea is None and args.now is None:
         raise ValueError(f"status --{args.idea_view} requires --idea")
     if args.now is not None:
@@ -548,7 +548,8 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                 raise ValueError("status --tasks needs a known resident when using --as")
             from .work_status import task_page
             return task_page(state, head, limit=10 if args.limit is None else args.limit,
-                             offset=0 if args.offset is None else args.offset)
+                             offset=0 if args.offset is None else args.offset,
+                             id_prefix=getattr(args, "id_prefix", None))
         if hasattr(args, "actor") and not args.tasks:
             raise ValueError("status --as requires --tasks, --shelf, --idea, --queue, --help-inbox, "
                              "--wake-backlog, --morning-round, --now or --finished-task")

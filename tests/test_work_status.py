@@ -88,6 +88,42 @@ class WorkStatusTests(HouseCase):
         self.assertNotEqual(changed["source"]["journal_head"], live["source"]["journal_head"])
         self.assertIn("restart", " ".join(changed["limitations"]))
 
+    def test_tasks_id_prefix_filters_queue_without_full_list(self):
+        self.offer("apple", ready=True)
+        self.offer("apply", ready=True)
+        self.offer("zebra", ready=True)
+        before = self.record.read()
+
+        one = self.cli("status", "--tasks", "--id-prefix", "apple", "--as", "alice")
+        self.assertEqual(list(one["tasks"]), ["apple"])
+        self.assertEqual(one["page"]["total"], 1)
+        self.assertFalse(one["page"]["has_more"])
+
+        several = self.cli("status", "--tasks", "--id-prefix", "appl")
+        self.assertEqual(list(several["tasks"]), ["apple", "apply"])
+        self.assertEqual(several["page"]["total"], 2)
+
+        none = self.cli("status", "--tasks", "--id-prefix", "no-such-task", "--as", "alice")
+        self.assertEqual(none["tasks"], {})
+        self.assertEqual(none["page"]["total"], 0)
+        self.assertFalse(none["page"]["has_more"])
+
+        error = self.cli("status", "--tasks", "--id-prefix", "apple", "--as", "ghost",
+                         success=False)
+        self.assertIn("known resident", error)
+        self.assertEqual(self.record.read(), before)
+
+    def test_tasks_id_prefix_rejected_with_unrelated_modes(self):
+        self.offer("apple", ready=True)
+        before = self.record.read()
+        for tail in (("--id-prefix", "apple"), ("--shelf", "--id-prefix", "apple"),
+                     ("--idea", "example", "--id-prefix", "apple"),
+                     ("--now", "all", "--id-prefix", "apple"),
+                     ("--finished-task", "apple", "--id-prefix", "apple")):
+            with self.subTest(tail=tail):
+                self.cli("status", *tail, success=False)
+        self.assertEqual(self.record.read(), before)
+
     def test_tasks_accepts_as_and_bare_as_still_rejected(self):
         self.offer("apple", ready=True)
         with_as = self.cli("status", "--tasks", "--as", "alice")
