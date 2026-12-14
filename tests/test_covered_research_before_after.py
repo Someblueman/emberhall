@@ -235,6 +235,9 @@ class ActiveProjectMatchingTests(unittest.TestCase):
         self.assertEqual(report["gate"]["status"], "indeterminate")
         self.assertFalse(report["gate"]["met"])
         self.assertFalse(report["after"]["bench"]["observed"])
+        self.assertEqual(
+            report["after"]["replayed_demand_block"], {"status": "unavailable", "sample": None}
+        )
 
     def test_missing_started_sequence_reports_indeterminate(self):
         state = _snapshot_state(started_seq=None, snapshot_seq=300)
@@ -573,6 +576,13 @@ class DisposableReplayAndCLITests(HouseCase):
             self.assertEqual(report["before"]["tokens"]["cached_input_tokens"], 25_000)
             self.assertEqual(report["after"]["explorer_launches"], 0)
             self.assertEqual(report["after"]["covered_releases_for_project"], 1)
+            self.assertEqual(report["after"]["replayed_demand_block"], {
+                "status": "observed",
+                "sample": {
+                    "after_sequence": rel_after["sequence"], "at": t_rel_after,
+                    "release_sequence": rel_after["sequence"], "covered_by": project_id,
+                },
+            })
             self.assertEqual(report["comparison"]["io_token_reduction_pct"], 100.0)
             self.assertTrue(report["after"]["bench"]["observed"])
             self.assertEqual(report["after"]["bench"]["seconds_below_two"], 468.0)
@@ -615,12 +625,73 @@ class DisposableReplayAndCLITests(HouseCase):
             )
             self.assertTrue(quiet_report["matched_active_project"])
             self.assertEqual(quiet_report["after"]["covered_releases"], 0)
+            self.assertEqual(
+                quiet_report["after"]["replayed_demand_block"],
+                {"status": "not_observed", "sample": None},
+            )
             self.assertEqual(quiet_report["comparison"]["io_token_reduction_pct"], 100.0)
             self.assertTrue(quiet_report["comparison"]["fewer_launches"])
             self.assertTrue(quiet_report["after"]["bench"]["complete"])
             self.assertFalse(quiet_report["after"]["bench"]["exceeded_backstop"])
             self.assertEqual(quiet_report["gate"]["status"], "indeterminate")
             self.assertEqual(quiet_report["gate"]["reasons"], ["after window has no covered-work release"])
+
+    def test_replay_samples_reservation_expiry_between_events(self):
+        now = time.time()
+        seed = test_covered_research._seed_house_journal(now)
+        project_id = "house-proj-1"
+        with patch("house.record.apply_event", side_effect=seed):
+            with patch("house.record.time.time", return_value=now):
+                record = self._prepare_seeded_record(now)
+                before_seq = record.read_state()["sequence"]
+            reservation_at = now + 100.0
+            with patch("house.record.time.time", return_value=reservation_at):
+                state = record.read_state()
+                generation = life.explorer_demand(state, reservation_at)
+                self.assertIsNotNone(generation)
+                record.append("life", "watch-keeper", {
+                    "kind": "run-start", "run": "exp-reserved", "resident": "resident-exp-1",
+                    "agent": "codex", "model": "gpt-6.1-sol", "mode": "work",
+                    "source_head": "a" * 40, "policy_revision": state["rule_revision"],
+                    "workspace": "residents/exp-reserved", "explore_generation": generation,
+                })
+            release_at = reservation_at + 10.0
+            with patch("house.record.time.time", return_value=release_at):
+                record.append("shelf", "alice", {
+                    "kind": "explore-start", "round": "covered", "expect": 0,
+                    "token": "covered-token", "seconds": 3600,
+                })
+                release_seq = record.append("shelf", "alice", {
+                    "kind": "explore-release", "round": "covered", "token": "covered-token",
+                    "reason": "covered by active house project", "covered_by": project_id,
+                })["sequence"]
+                self.assertIsNotNone(covered_research.admission_delay(record.read_state(), release_at))
+                self.assertIsNone(life.explorer_demand_without_covered_work_delay(record.read_state(), release_at))
+
+            expiry = reservation_at + life.EXPLORER_ADMISSION_SECONDS
+            with patch("house.record.time.time", return_value=expiry - 10.0):
+                before_expiry = record.append("say", "alice", {"text": "still reserved"})["sequence"]
+            with patch("house.record.time.time", return_value=release_at + covered_research.DELAY_SECONDS):
+                after_hold = record.append("say", "alice", {"text": "hold has ended"})["sequence"]
+
+            report = meter.measure_repo(
+                self.repo, project_id=project_id,
+                before=(before_seq, before_seq), after=(release_seq, before_expiry),
+            )
+            self.assertEqual(report["after"]["replayed_demand_block"], {
+                "status": "not_observed", "sample": None,
+            })
+            report = meter.measure_repo(
+                self.repo, project_id=project_id,
+                before=(before_seq, before_seq), after=(release_seq, after_hold),
+            )
+            self.assertEqual(report["after"]["replayed_demand_block"], {
+                "status": "observed",
+                "sample": {
+                    "after_sequence": before_expiry, "at": expiry,
+                    "release_sequence": release_seq, "covered_by": project_id,
+                },
+            })
 
     def test_bench_below_two_exceeding_30m_backstop_fails_gate(self):
         """Drop condition: bench refill slower than the 30-minute backstop must not pass."""
