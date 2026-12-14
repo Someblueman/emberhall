@@ -3217,7 +3217,7 @@ class Coordinator:
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 write_private(self.private / "reclassified-reports.json",
                               {"error": f"{type(error).__name__}: {error}"[:300], "at": time.time()})
-        from .source_delivery import queue_evidence_probe, queue_review, review_evidence_wait
+        from .source_delivery import queue_review, queue_review_observers, review_evidence_wait
         evidence_waits = {}
 
         def probe_evidence(record, state, run):
@@ -3228,7 +3228,9 @@ class Coordinator:
 
         if start and not self.stopping:
             try:
-                with queue_evidence_probe(probe_evidence):
+                with queue_review_observers(
+                    probe_evidence, lambda state: service_trace.review_queue_depth(self, state),
+                ):
                     service_trace.call(self, "source_review", queue_review, self.record, self.private)
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 write_private(self.private / "source-review-error.json",

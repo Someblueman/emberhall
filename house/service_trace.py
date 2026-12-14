@@ -125,6 +125,25 @@ def _fault(batch):
         pass
 
 
+def review_queue_depth(owner, state):
+    """Attach the open source-review count from the phase's first verified read."""
+    batch = getattr(owner, '_service_trace', None)
+    try:
+        if batch is None or not batch.stack:
+            return
+        span = batch.spans[batch.stack[-1]]
+        if span['phase'] != 'source_review':
+            return
+        requests = state.get('life', {}).get('requests')
+        if requests is not None:
+            span['waiting_reviews'] = sum(
+                'review_run' in request and request['status'] in ('pending', 'assigned')
+                for request in requests.values()
+            )
+    except Exception:
+        _fault(batch)
+
+
 @contextmanager
 def phase(owner, name, run=None):
     batch = getattr(owner, '_service_trace', None)

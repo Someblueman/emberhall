@@ -81,6 +81,7 @@ class ReviewPhases:
     source_review_wall_start: float
     source_review_seconds: float
     admission_seconds: float
+    waiting_reviews: int | None = None
 
 
 @dataclass(frozen=True)
@@ -95,17 +96,18 @@ class Capture:
     receipts: ReceiptTiming
     review_phases: tuple[ReviewPhases, ...] | None = None
 
-    def review_tick_rows(self, depth_at):
-        """Join verified depths observed immediately before each review phase.
+    def review_tick_rows(self, depth_at=None):
+        """Use the verified queue depth at the entry to each review phase.
 
-        depth_at(process, tick, wall_start) must return the count of open
-        source reviews at that boundary, or None when it cannot establish it.
-        The caller supplies depth provenance separately from the phase trace.
+        For an older trace, depth_at(process, tick, wall_start) supplies a
+        separate observation of open source reviews, or None if unavailable.
         """
         require(self.review_phases is not None, "incomplete review and admission phase pairs")
         rows = []
         for phase in self.review_phases:
-            depth = depth_at(self.process, phase.tick, phase.source_review_wall_start)
+            depth = phase.waiting_reviews
+            if depth is None and depth_at is not None:
+                depth = depth_at(self.process, phase.tick, phase.source_review_wall_start)
             require(type(depth) is int and depth >= 0,
                     f"missing verified review queue depth at tick {phase.tick}")
             rows.append({"tick": phase.tick, "waiting_reviews": depth,
@@ -125,8 +127,11 @@ def _review_phases(batches):
         review, admission = phases
         if review["end"] > admission["start"]:
             return None
+        depth = review.get("waiting_reviews")
+        if "waiting_reviews" in review and (type(depth) is not int or depth < 0):
+            return None
         samples.append(ReviewPhases(batch["tick"], review["wall_start"],
-                                    review["elapsed"], admission["elapsed"]))
+                                    review["elapsed"], admission["elapsed"], depth))
     return tuple(samples)
 
 

@@ -113,17 +113,17 @@ def review_evidence_wait(record, state: dict, run: str) -> str | None:
     return None
 
 
-_queue_evidence_wait = ContextVar("queue_evidence_wait", default=None)
+_queue_review_observers = ContextVar("queue_review_observers", default=(None, None))
 
 
 @contextmanager
-def queue_evidence_probe(probe):
-    """Use the coordinator tick's planning probe during automatic queue maintenance."""
-    token = _queue_evidence_wait.set(probe)
+def queue_review_observers(probe, observe_state):
+    """Share the tick's evidence probe and observe the queue's input state."""
+    token = _queue_review_observers.set((probe, observe_state))
     try:
         yield
     finally:
-        _queue_evidence_wait.reset(token)
+        _queue_review_observers.reset(token)
 
 
 PREREQUISITE_WAIT = "Waiting for the exact earlier change to be independently accepted into shared source."
@@ -457,9 +457,12 @@ def close_never_taken_reviews(record, state: dict) -> int:
 def queue_review(record, private: Path) -> None:
     from .home import pending_contributions
     state = record.read_state()
+    probe, observe_state = _queue_review_observers.get()
+    if observe_state is not None:
+        observe_state(state)
     if not enabled(state):
         return
-    evidence_wait = _queue_evidence_wait.get() or review_evidence_wait
+    evidence_wait = probe or review_evidence_wait
     if sweep_expired_reviews(record, private, state=state):
         state = record.read_state()
     if close_never_taken_reviews(record, state):

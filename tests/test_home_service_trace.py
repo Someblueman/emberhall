@@ -14,6 +14,19 @@ from tests import test_home_mailbox_fairness as fixtures
 
 
 class TraceUnitTests(unittest.TestCase):
+    def test_review_depth_counts_only_open_source_reviews(self):
+        owner = SimpleNamespace(_service_trace=service_trace.Batch())
+        requests = {
+            status: {'review_run': 'private-source-id', 'status': status}
+            for status in ('pending', 'assigned', 'resolved', 'expired')
+        }
+        requests['ordinary-help'] = {'status': 'pending'}
+        with service_trace.phase(owner, 'source_review'):
+            service_trace.review_queue_depth(owner, {'life': {'requests': requests}})
+        span, = owner._service_trace.spans
+        self.assertEqual(2, span['waiting_reviews'])
+        self.assertNotIn('private-source-id', json.dumps(span))
+
     def test_retention_encoding_and_work_are_bounded(self):
         with tempfile.TemporaryDirectory() as directory:
             owner = SimpleNamespace(private=Path(directory))
@@ -148,6 +161,23 @@ class CoordinatorTraceTests(fixtures.MailboxFairnessTests):
              patch('house.publication_worker.tick'), \
              patch('house.housekeeping.sweep', return_value={'rooms': [], 'checkouts': []}):
             return self.coordinator.tick(start=False, **kwargs)
+
+    def test_review_phase_records_zero_from_its_only_verified_read(self):
+        self.coordinator.publish = False
+        self.coordinator.recorded_checked = True
+        with patch.object(self.coordinator, 'reap', return_value=[]), \
+             patch.object(self.coordinator, 'resolve_completed_help'), \
+             patch.object(self.coordinator, 'renovate', return_value=False), \
+             patch.object(self.coordinator, 'observe_allowance'), \
+             patch.object(self.coordinator, 'disk_low', return_value=False), \
+             patch.object(self.coordinator, 'swap_high'), \
+             patch('house.staffing.capacity', return_value={'total_limit': 0}), \
+             patch('house.source_delivery.enabled', return_value=False):
+            self.coordinator.tick(poll=False)
+        batch = json.loads((self.private / 'coordinator-phases-0.json').read_text())
+        span = next(row for row in batch['spans'] if row['phase'] == 'source_review')
+        self.assertEqual(0, span['waiting_reviews'])
+        self.assertEqual(1, span['record_work']['read_calls'])
 
     def test_slow_phase_is_identified_between_real_service_boundaries(self):
         pending = []
