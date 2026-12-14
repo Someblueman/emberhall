@@ -49,7 +49,8 @@ def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = N
         {"covered_by": key, "title": ideas.get(project.get("idea"), {}).get("title", key),
          "milestone": project.get("milestone", "")[:240]}
         for key, project in sorted(shelf.get("projects", {}).items())
-        if project.get("status") == "active" and is_house_project(shelf, project)
+        if (project.get("status") == "active" and is_house_project(shelf, project)
+            and at < shelf_model.project_expiry(state, project))
     ]
     names = sorted(key for key, idea in ideas.items()
                    if (standing is None or idea.get("status") == standing)

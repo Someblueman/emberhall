@@ -78,14 +78,15 @@ class ShelfPageTests(unittest.TestCase):
         shelf_state["ideas"]["house-idea"] = record("project", "house") | {"title": "Quieter wakes"}
         milestone = "Stop repeated reads."
         shelf_state["projects"] = {
-            "older-house-project": {"idea": "house-idea", "status": "active", "milestone": milestone},
+            "older-house-project": {"idea": "house-idea", "status": "active", "milestone": milestone,
+                                    "deadline": 1000.0},
             "outward-project": {"idea": "dune", "status": "active", "slot": "small"},
             "finished-house-project": {"idea": "house-idea", "status": "done", "slot": "house"},
             "house-project": {"idea": "house-idea", "status": "active", "slot": "house",
-                              "milestone": milestone},
+                              "milestone": milestone, "deadline": 1000.0},
         }
 
-        page = shelf_page(self.state, "head", standing="graveyard", after="zzz", limit=1)
+        page = shelf_page(self.state, "head", standing="graveyard", after="zzz", limit=1, at=900.0)
 
         self.assertEqual(page["ideas"], {})
         projects = page["covered_work_projects"]
@@ -96,6 +97,40 @@ class ShelfPageTests(unittest.TestCase):
         for project in projects:
             reference = project["covered_by"]
             self.assertEqual(validate_covered_by(self.state, shelf_state, reference), reference)
+
+    def test_covered_work_project_references_follow_release_expiry(self):
+        deadline = 1000.0
+        for hard_deadline, expiry in ((True, deadline), (False, deadline + 7 * shelf.DAY)):
+            with self.subTest(hard_deadline=hard_deadline):
+                state = copy.deepcopy(self.state)
+                state.update(at=900.0, residents={"alice": {"awake": True, "agent": "codex"}})
+                if hard_deadline:
+                    state["maintenance"] = {"migrations": {shelf.HOUSE_REPAIRS: {"at": 900.0}}}
+                state["shelf"] = shelf.empty() | state["shelf"] | {
+                    "explorer": "round-1",
+                    "rounds": {"round-1": {"owner": "alice", "token": "test-token", "until": expiry + 1}},
+                    "projects": {"house-project": {
+                        "idea": "house-idea", "slot": "house", "status": "active",
+                        "deadline": deadline, "extended": False,
+                    }},
+                }
+                state["shelf"]["ideas"]["house-idea"] = record("project", "house")
+                original = copy.deepcopy(state)
+                release = {"actor": "alice", "data": {
+                    "kind": "explore-release", "round": "round-1", "token": "test-token",
+                    "reason": "Already covered", "covered_by": "house-project",
+                }}
+
+                accepted = copy.deepcopy(state)
+                shelf.apply(accepted, release | {"at": expiry - 1})
+                self.assertEqual(accepted["shelf"]["rounds"]["round-1"]["status"], "released")
+                with self.assertRaisesRegex(ValueError, "covered_by must name an active house project"):
+                    shelf.apply(copy.deepcopy(state), release | {"at": expiry})
+
+                before = shelf_page(state, "head", at=expiry - 1)
+                self.assertEqual([row["covered_by"] for row in before["covered_work_projects"]], ["house-project"])
+                self.assertEqual(shelf_page(state, "head", at=expiry)["covered_work_projects"], [])
+                self.assertEqual(state, original)
 
     def test_open_needs_follow_journal_state_even_on_an_empty_idea_page(self):
         self.state["council"] = {"authorized_by": "steward"}
