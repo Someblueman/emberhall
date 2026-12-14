@@ -16,6 +16,9 @@ disposable repository checkout):
   tokens separately, missing-usage runs separately, Explorer run minutes, kept
   house ideas produced, and (when full event history is available) time below
   the two-idea house bench against the 30-minute backstop.
+- Exposes the verified wall-clock duration of each window and withholds the
+  passing verdict when the after window is shorter than the before window or
+  either duration cannot be established.
 
 The measurement core lives in ``house.covered_research_windows`` so the
 coordinator can also answer it with read-only ``status --covered-research``;
