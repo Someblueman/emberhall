@@ -1,3 +1,4 @@
+from dataclasses import replace
 import json
 from pathlib import Path
 import tempfile
@@ -41,6 +42,8 @@ class ReviewQueueManifestTests(unittest.TestCase):
             for path, expected_wait in ((before_path, 10), (after_path, 3)):
                 capture, runs, report = read_manifest(path)
                 self.assertTrue(capture["complete"])
+                self.assertTrue(capture["pickup_runtime"]["complete"])
+                self.assertEqual(report["window"][1], capture["pickup_runtime"]["verified_through"])
                 self.assertEqual(20, report["non_review_runs"])
                 self.assertEqual([expected_wait] * 20, list(runs.values()))
             manifest = json.loads(after_path.read_text())
@@ -52,6 +55,29 @@ class ReviewQueueManifestTests(unittest.TestCase):
             self.assertTrue(all(event["sequence"] < after[1][0] for event in page["events"]))
             witness = json.loads(after_path.with_name("witness.json").read_text())
             self.assertEqual(after[3]["verified_head"], witness["verified_window_head"])
+            self.assertEqual(witness["verified_window_head"], manifest["capture"]["pickup_runtime"]["verified_head"])
+            self.assertEqual("pass", compare(read_manifest(before_path), read_manifest(after_path))["verdict"])
+
+    def test_export_identifies_pickup_runs_that_began_before_the_captured_process(self):
+        before = fixture_with_journal()
+        for readable, expected in ((True, "indeterminate"), (False, "fail")):
+            with self.subTest(readable=readable), tempfile.TemporaryDirectory() as directory:
+                after = fixture_with_journal(offset=100, archive="b" * 64, factor=0.3, readable=readable)
+                _, _, chunks, pickup = after
+                restarted = replace(chunks[0].process, started_at=111)
+                first, second = chunks[0].review_phases
+                chunks[0] = replace(chunks[0], process=restarted,
+                                    review_phases=(replace(first, source_review_wall_start=112), second))
+                chunks[1] = replace(chunks[1], process=restarted)
+
+                before_manifest = read_manifest(self.export(directory, before))
+                after_manifest = read_manifest(self.export(directory, after))
+                result = compare(before_manifest, after_manifest)
+                self.assertEqual(expected, result["verdict"])
+                runtime = result["pickup_runtime"]["after"]
+                self.assertFalse(runtime["complete"])
+                self.assertEqual(dict.fromkeys(pickup["pickup"], "run began before coordinator start"),
+                                 runtime["outside_process"])
 
     def test_changed_prefix_rejects_the_export_before_writing(self):
         data = fixture_with_journal()

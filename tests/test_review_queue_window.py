@@ -41,7 +41,8 @@ def fixture(*, offset=0, archive="a" * 64, factor=1, readable=True):
         say(25, WAIT, run=worker, voluntary_seconds=0, mailbox_seconds=10 * factor,
             measured_requests=1, unmeasured_requests=0)
         finish = event(25, "life", kind="run-finish", run=worker)
-        runs[worker] = {"started_at": offset + 10, "elapsed_seconds": 15, "ended_sequence": finish}
+        runs[worker] = {"started_at": offset + 10, "elapsed_seconds": 15,
+                        "ended_at": offset + 25, "ended_sequence": finish}
         pickup[worker] = {"waiting_reviews": 1, "median_seconds": 5 * factor}
     last = event(30, "say", text="Finish window ends")
     commits = [f"commit-{sequence}" for sequence in range(1, last + 1)]
@@ -159,6 +160,7 @@ class ReviewQueueWindowTests(unittest.TestCase):
         self.assertFalse(capture["complete"])
         self.assertEqual(1, capture["safety"]["unreadable_reviews_admitted"])
         self.assertIn("wall clock", witness["phase"]["reason"])
+        self.assertIn("observation clock", witness["pickup_runtime_error"])
 
     def test_process_restart_cannot_certify_contiguous_phases(self):
         record, window, chunks, pickup = fixture()
@@ -167,3 +169,4 @@ class ReviewQueueWindowTests(unittest.TestCase):
         self.assertFalse(captured["complete"])
         self.assertEqual([], captured["ticks"])
         self.assertIn("one captured coordinator process", witness["phase"]["reason"])
+        self.assertIn("coordinator instance changed", witness["pickup_runtime_error"])

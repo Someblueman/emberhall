@@ -23,6 +23,32 @@ def _process_bounds(phase_captures, runtime_sha256):
     return process.started_at if process is not None else None, last_observed
 
 
+def pickup_runtime_witness(runs, pickup_export, phase_captures, runtime_sha256):
+    """Check pickup runs against the ordered captures and their verified journal prefix."""
+    first, last = pickup_export["window"]
+    pickup = pickup_export["pickup"]
+    process_start, last_observed = _process_bounds(phase_captures, runtime_sha256)
+    outside = {}
+    if last_observed is not None:
+        for run in sorted(pickup):
+            item = runs.get(run, {})
+            require(first <= item.get("ended_sequence", 0) <= last,
+                    "pickup run did not finish in the verified window")
+            start, elapsed, end = item["started_at"], item["elapsed_seconds"], item["ended_at"]
+            require(number(start) and number(elapsed) and number(end) and number(start + elapsed)
+                    and start <= end, "invalid verified pickup run clocks")
+            if start < process_start:
+                outside[run] = "run began before coordinator start"
+            elif max(end, start + elapsed) > last_observed:
+                outside[run] = "run extends beyond last coordinator observation"
+
+    complete = (pickup_export["pickup_complete"] is True and bool(pickup)
+                and last_observed is not None and not outside)
+    return {"complete": complete, "process_started_at": process_start,
+            "last_observed_at": last_observed, "outside_process": outside,
+            "verified_through": last, "verified_head": pickup_export["verified_head"]}
+
+
 def bind_pickup_runtime(record, arm, pickup_export, phase_captures):
     """Attach coverage to a comparison arm before passing it to compare().
 
@@ -44,26 +70,7 @@ def bind_pickup_runtime(record, arm, pickup_export, phase_captures):
     require(last <= len(commits) and commits[last - 1] == pickup_export["verified_head"],
             "pickup witness does not match the verified journal prefix")
 
-    process_start, last_observed = _process_bounds(phase_captures, capture["runtime_sha256"])
-    outside = {}
-    if last_observed is not None:
-        runs = state["life"]["runs"]
-        for run in sorted(pickup):
-            item = runs.get(run, {})
-            require(first <= item.get("ended_sequence", 0) <= last,
-                    "pickup run did not finish in the verified window")
-            start, elapsed, end = item["started_at"], item["elapsed_seconds"], item["ended_at"]
-            require(number(start) and number(elapsed) and number(end) and number(start + elapsed)
-                    and start <= end, "invalid verified pickup run clocks")
-            if start < process_start:
-                outside[run] = "run began before coordinator start"
-            elif max(end, start + elapsed) > last_observed:
-                outside[run] = "run extends beyond last coordinator observation"
-
-    complete = (pickup_export["pickup_complete"] is True and bool(pickup)
-                and last_observed is not None and not outside)
-    witness = {"complete": complete, "process_started_at": process_start,
-               "last_observed_at": last_observed, "outside_process": outside,
-               "verified_through": last, "verified_head": commits[last - 1]}
-    return {**capture, "complete": capture["complete"] is True and complete,
+    witness = pickup_runtime_witness(state["life"]["runs"], pickup_export, phase_captures,
+                                     capture["runtime_sha256"])
+    return {**capture, "complete": capture["complete"] is True and witness["complete"],
             "pickup_runtime": witness}, samples, summary
