@@ -76,6 +76,65 @@ class IdeaStatusTests(unittest.TestCase):
         self.assertLess(len(json.dumps(compact, indent=2)), len(json.dumps(raw, indent=2)))
         self.assertEqual(self.state, before)
 
+    def test_slim_read_lists_bound_project_open_and_finished_tasks(self):
+        state = copy.deepcopy(self.state)
+        state["shelf"]["projects"] = {
+            "proj-a": {"idea": "an-idea", "status": "active"},
+            "proj-x": {"idea": "other-idea", "status": "active"},
+        }
+        state["tasks"] = {
+            "task-open": {"title": "Still open.", "status": "open", "generation": 1,
+                          "owner": None, "project": "proj-a"},
+            "task-claimed": {"title": "Claimed work.", "status": "claimed", "generation": 2,
+                             "owner": "bob", "project": "proj-a"},
+            "task-done-old": {"title": "Finished earlier.", "status": "done",
+                              "finished_at": 40, "project": "proj-a"},
+            "task-done-new": {"title": "Finished later.", "status": "done",
+                              "finished_at": 90, "project": "proj-a"},
+            "task-other": {"title": "Other project.", "status": "open", "generation": 0,
+                           "owner": None, "project": "proj-x"},
+            "task-noproject": {"title": "No project.", "status": "open", "generation": 0,
+                               "owner": None},
+        }
+        before = copy.deepcopy(state)
+        compact = idea_status(state, "head", "an-idea", "bob", slim=True)
+        self.assertEqual(compact["tasks"]["projects"], ["proj-a"])
+        self.assertEqual([row["task"] for row in compact["tasks"]["open"]],
+                         ["task-claimed", "task-open"])
+        self.assertEqual(compact["tasks"]["open"][0],
+                         {"task": "task-claimed", "title": "Claimed work.",
+                          "project": "proj-a", "status": "claimed", "generation": 2,
+                          "owner": "bob"})
+        self.assertEqual([row["task"] for row in compact["tasks"]["finished"]],
+                         ["task-done-new", "task-done-old"])
+        self.assertEqual(compact["tasks"]["finished"][0]["read"],
+                         {"after": 89, "limit": 1})
+        self.assertEqual(state, before)
+        raw = idea_status(state, "head", "an-idea", "bob")
+        self.assertNotIn("tasks", raw)
+
+    def test_slim_read_without_project_lists_no_tasks(self):
+        state = copy.deepcopy(self.state)
+        state["tasks"] = {"task-open": {"title": "Still open.", "status": "open",
+                                        "generation": 0, "owner": None,
+                                        "project": "proj-a"}}
+        compact = idea_status(state, "head", "an-idea", "bob", slim=True)
+        self.assertEqual(compact["tasks"], {"projects": [], "open": [], "finished": []})
+
+    def test_slim_read_caps_finished_tasks_at_newest_twelve(self):
+        state = copy.deepcopy(self.state)
+        state["shelf"]["projects"] = {"proj-a": {"idea": "an-idea", "status": "active"}}
+        state["tasks"] = {
+            f"task-{i:02d}": {"title": f"Work {i}.", "status": "done",
+                              "finished_at": 100 + i, "project": "proj-a"}
+            for i in range(15)
+        }
+        compact = idea_status(state, "head", "an-idea", "bob", slim=True)
+        finished = compact["tasks"]["finished"]
+        self.assertEqual(len(finished), 12)
+        self.assertEqual([row["finish_sequence"] for row in finished],
+                         list(range(114, 102, -1)))
+
     def test_older_unbriefed_and_retired_ideas_remain_readable(self):
         del self.entry["seconds"]
         self.assertEqual(idea_status(self.state, "h", "an-idea", "bob")
