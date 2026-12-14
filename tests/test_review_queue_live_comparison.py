@@ -24,14 +24,24 @@ def arm(start, scale, depth=12, count=20):
 class JournalFixture:
     def __init__(self, events, through=210):
         self.events = events
-        self.commits = range(1, through + 1)
+        self.commits = [f"{sequence:040x}" for sequence in range(1, through + 1)]
 
     def _verified_state(self):
         return {}, self.commits, "fixture head"
 
     def _read_verified_commit_stream(self, commits, start, stop):
-        for sequence in commits[start:stop]:
-            yield sequence, self.events.get(sequence, {"op": "say"})
+        for sequence, commit in enumerate(commits[start:stop], start + 1):
+            yield commit, self.events.get(sequence, {"op": "say"})
+
+
+def witnessed_arm(journal, start, scale):
+    capture, runs, summary = arm(start, scale)
+    last = summary["window"][1]
+    capture["pickup_runtime"] = {
+        "complete": True, "outside_process": {}, "verified_through": last,
+        "verified_head": journal.commits[last - 1],
+    }
+    return capture, runs, summary
 
 
 def install(op="renovation-install", previous="a", current="b"):
@@ -42,11 +52,52 @@ def install(op="renovation-install", previous="a", current="b"):
 class InstalledQueueComparisonTests(unittest.TestCase):
     def test_binds_the_recorded_transition_between_windows(self):
         journal = JournalFixture({100: {"op": "renovation-failed"}, 101: install(), 202: install()})
-        result = review.compare_installed(journal, arm(1, 1), arm(102, .2), install_sequence=101)
+        result = review.compare_installed(journal, witnessed_arm(journal, 1, 1),
+                                          witnessed_arm(journal, 102, .2), install_sequence=101)
         self.assertEqual(result["verdict"], "pass")
+        self.assertEqual(sum(result["matched_runs_by_queue_depth"].values()), 20)
         self.assertEqual(result["installation"], {"sequence": 101, "proposal": "fixture-install",
                                                   "before_runtime_sha256": "a" * 64,
                                                   "after_runtime_sha256": "b" * 64})
+
+    def test_requires_both_pickup_witnesses_from_the_verified_window_prefixes(self):
+        journal = JournalFixture({101: install()})
+        for label, start, scale in (("before", 1, 1), ("after", 102, .2)):
+            for field, value, message in (
+                (None, None, f"verified pickup lifetime witness for the {label} window"),
+                ("verified_head", journal.commits[start - 1], "does not match the verified journal prefix"),
+                ("verified_through", start, "does not match the verified journal prefix"),
+                ("outside_process", None, f"valid pickup lifetime evidence for the {label} window"),
+            ):
+                with self.subTest(label=label, field=field):
+                    invalid = witnessed_arm(journal, start, scale)
+                    if field is None:
+                        del invalid[0]["pickup_runtime"]
+                    else:
+                        invalid[0]["pickup_runtime"][field] = value
+                    before, after = witnessed_arm(journal, 1, 1), witnessed_arm(journal, 102, .2)
+                    if label == "before":
+                        before = invalid
+                    else:
+                        after = invalid
+                    result = review.compare_installed(journal, before, after, install_sequence=101)
+                    self.assertEqual(result["verdict"], "indeterminate")
+                    self.assertEqual(result["installation"]["sequence"], 101)
+                    self.assertIn(message, " ".join(result["missing"]))
+
+    def test_missing_pickup_witness_preserves_observed_safety_failure(self):
+        journal = JournalFixture({101: install()})
+        before, after = witnessed_arm(journal, 1, 1), arm(102, .2)
+        self.assertEqual(review.compare(before, after)["verdict"], "pass")
+        self.assertEqual(review.compare_installed(journal, before, after, install_sequence=101)["verdict"],
+                         "indeterminate")
+        for safety in ("unreadable_reviews_admitted", "assigned_reviews_closed_early"):
+            with self.subTest(safety=safety):
+                after[0]["safety"][safety] = 1
+                result = review.compare_installed(journal, before, after, install_sequence=101)
+                self.assertEqual(result["verdict"], "fail")
+                self.assertEqual(result["safety"][safety], 1)
+                after[0]["safety"][safety] = 0
 
     def test_receipt_must_match_both_captured_archives_and_fall_between_windows(self):
         cases = (
@@ -75,7 +126,7 @@ class InstalledQueueComparisonTests(unittest.TestCase):
 
     def test_bad_install_binding_keeps_observed_safety_failure(self):
         journal = JournalFixture({101: install(current="c")})
-        before, after = arm(1, 1), arm(102, .8)
+        before, after = witnessed_arm(journal, 1, 1), witnessed_arm(journal, 102, .8)
         result = review.compare_installed(journal, before, after, install_sequence=101)
         self.assertEqual(result["verdict"], "indeterminate")
         self.assertEqual(result["worst_after_fraction_of_before"], .8)

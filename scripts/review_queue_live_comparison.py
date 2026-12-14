@@ -11,8 +11,9 @@ original pickup and phase evidence to `compare` on the trusted host.
 
 This reader calculates a verdict on supplied observations. The capture source
 must independently establish that the observations came from the live house.
-On the trusted host, add `--repo CHECKOUT --install-sequence SEQ` to bind the
-comparison to a verified renovation receipt between its two windows.
+On the trusted host, add `--repo CHECKOUT --install-sequence SEQ` to verify
+the renovation receipt between the two windows and both pickup witnesses
+against the same journal.
 
 Comparison method (per-depth stratified median): the verdict compares
 before and after medians separately at each review queue depth present in
@@ -216,12 +217,15 @@ def compare(before, after, *, record=None, pickup_evidence=None):
                 missing.append(f"{label} pickup lifetime evidence: {reason}")
                 continue
         if witness is not None:
+            outside = witness.get("outside_process") if isinstance(witness, dict) else None
+            if not isinstance(outside, dict) or any(not isinstance(reason, str) for reason in outside.values()):
+                missing.append(f"valid pickup lifetime evidence for the {label} window")
+                continue
             report.setdefault("pickup_runtime", {})[label] = witness
-            outside = witness["outside_process"]
             if outside:
                 reasons = ", ".join(sorted(set(outside.values())))
                 missing.append(f"{label} pickup runs cross the coordinator lifetime ({reasons})")
-            elif witness["complete"] is not True or witness["verified_through"] != arm["window"][1]:
+            elif witness.get("complete") is not True or witness.get("verified_through") != arm["window"][1]:
                 missing.append(f"complete pickup lifetime evidence for the {label} window")
 
     base_phases, next_phases = phase_samples(base_capture), phase_samples(next_capture)
@@ -303,7 +307,7 @@ def compare(before, after, *, record=None, pickup_evidence=None):
     return report
 
 
-def _verified_installation(record, report, sequence):
+def _verified_installation(record, commits, report, sequence):
     first, before_end = report["before"]["window"]
     after_start, last = report["after"]["window"]
     require(type(sequence) is int and 0 < first <= before_end < sequence < after_start <= last,
@@ -313,7 +317,6 @@ def _verified_installation(record, report, sequence):
     require(before_hash and after_hash and before_hash != after_hash,
             "the comparison needs two distinct captured archives")
 
-    _, commits, _ = record._verified_state()
     require(last <= len(commits), "verified journal does not cover the after window")
     events = record._read_verified_commit_stream(commits, first - 1, last)
     installation = None
@@ -334,16 +337,27 @@ def _verified_installation(record, report, sequence):
 
 
 def compare_installed(record, before, after, *, install_sequence):
-    """Compare trusted captures and require the recorded upgrade they straddle."""
+    """Verify the recorded upgrade and both pickup witnesses for trusted captures."""
     report = compare(before, after)
     try:
-        report["installation"] = _verified_installation(record, report, install_sequence)
+        _, commits, _ = record._verified_state()
+        report["installation"] = _verified_installation(record, commits, report, install_sequence)
     except (OSError, ValueError) as error:
         report["installation"] = None
         reason = "the journal could not be read" if isinstance(error, OSError) else str(error)
         report["missing"].append(f"unable to bind the renovation transition because {reason}")
-        if not any(report["safety"].values()):
-            report["verdict"] = "indeterminate"
+    else:
+        witnesses = report.get("pickup_runtime", {})
+        for label in ("before", "after"):
+            witness = witnesses.get(label)
+            last = report[label]["window"][1]
+            if witness is None:
+                report["missing"].append(f"verified pickup lifetime witness for the {label} window")
+            elif (type(witness.get("verified_through")) is not int
+                  or witness["verified_through"] != last or witness.get("verified_head") != commits[last - 1]):
+                report["missing"].append(f"{label} pickup lifetime witness does not match the verified journal prefix")
+    if report["missing"] and not any(report["safety"].values()):
+        report["verdict"] = "indeterminate"
     return report
 
 
