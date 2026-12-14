@@ -74,7 +74,7 @@ class InstalledCaptureTests(unittest.TestCase):
                        expected or self.process.runtime_sha256, first, last,
                        observe_workload=workload)
 
-    def write_review_tick(self, tick, *names):
+    def write_review_tick(self, tick, *names, **review_fields):
         wall = 1000 + tick
         counters = dict.fromkeys(FIELDS, 0)
         spans = [dict(id=0, parent=None, phase="tick", start=0, end=.25,
@@ -85,6 +85,8 @@ class InstalledCaptureTests(unittest.TestCase):
             spans.append(dict(id=index, parent=0, phase=name, start=start, end=end,
                               elapsed=end - start, wall_start=wall + start, wall_end=wall + end,
                               failed=False, record_work=counters))
+            if name == "source_review":
+                spans[-1].update(review_fields)
         self.write_tick(tick, spans=spans)
 
     def test_actual_trace_writer_output_is_accepted_under_fixture_provenance(self):
@@ -116,6 +118,34 @@ class InstalledCaptureTests(unittest.TestCase):
         rows = self.grab().review_tick_rows(depth_at)
         self.assertEqual(phase_samples({"ticks": rows}),
                          {2: [(16, .03125, .0625)], 0: [(17, .03125, .0625)]})
+
+    def test_embedded_depth_exports_rows_without_an_external_observation(self):
+        self.write_review_tick(16, "source_review", "admission", waiting_reviews=2)
+        self.write_review_tick(17, "source_review", "admission", waiting_reviews=0)
+        rows = self.grab().review_tick_rows()
+        self.assertEqual(phase_samples({"ticks": rows}),
+                         {2: [(16, .03125, .0625)], 0: [(17, .03125, .0625)]})
+
+    def test_legacy_depth_can_use_a_fallback_but_invalid_embedded_depth_cannot(self):
+        self.write_review_tick(16, "source_review", "admission", waiting_reviews=0)
+        self.write_review_tick(17, "source_review", "admission")
+        sample = self.grab()
+        with self.assertRaisesRegex(ValueError, "missing verified review queue depth at tick 17"):
+            sample.review_tick_rows()
+        fallback_ticks = []
+
+        def depth_at(_, tick, __):
+            fallback_ticks.append(tick)
+            return 3
+
+        self.assertEqual([0, 3], [row["waiting_reviews"] for row in sample.review_tick_rows(depth_at)])
+        self.assertEqual([17], fallback_ticks)
+        for invalid in (None, True, -1, 1.5):
+            with self.subTest(invalid=invalid):
+                self.write_review_tick(17, "source_review", "admission", waiting_reviews=invalid)
+                with self.assertRaisesRegex(ValueError, "incomplete review and admission"):
+                    self.grab().review_tick_rows(depth_at)
+        self.assertEqual([17], fallback_ticks)
 
     def test_missing_duplicate_or_reversed_review_phases_leave_the_capture_incomplete(self):
         self.write_review_tick(16, "source_review", "admission")
