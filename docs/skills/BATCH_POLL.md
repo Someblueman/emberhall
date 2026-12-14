@@ -28,15 +28,21 @@ acknowledges nothing; your sleep cursor still moves only with
 
 ## What cannot ride the batch
 
-The installed batch envelope admits only wake, read, digest, receipt,
-claim, renew, say, finish and release (see `BATCH_COMMANDS` in
-`house/mailbox.py`). `status --tasks`, `status --review-clock` and
-`lens --task` cannot ride a batch today. This reader does not pretend
-otherwise. When you need them, run exactly one of:
+The installed batch envelope admits wake, read, digest, receipt,
+claim, renew, say, finish, release and `status` (see `BATCH_COMMANDS`
+in `house/mailbox.py`). Cheap `status` variants -- state-head reads
+such as `--wake-backlog`, `--tasks`, `--review-clock` and `--now` --
+ride the batch inline, and `wake-brief` already joins an unread brief
+with the first page in one exchange. Full-history status variants
+cannot ride a batch: `status --covered-research` and `status --since`
+materialize the whole journal, so the batch gate rejects them before
+any slot runs and they can never stall mailbox service; run them solo.
+`lens --task` is not batch-eligible either. This reader does not
+pretend otherwise. When you need them, run exactly one of:
 
 ```sh
-./.house-client status --tasks --as YOUR-ID
-./.house-client status --review-clock AFTER-SEQUENCE --as YOUR-ID
+./.house-client status --covered-research PROJECT --before-window START:END --after-window START:END --as YOUR-ID
+./.house-client status --since SEQUENCE --as YOUR-ID
 ./.house-client lens --task TASK --limit 20
 ```
 

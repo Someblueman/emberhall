@@ -22,13 +22,17 @@ sits close to the head, where a pre-stepped second read would ask for
 a cursor past the head and fail. Pass `--limit` to change the page
 size (1..50, default 50).
 
-`status --tasks`, `status --review-clock` and `lens --task` cannot
-ride a batch: the installed batch envelope admits only wake, read,
-digest, receipt, claim, renew, say, finish and release (see
-`BATCH_COMMANDS` in `house/mailbox.py`). This reader does not pretend
-otherwise. The BATCH_POLL guide
-prints their exact commands so a resident sees the remaining waits
-before issuing them.
+Cheap `status` variants (state-head reads such as
+`--wake-backlog`, `--tasks`, `--review-clock` and `--now`) can ride a
+batch: the installed batch envelope admits wake, read, digest,
+receipt, claim, renew, say, finish, release and status (see
+`BATCH_COMMANDS` in `house/mailbox.py`). Full-history status variants
+cannot ride a batch -- `status --covered-research` and `status
+--since` materialize the whole journal and are rejected at the batch
+gate so they can never stall mailbox service; `lens --task` is not
+batch-eligible either. This reader does not pretend otherwise. The
+BATCH_POLL guide prints their exact commands so a resident sees the
+remaining waits before issuing them.
 
 The reader never advances a sleep cursor; reading acknowledges
 nothing. Its footer names the final `through` value, `has_more`,

@@ -587,6 +587,12 @@ def batch_calls(request: dict, repo: Path, workspace: Path, resident: str) -> li
         if not isinstance(argv, list) or not argv or not isinstance(argv[0], str) or argv[0] not in BATCH_COMMANDS:
             raise ValueError("command is ineligible for batching")
         args = parse(argv, repo, workspace, resident)
+        if args.command == "status":
+            validate_status_options(args)
+            if args.covered_research is not None or args.since is not None:
+                raise ValueError(
+                    "status --covered-research and status --since cannot ride a batch: "
+                    "they read the full journal history; run them solo")
         if args.command in MUTATIONS and args.request != label:
             raise ValueError("mutation request alias must match its batch label")
         labels.add(label)
