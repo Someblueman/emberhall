@@ -4,6 +4,8 @@ from __future__ import annotations
 from shlex import join
 
 MAX_TASK_ROWS = 12
+TASK_SCOPE_LIMIT = 480
+TASK_RESULT_LIMIT = 440
 
 
 def _label(text: object, limit: int = 180) -> str:
@@ -31,12 +33,16 @@ def _idea_tasks(state: dict, idea_id: str) -> dict:
                 "project": task.get("project")}
         kind = task.get("status")
         if kind in ("open", "claimed"):
-            opened.append(base | {"status": kind,
-                                  "generation": task.get("generation"),
-                                  "owner": task.get("owner")})
+            row = base | {"status": kind, "generation": task.get("generation"),
+                          "owner": task.get("owner")}
+            if task.get("description"):
+                row["scope"] = _label(task["description"], TASK_SCOPE_LIMIT)
+            opened.append(row)
         elif kind == "done":
             seq = task.get("finished_at")
             row = base | {"finish_sequence": seq}
+            if task.get("result"):
+                row["result"] = _label(task["result"], TASK_RESULT_LIMIT)
             if type(seq) is int and seq >= 1:
                 row["read"] = {"after": seq - 1, "limit": 1}
             finished.append(row)
@@ -44,7 +50,9 @@ def _idea_tasks(state: dict, idea_id: str) -> dict:
     opened.sort(key=lambda row: row["task"])
     return {"projects": bound,
             "open": opened[:MAX_TASK_ROWS],
-            "finished": finished[:MAX_TASK_ROWS]}
+            "finished": finished[:MAX_TASK_ROWS],
+            "omitted": {"open": max(0, len(opened) - MAX_TASK_ROWS),
+                        "finished": max(0, len(finished) - MAX_TASK_ROWS)}}
 
 
 def _compact_idea(idea: dict, brief: dict) -> tuple[dict, list[str]]:
@@ -128,8 +136,10 @@ def idea_status(state: dict, head: str, idea_id: str, actor: str | None, *, slim
         del reply["caller"]["current_checks"], reply["caller"]["earlier_checks"]
         reply["expand"] = join(("status", "--as", actor, "--idea", idea_id, "--raw"))
         reply["limitations"][1] = (
-            "Compact view. Listed excerpts end in …; check findings and other omitted fields "
-            "are available through expand. Open the original citations before voting or checking. "
-            f"Project task lists are capped at {MAX_TASK_ROWS} rows each."
+            "Compact view. Shortened excerpts end in …. Use expand for the full idea and checks. "
+            "Open the original citations before voting or checking. "
+            f"Project task lists show up to {MAX_TASK_ROWS} rows each and count omitted rows. "
+            "Use lens --task TASK to find the task record and read --full FINISH_SEQUENCE for the full result. "
+            "A finished task records its resident's result. Integration and installation are separate events."
         )
     return reply

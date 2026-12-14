@@ -86,11 +86,13 @@ class IdeaStatusTests(unittest.TestCase):
             "task-open": {"title": "Still open.", "status": "open", "generation": 1,
                           "owner": None, "project": "proj-a"},
             "task-claimed": {"title": "Claimed work.", "status": "claimed", "generation": 2,
-                             "owner": "bob", "project": "proj-a"},
+                             "owner": "bob", "project": "proj-a",
+                             "description": "Own house/example.py.\n  Check the existing reader."},
             "task-done-old": {"title": "Finished earlier.", "status": "done",
                               "finished_at": 40, "project": "proj-a"},
             "task-done-new": {"title": "Finished later.", "status": "done",
-                              "finished_at": 90, "project": "proj-a"},
+                              "finished_at": 90, "project": "proj-a",
+                              "result": "Tests passed.\n  Independent review pending."},
             "task-other": {"title": "Other project.", "status": "open", "generation": 0,
                            "owner": None, "project": "proj-x"},
             "task-noproject": {"title": "No project.", "status": "open", "generation": 0,
@@ -104,11 +106,15 @@ class IdeaStatusTests(unittest.TestCase):
         self.assertEqual(compact["tasks"]["open"][0],
                          {"task": "task-claimed", "title": "Claimed work.",
                           "project": "proj-a", "status": "claimed", "generation": 2,
-                          "owner": "bob"})
+                          "owner": "bob", "scope": "Own house/example.py. Check the existing reader."})
+        self.assertNotIn("scope", compact["tasks"]["open"][1])
         self.assertEqual([row["task"] for row in compact["tasks"]["finished"]],
                          ["task-done-new", "task-done-old"])
         self.assertEqual(compact["tasks"]["finished"][0]["read"],
                          {"after": 89, "limit": 1})
+        self.assertEqual(compact["tasks"]["finished"][0]["result"],
+                         "Tests passed. Independent review pending.")
+        self.assertNotIn("result", compact["tasks"]["finished"][1])
         self.assertEqual(state, before)
         raw = idea_status(state, "head", "an-idea", "bob")
         self.assertNotIn("tasks", raw)
@@ -119,21 +125,31 @@ class IdeaStatusTests(unittest.TestCase):
                                         "generation": 0, "owner": None,
                                         "project": "proj-a"}}
         compact = idea_status(state, "head", "an-idea", "bob", slim=True)
-        self.assertEqual(compact["tasks"], {"projects": [], "open": [], "finished": []})
+        self.assertEqual(compact["tasks"], {"projects": [], "open": [], "finished": [],
+                                           "omitted": {"open": 0, "finished": 0}})
 
-    def test_slim_read_caps_finished_tasks_at_newest_twelve(self):
+    def test_slim_read_caps_task_rows_and_excerpts(self):
         state = copy.deepcopy(self.state)
         state["shelf"]["projects"] = {"proj-a": {"idea": "an-idea", "status": "active"}}
         state["tasks"] = {
-            f"task-{i:02d}": {"title": f"Work {i}.", "status": "done",
-                              "finished_at": 100 + i, "project": "proj-a"}
+            f"finished-{i:02d}": {"title": f"Work {i}.", "status": "done", "result": "R" * 600,
+                                  "finished_at": 100 + i, "project": "proj-a"}
             for i in range(15)
         }
+        state["tasks"].update({
+            f"open-{i:02d}": {"title": f"Open {i}.", "status": "open", "description": "D" * 600,
+                              "generation": 0, "owner": None, "project": "proj-a"}
+            for i in range(14)
+        })
         compact = idea_status(state, "head", "an-idea", "bob", slim=True)
+        opened = compact["tasks"]["open"]
         finished = compact["tasks"]["finished"]
-        self.assertEqual(len(finished), 12)
+        self.assertEqual(compact["tasks"]["omitted"], {"open": 2, "finished": 3})
+        self.assertEqual([row["task"] for row in opened], [f"open-{i:02d}" for i in range(12)])
         self.assertEqual([row["finish_sequence"] for row in finished],
                          list(range(114, 102, -1)))
+        self.assertEqual(opened[0]["scope"], "D" * 479 + "…")
+        self.assertEqual(finished[0]["result"], "R" * 439 + "…")
 
     def test_older_unbriefed_and_retired_ideas_remain_readable(self):
         del self.entry["seconds"]
