@@ -7,6 +7,7 @@ When an Explorer explicitly releases a round with ``covered_by`` naming an
 active house project, automatic Explorer admission waits up to 30 minutes
 while that project remains active, at least one kept house candidate stays
 on the shelf, and no relevant shelf, project or need input changes.
+The release may record a shorter ``wait_seconds``.
 
 Ordinary volunteer leases (``explore-start``) are never blocked by this delay.
 Because ``covered_by`` is opt-in, historical journal events without it replay
@@ -126,7 +127,7 @@ def latest_covered_release(state: dict, *, include_superseded: bool = False) -> 
         "owner": latest.get("owner"),
         "released_at": float(closed_at),
         "released_sequence": closed_seq,
-        "retry_at": float(closed_at) + DELAY_SECONDS,
+        "retry_at": float(closed_at) + latest.get("wait_seconds", DELAY_SECONDS),
     }
 
 

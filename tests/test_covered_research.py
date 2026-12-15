@@ -247,6 +247,20 @@ class CoveredResearchReducerTests(unittest.TestCase):
                             "reason": "Covered by active project", "covered_by": "house-proj-1"})
         self.assertEqual("house-proj-1", state["shelf"]["rounds"]["r-val"]["covered_by"])
 
+    def test_short_wait_requires_a_covered_release_and_bounded_integer_seconds(self):
+        state = build_state()
+        apply_shelf(state, {"kind": "explore-start", "round": "r-short", "expect": 0,
+                            "token": "tok-short", "seconds": 3600})
+        release = {"kind": "explore-release", "round": "r-short", "token": "tok-short",
+                   "reason": "Active work covers this gap."}
+        with self.assertRaisesRegex(ValueError, "unexpected shelf fields"):
+            apply_shelf(state, release | {"wait_seconds": 900})
+        for bad in (0, -1, 1801, True, 900.0, "900", None):
+            with self.subTest(wait_seconds=bad):
+                with self.assertRaisesRegex(ValueError, "wait_seconds must be an integer"):
+                    apply_shelf(state, release | {"covered_by": "house-proj-1", "wait_seconds": bad})
+                self.assertEqual("r-short", state["shelf"]["explorer"])
+
     def test_unchanged_covered_release_delays_admission_until_30_minutes_and_ignores_unrelated_activity(self):
         state = build_state()
         rel_seq = start_and_release(state, round_id="r-cov", covered_by="house-proj-1")
@@ -567,11 +581,16 @@ class CoveredResearchJournalAndCoordinatorTests(HouseCase):
                     "kind": "explore-start", "round": "r-j1", "expect": 0, "token": "t-j1", "seconds": 3600,
                 })
             with patch("house.record.time.time", return_value=now + 60):
-                rel = record.append("shelf", "alice", {
+                release = {
                     "kind": "explore-release", "round": "r-j1", "token": "t-j1",
                     "reason": "Active project house-proj-1 covers this gap.",
-                    "covered_by": "house-proj-1",
-                })
+                    "covered_by": "house-proj-1", "wait_seconds": 900,
+                }
+                rel = run_cli(
+                    mailbox.parse(["shelf", "--as", "alice", "--data", json.dumps(release)],
+                                  self.repo, self.root, "alice"),
+                    record=record,
+                )
             # Simulate full coordinator restart by constructing a brand-new Record from disk.
             restarted = Record(self.repo)
             state, _, head = restarted.read()
@@ -580,8 +599,10 @@ class CoveredResearchJournalAndCoordinatorTests(HouseCase):
             self.assertTrue(page["covered_work_delay"]["active"])
             self.assertEqual(rel["sequence"], page["covered_work_delay"]["released_sequence"])
             self.assertEqual("house-proj-1", page["covered_work_delay"]["covered_by"])
-            self.assertEqual(now + 60 + 1800, page["covered_work_delay"]["retry_at"])
+            retry_at = now + 60 + 900
+            self.assertEqual(retry_at, page["covered_work_delay"]["retry_at"])
             self.assertTrue(page["procedure"]["availability"])
+            self.assertIn("wait_seconds", page["procedure"]["release"]["optional_fields"])
             self.assertIsNone(life.explorer_demand(state, check_at))
 
             # Fixed-channel CLI `status --shelf` surfaces the same covered_work_delay without tokens.
@@ -594,8 +615,9 @@ class CoveredResearchJournalAndCoordinatorTests(HouseCase):
             self.assertTrue(cli_page["covered_work_blocks_explorer_demand"])
             self.assertNotIn("token", json.dumps(cli_page["covered_work_delay"]))
 
-            # At +30 minutes, automatic Explorer demand resumes cleanly.
-            self.assertEqual(1, life.explorer_demand(state, now + 60 + 1800))
+            # The explicit wait survives replay and expires at exactly 15 minutes.
+            self.assertIsNone(life.explorer_demand(state, retry_at - 1))
+            self.assertEqual(1, life.explorer_demand(state, retry_at))
 
             # Volunteer can still start a round during the delay via the journal.
             with patch("house.record.time.time", return_value=check_at):
