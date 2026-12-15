@@ -936,7 +936,7 @@ def authorize_review_decision(record: Record, path: Path, receipt: dict, actor: 
 
 
 def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
-              reject: str | None = None) -> dict:
+              reject: str | None = None, verification_trial: bool = False) -> dict:
     from .source_delivery import require_review_before_deadline
 
     if reject is not None and (publish or not reject.strip() or len(reject) > 4000):
@@ -1069,7 +1069,7 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
             log = candidate.parent / (candidate.name + ".tests.log")
             prior_receipt = path.read_bytes() if path.exists() else None
             reused = False
-            trial = os.environ.get(TRIAL_ENV) == "1"
+            trial = verification_trial or os.environ.get(TRIAL_ENV) == "1"
             if trial:
                 candidate_tree = git(candidate, "rev-parse", "HEAD^{tree}")
                 trial_paths = changed_paths(candidate, head, receipt["candidate_head"])

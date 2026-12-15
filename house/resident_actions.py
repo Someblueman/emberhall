@@ -29,6 +29,8 @@ def parser():
             mode.add_argument("--inspect", action="store_true")
             mode.add_argument("--export-patch", action="store_true")
             mode.add_argument("--reject")
+            command.add_argument("--verification-trial", action="store_true",
+                                 help="seal or spot-check an exact verification receipt")
             command.add_argument("--path")
             command.add_argument("--diff-after", type=int)
             command.add_argument("--content-after", type=int)
@@ -77,6 +79,9 @@ def parse(argv: list[str], resident: str):
     args = parser().parse_args(argv)
     if args.actor != resident:
         raise ValueError("this action belongs to another resident")
+    if (args.command == "integrate" and args.verification_trial
+            and (args.inspect or args.export_patch or args.reject is not None)):
+        raise ValueError("--verification-trial requires a testing review or publish")
     return args
 
 
@@ -190,7 +195,8 @@ def execute(record: Record, workspace: Path, resident: str, run: str, argv: list
                     f"inspection of {args.target} produced no answer; "
                     "retry with a new request id so the house can replay it")
             return result
-        result = integrate(record, args.target, resident, publish=args.publish, reject=args.reject)
+        result = integrate(record, args.target, resident, publish=args.publish, reject=args.reject,
+                           verification_trial=args.verification_trial)
         if not isinstance(result, dict) or not result:
             raise ValueError(
                 f"integration of {args.target} produced no answer; "
