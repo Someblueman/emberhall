@@ -885,8 +885,8 @@ def brief(state: dict, data: dict, key: str, actor: str, sequence: int, *, activ
 # Needs (same Steward decision): a resident may ask the Steward for something
 # only the Steward can provide. A need is tied to the idea or project it would
 # unblock and says what it unlocks and why the house cannot do without it.
-# Asking changes no safeguard: only the Steward answers, and a granted need is
-# a promise from the Steward, not permission for a resident to act.
+# Only the Steward answers. A structured study copy grant authorizes the
+# controller to provision approved inputs when an independent claimant asks.
 NEED_KINDS = ("funds", "account", "server", "hardware", "access", "other")
 NEEDS_OPEN = 5
 
@@ -927,7 +927,10 @@ def need_action(state: dict, data: dict, actor: str, at: float, sequence: int) -
                       "raised_at": at, "raised_sequence": sequence}
         return
     withdraw = kind == "need-withdraw"
-    fields(data, {"need", "reason"} if withdraw else {"need", "answer", "note"})
+    expected = {"need", "reason"} if withdraw else {"need", "answer", "note"}
+    if not withdraw and "study_copy_grant" in data:
+        expected.add("study_copy_grant")
+    fields(data, expected)
     key = identifier(data, "need")
     require(key in needs and needs[key]["status"] == "open", "need is not open")
     if withdraw:
@@ -936,6 +939,11 @@ def need_action(state: dict, data: dict, actor: str, at: float, sequence: int) -
     else:
         require(actor == state.get("council", {}).get("authorized_by"), "only the Steward answers a need")
         require(data["answer"] in {"granted", "declined"}, "answer must be granted or declined")
+        if "study_copy_grant" in data:
+            from .study_copy_grant import validate_grant
+            require(data["answer"] == "granted" and needs[key]["kind"] == "access",
+                    "study copy grants require a granted access need")
+            needs[key]["study_copy_grant"] = validate_grant(state, data["study_copy_grant"])
         needs[key].update(status=data["answer"], note=text(data, "note"), closed_at=at, closed_sequence=sequence)
 
 

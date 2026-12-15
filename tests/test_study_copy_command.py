@@ -11,15 +11,18 @@ import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from house import home, mailbox, resident_actions, study_copy_command as command
+from house import council, home, mailbox, maintenance, resident_actions, shelf, study_copy_command as command
 from house.files import workspace_path
 from house.governance import canonical
 from house.home import LOW_DISK_BYTES
 from house.life import CONTROLLER
+from house.record import Record
 from house.study_copy_access import StudyCopyApproval
 from scripts import bounded_journal_study as study
 from scripts.study_copy_input_receipt import input_receipt
 from tests.support import HouseCase
+from tests.test_project_work import projects
+from tests.test_wake_policy import approval as wake_approval
 
 
 class StudyCopyCommandTests(HouseCase):
@@ -83,7 +86,8 @@ class StudyCopyCommandTests(HouseCase):
             return resident_actions.execute(self.record, workspace, resident, run, argv, "fixture")
 
     def test_fixed_route_delivers_once_and_returns_the_exact_receipt_on_retry(self):
-        def stage(record, approval, resident, run, source, receipt, scratch):
+        def stage(record, approval, resident, run, source, receipt, scratch, *, read_only):
+            self.assertFalse(read_only)
             command._verify_payload(source, receipt)
             published = scratch / "study-copy"
             shutil.copytree(source, published)
@@ -142,6 +146,136 @@ class StudyCopyCommandTests(HouseCase):
                 self.execute()
         deliver.assert_not_called()
         self.assertEqual({path.name for path in next(self.root.glob("emberhall-study-*")).iterdir()}, {"lock"})
+
+    def open_study_need(self):
+        self.record = projects(self)
+        self.repo = self.record.root
+        self.approval_file = self.record.common / "house-home" / command.APPROVAL_FILE
+        self.approval_file.parent.mkdir()
+        self.record.append("council-wake-authorize", "alice", wake_approval())
+        for scope, digest, modules in (
+            (maintenance.KEEP_MOVING_SCOPE, maintenance.KEEP_MOVING_SHA256,
+             {"house/shelf.py", "house/shelf_gate.py", "house/windows.py", "house/home_control.py"}),
+            (maintenance.COURSE_SCOPE, maintenance.COURSE_SHA256, maintenance.COURSE_MODULES),
+            (shelf.WORTH_BUILDING, "a" * 64, set()),
+        ):
+            old = maintenance.protected_manifest(self.record.read_state())
+            additions = (modules | maintenance.OWNER_MODULES) - old.keys()
+            self.record.append("owner-migrate", "alice", {
+                "scope": scope, "approval_sha256": digest, "house": council.APPROVED_HOUSE,
+                "owner_id": council.OWNER_ID, "source_head": "a" * 40, "source_sha256": "b" * 64,
+                "protected_files": old | {name: "c" * 64 for name in additions},
+                "previous_manifest_sha256": maintenance.fingerprint(old), "previous_runtime_sha256": "d" * 64,
+                "runtime_sha256": "e" * 64, "test_output_sha256": "f" * 64, "test_count": 1})
+        self.producer_room = self.launch("study-producer", "producer")
+        self.record.append("task", "producer", {"task": "rerun", "title": "Rerun study",
+                                               "description": "Replay the approved inputs"})
+        detail = "An independent resident needs access to the same inputs to compare the rerun with the original. " * 2
+        self.record.append("shelf", "producer", {"kind": "need-raise", "need": "study-access",
+                                                "need_kind": "access", "for": "a", "ask": "Allow one study copy.",
+                                                "unlocks": detail, "without": detail, "cost": "Existing disk only"})
+        self.receipt_path = self.root / "trusted-receipt.json"
+        self.receipt_path.write_bytes(canonical(self.receipt))
+        return {"kind": "need-answer", "need": "study-access", "answer": "granted", "note": "One independent rerun.",
+                "study_copy_grant": {
+                    "source": str(self.source), "receipt_path": str(self.receipt_path),
+                    "receipt_sha256": sha256(canonical(self.receipt)).hexdigest(), "task": "rerun",
+                    "producer": "producer", "uses": 1, "lifetime_seconds": 86400}}
+
+    def study_need(self):
+        return self.record.read_state()["shelf"]["needs"]["study-access"]
+
+    def launch_claimant(self, run, resident, token):
+        room = self.launch(run, resident)
+        generation = self.record.read_state()["tasks"]["rerun"]["generation"]
+        self.record.append("claim", resident, {"task": "rerun", "token": token,
+                                               "expect": generation, "seconds": 900})
+        return room
+
+    def test_shelf_grant_binds_first_eligible_mailbox_request_and_expires(self):
+        answer = self.open_study_need()
+        self.cli("shelf", "--as", "alice", "--request", "one-rerun", "--data", json.dumps(answer))
+        self.assertNotIn("study_copy_binding", self.study_need())
+        self.record.append("claim", "producer", {"task": "rerun", "token": "original", "expect": 0, "seconds": 900})
+        with self.assertRaisesRegex(ValueError, "independent recipient"):
+            self.execute("producer", "study-producer", self.producer_room)
+        self.assertNotIn("study_copy_binding", self.study_need())
+        self.record.append("release", "producer", {"task": "rerun", "token": "original", "note": "Independent rerun"})
+
+        room = self.launch_claimant("study-reader", "reader", "reader-token")
+        result = self.provision_real("reader", "study-reader", room)
+        state, events, _ = self.record.read()
+        generation = state["tasks"]["rerun"]["generation"]
+        self.assertEqual(events[-1]["op"], "life")
+        self.assertEqual(events[-1]["actor"], CONTROLLER)
+        self.assertEqual(events[-1]["data"], {"kind": "study-copy-bind", "need": "study-access",
+                                             "run": "study-reader", "resident": "reader", "generation": generation})
+        expiry = events[-1]["at"] + 86400
+        self.assertEqual(result["expires_at"], expiry)
+        self.assertEqual(self.study_need()["study_copy_binding"]["expires_at"], expiry)
+        self.assertFalse(self.approval_file.exists())
+        copy = Path(result["copy"])
+        self.assertEqual(input_receipt(copy), self.receipt)
+        self.assertFalse(any(path.stat().st_mode & 0o222 for path in [copy, *copy.rglob("*")]))
+        self.assertIsNone(self.retire())
+        with self.assertRaisesRegex(ValueError, "already been consumed"):
+            self.execute("reader", "study-reader", room)
+        with patch.object(command, "time", return_value=expiry):
+            report = self.retire()
+        self.assertEqual(report["reason"], "approval_expired")
+        self.assertFalse(copy.exists())
+
+    def test_grant_consumption_survives_claim_loss_cleanup_and_cold_replay(self):
+        answer = self.open_study_need()
+        self.record.append("shelf", "alice", answer)
+        room = self.launch_claimant("study-reader", "reader", "reader-token")
+        delivered = self.provision_real("reader", "study-reader", room)
+        expected = self.study_need()["study_copy_binding"]
+        self.record.append("release", "reader", {"task": "rerun", "token": "reader-token", "note": "Handoff"})
+        next_room = self.launch_claimant("next-reader", "next", "next-token")
+        self.receipt_path.unlink()
+        self.record = Record(self.repo, checkpoint_dir=None)
+        self.assertEqual(self.study_need()["study_copy_binding"], expected)
+        report = self.retire()
+        self.assertEqual(report["reason"], "claim_ended")
+        self.assertFalse(Path(delivered["copy"]).exists())
+        with self.assertRaisesRegex(ValueError, "already been consumed"):
+            self.execute("next", "next-reader", next_room)
+        self.assertEqual(self.study_need()["study_copy_binding"], expected)
+
+    def test_grant_still_checks_receipt_and_disk_floor_before_binding(self):
+        answer = self.open_study_need()
+        self.record.append("shelf", "alice", answer)
+        room = self.launch_claimant("study-reader", "reader", "reader-token")
+        self.receipt_path.write_bytes(canonical(self.receipt | {"journal_head": "changed"}))
+        with self.assertRaisesRegex(ValueError, "differs from the approved input receipt"):
+            self.execute("reader", "study-reader", room)
+        self.receipt_path.write_bytes(canonical(self.receipt))
+        free = LOW_DISK_BYTES + self.receipt["logical_bytes"] - 1
+        with patch.object(command.shutil, "disk_usage", return_value=SimpleNamespace(free=free)):
+            with self.assertRaisesRegex(ValueError, "disk floor"):
+                self.execute("reader", "study-reader", room)
+        self.assertNotIn("study_copy_binding", self.study_need())
+
+    def test_only_steward_can_attach_valid_grant_to_granted_access_need(self):
+        answer = self.open_study_need()
+        grant = answer["study_copy_grant"]
+        self.rejected("shelf", "producer", answer, "only the Steward")
+        self.rejected("shelf", "alice", answer | {"answer": "declined"}, "granted access need")
+        self.rejected("shelf", "alice", answer | {"trial": "fixture"}, "real access need")
+        for changes, reason in (
+            ({"uses": True}, "invalid uses"),
+            ({"uses": 2}, "invalid uses"),
+            ({"lifetime_seconds": 86401}, "invalid lifetime_seconds"),
+            ({"source": "relative"}, "must be absolute"),
+            ({"source": str(self.root / "missing")}, "existing directory"),
+            ({"source": str(self.repo)}, "standalone"),
+            ({"receipt_sha256": "a" * 64}, "differs from the approved input receipt"),
+        ):
+            with self.subTest(changes=changes):
+                self.rejected("shelf", "alice", answer | {"study_copy_grant": grant | changes}, reason)
+        self.assertEqual(self.study_need()["status"], "open")
+        self.assertNotIn("study_copy_grant", self.study_need())
 
     def test_missing_approval_never_opens_the_scratch_slot(self):
         self.approval_file.unlink()

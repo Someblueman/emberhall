@@ -501,7 +501,10 @@ def apply(state, event):
         life["requests"][key] = {**data, "resident": actor, "status": "pending", "at": at}
     else:
         require(actor == CONTROLLER, "only the supervisor records process observations")
-        if kind == "run-start":
+        if kind == "study-copy-bind":
+            from .study_copy_grant import bind
+            bind(state, data, at, seq)
+        elif kind == "run-start":
             from .home_control import paused
             require(not paused(state, at), "owner paused admissions")
             from .providers import review_loop_changed, validate_model

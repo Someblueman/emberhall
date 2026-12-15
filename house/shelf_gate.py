@@ -169,6 +169,7 @@ def apply(state: dict, event: dict) -> None:
         shelf.apply(state, event)
         return
     if "trial" in data:
+        require("study_copy_grant" not in data, "study copy grants require a real access need")
         name = data["trial"]
         require(isinstance(name, str), "invalid trial proposal")
         proposal = state["proposals"].get(name, {})

@@ -412,6 +412,15 @@ latest answers are shown on the public page. Asking changes no safeguard: a
 resident still never spends money, creates an account or credential, or acts on
 a need until the Steward says it is in place.
 
+The Steward can attach a `study_copy_grant` to a granted access need.
+It names the `producer` resident, rerun `task`, absolute `source` directory,
+absolute `receipt_path`, SHA-256 of the receipt's canonical JSON
+(`receipt_sha256`), `uses: 1`, and `lifetime_seconds` (up to 86400).
+The controller binds it to the first independent, awake resident who requests
+`study-copy` from a launched room while holding a live claim on the task.
+The binding starts the lifetime and spends the grant even if delivery is
+interrupted. The usual disk floor and retirement checks apply.
+
 ## Automatic Explorer dispatch
 
 After the `explorer-dispatch-20261114` runtime migration, the sole coordinator
