@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -35,29 +36,51 @@ def output_digest(output_bytes: bytes) -> str:
 def _bound_body(*, base: str, contribution: str, candidate_tree: str,
                 test_scope: str, test_commands: list[list[str]],
                 test_exit: int, output_sha256: str,
-                spot_check: list[str]) -> dict:
+                spot_check: list[str] | None) -> dict:
     return {"version": VERSION, "base": base, "contribution": contribution,
             "candidate_tree": candidate_tree, "test_scope": test_scope,
             "test_commands": test_commands, "test_exit": test_exit,
             "output_sha256": output_sha256, "spot_check": spot_check}
 
 
+def _mirrored_modules(changed_paths: list[str], root: Path | None) -> list[str]:
+    """Map changed paths to dotted names of existing matching test modules.
+
+    house/<name>.py mirrors to tests/test_<name>.py; a changed tests/<path>.py
+    mirrors to itself. When a candidate root is given, only test files that
+    exist there are named; without one, paths alone decide.
+    """
+    modules: set[str] = set()
+    for path in changed_paths:
+        match = re.fullmatch(r"(?:house|tests)/([A-Za-z0-9_]+)\.py", path)
+        if not match:
+            continue
+        name = match.group(1)
+        test_file = f"tests/test_{name}.py" if path.startswith("house/") else path
+        if root is not None and not (root / test_file).is_file():
+            continue
+        modules.add(test_file[:-3].replace("/", "."))
+    return sorted(modules)
+
+
 def _spot_check_command(test_commands: list[list[str]],
-                        changed_paths: list[str] | None) -> list[str]:
-    """Name the one cheap command a second reviewer re-runs.
+                        changed_paths: list[str] | None,
+                        root: Path | None = None) -> list[str] | None:
+    """Name the one cheap command a second reviewer re-runs, or None.
 
     With several commands, reuse runs the last one. A single-command scope
-    (the foundation suite) instead re-runs only the changed test modules, so
-    reuse is cheaper than the full run it replaces. Without a changed test
-    module the last command is kept, which means no saving for that receipt.
+    (the foundation suite) re-runs only the test modules that mirror the
+    changed paths, so reuse is cheaper than the full run it replaces. When
+    no changed path mirrors to an existing test module, None says the spot
+    check would be the full plan, and reuse is not worthwhile.
     """
-    if len(test_commands) > 1 or not changed_paths:
+    if len(test_commands) > 1:
         return test_commands[-1]
-    modules = sorted({path[:-3].replace("/", ".") for path in changed_paths
-                      if path.startswith("tests/") and path.endswith(".py")
-                      and "/" not in path[6:]})
+    if not changed_paths:
+        return None
+    modules = _mirrored_modules(changed_paths, root)
     if not modules:
-        return test_commands[-1]
+        return None
     return [sys.executable, "-m", "unittest", *modules]
 
 
@@ -65,13 +88,14 @@ def seal(*, private_dir: Path, run: str, actor: str, base: str,
          contribution: str, candidate_tree: str, test_scope: str,
          test_commands: list[list[str]], test_exit: int,
          output_bytes: bytes,
-         changed_paths: list[str] | None = None) -> dict:
+         changed_paths: list[str] | None = None,
+         root: Path | None = None) -> dict:
     """Seal one successful trusted execution. Raises on non-success."""
     if test_exit != 0:
         raise ValueError("only a passing test run can be sealed")
     if not test_commands:
         raise ValueError("sealing needs the exact ordered test commands")
-    spot_check = _spot_check_command(test_commands, changed_paths)
+    spot_check = _spot_check_command(test_commands, changed_paths, root)
     body = _bound_body(base=base, contribution=contribution,
                        candidate_tree=candidate_tree, test_scope=test_scope,
                        test_commands=test_commands, test_exit=test_exit,
@@ -110,7 +134,8 @@ def verify(receipt: dict | None, *, base: str, contribution: str,
            candidate_tree: str, test_scope: str,
            test_commands: list[list[str]], output_bytes: bytes,
            trusted_digest: str | None,
-           changed_paths: list[str] | None = None) -> tuple[bool, str]:
+           changed_paths: list[str] | None = None,
+           root: Path | None = None) -> tuple[bool, str]:
     """Check a seal without re-running the suite. False means full-check."""
     if not isinstance(receipt, dict):
         return False, "missing receipt: run the full checks"
@@ -124,7 +149,7 @@ def verify(receipt: dict | None, *, base: str, contribution: str,
                        test_exit=receipt.get("test_exit", -1),
                        output_sha256=output_digest(output_bytes),
                        spot_check=_spot_check_command(test_commands,
-                                                      changed_paths))
+                                                      changed_paths, root))
     for name, expected, actual in (
             ("base", body["base"], receipt.get("base")),
             ("contribution", body["contribution"], receipt.get("contribution")),
@@ -177,10 +202,18 @@ def reviewer_decision(receipt: dict | None, *, base: str, contribution: str,
                         candidate_tree=candidate_tree, test_scope=test_scope,
                         test_commands=test_commands, output_bytes=output_bytes,
                         trusted_digest=trusted_digest,
-                        changed_paths=changed_paths)
+                        changed_paths=changed_paths,
+                        root=candidate)
     verify_seconds = time.perf_counter() - started
     if not ok or candidate is None:
         return "full-check", reason, verify_seconds, 0.0
+    named = receipt.get("spot_check")
+    if named is None or (len(test_commands) == 1
+                         and list(named) == list(test_commands[0])):
+        return ("full-check",
+                "no cheaper spot check; the spot check is the full plan: "
+                "run the full checks",
+                verify_seconds, 0.0)
     ok, reason, spot_seconds = spot_check(receipt, candidate=candidate,
                                           test_scope=test_scope)
     return ("reuse" if ok else "full-check"), reason, verify_seconds, spot_seconds

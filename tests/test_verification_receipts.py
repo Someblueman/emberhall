@@ -2,6 +2,7 @@
 import copy
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,8 @@ from tests import test_integrate
 
 COMMANDS = [["python3", "-m", "unittest", "discover", "proj"],
             ["python3", "-c", "import ast,sys;ast.parse(open(sys.argv[1]).read())", "a.py"]]
+SINGLE = [["python3", "-m", "unittest", "discover", "-s", "tests"]]
+SPOT_FOO = [sys.executable, "-m", "unittest", "tests.test_foo"]
 OUTPUT = b"Ran 3 tests in 0.01s\nOK\n"
 
 
@@ -159,6 +162,79 @@ class VerificationReceiptTests(unittest.TestCase):
                 receipt, candidate=Path("."),
                 **self.kwargs(output_bytes=b"tampered\n"))
         self.assertEqual(decision, "full-check")
+        run.assert_not_called()
+
+    def candidate(self, present=()):
+        root = Path(self.tmp.name) / "candidate"
+        for name in present:
+            target = root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("# target\n")
+        return root
+
+    def sealed_single(self, changed_paths, root):
+        receipt = seal(private_dir=self.private, run="trial", actor="alice",
+                       base="b" * 40, contribution="c" * 40,
+                       candidate_tree="d" * 40, test_scope="foundation",
+                       test_commands=SINGLE, test_exit=0, output_bytes=OUTPUT,
+                       changed_paths=changed_paths, root=root)
+        self.trusted_digest = receipt["input_digest"]
+        return receipt
+
+    def single_kwargs(self, **over):
+        kw = self.kwargs(test_scope="foundation", test_commands=SINGLE)
+        kw.update(over)
+        return kw
+
+    def test_house_change_spot_checks_only_mirrored_test(self):
+        root = self.candidate(["tests/test_foo.py", "house/foo.py"])
+        receipt = self.sealed_single(["house/foo.py"], root)
+        self.assertEqual(receipt["spot_check"], SPOT_FOO)
+        ok, why = verify(receipt, root=root,
+                         **self.single_kwargs(changed_paths=["house/foo.py"]))
+        self.assertTrue(ok, why)
+        calls = []
+
+        def fake_run(command, cwd, stdout, timeout, terminals=False):
+            calls.append(list(command))
+            return type("R", (), {"returncode": 0})()
+
+        with patch("house.test_sandbox.run", side_effect=fake_run):
+            decision, why, _, _ = reviewer_decision(
+                receipt, candidate=root,
+                **self.single_kwargs(changed_paths=["house/foo.py"]))
+        self.assertEqual(decision, "reuse", why)
+        self.assertEqual(calls, [SPOT_FOO])
+
+    def test_changed_test_file_maps_to_itself(self):
+        root = self.candidate(["tests/test_foo.py"])
+        receipt = self.sealed_single(["tests/test_foo.py"], root)
+        self.assertEqual(receipt["spot_check"], SPOT_FOO)
+
+    def test_change_without_matching_test_module_falls_back(self):
+        root = self.candidate(["house/nomatch.py"])
+        receipt = self.sealed_single(["house/nomatch.py"], root)
+        self.assertIsNone(receipt["spot_check"])
+        ok, why = verify(receipt, root=root,
+                         **self.single_kwargs(changed_paths=["house/nomatch.py"]))
+        self.assertTrue(ok, why)
+        with patch("house.test_sandbox.run") as run:
+            decision, why, _, _ = reviewer_decision(
+                receipt, candidate=root,
+                **self.single_kwargs(changed_paths=["house/nomatch.py"]))
+        self.assertEqual(decision, "full-check")
+        self.assertIn("full plan", why)
+        run.assert_not_called()
+
+    def test_single_command_without_changed_paths_is_full_plan(self):
+        root = self.candidate()
+        receipt = self.sealed_single(None, root)
+        self.assertIsNone(receipt["spot_check"])
+        with patch("house.test_sandbox.run") as run:
+            decision, why, _, _ = reviewer_decision(
+                receipt, candidate=root, **self.single_kwargs())
+        self.assertEqual(decision, "full-check")
+        self.assertIn("full plan", why)
         run.assert_not_called()
 
 

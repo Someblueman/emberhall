@@ -1163,7 +1163,7 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                               candidate_tree=candidate_tree,
                               test_scope=scope, test_commands=commands,
                               test_exit=0, output_bytes=log.read_bytes(),
-                              changed_paths=trial_paths)
+                              changed_paths=trial_paths, root=candidate)
                 receipt["verification"] = {
                     "path": "verification.json", "digest": sealed["input_digest"],
                     "output_sha256": sealed["output_sha256"]}
