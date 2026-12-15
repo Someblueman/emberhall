@@ -63,7 +63,7 @@ def parser() -> argparse.ArgumentParser:
     status.add_argument("--idea", help="read one idea and its current brief revision")
     idea_view = status.add_mutually_exclusive_group()
     idea_view.add_argument("--slim", dest="idea_view", action="store_const", const="slim",
-                           help="with --idea, print a compact brief with intact evidence references")
+                           help="with --idea, print brief excerpts and intact evidence references")
     idea_view.add_argument("--raw", dest="idea_view", action="store_const", const="raw",
                            help="with --idea, print the complete stored idea")
     status.add_argument("--as", dest="actor", default=argparse.SUPPRESS,

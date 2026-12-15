@@ -76,6 +76,33 @@ class IdeaStatusTests(unittest.TestCase):
         self.assertLess(len(json.dumps(compact, indent=2)), len(json.dumps(raw, indent=2)))
         self.assertEqual(self.state, before)
 
+    def test_compact_brief_shares_one_budget_across_prose_and_quotes(self):
+        brief = self.entry["brief"]
+        prose_fields = ("benefit", "interest", "reach", "rather", "exists", "first_version", "check")
+        brief.update({field: f"{field} 灯 " * 100 for field in prose_fields})
+        brief["reach"] = "All readers"
+        brief["asked"] = [
+            {"who": f"Reader {index}", "where": f"https://example.org/evidence/{index}", "said": "灯" * 550}
+            for index in range(8)
+        ]
+        raw = idea_status(self.state, "head", "an-idea", "bob")
+        compact = idea_status(self.state, "head", "an-idea", "bob", slim=True)
+        excerpt = compact["idea"]["brief"]
+
+        body_size = sum(len(excerpt[field]) for field in prose_fields)
+        body_size += sum(len(entry["said"]) for entry in excerpt["asked"])
+        self.assertLessEqual(body_size, 600)
+        self.assertGreater(body_size, 580)
+        self.assertEqual(excerpt["reach"], brief["reach"])
+        self.assertTrue(excerpt["check"].endswith("…"))
+        self.assertEqual(
+            [(entry["who"], entry["where"]) for entry in excerpt["asked"]],
+            [(entry["who"], entry["where"]) for entry in brief["asked"]],
+        )
+        self.assertTrue(all(entry["said"].endswith("…") for entry in excerpt["asked"]))
+        self.assertEqual(compact["checks"], {"total": 2, "current": 1})
+        self.assertEqual(idea_status(self.state, "head", "an-idea", "bob"), raw)
+
     def test_slim_read_lists_bound_project_open_and_finished_tasks(self):
         state = copy.deepcopy(self.state)
         state["shelf"]["projects"] = {
