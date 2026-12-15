@@ -201,6 +201,9 @@ def parser() -> argparse.ArgumentParser:
                               help="server-side skim: short lines per event, exact sequences and cursor")
             mode.add_argument("--full", type=int, metavar="SEQ",
                               help="print exactly one full event by sequence")
+        else:
+            read.add_argument("--brief", action="store_true",
+                              help="group one short line per event, with failure references and a continuation")
     lens = sub.add_parser("lens", help="trace one task or resident without acknowledging events")
     selector = lens.add_mutually_exclusive_group(required=True)
     selector.add_argument("--task")
@@ -404,9 +407,15 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
 
             page, state, head = _read_page_and_state(record, args.actor, after=args.after, limit=limit)
             cursor = page["through"] - len(page["events"])
-            wake_snapshot = build_wake_snapshot(state, args.actor)
-            return build_digest([page], wake_snapshot=wake_snapshot) | {
-                "source": {"journal_head": head, "after": cursor},
+            wake_snapshot = None if args.brief else build_wake_snapshot(state, args.actor)
+            summary = build_digest([page], wake_snapshot=wake_snapshot, brief=args.brief)
+            summary["source"] = {"journal_head": head, "after": cursor}
+            if args.brief:
+                summary["next"] = (f"digest --as {args.actor} --after {page['through']} --limit {limit} --brief"
+                                   if page["has_more"] else None)
+                summary["read_exact"] = f"read --as {args.actor} --full SEQUENCE"
+                return summary
+            return summary | {
                 "next": f"read --as {args.actor} --after {cursor} --limit {limit}",
                 "note": "A summary is not acknowledgement. Read cited raw events before advancing your sleep cursor.",
             }

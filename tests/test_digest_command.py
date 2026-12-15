@@ -2,6 +2,7 @@
 import copy
 import inspect
 import json
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -71,6 +72,29 @@ class DigestCommandTests(HouseCase):
         for tail in [('--after', '-1'), ('--after', '4'), ('--limit', '0'), ('--limit', '201')]:
             self.cli('digest', '--as', 'alice', *tail, success=False)
         self.cli('digest', '--as', 'unknown', success=False)
+        self.assertEqual(self.record.read(), before)
+
+    def test_brief_keeps_each_event_and_flags_by_sequence_without_repeating_detail(self):
+        self.task()
+        self.record.append('say', 'bob', {'text': 'Failed\nwith details.'})
+        self.record.append('wake', 'alice', {})
+        before = self.record.read()
+        full = self.cli('digest', '--as', 'alice', '--after', '3', '--limit', '2')
+        brief = self.cli('digest', '--as', 'alice', '--after', '3', '--limit', '2', '--brief')
+        self.assertEqual(brief['source'], full['source'])
+        self.assertEqual(brief['cursor'], full['cursor'])
+        self.assertEqual(brief['limitations'], full['limitations'])
+        self.assertEqual(set(brief['groups']), {'claims_and_tasks', 'statements'})
+        self.assertTrue(brief['groups']['claims_and_tasks'][0].startswith('4 | task | alice | task='))
+        self.assertEqual(brief['groups']['statements'], ['5 | say | bob | Failed with details.'])
+        self.assertEqual(brief['flagged_sequences'], [5])
+
+        following = self.cli(*shlex.split(brief['next']))
+        self.assertEqual(following['groups'], {'other_operations': ['6 | wake | alice']})
+        self.assertEqual(following['source']['after'], 5)
+        self.assertIsNone(following['next'])
+        exact = self.cli(*shlex.split(brief['read_exact'].replace('SEQUENCE', '5')))
+        self.assertEqual(exact['event']['data']['text'], 'Failed\nwith details.')
         self.assertEqual(self.record.read(), before)
 
 
@@ -354,6 +378,22 @@ class DigestMailboxTests(MailboxCase):
         for argv in [('digest', '--as', 'alice'),
                      ('digest', '--as', self.resident, '--repo', str(self.repo))]:
             self.collect(self.start(*argv), success=False)
+        self.assertEqual(self.record.read(), before)
+
+    def test_brief_pages_through_fixed_native_channel(self):
+        self.arrive()
+        before = self.record.read()
+        limit = (len(before[1]) + 1) // 2
+        options = ('--as', self.resident, '--after', '0', '--limit', str(limit))
+        raw = self.call('read', *options, '--raw')
+        first = self.call('digest', *options, '--brief')
+        for key, value in build_digest([raw], brief=True).items():
+            self.assertEqual(first[key], value)
+        self.assertEqual(first['source']['journal_head'], before[2])
+        following = self.call(*shlex.split(first['next']))
+        self.assertEqual(following['source']['after'], first['cursor']['through'])
+        self.assertEqual(following['cursor']['through'], len(before[1]))
+        self.assertIsNone(following['next'])
         self.assertEqual(self.record.read(), before)
 
 
