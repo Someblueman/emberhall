@@ -10,7 +10,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from house.integrate import integrate
-from house.verification_receipts import TRIAL_ENV, load_receipt, reviewer_decision, seal, verify
+from house.verification_receipts import (
+    RECEIPT_FILENAME, TRIAL_ENV, load_receipt, reviewer_decision, seal, verify,
+)
 from tests import test_integrate
 
 COMMANDS = [["python3", "-m", "unittest", "discover", "proj"],
@@ -260,7 +262,7 @@ class IntegrationVerificationTests(unittest.TestCase):
 
         with (patch.dict(os.environ),
               patch("house.integrate.check_plan", return_value=("fixture", COMMANDS)),
-              patch("house.integrate.perf_counter", side_effect=[7.0, 10.0, 20.0, 24.0]),
+              patch("house.integrate.perf_counter", side_effect=[7.0, 10.0, 20.0, 24.0, 30.0, 35.0]),
               patch("house.test_sandbox.run", side_effect=checks)):
             os.environ.pop(TRIAL_ENV, None)
             original = integrate(fixture.record, "one", "alice")
@@ -270,6 +272,7 @@ class IntegrationVerificationTests(unittest.TestCase):
             tree = test_integrate.git(fixture.private / original["candidate"], "rev-parse", "HEAD^{tree}")
             self.assertEqual(verification["candidate_tree"], tree)
             self.assertEqual(verification["mode"], "full")
+            self.assertEqual(verification["note"], "no prior passing review available for this contribution")
             self.assertEqual(verification["full_seconds"], 3.0)
             reused = integrate(fixture.record, "one", "bob")
             self.assertEqual(reused["verification"]["mode"], "reuse")
@@ -284,13 +287,21 @@ class IntegrationVerificationTests(unittest.TestCase):
             fallback = integrate(fixture.record, "one", "bob", verification_trial=True)
             self.assertEqual(fallback["status"], "reviewed")
             self.assertEqual(fallback["verification"]["mode"], "full")
+            self.assertEqual(fallback["verification"]["note"], "output mismatch: run the full checks")
             self.assertEqual(fallback["verification"]["full_seconds"], 4.0)
             self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], *COMMANDS])
+            (fixture.private / "one" / RECEIPT_FILENAME).unlink()
+            missing = integrate(fixture.record, "one", "bob")
+            self.assertEqual(missing["status"], "reviewed")
+            self.assertEqual(missing["verification"]["mode"], "full")
+            self.assertEqual(missing["verification"]["note"], "saved verification receipt is missing or unreadable")
+            self.assertEqual(missing["verification"]["full_seconds"], 5.0)
+            self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], *COMMANDS, *COMMANDS])
             with patch.dict(os.environ, {TRIAL_ENV: "0"}):
                 repeated = integrate(fixture.record, "one", "bob", publish=True)
             self.assertEqual(repeated["status"], "integrated")
             self.assertEqual(repeated["verification"]["mode"], "reuse")
-            self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], *COMMANDS, COMMANDS[-1]])
+            self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], *COMMANDS, *COMMANDS, COMMANDS[-1]])
 
         prefix = "house-integration-v1 "
         events = fixture.record.read()[1]
@@ -300,8 +311,8 @@ class IntegrationVerificationTests(unittest.TestCase):
         observed = [notice for notice in notices if notice["run"] == "one"]
         self.assertEqual([notice.get("verification") for notice in observed],
                          [original["verification"], reused["verification"],
-                          fallback["verification"], repeated["verification"]])
-        self.assertEqual([notice["test_commands"] for notice in observed], [COMMANDS] * 4)
+                          fallback["verification"], missing["verification"], repeated["verification"]])
+        self.assertEqual([notice["test_commands"] for notice in observed], [COMMANDS] * 5)
         self.assertFalse(list(fixture.private.rglob("verification.key")))
 
 

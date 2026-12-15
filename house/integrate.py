@@ -1074,38 +1074,42 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
             if commands:
                 candidate_tree = git(candidate, "rev-parse", "HEAD^{tree}")
                 receipt_paths = changed_paths(candidate, head, receipt["candidate_head"])
-            prior_verification = accepted.get("verification")
             trusted_digest = None
+            verification_note = "no prior passing review available for this contribution"
             if (accepted.get("status") == "reviewed" and accepted.get("test_exit") == 0
-                    and accepted.get("run") == run and accepted.get("contribution") == report["commit"]
-                    and isinstance(prior_verification, dict)):
-                trusted_digest = prior_verification.get("digest")
+                    and accepted.get("run") == run and accepted.get("contribution") == report["commit"]):
+                verification_note = "prior passing review has no trusted verification digest"
+                prior_verification = accepted.get("verification")
+                if isinstance(prior_verification, dict):
+                    trusted_digest = prior_verification.get("digest")
             # Keep the contribution lock and allow unrelated integration
             # decisions to proceed during either kind of candidate test.
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
             full_seconds = None
             try:
                 if commands and isinstance(trusted_digest, str):
-                    sealed_receipt = load_receipt(private / run)
-                    if sealed_receipt is not None:
-                        try:
-                            decision, note, _, seconds = reviewer_decision(
+                    try:
+                        sealed_receipt = load_receipt(private / run)
+                        if sealed_receipt is None:
+                            verification_note = "saved verification receipt is missing or unreadable"
+                        else:
+                            decision, verification_note, _, seconds = reviewer_decision(
                                 sealed_receipt, base=head, contribution=report["commit"],
                                 candidate_tree=candidate_tree, test_scope=scope,
                                 test_commands=commands,
                                 output_bytes=(private / run / OUTPUT_FILENAME).read_bytes(),
                                 trusted_digest=trusted_digest, candidate=candidate,
                                 changed_paths=receipt_paths)
-                        except (OSError, ValueError):
-                            decision = "full-check"
-                        if decision == "reuse":
-                            reused = True
-                            receipt["verification"] = {
-                                "path": "verification.json", "mode": "reuse",
-                                "digest": trusted_digest, "note": note, "spot_seconds": seconds,
-                                "candidate_tree": candidate_tree,
-                                "spot_check": sealed_receipt["spot_check"],
-                                "output_sha256": sealed_receipt["output_sha256"]}
+                            if decision == "reuse":
+                                reused = True
+                                receipt["verification"] = {
+                                    "path": "verification.json", "mode": "reuse",
+                                    "digest": trusted_digest, "note": verification_note,
+                                    "spot_seconds": seconds, "candidate_tree": candidate_tree,
+                                    "spot_check": sealed_receipt["spot_check"],
+                                    "output_sha256": sealed_receipt["output_sha256"]}
+                    except (OSError, ValueError):
+                        verification_note = "saved verification evidence could not be read or checked"
                 if reused:
                     log.write_text("Verification reuse: sealed receipt verified "
                                    "and spot-check passed; full commands not re-run\n")
@@ -1170,6 +1174,7 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                               changed_paths=receipt_paths, root=candidate)
                 receipt["verification"] = {
                     "path": "verification.json", "mode": "full",
+                    "note": verification_note,
                     "candidate_tree": candidate_tree, "full_seconds": full_seconds,
                     "digest": sealed["input_digest"],
                     "output_sha256": sealed["output_sha256"]}
