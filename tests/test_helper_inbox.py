@@ -69,6 +69,19 @@ class HelpPageTests(unittest.TestCase):
                 self.assertEqual(page["page"]["total"], total)
                 self.assertIn("No open help requests on this page.", brief(page))
 
+    def test_assigned_review_names_its_holder_without_inspect(self):
+        held = state({"held": request(3, "assigned", review_run="source"),
+                      "free": request(4, "assigned", review_run="other")})
+        held["life"]["runs"] = {"reviewer": {"status": "active", "resident": "bob",
+                                              "started_sequence": 1, "task": "review-task"}}
+        held["tasks"]["review-task"] = {"status": "open", "review_run": "source"}
+        page = help_page(held, "head", limit=10, offset=0, at=8)
+        held_row, free_row = page["items"]
+        self.assertEqual(held_row["holder"], "bob")
+        self.assertNotIn("holder", free_row)
+        row = next(line for line in brief(page).splitlines() if line.startswith("held "))
+        self.assertIn("review source, holder bob", row)
+
     def test_invalid_paging(self):
         for limit, offset in ((0, 0), (51, 0), (1, -1)):
             with self.subTest(limit=limit, offset=offset), self.assertRaisesRegex(ValueError, "page limit"):
