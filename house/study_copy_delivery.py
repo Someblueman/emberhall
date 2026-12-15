@@ -92,12 +92,18 @@ def deliver(record: Record, approval: StudyCopyApproval | None, *, resident: str
                 require_access(record, approval, resident=resident, run=run, held_receipt=verified)
                 if lexists(dest):
                     raise DeliveryRefused("study copy destination already exists")
+
+                # copytree preserves the held root's mode, and macOS requires
+                # owner write access to move a directory between parents.
+                held_mode = stat.S_IMODE(staged.stat().st_mode)
+                move_mode = held_mode | stat.S_IWUSR
+                published_mode = held_mode & ~0o222 if read_only else held_mode
+                if move_mode != held_mode:
+                    staged.chmod(move_mode)
                 staged.rename(dest)
-                if read_only:
-                    # A cross-directory rename can require write access to the
-                    # moved directory on macOS. Seal the root before replying.
+                if published_mode != move_mode:
                     try:
-                        dest.chmod(dest.stat().st_mode & ~0o222)
+                        dest.chmod(published_mode)
                     except OSError:
                         dest.rename(staged)
                         raise
