@@ -28,12 +28,50 @@ class VerificationReceiptPairTests(unittest.TestCase):
         self.reuse = dict(inputs, status="integrated", verification=dict(
             proof, mode="reuse", spot_command=receipt["spot_check"], spot_seconds=0.75))
 
+    def worker_results(self):
+        full, reuse = deepcopy((self.full, self.reuse))
+        for result in (full, reuse):
+            result["verification"]["candidate_tree"] = result.pop("candidate_tree")
+        full["verification"].update(mode="full", full_seconds=full.pop("full_test_seconds"))
+        spot = reuse["verification"]
+        spot["spot_check"] = spot.pop("spot_command")
+        return full, reuse
+
     def test_reports_test_commands_and_elapsed_savings_for_exact_pair(self):
         result = compare(self.full, self.reuse)
         self.assertEqual(result["command_executions"], {"full": 3, "reuse": 1, "saved": 2})
         self.assertEqual(result["full_plan_executions"], {"full": 1, "reuse": 0})
         self.assertEqual(result["test_seconds"], {"full": 12.5, "reuse": 0.75, "saved": 11.75})
         self.assertEqual(result["spot_command"], self.full["test_commands"][-1])
+
+    def test_compares_original_integration_worker_results(self):
+        full, reuse = self.worker_results()
+
+        self.assertEqual(compare(full, reuse), compare(self.full, self.reuse))
+        self.assertEqual(compare(full, self.reuse), compare(self.full, reuse))
+
+    def test_rejects_mismatched_worker_trees_and_invalid_timing(self):
+        full, reuse = self.worker_results()
+        reuse["verification"]["candidate_tree"] = "d" * 40
+        with self.assertRaisesRegex(ValueError, "differ in candidate_tree"):
+            compare(full, reuse)
+
+        full, reuse = self.worker_results()
+        full["verification"]["full_seconds"] = -1
+        with self.assertRaisesRegex(ValueError, "invalid full_seconds"):
+            compare(full, reuse)
+
+    def test_rejects_conflicting_original_and_legacy_values(self):
+        full, reuse = self.worker_results()
+        cases = (
+            (dict(full, candidate_tree="d" * 40), reuse, "candidate_tree"),
+            (dict(full, full_test_seconds=99), reuse, "full_seconds"),
+            (full, dict(reuse, verification=dict(reuse["verification"], spot_command=["other"])),
+             "spot_check"),
+        )
+        for full_record, reuse_record, field in cases:
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, f"conflicting {field}"):
+                compare(full_record, reuse_record)
 
     def test_refuses_mismatched_source_plan_or_seal(self):
         changes = {

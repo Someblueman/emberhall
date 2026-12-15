@@ -23,6 +23,16 @@ def is_command(value):
             and bool(value[0]) and all(isinstance(arg, str) for arg in value))
 
 
+def verification_value(proof, field, legacy_record, legacy_field):
+    """Read the worker field or its equivalent in an earlier comparison input."""
+    if field not in proof:
+        return legacy_record.get(legacy_field)
+    value = proof[field]
+    if legacy_field in legacy_record and legacy_record[legacy_field] != value:
+        raise ValueError(f"conflicting {field} and {legacy_field} values")
+    return value
+
+
 def passing_result(result, label, statuses):
     if (not isinstance(result, dict) or result.get("status") not in statuses
             or type(result.get("test_exit")) is not int or result["test_exit"] != 0):
@@ -30,7 +40,7 @@ def passing_result(result, label, statuses):
     for field in ("run", "test_scope"):
         if not isinstance(result.get(field), str) or not result[field].strip():
             raise ValueError(f"{label} has no {field}")
-    for field in ("base", "contribution", "candidate_tree"):
+    for field in ("base", "contribution"):
         if not matches(OBJECT_ID, result.get(field)):
             raise ValueError(f"{label} has no valid {field}")
     commands = result.get("test_commands")
@@ -39,14 +49,16 @@ def passing_result(result, label, statuses):
     verification = result.get("verification")
     if not isinstance(verification, dict):
         raise ValueError(f"{label} has no verification record")
+    tree = verification_value(verification, "candidate_tree", result, "candidate_tree")
+    if not matches(OBJECT_ID, tree):
+        raise ValueError(f"{label} has no valid candidate_tree")
     for field in ("digest", "output_sha256"):
         if not matches(DIGEST, verification.get(field)):
             raise ValueError(f"{label} has no valid verification {field}")
-    return verification
+    return verification, tree
 
 
-def measured_seconds(record, field):
-    value = record.get(field)
+def measured_seconds(value, field):
     if value is None:
         return None
     if type(value) not in (int, float) or value < 0 or not math.isfinite(value):
@@ -55,25 +67,28 @@ def measured_seconds(record, field):
 
 
 def compare(full, reuse):
-    full_proof = passing_result(full, "full", ("reviewed",))
-    reuse_proof = passing_result(reuse, "reuse", ("reviewed", "integrated"))
+    full_proof, full_tree = passing_result(full, "full", ("reviewed",))
+    reuse_proof, reuse_tree = passing_result(reuse, "reuse", ("reviewed", "integrated"))
     if full_proof.get("mode") not in (None, "full", "full-check"):
         raise ValueError("the first result must seal a full execution")
     if reuse_proof.get("mode") != "reuse":
         raise ValueError("the second result must record a successful spot check")
-    for field in ("run", "base", "contribution", "candidate_tree", "test_scope", "test_commands"):
+    for field in ("run", "base", "contribution", "test_scope", "test_commands"):
         if full[field] != reuse[field]:
             raise ValueError(f"integration results differ in {field}")
+    if full_tree != reuse_tree:
+        raise ValueError("integration results differ in candidate_tree")
     for field in ("digest", "output_sha256"):
         if full_proof[field] != reuse_proof[field]:
             raise ValueError(f"integration results differ in verification {field}")
 
-    spot_command = reuse_proof.get("spot_command")
+    spot_command = verification_value(reuse_proof, "spot_check", reuse_proof, "spot_command")
     if not is_command(spot_command):
         raise ValueError("reuse has no recorded spot-check command")
     commands = full["test_commands"]
-    full_seconds = measured_seconds(full, "full_test_seconds")
-    spot_seconds = measured_seconds(reuse_proof, "spot_seconds")
+    full_seconds = measured_seconds(
+        verification_value(full_proof, "full_seconds", full, "full_test_seconds"), "full_seconds")
+    spot_seconds = measured_seconds(reuse_proof.get("spot_seconds"), "spot_seconds")
     seconds_saved = None
     if full_seconds is not None and spot_seconds is not None:
         seconds_saved = round(full_seconds - spot_seconds, 6)
@@ -81,7 +96,7 @@ def compare(full, reuse):
         "run": full["run"],
         "base": full["base"],
         "contribution": full["contribution"],
-        "candidate_tree": full["candidate_tree"],
+        "candidate_tree": full_tree,
         "receipt_digest": full_proof["digest"],
         "test_scope": full["test_scope"],
         "full_test_commands": commands,
