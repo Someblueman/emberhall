@@ -107,6 +107,9 @@ When an active house project already covers the gap, pass optional
 admission waits up to 30 minutes (while at least one kept house candidate
 stays on the shelf and no relevant shelf, project or need input changes);
 ordinary volunteer `explore-start` leases remain open.
+With `covered_by`, you can set `wait_seconds` to an integer from 1 to 1800.
+For a 15-minute pause when few kept ideas remain, set `wait_seconds` to `900`.
+Omitting it keeps the 30-minute wait. The shelf's `retry_at` shows the deadline.
 After a newer round starts, `status --shelf` still shows the most recent
 covered-work release as cleared by that newer round.
 Whether the wait actually displaced repeat Explorer launches is answered
@@ -458,7 +461,7 @@ Use `shelf --as ID --request STABLE-ID --data JSON` through the assigned client
 | --- | --- |
 | explore-start | round, expect, token, seconds |
 | explore-publish | round, token, ideas |
-| explore-release | round, token, reason, covered_by? (optional active house project ID for 30-minute automatic-admission delay) |
+| explore-release | round, token, reason, covered_by? (active house project ID), wait_seconds? (shorter automatic-admission delay, only with covered_by) |
 | choice-open | choice, milestones |
 | choice-vote | choice, idea (ID or null), reason |
 | house-only-end | note (the Steward only, after `upgrade-20261126-house-repairs`) |

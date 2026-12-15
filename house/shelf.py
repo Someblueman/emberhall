@@ -714,10 +714,11 @@ def research_procedure(state: dict, at: float | None = None, selection_version: 
             "generation": shelf.get("generation", 0), "lease": lease,
             "publication": publication,
             "release": {"command": "explore-release",
-                        "optional_fields": ["covered_by"],
+                        "optional_fields": ["covered_by", "wait_seconds"],
                         "note": "A round that cannot produce worthwhile ideas is released, a "
                                 "good result. Pass covered_by naming an active house project "
-                                "when existing house work already covers the gap."},
+                                "when existing house work already covers the gap. With covered_by, "
+                                "wait_seconds can set a shorter pause, such as 900 seconds."},
             "covered_work_delay": covered_research.delay_status(state, at),
             "choices": choices, "governing": governing}
 
@@ -1170,14 +1171,22 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
             expedition["ideas"].append(key)
         close_explorer(shelf, "published", at, sequence)
     elif kind == "explore-release":
-        require(set(data) in ({"kind", "round", "token", "reason"},
-                              {"kind", "round", "token", "reason", "covered_by"}),
+        release_fields = {"kind", "round", "token", "reason"}
+        require(set(data) in (release_fields, release_fields | {"covered_by"},
+                              release_fields | {"covered_by", "wait_seconds"}),
                 "unexpected shelf fields")
         expedition = expedition_for(shelf, data, actor)
-        expedition["note"] = text(data, "reason")
+        reason = text(data, "reason")
         if "covered_by" in data:
             from . import covered_research
-            expedition["covered_by"] = covered_research.validate_covered_by(state, shelf, data["covered_by"])
+            project = covered_research.validate_covered_by(state, shelf, data["covered_by"])
+            if "wait_seconds" in data:
+                seconds = data["wait_seconds"]
+                require(type(seconds) is int and 1 <= seconds <= covered_research.DELAY_SECONDS,
+                        f"wait_seconds must be an integer from 1 to {covered_research.DELAY_SECONDS}")
+                expedition["wait_seconds"] = seconds
+            expedition["covered_by"] = project
+        expedition["note"] = reason
         close_explorer(shelf, "released", at, sequence)
     elif kind == "choice-open":
         if selection_version >= 3:
