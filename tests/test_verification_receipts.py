@@ -1,0 +1,201 @@
+"""Verification receipts: one passing run is sealed, a second reviewer reuses it."""
+import copy
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from house.integrate import integrate
+from house.verification_receipts import TRIAL_ENV, load_receipt, reviewer_decision, seal, verify
+from tests import test_integrate
+
+COMMANDS = [["python3", "-m", "unittest", "discover", "proj"],
+            ["python3", "-c", "import ast,sys;ast.parse(open(sys.argv[1]).read())", "a.py"]]
+OUTPUT = b"Ran 3 tests in 0.01s\nOK\n"
+
+
+class VerificationReceiptTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.private = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def sealed(self):
+        receipt = seal(private_dir=self.private, run="trial", actor="alice",
+                    base="b" * 40, contribution="c" * 40,
+                    candidate_tree="d" * 40, test_scope="projects:proj",
+                    test_commands=COMMANDS, test_exit=0, output_bytes=OUTPUT)
+        self.trusted_digest = receipt["input_digest"]
+        return receipt
+
+    def kwargs(self, **over):
+        kw = {"base": "b" * 40, "contribution": "c" * 40,
+              "candidate_tree": "d" * 40, "test_scope": "projects:proj",
+              "test_commands": COMMANDS, "output_bytes": OUTPUT,
+              "trusted_digest": getattr(self, "trusted_digest", None)}
+        kw.update(over)
+        return kw
+
+    def test_seal_verify_roundtrip_and_file(self):
+        receipt = self.sealed()
+        self.assertEqual(receipt["spot_check"], COMMANDS[-1])
+        loaded = load_receipt(self.private / "trial")
+        self.assertEqual(loaded["input_digest"], receipt["input_digest"])
+        ok, why = verify(loaded, **self.kwargs())
+        self.assertTrue(ok, why)
+
+    def test_failed_run_cannot_be_sealed(self):
+        with self.assertRaisesRegex(ValueError, "passing"):
+            seal(private_dir=self.private, run="trial", actor="alice",
+                 base="b" * 40, contribution="c" * 40,
+                 candidate_tree="d" * 40, test_scope="projects:proj",
+                 test_commands=COMMANDS, test_exit=1, output_bytes=b"FAIL")
+
+    def test_empty_commands_cannot_be_sealed(self):
+        with self.assertRaisesRegex(ValueError, "ordered"):
+            seal(private_dir=self.private, run="trial", actor="alice",
+                 base="b" * 40, contribution="c" * 40,
+                 candidate_tree="d" * 40, test_scope="projects:proj",
+                 test_commands=[], test_exit=0, output_bytes=OUTPUT)
+
+    def test_source_mismatch_falls_back_to_full_check(self):
+        receipt = self.sealed()
+        ok, why = verify(receipt, **self.kwargs(candidate_tree="e" * 40))
+        self.assertFalse(ok)
+        self.assertIn("candidate_tree", why)
+
+    def test_command_mismatch_falls_back_to_full_check(self):
+        receipt = self.sealed()
+        changed = [list(COMMANDS[0]), ["python3", "-c", "print(1)"]]
+        ok, why = verify(receipt, **self.kwargs(test_commands=changed))
+        self.assertFalse(ok)
+        self.assertIn("test_commands", why)
+
+    def test_output_mismatch_falls_back_to_full_check(self):
+        receipt = self.sealed()
+        ok, why = verify(receipt, **self.kwargs(output_bytes=b"Ran 3 tests\nFAIL\n"))
+        self.assertFalse(ok)
+        self.assertIn("output", why)
+
+    def test_tampered_digest_falls_back_to_full_check(self):
+        receipt = self.sealed()
+        tampered = copy.deepcopy(receipt)
+        tampered["input_digest"] = "0" * 64
+        ok, why = verify(tampered, **self.kwargs())
+        self.assertFalse(ok)
+        self.assertIn("digest", why)
+
+    def test_tampered_spot_check_falls_back_to_full_check(self):
+        receipt = self.sealed()
+        tampered = copy.deepcopy(receipt)
+        tampered["spot_check"] = ["python3", "-c", ""]
+        ok, why = verify(tampered, **self.kwargs())
+        self.assertFalse(ok)
+        self.assertIn("spot_check", why)
+
+    def test_tampered_spot_check_reuse_runs_nothing(self):
+        receipt = self.sealed()
+        tampered = copy.deepcopy(receipt)
+        tampered["spot_check"] = ["python3", "-c", "print('ok')"]
+        with patch("house.test_sandbox.run") as run:
+            decision, why, _, _ = reviewer_decision(
+                tampered, candidate=Path("."), **self.kwargs())
+        self.assertEqual(decision, "full-check")
+        self.assertIn("spot_check", why)
+        run.assert_not_called()
+
+    def test_sealed_output_is_stored_for_reuse(self):
+        self.sealed()
+        stored = (self.private / "trial" / "verification.output").read_bytes()
+        self.assertEqual(stored, OUTPUT)
+
+    def test_missing_receipt_falls_back_to_full_check(self):
+        self.assertIsNone(load_receipt(self.private / "absent"))
+        ok, why = verify(None, **self.kwargs())
+        self.assertFalse(ok)
+        self.assertIn("missing", why)
+
+    def test_absent_integration_digest_is_untrusted(self):
+        receipt = self.sealed()
+        ok, why = verify(receipt, **self.kwargs(trusted_digest=None))
+        self.assertFalse(ok)
+        self.assertIn("digest", why)
+
+    def test_reviewer_reuses_one_spot_check_only(self):
+        receipt = self.sealed()
+        calls = []
+
+        def fake_run(command, cwd, stdout, timeout, terminals=False):
+            calls.append(list(command))
+            return type("R", (), {"returncode": 0})()
+
+        with patch("house.test_sandbox.run", side_effect=fake_run):
+            decision, why, _, spot_seconds = reviewer_decision(
+                receipt, candidate=Path("."), **self.kwargs())
+        self.assertEqual(decision, "reuse", why)
+        self.assertEqual(calls, [COMMANDS[-1]])
+        self.assertGreaterEqual(spot_seconds, 0.0)
+
+    def test_failed_spot_check_forces_full_check(self):
+        receipt = self.sealed()
+
+        def fake_run(command, cwd, stdout, timeout, terminals=False):
+            return type("R", (), {"returncode": 1})()
+
+        with patch("house.test_sandbox.run", side_effect=fake_run):
+            decision, why, _, _ = reviewer_decision(
+                receipt, candidate=Path("."), **self.kwargs())
+        self.assertEqual(decision, "full-check")
+        self.assertIn("spot-check", why)
+
+    def test_mismatch_forces_full_check_without_spot_check(self):
+        receipt = self.sealed()
+        with patch("house.test_sandbox.run") as run:
+            decision, _, _, _ = reviewer_decision(
+                receipt, candidate=Path("."),
+                **self.kwargs(output_bytes=b"tampered\n"))
+        self.assertEqual(decision, "full-check")
+        run.assert_not_called()
+
+
+class IntegrationVerificationTests(unittest.TestCase):
+
+    def test_reuse_and_fallback_preserve_review_locks(self):
+        fixture = test_integrate.IntegrationTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        fixture.candidate("one", "first\n")
+        fixture.candidate("two", "second\n")
+        calls = []
+
+        def checks(command, **kwargs):
+            calls.append(command)
+            if len(calls) == 3:
+                with self.assertRaisesRegex(ValueError, "reviewing this contribution"):
+                    integrate(fixture.record, "one", "alice", reject="Same contribution.")
+                decision = integrate(fixture.record, "two", "alice", reject="Unrelated contribution.")
+                self.assertEqual(decision["status"], "rejected")
+            return subprocess.CompletedProcess(command, 0)
+
+        with (patch.dict(os.environ, {TRIAL_ENV: "1"}),
+              patch("house.integrate.check_plan", return_value=("fixture", COMMANDS)),
+              patch("house.test_sandbox.run", side_effect=checks)):
+            original = integrate(fixture.record, "one", "alice")
+            self.assertEqual(original["status"], "reviewed")
+            self.assertEqual(calls, COMMANDS)
+            reused = integrate(fixture.record, "one", "bob")
+            self.assertEqual(reused["verification"]["mode"], "reuse")
+            self.assertEqual(calls, [*COMMANDS, COMMANDS[-1]])
+            (fixture.private / "one" / "verification.output").write_bytes(b"changed")
+            fallback = integrate(fixture.record, "one", "bob")
+            self.assertEqual(fallback["status"], "reviewed")
+            self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], *COMMANDS])
+        self.assertFalse(list(fixture.private.rglob("verification.key")))
+
+
+if __name__ == "__main__":
+    unittest.main()

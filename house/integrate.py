@@ -29,6 +29,7 @@ from . import test_sandbox
 from .files import workspace_path
 from .providers import install_after_review, review_queue_changed
 from .test_scope import SCOPED_CHECKS
+from .verification_receipts import OUTPUT_FILENAME, TRIAL_ENV, load_receipt, reviewer_decision, seal
 
 
 INSPECTION_LIMIT = 64_000
@@ -1067,19 +1068,53 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
             timed_out = False
             log = candidate.parent / (candidate.name + ".tests.log")
             prior_receipt = path.read_bytes() if path.exists() else None
-            # These checks touch only the disposable clone. Keep the contribution
-            # lock so an unrelated rejection can finish without racing this one.
+            reused = False
+            trial = os.environ.get(TRIAL_ENV) == "1"
+            if trial:
+                candidate_tree = git(candidate, "rev-parse", "HEAD^{tree}")
+                trial_paths = changed_paths(candidate, head, receipt["candidate_head"])
+            prior_verification = accepted.get("verification")
+            trusted_digest = None
+            if (accepted.get("status") == "reviewed" and accepted.get("test_exit") == 0
+                    and accepted.get("run") == run and accepted.get("contribution") == report["commit"]
+                    and isinstance(prior_verification, dict)):
+                trusted_digest = prior_verification.get("digest")
+            # Keep the contribution lock and allow unrelated integration
+            # decisions to proceed during either kind of candidate test.
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
             try:
-                with log.open("w") as output:
-                    output.write("Acceptance scope: " + scope + "\n")
-                    for command in commands:
-                        output.write(json.dumps(command) + "\n"); output.flush()
-                        tested = test_sandbox.run(command, cwd=candidate, stdout=output, timeout=900,
-                                                  terminals=test_sandbox.terminals(scope, command))
-                        test_exit = tested.returncode
-                        if test_exit:
-                            break
+                if trial and commands and isinstance(trusted_digest, str):
+                    sealed_receipt = load_receipt(private / run)
+                    if sealed_receipt is not None:
+                        try:
+                            decision, note, _, seconds = reviewer_decision(
+                                sealed_receipt, base=head, contribution=report["commit"],
+                                candidate_tree=candidate_tree, test_scope=scope,
+                                test_commands=commands,
+                                output_bytes=(private / run / OUTPUT_FILENAME).read_bytes(),
+                                trusted_digest=trusted_digest, candidate=candidate,
+                                changed_paths=trial_paths)
+                        except (OSError, ValueError):
+                            decision = "full-check"
+                        if decision == "reuse":
+                            reused = True
+                            receipt["verification"] = {
+                                "path": "verification.json", "mode": "reuse",
+                                "digest": trusted_digest, "note": note, "spot_seconds": seconds,
+                                "output_sha256": sealed_receipt["output_sha256"]}
+                if reused:
+                    log.write_text("Verification reuse: sealed receipt verified "
+                                   "and spot-check passed; full commands not re-run\n")
+                else:
+                    with log.open("w") as output:
+                        output.write("Acceptance scope: " + scope + "\n")
+                        for command in commands:
+                            output.write(json.dumps(command) + "\n"); output.flush()
+                            tested = test_sandbox.run(command, cwd=candidate, stdout=output, timeout=900,
+                                                      terminals=test_sandbox.terminals(scope, command))
+                            test_exit = tested.returncode
+                            if test_exit:
+                                break
             except subprocess.TimeoutExpired:
                 # A stalled acceptance run is a decided outcome, not a silent
                 # error: record it so the review ends and can be retried.
@@ -1118,6 +1153,22 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                     "reason": "candidate source changed during acceptance; tests do not apply to retained bytes",
                     "expected_head": receipt["candidate_head"], "actual_head": actual_head,
                     "dirty": dirty}
+        if (receipt["status"] == "reviewed" and trial
+                and test_exit == 0 and commands and "verification" not in receipt):
+            # Opt-in trial sealing only: it records evidence for a later
+            # reviewer and never changes the review decision or install gate.
+            try:
+                sealed = seal(private_dir=private, run=run, actor=actor,
+                              base=head, contribution=report["commit"],
+                              candidate_tree=candidate_tree,
+                              test_scope=scope, test_commands=commands,
+                              test_exit=0, output_bytes=log.read_bytes(),
+                              changed_paths=trial_paths)
+                receipt["verification"] = {
+                    "path": "verification.json", "digest": sealed["input_digest"],
+                    "output_sha256": sealed["output_sha256"]}
+            except (OSError, ValueError):
+                pass
         if publish and receipt["status"] == "reviewed":
             require_same_review(record.read_state(), run, actor, assignment)
             receipt["status"] = "prepared"

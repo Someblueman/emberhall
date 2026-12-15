@@ -1,0 +1,186 @@
+"""Verification receipts: seal one passing test run, let a second reviewer reuse it.
+
+Trial for house-choice-20261215-leaf-row-or-verification-receipts. The first
+reviewer runs the existing trusted checks once and seals the exact inputs, the
+commands and the output digest. A second reviewer verifies the seal by hash and
+re-runs one named spot-check command instead of the whole suite. Any missing,
+stale, failed, untrusted, tampered or mismatched evidence returns "full-check",
+so the existing full check path always remains available. Sealing is opt-in
+through EMBERHALL_VERIFICATION_RECEIPTS=1 and never changes a review decision.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+VERSION = 2
+TRIAL_ENV = "EMBERHALL_VERIFICATION_RECEIPTS"
+RECEIPT_FILENAME = "verification.json"
+OUTPUT_FILENAME = "verification.output"
+
+
+def _canonical(payload: dict) -> bytes:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False).encode("utf-8")
+
+
+def output_digest(output_bytes: bytes) -> str:
+    return hashlib.sha256(output_bytes).hexdigest()
+
+
+def _bound_body(*, base: str, contribution: str, candidate_tree: str,
+                test_scope: str, test_commands: list[list[str]],
+                test_exit: int, output_sha256: str,
+                spot_check: list[str]) -> dict:
+    return {"version": VERSION, "base": base, "contribution": contribution,
+            "candidate_tree": candidate_tree, "test_scope": test_scope,
+            "test_commands": test_commands, "test_exit": test_exit,
+            "output_sha256": output_sha256, "spot_check": spot_check}
+
+
+def _spot_check_command(test_commands: list[list[str]],
+                        changed_paths: list[str] | None) -> list[str]:
+    """Name the one cheap command a second reviewer re-runs.
+
+    With several commands, reuse runs the last one. A single-command scope
+    (the foundation suite) instead re-runs only the changed test modules, so
+    reuse is cheaper than the full run it replaces. Without a changed test
+    module the last command is kept, which means no saving for that receipt.
+    """
+    if len(test_commands) > 1 or not changed_paths:
+        return test_commands[-1]
+    modules = sorted({path[:-3].replace("/", ".") for path in changed_paths
+                      if path.startswith("tests/") and path.endswith(".py")
+                      and "/" not in path[6:]})
+    if not modules:
+        return test_commands[-1]
+    return [sys.executable, "-m", "unittest", *modules]
+
+
+def seal(*, private_dir: Path, run: str, actor: str, base: str,
+         contribution: str, candidate_tree: str, test_scope: str,
+         test_commands: list[list[str]], test_exit: int,
+         output_bytes: bytes,
+         changed_paths: list[str] | None = None) -> dict:
+    """Seal one successful trusted execution. Raises on non-success."""
+    if test_exit != 0:
+        raise ValueError("only a passing test run can be sealed")
+    if not test_commands:
+        raise ValueError("sealing needs the exact ordered test commands")
+    spot_check = _spot_check_command(test_commands, changed_paths)
+    body = _bound_body(base=base, contribution=contribution,
+                       candidate_tree=candidate_tree, test_scope=test_scope,
+                       test_commands=test_commands, test_exit=test_exit,
+                       output_sha256=output_digest(output_bytes),
+                       spot_check=spot_check)
+    receipt = {"run": run, "actor": actor, "sealer": actor,
+               "sealed_at": time.time(), **body,
+               "input_digest": hashlib.sha256(_canonical(body)).hexdigest()}
+    run_dir = private_dir / run
+    run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target = run_dir / RECEIPT_FILENAME
+    tmp = run_dir / (RECEIPT_FILENAME + ".tmp-" + str(os.getpid()))
+    tmp.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+    tmp.replace(target)
+    output_target = run_dir / OUTPUT_FILENAME
+    output_tmp = run_dir / (OUTPUT_FILENAME + ".tmp-" + str(os.getpid()))
+    fd = os.open(output_tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(output_bytes)
+    output_tmp.replace(output_target)
+    return receipt
+
+
+def load_receipt(run_dir: Path) -> dict | None:
+    path = run_dir / RECEIPT_FILENAME
+    if not path.is_file():
+        return None
+    try:
+        receipt = json.loads(path.read_text())
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+        return None
+    return receipt if isinstance(receipt, dict) else None
+
+
+def verify(receipt: dict | None, *, base: str, contribution: str,
+           candidate_tree: str, test_scope: str,
+           test_commands: list[list[str]], output_bytes: bytes,
+           trusted_digest: str | None,
+           changed_paths: list[str] | None = None) -> tuple[bool, str]:
+    """Check a seal without re-running the suite. False means full-check."""
+    if not isinstance(receipt, dict):
+        return False, "missing receipt: run the full checks"
+    if receipt.get("version") != VERSION:
+        return False, "unknown receipt version: run the full checks"
+    if receipt.get("test_exit") != 0:
+        return False, "failed test run: run the full checks"
+    body = _bound_body(base=base, contribution=contribution,
+                       candidate_tree=candidate_tree, test_scope=test_scope,
+                       test_commands=test_commands,
+                       test_exit=receipt.get("test_exit", -1),
+                       output_sha256=output_digest(output_bytes),
+                       spot_check=_spot_check_command(test_commands,
+                                                      changed_paths))
+    for name, expected, actual in (
+            ("base", body["base"], receipt.get("base")),
+            ("contribution", body["contribution"], receipt.get("contribution")),
+            ("candidate_tree", body["candidate_tree"], receipt.get("candidate_tree")),
+            ("test_scope", body["test_scope"], receipt.get("test_scope")),
+            ("test_commands", body["test_commands"], receipt.get("test_commands")),
+            ("output", body["output_sha256"], receipt.get("output_sha256")),
+            ("spot_check", body["spot_check"], receipt.get("spot_check"))):
+        if expected != actual:
+            return False, f"{name} mismatch: run the full checks"
+    if receipt.get("input_digest") != hashlib.sha256(_canonical(body)).hexdigest():
+        return False, "input digest mismatch: run the full checks"
+    # Only the coordinator's prior integration result can authorize this
+    # digest. A receipt cannot authenticate itself with its own checksum.
+    if trusted_digest != receipt["input_digest"]:
+        return False, "missing or mismatched integration digest: run the full checks"
+    return True, "seal verified"
+
+
+def spot_check(receipt: dict | None, *, candidate: Path, test_scope: str = "") -> tuple[bool, str, float]:
+    """Run the receipt's named spot-check command once in the sandbox."""
+    started = time.perf_counter()
+    command = (receipt or {}).get("spot_check")
+    if not command or not isinstance(command, list) or not command:
+        return False, "no spot-check command: run the full checks", 0.0
+    import tempfile
+    from . import test_sandbox
+
+    try:
+        with tempfile.TemporaryFile(mode="w+b") as sink:
+            outcome = test_sandbox.run(
+                command, cwd=candidate, stdout=sink, timeout=120,
+                terminals=test_sandbox.terminals(test_scope, command))
+    except Exception:  # noqa: BLE001 - a sandbox failure is a full-check signal
+        return False, "spot-check did not launch: run the full checks", time.perf_counter() - started
+    elapsed = time.perf_counter() - started
+    if outcome.returncode != 0:
+        return False, "spot-check failed: run the full checks", elapsed
+    return True, "spot-check passed", elapsed
+
+
+def reviewer_decision(receipt: dict | None, *, base: str, contribution: str,
+                      candidate_tree: str, test_scope: str,
+                      test_commands: list[list[str]], output_bytes: bytes,
+                      trusted_digest: str | None, candidate: Path | None = None,
+                      changed_paths: list[str] | None = None) -> tuple[str, str, float, float]:
+    """Return ("reuse", note, verify_seconds, spot_seconds) or ("full-check", note, ...)."""
+    started = time.perf_counter()
+    ok, reason = verify(receipt, base=base, contribution=contribution,
+                        candidate_tree=candidate_tree, test_scope=test_scope,
+                        test_commands=test_commands, output_bytes=output_bytes,
+                        trusted_digest=trusted_digest,
+                        changed_paths=changed_paths)
+    verify_seconds = time.perf_counter() - started
+    if not ok or candidate is None:
+        return "full-check", reason, verify_seconds, 0.0
+    ok, reason, spot_seconds = spot_check(receipt, candidate=candidate,
+                                          test_scope=test_scope)
+    return ("reuse" if ok else "full-check"), reason, verify_seconds, spot_seconds
