@@ -67,6 +67,7 @@ class SmallStatusProjectionTests(unittest.TestCase):
         for mode, operands, diagnostic in (
             ("--now", [], "accepts only"),
             ("--finished-task", ["instrument"], "cannot be combined"),
+            ("--task", ["ready"], "cannot be combined"),
         ):
             with self.subTest(mode=mode), patch("house.mailbox.exchange") as exchange:
                 argv = ["status", mode, *operands, "--as", "bob"]
@@ -96,8 +97,10 @@ class SmallStatusProjectionTests(unittest.TestCase):
                                                     for field in ("stage", "stages", "waiting_on_need")))
         self.assertEqual(["expired", "ready"], [row["id"] for row in view["ready"]])
         self.assertEqual(("alice", 3), (view["ready"][0]["owner"], view["ready"][0]["generation"]))
+        self.assertEqual(["status", "--task", "expired", "--as", "bob"], shlex.split(view["ready"][0]["next"]))
         self.assertEqual(["idea"], [row["id"] for row in view["checks"]])
         self.assertEqual(["help"], [row["id"] for row in view["help"]])
+        self.assertEqual(["status", "--task", "ready", "--as", "bob"], shlex.split(view["help"][0]["next"]))
         self.assertNotIn("sealed-token", json.dumps(reply))
         self.assertEqual(12, state["residents"]["bob"]["cursor"])
         record.read_state.assert_called_once_with()
@@ -278,7 +281,10 @@ class SmallStatusCommandTests(HouseCase):
                  "--description", "A ready task in a disposable house")
         reply = self.cli("status", "--now", "ready", "--as", "bob")
         task, = reply["sections"]["ready"]["rows"]
-        self.cli(*shlex.split(task["next"]))
+        self.assertEqual(["status", "--task", "current", "--as", "bob"], shlex.split(task["next"]))
+        detail = self.cli(*shlex.split(task["next"]))
+        self.assertEqual(detail["task"]["description"], "A ready task in a disposable house")
+        self.assertEqual(detail["task"]["generation"], task["generation"])
         self.cli("claim", task["id"], "--as", "bob", "--expect", str(task["generation"]),
                  "--token", "fixture-claim", "--seconds", "60")
         self.assertEqual([], self.cli("status", "--now", "ready", "--as", "alice")["sections"]["ready"]["rows"])
