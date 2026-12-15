@@ -28,10 +28,13 @@ def validate_grant(state: dict, grant: object) -> dict:
 
 
 def select(state: dict, resident: str, run: str, at: float) -> tuple[str, dict, int]:
-    """Find the earliest answered grant whose claim the requester can use."""
+    """Find the newest answered grant whose claim the requester can use.
+
+    Newest first, so a replacement grant is not shadowed by an older one
+    whose inputs have since gone missing."""
     needs = state.get("shelf", {}).get("needs", {})
     available = sorted(((key, need) for key, need in needs.items() if "study_copy_grant" in need),
-                       key=lambda item: item[1]["closed_sequence"])
+                       key=lambda item: item[1]["closed_sequence"], reverse=True)
     consumed = False
     refusal = None
     for key, need in available:

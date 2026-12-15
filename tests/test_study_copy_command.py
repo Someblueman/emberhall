@@ -243,6 +243,39 @@ class StudyCopyCommandTests(HouseCase):
             self.execute("next", "next-reader", next_room)
         self.assertEqual(self.study_need()["study_copy_binding"], expected)
 
+    def test_changed_source_bytes_refuse_without_spending_the_grant(self):
+        answer = self.open_study_need()
+        self.record.append("shelf", "alice", answer)
+        room = self.launch_claimant("study-reader", "reader", "reader-token")
+        changed = next(path for path in sorted(self.source.rglob("*")) if path.is_file())
+        original = changed.read_bytes()
+        changed.write_bytes(original + b"changed")
+        with self.assertRaises(ValueError):
+            self.execute("reader", "study-reader", room)
+        self.assertNotIn("study_copy_binding", self.study_need())
+        changed.write_bytes(original)
+        self.provision_real("reader", "study-reader", room)
+        self.assertIn("study_copy_binding", self.study_need())
+
+    def test_newer_grant_is_not_shadowed_by_an_older_grant_with_missing_inputs(self):
+        answer = self.open_study_need()
+        self.record.append("shelf", "alice", answer)
+        self.receipt_path.unlink()
+        detail = "An independent resident needs access to the same inputs to compare the rerun with the original. " * 2
+        self.record.append("shelf", "producer", {"kind": "need-raise", "need": "study-access-again",
+                                                "need_kind": "access", "for": "a", "ask": "Allow one study copy.",
+                                                "unlocks": detail, "without": detail, "cost": "Existing disk only"})
+        replacement = self.root / "replacement-receipt.json"
+        replacement.write_bytes(canonical(self.receipt))
+        again = dict(answer, need="study-access-again",
+                     study_copy_grant=dict(answer["study_copy_grant"], receipt_path=str(replacement)))
+        self.record.append("shelf", "alice", again)
+        room = self.launch_claimant("study-reader", "reader", "reader-token")
+        self.provision_real("reader", "study-reader", room)
+        needs = self.record.read_state()["shelf"]["needs"]
+        self.assertIn("study_copy_binding", needs["study-access-again"])
+        self.assertNotIn("study_copy_binding", needs["study-access"])
+
     def test_grant_still_checks_receipt_and_disk_floor_before_binding(self):
         answer = self.open_study_need()
         self.record.append("shelf", "alice", answer)

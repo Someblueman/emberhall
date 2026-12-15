@@ -28,6 +28,7 @@ SLOT_FILES = {"lock", "claim.json", "receipt.json", "study-copy"}
 # tempfile.gettempdir() is unreachable from it (finish 130297). /tmp is
 # shared by controller and recipient shells, so delivery lands there.
 DELIVERY_ROOT = Path("/tmp")
+WRONG_ROOM = "study copy requires its approved recipient room"
 
 
 def _slot_location(record: Record) -> tuple[Path, str, Path]:
@@ -309,7 +310,7 @@ def _load_approval(record: Record, run: str) -> tuple[StudyCopyApproval, Path, d
             "invalid controller study copy approval")
     require(isinstance(config["run"], str) and bool(config["run"]),
             "invalid controller study copy approval")
-    require(config["run"] == run, "study copy requires its approved recipient room")
+    require(config["run"] == run, WRONG_ROOM)
     approval = _validate_approval(config["approval"])
     source = _validate_source(config["source"])
     receipt = config["receipt"]
@@ -416,7 +417,18 @@ def provision(record: Record, resident: str, run: str) -> dict:
     from .home import LOW_DISK_BYTES
 
     started = perf_counter()
-    legacy = _load_approval(record, run)
+    try:
+        legacy = _load_approval(record, run)
+    except ValueError as error:
+        if str(error) != WRONG_ROOM:
+            raise
+        # An approval file for another room must not block a shelf grant.
+        state = record.read_state()
+        try:
+            study_copy_grant.select(state, resident, run, max(time(), state["at"]))
+        except ValueError:
+            raise error from None
+        legacy = None
     if legacy is None:
         state = record.read_state()
         study_copy_grant.select(state, resident, run, max(time(), state["at"]))
@@ -455,6 +467,9 @@ def provision(record: Record, resident: str, run: str) -> dict:
                 require(free_bytes >= LOW_DISK_BYTES + receipt["logical_bytes"],
                         "study copy would cross the house disk floor")
                 if legacy is None:
+                    # Verify the held bytes before spending the grant, so a
+                    # changed or incomplete source refuses without consuming it.
+                    _verify_payload(source, receipt)
                     record.append("life", CONTROLLER, {"kind": "study-copy-bind", "need": key,
                                                        "run": run, "resident": resident, "generation": generation})
                     _run, approval = study_copy_grant.approval_for(record.read_state(), key)

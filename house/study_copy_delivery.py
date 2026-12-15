@@ -79,9 +79,14 @@ def deliver(record: Record, approval: StudyCopyApproval | None, *, resident: str
                     folder = Path(root)
                     for name in files:
                         path = folder / name
-                        path.chmod(path.stat().st_mode & ~0o222)
+                        mode = path.lstat().st_mode
+                        # Never follow a link swapped in after verification.
+                        if stat.S_ISREG(mode):
+                            path.chmod(mode & ~0o222, follow_symlinks=False)
                     if folder != staged:
-                        folder.chmod(folder.stat().st_mode & ~0o222)
+                        mode = folder.lstat().st_mode
+                        if stat.S_ISDIR(mode):
+                            folder.chmod(mode & ~0o222, follow_symlinks=False)
 
             with record.locked():
                 require_access(record, approval, resident=resident, run=run, held_receipt=verified)
