@@ -1,12 +1,9 @@
 """Verification receipts: seal one passing test run, let a second reviewer reuse it.
 
-Trial for house-choice-20261215-leaf-row-or-verification-receipts. The first
-reviewer runs the existing trusted checks once and seals the exact inputs, the
-commands and the output digest. A second reviewer verifies the seal by hash and
-re-runs one named spot-check command instead of the whole suite. Any missing,
-stale, failed, untrusted, tampered or mismatched evidence returns "full-check",
-so the existing full check path always remains available. Sealing is opt-in
-through EMBERHALL_VERIFICATION_RECEIPTS=1 and never changes a review decision.
+The first reviewer runs the trusted checks and seals the exact inputs, the
+commands and the output digest. A repeat reviewer verifies the seal by hash and
+runs a named spot check. Missing, stale, failed, untrusted, tampered or mismatched
+evidence requires the full checks.
 """
 from __future__ import annotations
 
@@ -19,6 +16,7 @@ import time
 from pathlib import Path
 
 VERSION = 2
+# Legacy environment variable name, kept for callers that import it.
 TRIAL_ENV = "EMBERHALL_VERIFICATION_RECEIPTS"
 RECEIPT_FILENAME = "verification.json"
 OUTPUT_FILENAME = "verification.output"

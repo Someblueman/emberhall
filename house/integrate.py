@@ -30,7 +30,7 @@ from . import test_sandbox
 from .files import workspace_path
 from .providers import install_after_review, review_queue_changed
 from .test_scope import SCOPED_CHECKS
-from .verification_receipts import OUTPUT_FILENAME, TRIAL_ENV, load_receipt, reviewer_decision, seal
+from .verification_receipts import OUTPUT_FILENAME, load_receipt, reviewer_decision, seal
 
 
 INSPECTION_LIMIT = 64_000
@@ -938,6 +938,7 @@ def authorize_review_decision(record: Record, path: Path, receipt: dict, actor: 
 
 def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
               reject: str | None = None, verification_trial: bool = False) -> dict:
+    """Review a contribution. The legacy trial flag is accepted for mailbox compatibility."""
     from .source_delivery import require_review_before_deadline
 
     if reject is not None and (publish or not reject.strip() or len(reject) > 4000):
@@ -1070,10 +1071,9 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
             log = candidate.parent / (candidate.name + ".tests.log")
             prior_receipt = path.read_bytes() if path.exists() else None
             reused = False
-            trial = verification_trial or os.environ.get(TRIAL_ENV) == "1"
-            if trial:
+            if commands:
                 candidate_tree = git(candidate, "rev-parse", "HEAD^{tree}")
-                trial_paths = changed_paths(candidate, head, receipt["candidate_head"])
+                receipt_paths = changed_paths(candidate, head, receipt["candidate_head"])
             prior_verification = accepted.get("verification")
             trusted_digest = None
             if (accepted.get("status") == "reviewed" and accepted.get("test_exit") == 0
@@ -1085,7 +1085,7 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
             full_seconds = None
             try:
-                if trial and commands and isinstance(trusted_digest, str):
+                if commands and isinstance(trusted_digest, str):
                     sealed_receipt = load_receipt(private / run)
                     if sealed_receipt is not None:
                         try:
@@ -1095,7 +1095,7 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                                 test_commands=commands,
                                 output_bytes=(private / run / OUTPUT_FILENAME).read_bytes(),
                                 trusted_digest=trusted_digest, candidate=candidate,
-                                changed_paths=trial_paths)
+                                changed_paths=receipt_paths)
                         except (OSError, ValueError):
                             decision = "full-check"
                         if decision == "reuse":
@@ -1110,7 +1110,7 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                     log.write_text("Verification reuse: sealed receipt verified "
                                    "and spot-check passed; full commands not re-run\n")
                 else:
-                    full_started = perf_counter() if trial else None
+                    full_started = perf_counter()
                     with log.open("w") as output:
                         output.write("Acceptance scope: " + scope + "\n")
                         for command in commands:
@@ -1120,8 +1120,7 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                             test_exit = tested.returncode
                             if test_exit:
                                 break
-                    if full_started is not None:
-                        full_seconds = perf_counter() - full_started
+                    full_seconds = perf_counter() - full_started
             except subprocess.TimeoutExpired:
                 # A stalled acceptance run is a decided outcome, not a silent
                 # error: record it so the review ends and can be retried.
@@ -1160,17 +1159,15 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                     "reason": "candidate source changed during acceptance; tests do not apply to retained bytes",
                     "expected_head": receipt["candidate_head"], "actual_head": actual_head,
                     "dirty": dirty}
-        if (receipt["status"] == "reviewed" and trial
-                and test_exit == 0 and commands and "verification" not in receipt):
-            # Opt-in trial sealing only: it records evidence for a later
-            # reviewer and never changes the review decision or install gate.
+        if (receipt["status"] == "reviewed" and test_exit == 0
+                and commands and "verification" not in receipt):
             try:
                 sealed = seal(private_dir=private, run=run, actor=actor,
                               base=head, contribution=report["commit"],
                               candidate_tree=candidate_tree,
                               test_scope=scope, test_commands=commands,
                               test_exit=0, output_bytes=log.read_bytes(),
-                              changed_paths=trial_paths, root=candidate)
+                              changed_paths=receipt_paths, root=candidate)
                 receipt["verification"] = {
                     "path": "verification.json", "mode": "full",
                     "candidate_tree": candidate_tree, "full_seconds": full_seconds,
