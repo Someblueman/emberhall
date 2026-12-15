@@ -721,6 +721,11 @@ class Record:
             require(len(canonical(event)) <= 8000000, "event exceeds 8 MB")
             record_work.bump(self, 3)
             next_state = apply_event(work_state, event, prior_events=prior_events)
+            if op == "shelf" and data.get("kind") == "need-answer" and "study_copy_grant" in data:
+                # Check live inputs only at admission. Replay must also work on
+                # hosts where the trusted receipt and source have been retired.
+                from .study_copy_command import grant_inputs
+                grant_inputs(self, data["study_copy_grant"])
             oid = self.commit(event, head)
             self.journal_git("update-ref", REF, oid, head)
             if commits:

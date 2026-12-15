@@ -10,7 +10,9 @@ import shutil
 import stat
 from time import perf_counter, time
 
+from . import study_copy_grant
 from .governance import canonical
+from .life import CONTROLLER
 from .mailbox import directory, read_json, write_json
 from .mailbox_archive import file_fingerprint
 from .model import require
@@ -26,6 +28,7 @@ SLOT_FILES = {"lock", "claim.json", "receipt.json", "study-copy"}
 # tempfile.gettempdir() is unreachable from it (finish 130297). /tmp is
 # shared by controller and recipient shells, so delivery lands there.
 DELIVERY_ROOT = Path("/tmp")
+WRONG_ROOM = "study copy requires its approved recipient room"
 
 
 def _slot_location(record: Record) -> tuple[Path, str, Path]:
@@ -112,28 +115,42 @@ def _approval_status(record: Record, private_dir: Path) -> tuple[str | None, dic
     if parse_error is not None or approval is None or run is None:
         return parse_error or "invalid_approval", None, {}
     binding = _approval_binding(run, approval)
-    metadata = dict(binding)
-    state = record.read_state()
+    return _retirement_reason(record.read_state(), run, approval), binding, dict(binding)
+
+
+def _retirement_reason(state: dict, run: str, approval: StudyCopyApproval) -> str | None:
     now = max(time(), state["at"])
     if state["house_id"] != approval.house_id:
-        return "foreign_house", binding, metadata
+        return "foreign_house"
     if type(approval.expires_at) not in (int, float) or not isfinite(approval.expires_at) or now >= approval.expires_at:
-        return "approval_expired", binding, metadata
+        return "approval_expired"
     task = state["tasks"].get(approval.task, {})
     if task.get("status") == "done":
-        return "task_finished", binding, metadata
+        return "task_finished"
     assignment = state.get("life", {}).get("runs", {}).get(run, {})
     if (assignment.get("status") != "active"
             or assignment.get("resident") != approval.recipient
             or assignment.get("workspace") != "residents/" + run):
-        return "run_ended", binding, metadata
+        return "run_ended"
     if task.get("status") == "claimed" and task.get("owner") == approval.recipient:
         if type(approval.generation) is not int or task.get("generation") != approval.generation:
-            return "claim_generation_changed", binding, metadata
+            return "claim_generation_changed"
         if task.get("until", 0) <= now:
-            return "claim_expired", binding, metadata
-        return None, binding, metadata
-    return "claim_ended", binding, metadata
+            return "claim_expired"
+        return None
+    return "claim_ended"
+
+
+def _grant_status(record: Record, key: object) -> tuple[str | None, dict | None, dict]:
+    if not isinstance(key, str):
+        return "invalid_grant_binding", None, {}
+    state = record.read_state()
+    bound = study_copy_grant.approval_for(state, key)
+    if bound is None:
+        return "invalid_grant_binding", None, {}
+    run, approval = bound
+    binding = _approval_binding(run, approval) | {"need": key}
+    return _retirement_reason(state, run, approval), binding, dict(binding)
 
 
 def _remove_entry(slot_path: Path, name: str) -> int:
@@ -219,6 +236,7 @@ def retire(record: Record, private: Path | None = None) -> dict | None:
     removed_entries: list[str] = []
     removed_approval = False
     report_reason = reason
+    grant_slot = False
     try:
         with directory(temporary, slot_name) as slot:
             require(not os.fstat(slot).st_mode & 0o077, "study copy scratch must be private")
@@ -230,19 +248,26 @@ def retire(record: Record, private: Path | None = None) -> dict | None:
                     return None
                 # Re-evaluate under slot/lock so live approval rotation or expiry
                 # cannot race with pre-lock inspection.
-                reason, binding, metadata = _approval_status(record, private_dir)
                 files = set(os.listdir(slot))
                 payload = files - {"lock"}
+                claim = None
+                if "claim.json" in files:
+                    try:
+                        claim = read_json(slot, "claim.json", JSON_LIMIT)
+                    except (OSError, ValueError):
+                        pass
+                grant_slot = isinstance(claim, dict) and "need" in claim
+                if grant_slot:
+                    reason, binding, metadata = _grant_status(record, claim["need"])
+                else:
+                    reason, binding, metadata = _approval_status(record, private_dir)
                 if reason is None:
                     if not payload:
                         return None
-                    binding_matches = False
-                    if "claim.json" in files:
-                        try:
-                            binding_matches = read_json(slot, "claim.json", JSON_LIMIT) == binding
-                        except (OSError, ValueError):
-                            binding_matches = False
-                    if binding_matches:
+                    if grant_slot and "study-copy" not in files:
+                        stale = sorted(payload)
+                        report_reason = "interrupted_stage_cleaned"
+                    elif claim == binding:
                         stale = sorted(files - SLOT_FILES)
                         report_reason = "interrupted_stage_cleaned"
                     else:
@@ -256,10 +281,10 @@ def retire(record: Record, private: Path | None = None) -> dict | None:
                     for name in sorted(payload):
                         reclaimed_bytes += _remove_entry(scratch, name)
                         removed_entries.append(name)
-                    if reason != "no_approval":
+                    if not grant_slot and reason != "no_approval":
                         removed_approval = _unlink_approval(private_dir)
     except FileNotFoundError:
-        if reason is not None and reason != "no_approval":
+        if not grant_slot and reason is not None and reason != "no_approval":
             removed_approval = _unlink_approval(private_dir)
 
     if not removed_approval and not removed_entries:
@@ -275,17 +300,17 @@ def retire(record: Record, private: Path | None = None) -> dict | None:
     }
 
 
-def _load_approval(record: Record, run: str) -> tuple[StudyCopyApproval, Path, dict]:
+def _load_approval(record: Record, run: str) -> tuple[StudyCopyApproval, Path, dict] | None:
     try:
         with directory(record.common, "house-home") as private:
             config = read_json(private, APPROVAL_FILE, JSON_LIMIT)
     except FileNotFoundError:
-        raise ValueError("no study copy is approved") from None
+        return None
     require(isinstance(config, dict) and set(config) == {"run", "approval", "source", "receipt"},
             "invalid controller study copy approval")
     require(isinstance(config["run"], str) and bool(config["run"]),
             "invalid controller study copy approval")
-    require(config["run"] == run, "study copy requires its approved recipient room")
+    require(config["run"] == run, WRONG_ROOM)
     approval = _validate_approval(config["approval"])
     source = _validate_source(config["source"])
     receipt = config["receipt"]
@@ -346,19 +371,43 @@ def _verify_payload(path: Path, expected: dict) -> dict:
     return expected
 
 
-def _deliver(record: Record, approval: StudyCopyApproval, resident: str, run: str,
-             source: Path, receipt: dict, scratch: Path) -> None:
-    try:
-        from .study_copy_delivery import DeliveryRefused, deliver
-    except ImportError:
-        raise ValueError("the reviewed study copy delivery helper is not installed") from None
+def _held_source(record: Record, source: Path) -> Path:
     held = source.resolve(strict=True)
     require(held == source and not held.is_relative_to(record.root.resolve()) and
             not {".git", ".house-mailbox", ".house-residents", "house-home"}.intersection(held.parts),
             "study copy source must be a standalone approved copy")
+    return held
+
+
+def grant_inputs(record: Record, grant: dict) -> tuple[Path, dict]:
+    """Check the controller-local inputs at grant admission and before binding."""
+    source = _validate_source(grant["source"])
+    require(source.is_dir(), "study copy source must be an existing directory")
+    held = _held_source(record, source)
+    require(not held.is_relative_to(_slot_location(record)[2]),
+            "study copy source must be a standalone approved copy")
+    receipt_path = Path(grant["receipt_path"])
+    with directory(receipt_path.parent) as fd:
+        receipt = read_json(fd, receipt_path.name, JSON_LIMIT)
+    require(isinstance(receipt, dict) and receipt.get("format") == "bounded-journal-input-receipt-v1" and
+            type(receipt.get("logical_bytes")) is int and receipt["logical_bytes"] > 0 and
+            isinstance(receipt.get("journal_head"), str),
+            "invalid controller study copy inputs")
+    require(sha256(canonical(receipt)).hexdigest() == grant["receipt_sha256"],
+            "held study copy differs from the approved input receipt")
+    return held, receipt
+
+
+def _deliver(record: Record, approval: StudyCopyApproval, resident: str, run: str,
+             source: Path, receipt: dict, scratch: Path, *, read_only: bool = False) -> None:
+    try:
+        from .study_copy_delivery import DeliveryRefused, deliver
+    except ImportError:
+        raise ValueError("the reviewed study copy delivery helper is not installed") from None
+    held = _held_source(record, source)
     try:
         deliver(record, approval, resident=resident, run=run, hold_dir=held,
-                expected_receipt=receipt, recipient_scratch=scratch,
+                expected_receipt=receipt, recipient_scratch=scratch, read_only=read_only,
                 receipt_of=lambda path: _verify_payload(path, receipt))
     except DeliveryRefused as error:
         raise ValueError(error.reason) from None
@@ -368,33 +417,65 @@ def provision(record: Record, resident: str, run: str) -> dict:
     from .home import LOW_DISK_BYTES
 
     started = perf_counter()
-    approval, source, receipt = _load_approval(record, run)
-    require_access(record, approval, resident=resident, run=run, held_receipt=receipt)
+    try:
+        legacy = _load_approval(record, run)
+    except ValueError as error:
+        if str(error) != WRONG_ROOM:
+            raise
+        # An approval file for another room must not block a shelf grant.
+        state = record.read_state()
+        try:
+            study_copy_grant.select(state, resident, run, max(time(), state["at"]))
+        except ValueError:
+            raise error from None
+        legacy = None
+    if legacy is None:
+        state = record.read_state()
+        study_copy_grant.select(state, resident, run, max(time(), state["at"]))
+    else:
+        approval, source, receipt = legacy
+        require_access(record, approval, resident=resident, run=run, held_receipt=receipt)
     temporary, name, scratch = _slot_location(record)
     target = scratch / "study-copy"
-    binding = _approval_binding(run, approval)
     with directory(temporary, name, create=True) as slot:
         require(not os.fstat(slot).st_mode & 0o077, "study copy scratch must be private")
         descriptor = os.open("lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=slot)
         with os.fdopen(descriptor, "rb+") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            require_access(record, approval, resident=resident, run=run, held_receipt=receipt)
+            if legacy is None:
+                state = record.read_state()
+                key, grant, generation = study_copy_grant.select(state, resident, run, max(time(), state["at"]))
             files = set(os.listdir(slot))
             require(files <= SLOT_FILES, "an interrupted study copy still occupies the scratch slot")
-            repeated = "study-copy" in files
-            if "claim.json" in files:
-                require(read_json(slot, "claim.json", JSON_LIMIT) == binding,
-                        "the study copy scratch slot is assigned to another approval")
+            if legacy is None:
+                require(files == {"lock"}, "the study copy scratch slot is assigned to another approval")
+                source, receipt = grant_inputs(record, grant)
+                repeated = False
             else:
-                require(files == {"lock"}, "the study copy scratch slot has no approval binding")
+                require_access(record, approval, resident=resident, run=run, held_receipt=receipt)
+                binding = _approval_binding(run, approval)
+                repeated = "study-copy" in files
+                if "claim.json" in files:
+                    require(read_json(slot, "claim.json", JSON_LIMIT) == binding,
+                            "the study copy scratch slot is assigned to another approval")
+                else:
+                    require(files == {"lock"}, "the study copy scratch slot has no approval binding")
             free_bytes = shutil.disk_usage(scratch).free
             if repeated:
                 _verify_payload(target, receipt)
             else:
                 require(free_bytes >= LOW_DISK_BYTES + receipt["logical_bytes"],
                         "study copy would cross the house disk floor")
+                if legacy is None:
+                    # Verify the held bytes before spending the grant, so a
+                    # changed or incomplete source refuses without consuming it.
+                    _verify_payload(source, receipt)
+                    record.append("life", CONTROLLER, {"kind": "study-copy-bind", "need": key,
+                                                       "run": run, "resident": resident, "generation": generation})
+                    _run, approval = study_copy_grant.approval_for(record.read_state(), key)
+                    binding = _approval_binding(run, approval) | {"need": key}
                 write_json(slot, "claim.json", binding, JSON_LIMIT)
-                _deliver(record, approval, resident, run, source, receipt, scratch)
+                _deliver(record, approval, resident, run, source, receipt, scratch, read_only=legacy is None)
             with record.locked():
                 require_access(record, approval, resident=resident, run=run, held_receipt=receipt)
                 write_json(slot, "receipt.json", receipt, JSON_LIMIT)

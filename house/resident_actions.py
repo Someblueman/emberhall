@@ -83,7 +83,9 @@ def parse(argv: list[str], resident: str):
 def known_result(record: Record, resident: str, run: str, argv: list[str], requestid: str):
     """Recognize accepted effects after a lost worker reply; never execute here."""
     args = parse(argv, resident)
-    if (args.command in {"view", "read-site", "reedbank", "study-copy"}
+    if args.command == "study-copy":
+        return None     # A journal binding does not establish that delivery completed.
+    if (args.command in {"view", "read-site", "reedbank"}
             or (args.command == "integrate" and (args.inspect or args.export_patch))
             or (args.command == "council" and args.action in {"status", "wake-prompt"})):
         return None     # These actions have no journal receipt to replay.

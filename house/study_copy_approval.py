@@ -15,8 +15,8 @@ from .model import require
 from .record import Record
 from .study_copy_access import StudyCopyApproval, require_access
 from .study_copy_command import APPROVAL_FILE, JSON_LIMIT, _verify_payload
+from .study_copy_grant import MAX_APPROVAL_SECONDS
 
-MAX_APPROVAL_SECONDS = 24 * 3600
 PRIVATE_SOURCE_PARTS = {".git", ".house-mailbox", ".house-residents", "house-home"}
 
 

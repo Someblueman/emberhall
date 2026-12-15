@@ -1,6 +1,7 @@
 """Publish one verified held study copy to the approved recipient scratch."""
 from __future__ import annotations
 
+import os
 from os.path import lexists
 from pathlib import Path
 import shutil
@@ -32,7 +33,7 @@ def _read_receipt(receipt_of: Callable[[Path], dict], path: Path, label: str) ->
 
 def deliver(record: Record, approval: StudyCopyApproval | None, *, resident: str, run: str,
             hold_dir: Path, expected_receipt: dict, recipient_scratch: Path,
-            receipt_of: Callable[[Path], dict]) -> dict:
+            receipt_of: Callable[[Path], dict], read_only: bool = False) -> dict:
     """Publish ``recipient_scratch/study-copy`` and return provisioning measurements.
 
     The controller supplies the held copy, receipt, and pre-created private scratch
@@ -73,11 +74,33 @@ def deliver(record: Record, approval: StudyCopyApproval | None, *, resident: str
             if canonical(verified) != expected:
                 raise DeliveryRefused("staged copy receipt differs from the approved receipt")
 
+            if read_only:
+                for root, _dirs, files in os.walk(staged, topdown=False):
+                    folder = Path(root)
+                    for name in files:
+                        path = folder / name
+                        mode = path.lstat().st_mode
+                        # Never follow a link swapped in after verification.
+                        if stat.S_ISREG(mode):
+                            path.chmod(mode & ~0o222, follow_symlinks=False)
+                    if folder != staged:
+                        mode = folder.lstat().st_mode
+                        if stat.S_ISDIR(mode):
+                            folder.chmod(mode & ~0o222, follow_symlinks=False)
+
             with record.locked():
                 require_access(record, approval, resident=resident, run=run, held_receipt=verified)
                 if lexists(dest):
                     raise DeliveryRefused("study copy destination already exists")
                 staged.rename(dest)
+                if read_only:
+                    # A cross-directory rename can require write access to the
+                    # moved directory on macOS. Seal the root before replying.
+                    try:
+                        dest.chmod(dest.stat().st_mode & ~0o222)
+                    except OSError:
+                        dest.rename(staged)
+                        raise
     except (OSError, ValueError) as error:
         raise DeliveryRefused(f"delivery failed: {error}") from error
 

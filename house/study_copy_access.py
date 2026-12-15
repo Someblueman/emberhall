@@ -24,6 +24,22 @@ class StudyCopyApproval:
     receipt_sha256: str
 
 
+def require_eligible(state: dict, *, resident: str, run: str, producer: str, task: str, at: float) -> int:
+    """Return the live claim generation for an independent, launched resident."""
+    require(bool(producer) and resident != producer, "study copy requires its independent recipient")
+    assignment = state.get("life", {}).get("runs", {}).get(run, {})
+    require(assignment.get("status") == "active" and assignment.get("resident") == resident and
+            type(assignment.get("launched_sequence")) is int and
+            assignment.get("workspace") == "residents/" + run and
+            state["residents"].get(resident, {}).get("awake") is True,
+            "study copy requires the recipient's active launched room")
+
+    claim = state["tasks"].get(task, {})
+    require(claim.get("status") == "claimed" and claim.get("owner") == resident and
+            claim["until"] > at, "study copy requires the recipient's live rerun claim")
+    return claim["generation"]
+
+
 def require_access(
     record: Record,
     approval: StudyCopyApproval | None,
@@ -50,17 +66,9 @@ def require_access(
     require(isfinite(approval.expires_at) and now < approval.expires_at,
             "study copy approval expired or invalid")
 
-    assignment = state.get("life", {}).get("runs", {}).get(run, {})
-    require(assignment.get("status") == "active" and assignment.get("resident") == resident and
-            type(assignment.get("launched_sequence")) is int and
-            assignment.get("workspace") == "residents/" + run and
-            state["residents"].get(resident, {}).get("awake") is True,
-            "study copy requires the recipient's active launched room")
-
-    task = state["tasks"].get(approval.task, {})
-    require(task.get("status") == "claimed" and task.get("owner") == resident and
-            task["until"] > now, "study copy requires the recipient's live rerun claim")
-    require(type(approval.generation) is int and task["generation"] == approval.generation,
+    generation = require_eligible(state, resident=resident, run=run, producer=approval.producer,
+                                  task=approval.task, at=now)
+    require(type(approval.generation) is int and generation == approval.generation,
             "study copy rerun claim generation changed")
     require(sha256(canonical(held_receipt)).hexdigest() == approval.receipt_sha256,
             "held study copy differs from the approved input receipt")

@@ -5,12 +5,14 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from house import source_delivery
-from house.home import Coordinator
-from house.home_work import contribution, git, room
+from house import housekeeping, source_delivery
+from house.files import workspace_path
+from house.home import Coordinator, pending_contributions, write_private
+from house.home_work import contribution, git, preserve, room
 from house.integrate import integrate, persist_result
 from house.life import CONTROLLER
 from house.record import Record
+from house.resident_actions import execute
 from house.review_clock import DEFAULT_REVIEW_LEASE_SECONDS, ReviewLedger, simulate_trial
 from house.review_clock_status import check_exactly_one
 from tests.support import HouseCase
@@ -584,6 +586,105 @@ class ReviewClockJournalTests(HouseCase):
         self.assertNotEqual(pending[0], previous)
         self.assertEqual(requests[pending[0]]["resident"], CONTROLLER)
         return pending[0]
+
+    def test_timed_out_publish_can_be_retried_by_the_same_reviewer(self):
+        self.check_publish_timeout_retry(reassign=False)
+
+    def test_timed_out_publish_can_be_retried_after_expiry_and_requeue(self):
+        self.check_publish_timeout_retry(reassign=True)
+
+    def check_publish_timeout_retry(self, *, reassign):
+        base = git(self.repo, "rev-parse", "HEAD")
+        path = self.private / "contribution/integration.json"
+        builder = "resident-contribution"
+        self.record.append("arrive", builder, {"name": "Builder"})
+        write_private(path.with_name("preservation.json"),
+                      preserve(self.private, "contribution", workspace_path(self.record, "contribution")))
+
+        def publish(run, request):
+            actor = "resident-" + run
+            return execute(self.record, workspace_path(self.record, run), actor, run,
+                           ["integrate", "contribution", "--as", actor, "--publish"], request)
+
+        def launch(run):
+            room(self.record, self.private, run, base)
+            self.record.append("life", CONTROLLER, {"kind": "run-launched", "run": run, "pgid": 12345})
+
+        source_delivery.queue_review(self.record, self.private)
+        original = "source-review-contribution"
+        reviewer = "reviewer"
+        self.admit(original, reviewer, automatic=True)
+        launch(reviewer)
+        before = self.record.read_state()["sequence"]
+
+        def stall(command, *, timeout, **_kwargs):
+            raise subprocess.TimeoutExpired(command, timeout)
+
+        with patch("house.integrate.test_sandbox.run", side_effect=stall) as checks:
+            timed_out = publish(reviewer, "first-publish")
+        checks.assert_called_once()
+        command = checks.call_args.args[0]
+        retained = path.read_bytes()
+        self.assertEqual(json.loads(retained), timed_out)
+        self.assertEqual(timed_out["status"], "tests-timeout")
+        self.assertEqual(timed_out["test_exit"], 124)
+        self.assertEqual(timed_out["diagnostics"]["kind"], "timeout")
+        self.assertEqual(timed_out["diagnostics"]["blocking_command"], command)
+        self.assertEqual(timed_out["diagnostics"]["timeout_seconds"], 900)
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), base)
+        self.assertNotIn("outcome", self.outcome(reviewer))
+        self.assertEqual(self.record.read_state()["life"]["requests"][original]["status"], "assigned")
+
+        page, _ = self.record.read_page(builder, after=before)
+        notice, = page["events"]
+        self.assertEqual((notice["op"], notice["actor"]), ("say", "resident-reviewer"))
+        prefix = "house-integration-v1 "
+        self.assertTrue(notice["data"]["text"].startswith(prefix))
+        payload = json.loads(notice["data"]["text"][len(prefix):])
+        self.assertEqual((payload["run"], payload["status"], payload["timed_out"]),
+                         ("contribution", "tests-timeout", True))
+        self.assertNotIn("diagnostics", payload)
+
+        self.assertIsNone(source_delivery.review_result(self.private, "contribution"))
+        self.assertEqual([item["run"] for item in pending_contributions(self.private)], ["contribution"])
+        candidate = self.private / timed_out["candidate"]
+        sweep_at = max(self.now, candidate.stat().st_mtime) + housekeeping.GRACE_SECONDS
+        upkeep = housekeeping.sweep(self.record, self.private, now=sweep_at)
+        self.assertEqual(upkeep["rooms"], [])
+        self.assertEqual(upkeep["checkouts"], [])
+        self.assertEqual(upkeep["kept"][housekeeping.PENDING_REVIEW], 1)
+        self.assertEqual(upkeep["kept"]["integration checkout still in use"], 1)
+
+        request = original
+        if reassign:
+            self.now = self.outcome(reviewer)["deadline"]
+            self.assertEqual(source_delivery.sweep_expired_reviews(self.record, self.private), 1)
+            self.assertEqual(self.outcome(reviewer)["expiry_reason"], "deadline reached")
+            self.stop(reviewer)
+            request = self.queued_replacement(original)
+            reviewer = "replacement"
+            self.admit(request, reviewer, automatic=True)
+            launch(reviewer)
+
+        with patch("house.integrate.test_sandbox.run", return_value=subprocess.CompletedProcess(command, 0)) as checks:
+            integrated = publish(reviewer, "retry-publish")
+        checks.assert_called_once()
+        self.assertEqual(checks.call_args.args[0], command)
+        self.assertEqual(checks.call_args.kwargs["cwd"].name, integrated["candidate"])
+        self.assertNotEqual(integrated["candidate"], timed_out["candidate"])
+        self.assertEqual((integrated["status"], integrated["review_assignment"]), ("integrated", reviewer))
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), integrated["candidate_head"])
+        self.assertEqual((self.repo / "candidate.txt").read_text(), "Source to review\n")
+        archives = list(path.parent.glob("integration-timeout-*.json"))
+        self.assertEqual([archive.read_bytes() for archive in archives], [retained])
+        self.assertEqual(self.outcome(reviewer)["outcome"], "approved")
+        requests = self.record.read_state()["life"]["requests"]
+        self.assertEqual(requests[request]["status"], "resolved")
+        if reassign:
+            self.assertEqual(requests[original]["status"], "expired")
+            self.assertNotIn("outcome", self.outcome("reviewer"))
+        self.assertEqual(source_delivery.review_result(self.private, "contribution"), integrated)
+        self.assertEqual(pending_contributions(self.private), [])
 
     def test_interrupted_approval_requeues_and_retests_on_advanced_source(self):
         source_delivery.queue_review(self.record, self.private)
