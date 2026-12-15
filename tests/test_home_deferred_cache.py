@@ -71,10 +71,31 @@ class DeferredCacheTests(unittest.TestCase):
         at = state["at"]
         cache = {}
         first = self.cached(state, at, cache)
-        state = dict(state, notes={"unrelated": True})
+        state["life"]["requests"]["closed"] = {"status": "resolved", "review_run": "old"}
+        state["life"]["runs"]["old"] = {"status": "completed", "ended_at": at}
+        state["life"]["runs"]["builder"] = {"status": "active", "task": "ordinary"}
+        state["tasks"]["ordinary"] = {"status": "claimed"}
         with patch.object(source_delivery, "deferred_reviews",
-                          side_effect=AssertionError("stale recompute")):
+                          side_effect=AssertionError("unrelated history forced a scan")):
             self.assertEqual(first, self.cached(state, at, cache))
+            state["life"]["runs"]["builder"].update(status="completed", ended_at=at)
+            state["tasks"]["ordinary"]["status"] = "done"
+            self.assertEqual(first, self.cached(state, at, cache))
+
+    def test_assigned_task_becoming_a_review_invalidates(self):
+        state = self.state()
+        at = state["at"]
+        cache = {}
+        requests = state["life"]["requests"]
+        requests["assign-2"] = {"status": "assigned", "task": "possible-review",
+                                "run": "reviewer-run"}
+        del state["life"]["runs"]["reviewer-run"]["review"]
+        task = state["tasks"]["possible-review"] = {"status": "open"}
+        self.assertEqual({}, self.cached(state, at, cache))
+        task["review_run"] = "target-1"
+        self.assertIn("help-1", self.cached(state, at, cache))
+        task["status"] = "done"
+        self.assertEqual({}, self.cached(state, at, cache))
 
     def test_reassigning_request_run_empties_reviewer(self):
         # The active reviewer reaches target-1 only through the assigned
@@ -206,6 +227,18 @@ class DeferredCacheTests(unittest.TestCase):
             {"status": "completed", "help_request": "help-1", "ended_at": at - 10.0,
              "started_sequence": 3, "resident": "bob"})
         self.assertNotEqual(before, self.signature(state, at))
+
+    def test_retry_time_changes_with_latest_attempt(self):
+        state = self.state()
+        at = state["at"]
+        cache = {}
+        runs = state["life"]["runs"]
+        runs["attempt-1"] = {"status": "completed", "help_request": "help-1", "ended_at": at - 20}
+        runs["attempt-2"] = {"status": "completed", "help_request": "help-1", "ended_at": at - 10}
+        before = self.cached(state, at, cache)["help-1"]["retry_at"]
+        runs["attempt-2"]["ended_at"] += 5
+        after = self.cached(state, at, cache)["help-1"]["retry_at"]
+        self.assertEqual(before + 5, after)
 
     def test_cached_matches_fresh_after_each_change(self):
         mutations = [

@@ -120,14 +120,9 @@ def inspect(record: Record) -> dict:
 
 
 def _deferred_signature(record, state: dict, at: float, evidence_waits: dict) -> str:
-    """Hash every input deferred_reviews reads, so a shared scan never goes stale.
+    """Fingerprint the live inputs to a tick's deferred review decision."""
+    from .source_delivery import review_target
 
-    The projection mirrors the scheduler decision exactly: pending and assigned
-    requests, run status and ordering, run tasks, review targets with deadline
-    outcomes, attempt backoffs, prerequisite pins, reviewer membership, the
-    backoff flag, integration-result files, the main ref and observed evidence
-    waits. Any change that can flip a deferred decision changes this digest.
-    """
     life = state.get("life", {})
     requests = life.get("requests", {})
     runs = life.get("runs", {})
@@ -137,28 +132,30 @@ def _deferred_signature(record, state: dict, at: float, evidence_waits: dict) ->
                if item.get("status") == "pending" and "review_run" in item}
     if not pending:
         return ""  # The empty queue always has the same deferred result.
+
+    assigned = {key: [target, item.get("run")] for key, item in requests.items()
+                if item.get("status") == "assigned" and (target := review_target(item, tasks))}
+    assigned_runs = {run for _, run in assigned.values()}
+    active = {}
     attempts = {}
-    if backoff:
-        for run in runs.values():
-            key = run.get("help_request")
-            if key in pending and run["status"] != "active":
-                count, last_end = attempts.get(key, (0, 0))
-                attempts[key] = (count + 1, max(last_end, run["ended_at"]))
+    for run_id, run in runs.items():
+        if run["status"] == "active":
+            task_target = review_target(run, tasks)
+            if "review" in run or task_target or run_id in assigned_runs:
+                review = run.get("review") or {}
+                deadline = review.get("deadline")
+                active[run_id] = [run.get("started_sequence"), run.get("resident"), run.get("task"),
+                                  task_target, review.get("target"), deadline,
+                                  deadline is not None and at >= deadline,
+                                  "expired_at" in review, "outcome" in review]
+        elif backoff and (key := run.get("help_request")) in pending:
+            count, last_end = attempts.get(key, (0, 0))
+            attempts[key] = (count + 1, max(last_end, run["ended_at"]))
     retry = {}
     for key in pending:
         count, last_end = attempts.get(key, (0, 0))
-        delayed = count >= 2 and at < last_end + 3 * 3600 * (2 ** min(count - 2, 3))
-        retry[key] = [count, delayed]
-
-    def run_projection(run: dict) -> list:
-        review = run.get("review") or {}
-        prerequisite = run.get("source_prerequisite") or {}
-        return [run.get("status"), run.get("started_sequence"), run.get("ended_at"),
-                run.get("help_request"), run.get("task"), run.get("resident"),
-                review.get("target"), review.get("deadline"),
-                at >= review["deadline"] if "deadline" in review else None,
-                "expired_at" not in review, "outcome" not in review,
-                prerequisite.get("run"), prerequisite.get("source")]
+        retry_at = last_end + 3 * 3600 * (2 ** min(count - 2, 3)) if count >= 2 else 0
+        retry[key] = [count, retry_at if at < retry_at else None]
 
     def file_digest(run: str) -> list:
         digests = []
@@ -170,11 +167,16 @@ def _deferred_signature(record, state: dict, at: float, evidence_waits: dict) ->
                 digests.append(None)
         return digests
 
-    # Only pending targets and their prerequisites can affect deferred_reviews.
+    # Pending targets and their direct prerequisites are the only source rooms
+    # and receipts the deferred review check consults.
     pending_targets = set(pending.values())
     prerequisites = {prerequisite["run"] for target in pending_targets
                      if (prerequisite := runs.get(target, {}).get("source_prerequisite"))}
     file_runs = sorted(run for run in pending_targets | prerequisites if run)
+    source_fields = ("status", "resident", "started_sequence", "workspace", "source_head",
+                     "source_prerequisite")
+    sources = {run: [row.get(field) for field in source_fields]
+               for run in file_runs if (row := runs.get(run)) is not None}
     ref_stamp = []
     for name in ("refs/heads/main", "packed-refs"):
         try:
@@ -185,13 +187,11 @@ def _deferred_signature(record, state: dict, at: float, evidence_waits: dict) ->
     projection = {
         "backoff": backoff,
         "migrations": sorted(state.get("maintenance", {}).get("migrations", [])),
-        "requests": {key: [item.get("status"), item.get("review_run"), item.get("run"),
-                           item.get("review_assignment"), item.get("review_deadline"),
-                           item.get("task")]
-                     for key, item in sorted(requests.items())},
-        "runs": {key: run_projection(run) for key, run in sorted(runs.items())},
-        "tasks": {key: [item.get("status"), item.get("review_run")]
-                  for key, item in sorted(tasks.items())},
+        "workspace_layout": state.get("maintenance", {}).get("workspace_layout_sequence"),
+        "pending": pending,
+        "assigned": assigned,
+        "active": active,
+        "sources": sources,
         "residents": sorted(state.get("residents", {})),
         "retry": {key: retry[key] for key in sorted(retry)},
         "files": {run: file_digest(run) for run in file_runs},
