@@ -53,7 +53,7 @@ def window_events(after, through, fetch):
         cursor = end
 
 
-def review_runs(events):
+def review_runs(events, *, include_contribution=False):
     runs = {}
     for event in events:
         data = event["data"]
@@ -76,6 +76,8 @@ def review_runs(events):
         row = runs[run]
         if kind == "review-decided":
             row.update(decision=event["sequence"], decision_outcome=data["outcome"])
+            if include_contribution:
+                row["contribution"] = data["target"]
         elif kind == "run-finish":
             row.update(finish=event["sequence"], elapsed_seconds=data["elapsed_seconds"], usage=data["usage"])
     return list(runs.values())
@@ -104,8 +106,8 @@ def summarize(runs):
     }
 
 
-def measure(after, through, fetch, *, details=False):
-    runs = review_runs(window_events(after, through, fetch))
+def measure(after, through, fetch, *, details=False, include_contribution=False):
+    runs = review_runs(window_events(after, through, fetch), include_contribution=include_contribution)
     by_route = {}
     for run in runs:
         by_route.setdefault(run["route"], []).append(run)
@@ -117,8 +119,10 @@ def measure(after, through, fetch, *, details=False):
         "all": summarize(runs),
         "by_route": {route: summarize(rows) for route, rows in sorted(by_route.items())},
     }
-    if details:
+    if details or include_contribution:
         report["runs"] = runs
+    if include_contribution:
+        report["includes_contribution"] = True
     return report
 
 
@@ -128,9 +132,12 @@ def main():
     parser.add_argument("--after", type=int, required=True, help="exclusive first sequence")
     parser.add_argument("--through", type=int, required=True, help="inclusive observation cutoff")
     parser.add_argument("--details", action="store_true", help="include start, finish and decision sequences per run")
+    parser.add_argument("--include-contribution", action="store_true",
+                        help="include detailed runs and the stopped contribution from each decision")
     args = parser.parse_args()
     try:
-        report = measure(args.after, args.through, lambda after: read_page(args.resident, after), details=args.details)
+        report = measure(args.after, args.through, lambda after: read_page(args.resident, after),
+                         details=args.details, include_contribution=args.include_contribution)
     except (ValueError, KeyError, TypeError, OSError, subprocess.TimeoutExpired) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
     print(json.dumps(report, sort_keys=True, allow_nan=False))

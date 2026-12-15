@@ -31,6 +31,27 @@ class VerificationReviewCompareTests(unittest.TestCase):
             {"elapsed_minutes": -1, "input_tokens": -20}, {}, {},
         ])
 
+    def test_matches_a_contribution_and_keeps_unrelated_costs_unpaired(self):
+        before = report(0, 15, row(1) | {"contribution": "a"}, row(4) | {"contribution": "b"})
+        after = report(16, 30, row(17, seconds=60) | {"contribution": "b"},
+                       row(20, seconds=30) | {"contribution": "c"})
+        result = compare(before | {"includes_contribution": True},
+                         after | {"includes_contribution": True}, 16, by_contribution=True)
+
+        groups = {group["contribution"]: group for group in result["groups"]}
+        self.assertEqual(groups["a"]["median_deltas"], {})
+        self.assertEqual(groups["b"]["median_deltas"], {"elapsed_minutes": -1})
+        self.assertEqual(groups["b"]["decision_sequences"], {"before": [5], "after": [18]})
+        self.assertEqual(groups["c"]["median_deltas"], {})
+
+    def test_refuses_exports_without_contribution_evidence_in_optional_mode(self):
+        before = report(0, 15, row(1))
+        after = report(16, 30) | {"includes_contribution": True}
+        with self.assertRaisesRegex(ValueError, "--include-contribution"):
+            compare(before, after, 16, by_contribution=True)
+        with self.assertRaisesRegex(ValueError, "missing contribution"):
+            compare(before | {"includes_contribution": True}, after, 16, by_contribution=True)
+
     def test_refuses_mixed_windows_and_out_of_window_events(self):
         with self.assertRaisesRegex(ValueError, "straddle"):
             compare(report(0, 16), report(16, 30), 16)

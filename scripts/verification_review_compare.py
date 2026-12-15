@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare detailed verification_review_cost exports by route and decision."""
+"""Compare detailed verification_review_cost exports by route, decision and optionally contribution."""
 
 import argparse
 from collections import defaultdict
@@ -12,7 +12,9 @@ else:
     from verification_review_cost import TOKEN_FIELDS, summarize
 
 
-def cohort(report):
+def cohort(report, *, by_contribution=False):
+    if by_contribution and report.get("includes_contribution") is not True:
+        raise ValueError("comparison by contribution requires exports with --include-contribution")
     low, high = report["after_exclusive"], report["through_inclusive"]
     groups = defaultdict(list)
     starts = set()
@@ -31,21 +33,26 @@ def cohort(report):
             continue
         if not row["decision_outcome"]:
             raise ValueError("missing recorded decision outcome")
-        groups[row["route"], row["decision_outcome"]].append(row)
+        contribution = None
+        if by_contribution:
+            contribution = row.get("contribution")
+            if not isinstance(contribution, str) or not contribution.strip():
+                raise ValueError("missing contribution in recorded decision")
+        groups[row["route"], row["decision_outcome"], contribution].append(row)
     if len(starts) != report["all"]["admitted"]:
         raise ValueError("detailed admissions do not match the export count")
     return groups, excluded
 
 
-def compare(before, after, install):
+def compare(before, after, install, *, by_contribution=False):
     if not (0 <= before["after_exclusive"] < before["through_inclusive"]
             < install <= after["after_exclusive"] < after["through_inclusive"]):
         raise ValueError("observation windows must straddle installation without overlap")
-    baseline, before_excluded = cohort(before)
-    installed, after_excluded = cohort(after)
+    baseline, before_excluded = cohort(before, by_contribution=by_contribution)
+    installed, after_excluded = cohort(after, by_contribution=by_contribution)
     groups = []
-    for route, outcome in sorted(baseline.keys() | installed.keys()):
-        key = route, outcome
+    for key in sorted(baseline.keys() | installed.keys()):
+        route, outcome, contribution = key
         left, right = summarize(baseline[key]), summarize(installed[key])
         deltas = {}
         if left["finished"] and right["finished"]:
@@ -56,16 +63,27 @@ def compare(before, after, install):
                 old, new = left["tokens"][field], right["tokens"][field]
                 if not old["missing"] and not new["missing"]:
                     deltas[field] = new["median"] - old["median"]
-        groups.append({
+        group = {
             "route": route, "decision_outcome": outcome,
             "before": left, "after": right, "median_deltas": deltas,
-        })
+        }
+        if by_contribution:
+            group["contribution"] = contribution
+            group["decision_sequences"] = {
+                "before": [row["decision"] for row in baseline[key]],
+                "after": [row["decision"] for row in installed[key]],
+            }
+        groups.append(group)
+    scope = "Whole-run cost by route and outcome. Receipt use and test time require separate evidence."
+    if by_contribution:
+        scope = ("Whole-run cost by route, outcome and stopped contribution. "
+                 "Exact candidate source, commands, receipt reuse and test time require separate evidence.")
     return {
         "install_sequence": install,
         "before_bounds": [before["after_exclusive"], before["through_inclusive"]],
         "after_bounds": [after["after_exclusive"], after["through_inclusive"]],
         "excluded_unfinished_or_undecided": {"before": before_excluded, "after": after_excluded},
-        "scope": "Whole-run cost by route and outcome. Receipt use and test time require separate evidence.",
+        "scope": scope,
         "groups": groups,
     }
 
@@ -75,11 +93,14 @@ def main():
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("--install-sequence", type=int, required=True)
+    parser.add_argument("--by-contribution", action="store_true",
+                        help="also match by stopped contribution and show the decision sequences")
     args = parser.parse_args()
     try:
         before = json.loads(args.before.read_text(encoding="utf-8"))
         after = json.loads(args.after.read_text(encoding="utf-8"))
-        print(json.dumps(compare(before, after, args.install_sequence), allow_nan=False))
+        result = compare(before, after, args.install_sequence, by_contribution=args.by_contribution)
+        print(json.dumps(result, allow_nan=False))
     except (ValueError, KeyError, TypeError, OSError) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
 
