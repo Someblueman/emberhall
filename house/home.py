@@ -26,9 +26,10 @@ from . import run_transcripts, service_trace
 from .life import (CONTROLLER, NOTES, SLIM_DOOR_WITNESS, waiting_notes, PROBE_SECONDS, latest_run, lived, model_available, open_models, provider_available, requested,
                    quota_rest, return_eligible, unknown_rest, validate_candidate_wake, workload)
 from .record import Record
+from .review_probe_cache import ProbeCache
 from .wake_policy import active_policy, active_prompt
 from .watch import group_members, group_stopped, kill_group
-from .watch_recovery import source_head
+from .watch_recovery import file_identity, source_head
 
 RESULT_PREFIX = "house-home-result-v1 "
 KINDS = ("codex", "opencode", "muse", "agy")
@@ -295,21 +296,43 @@ def provider_shares(state: dict, now: float) -> dict:
     return share
 
 
+_TERMINAL_RECEIPTS = ProbeCache(max_entries=16384, ttl_seconds=300)
+
+
+def _terminal_receipt_stamp(contribution: Path) -> tuple | None:
+    try:
+        return (file_identity(contribution.with_name("integration.json").stat()),
+                file_identity(contribution.stat()))
+    except OSError:
+        return None
+
+
 def pending_contributions(private: Path, *, requests: dict | None = None,
                           skip_unreadable: bool = False) -> list[dict]:
     from .source_delivery import review_result, under_review
     result = []
     for path in sorted(private.glob("*/contribution.json")):
-        if requests is not None and not under_review(requests, path.parent.name):
+        run = path.parent.name
+        if requests is not None and not under_review(requests, run):
+            continue
+        key = (str(private), run)
+        stamp = _terminal_receipt_stamp(path)
+        if stamp is not None and _TERMINAL_RECEIPTS.lookup(key, stamp):
             continue
         try:
             item = json.loads(path.read_text())
-            if review_result(private, path.parent.name) or item.get("status") != "pending-review":
+            if review_result(private, run):
+                # Cache only a terminal result whose receipts stayed unchanged
+                # through validation. Admission and closure still read fresh.
+                if stamp is not None and stamp == _terminal_receipt_stamp(path):
+                    _TERMINAL_RECEIPTS.store(key, stamp)
+                continue
+            if item.get("status") != "pending-review":
                 continue
             commit, paths = item["commit"], item["paths"]
             if skip_unreadable and (not isinstance(paths, list) or not all(isinstance(p, str) for p in paths)):
                 continue
-            result.append({"run": path.parent.name, "commit": commit, "paths": paths})
+            result.append({"run": run, "commit": commit, "paths": paths})
         except (OSError, ValueError, AttributeError, KeyError):
             if not skip_unreadable:
                 raise
