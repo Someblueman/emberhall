@@ -11,7 +11,7 @@ from .personal_queue import _brief_items, _help_items
 
 
 MAX_BYTES = 4096
-SECTIONS = ("choices", "projects", "ready", "checks", "help")
+SECTIONS = ("choices", "projects", "ready", "checks", "help", "gates")
 
 
 def _choices(state: dict, shelf: dict, resident: str) -> list[dict]:
@@ -133,6 +133,56 @@ def _help(state: dict, resident: str) -> list[dict]:
     return rows
 
 
+def _is_available(task: dict, at: float) -> bool:
+    return bool(task.get("ready")) and (
+        task.get("status") == "open"
+        or (task.get("status") == "claimed" and task.get("until", 0) <= at)
+    )
+
+
+def _gates(state: dict, shelf: dict, resident: str, at: float) -> list[dict]:
+    """One row per active project naming its next available window task.
+
+    Intended candidate: among state tasks whose project equals the row
+    project, those available (ready and open or expired with until <= at)
+    and ballot-eligible for the resident, in the same ready-list
+    precedence as _ready (active-project first, then task id). Only that
+    project pool is considered, so unrelated work never becomes the
+    pointer, and a live lease (until > at) is never available so it
+    cannot hide an expired task. When no candidate exists the row
+    reports no-window-task with null window_task/generation so callers do
+    not mistake a live, finished or absent task for available work.
+    """
+    active = set(shelf_model.active_projects(shelf))
+    rows = []
+    for project_key in sorted(active):
+        idea = shelf["projects"][project_key].get("idea", project_key)
+        candidates = [
+            (task_id, task)
+            for task_id, task in state["tasks"].items()
+            if task.get("project") == project_key
+            and _is_available(task, at)
+            and ballot_work.eligible(state, task, resident)
+        ]
+        candidates.sort(key=lambda item: (item[1].get("project") not in active, item[0]))
+        if candidates:
+            task_id, task = candidates[0]
+            rows.append({
+                "id": project_key, "status": "ready",
+                "window_task": task_id, "generation": task.get("generation"),
+                "sequence": state["sequence"], "at": at,
+                "next": shlex.join(["status", "--task", task_id, "--as", resident]),
+            })
+        else:
+            rows.append({
+                "id": project_key, "status": "no-window-task",
+                "window_task": None, "generation": None,
+                "sequence": state["sequence"], "at": at,
+                "next": shlex.join(["status", "--idea", idea, "--slim", "--as", resident]),
+            })
+    return rows
+
+
 def small_status(state: dict, head: str, resident: str, *, section: str = "all",
                  offset: int | None = None, at: float | None = None) -> dict:
     if resident not in state["residents"]:
@@ -149,6 +199,7 @@ def small_status(state: dict, head: str, resident: str, *, section: str = "all",
         "ready": lambda: _ready(state, shelf, resident, at),
         "checks": lambda: _checks(state, resident),
         "help": lambda: _help(state, resident),
+        "gates": lambda: _gates(state, shelf, resident, at),
     }
     names = SECTIONS if section == "all" else (section,)
     start = offset or 0

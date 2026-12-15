@@ -209,6 +209,55 @@ class SmallStatusProjectionTests(unittest.TestCase):
             page = reply["sections"]["ready"]
         self.assertEqual(sorted(set(state["tasks"]) - {"live", "history", "unqueued"}), seen)
 
+    def _gate_state(self, tasks):
+        state = fixture()
+        state["tasks"] = {
+            task_id: task | {"project": "project"} for task_id, task in tasks.items()
+        }
+        return state
+
+    def test_gates_live_claim_cannot_hide_expired_task(self):
+        base = fixture()["tasks"]["ready"] | {"generation": 1}
+        state = self._gate_state({
+            "a-live": base | {"status": "claimed", "owner": "alice", "until": 999},
+            "z-expired": base | {"status": "claimed", "owner": "alice", "until": 10},
+        })
+        reply = small_status(state, HEAD, "bob", section="gates", at=20)
+        row, = reply["sections"]["gates"]["rows"]
+        self.assertEqual("ready", row["status"])
+        self.assertEqual("z-expired", row["window_task"])
+        self.assertEqual(1, row["generation"])
+        self.assertEqual(["status", "--task", "z-expired", "--as", "bob"],
+                         shlex.split(row["next"]))
+
+    def test_gates_expired_project_task_outranks_ordinary_open_work(self):
+        base = fixture()["tasks"]["ready"] | {"generation": 2}
+        state = self._gate_state({
+            "z-expired": base | {"status": "claimed", "owner": "alice", "until": 10},
+        })
+        state["tasks"]["a-ordinary"] = base | {"project": None}
+        reply = small_status(state, HEAD, "bob", section="gates", at=20)
+        row, = reply["sections"]["gates"]["rows"]
+        self.assertEqual("z-expired", row["window_task"])
+        ready_ids = [item["id"] for item in
+                     small_status(state, HEAD, "bob", section="ready", at=20)["sections"]["ready"]["rows"]]
+        self.assertEqual("z-expired", ready_ids[0])
+
+    def test_gates_live_finished_and_absent_return_nulls(self):
+        base = fixture()["tasks"]["ready"] | {"generation": 0}
+        for tasks in (
+            {"a-live": base | {"status": "claimed", "owner": "alice", "until": 999}},
+            {"a-done": base | {"status": "done", "finished_at": 5}},
+            {},
+        ):
+            state = self._gate_state(tasks)
+            row, = small_status(state, HEAD, "bob", section="gates", at=20)["sections"]["gates"]["rows"]
+            self.assertEqual("no-window-task", row["status"])
+            self.assertIsNone(row["window_task"])
+            self.assertIsNone(row["generation"])
+            self.assertEqual(50, row["sequence"])
+            self.assertEqual(20, row["at"])
+
 
 class SmallStatusCommandTests(HouseCase):
     def test_author_hint_matches_the_disposable_journals_vote_count(self):
