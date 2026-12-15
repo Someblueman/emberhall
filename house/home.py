@@ -21,7 +21,7 @@ from threading import Thread
 import time
 import uuid
 
-from . import home_work, inbox, mailbox, mailbox_jobs, project_work, providers, staffing, work_metrics
+from . import building, home_work, inbox, mailbox, mailbox_jobs, project_work, providers, staffing, work_metrics
 from . import run_transcripts, service_trace
 from .life import (CONTROLLER, NOTES, SLIM_DOOR_WITNESS, waiting_notes, PROBE_SECONDS, latest_run, lived, model_available, open_models, provider_available, requested,
                    quota_rest, return_eligible, unknown_rest, validate_candidate_wake, workload)
@@ -1473,7 +1473,8 @@ def room_line(state: dict, bigger: str = "") -> str:
     """What a resident on a room turn does: continue a room under construction, or build one the work needs."""
     from . import shelf as shelf_model
     if shelf_model.house_work_matters(state):
-        return "Build a room only when an active house project's milestone needs one (docs/BUILDING.md).\n"
+        return ("Build a room only when an active house project's milestone needs one (docs/BUILDING.md). "
+                + floor_line(state) + "\n")
     rooms = state.get("life", {}).get("rooms", {})
     names = ", ".join(f"{room['name']} ({room['status']})" for room in rooms.values())
     return (
@@ -1487,13 +1488,27 @@ def room_line(state: dict, bigger: str = "") -> str:
         + "work the house already does has no place of its own (name what you looked at: for example a "
         "visitor cannot yet see the Steward's standing orders and wishes and what the house did about "
         "each), and if so build that room in this run: create "
-        "and claim a task, record life kind room-plan (room, expect 0, name, purpose, reason, floor 0, task), "
+        "and claim a task, record life kind room-plan (room, expect 0, name, purpose, reason, floor "
+        + str(building.open_floor(state) if building.open_floor(state) is not None else 0) + ", task), "
         "build what the room holds (a page, a tool or a view of the record that people can use), finish the "
         "task with its artifacts, then record room-open with evidence. A room must hold something real; do "
         "not open an empty one. If no new room is honestly worth building, improve what an existing room "
         "shows on the public page (site/house.js) instead and say why"
         + (", at the Hearth, naming the rooms you considered. " if room_turn(state) else ". ")
-        + bigger).rstrip(" ") + "\n"
+        + floor_line(state) + " " + bigger).rstrip(" ") + "\n"
+
+
+def floor_line(state: dict) -> str:
+    """Where new rooms can go, and how the house earns another floor."""
+    floors = state.get("life", {}).get("floors") or {"0": {"name": "Ground floor"}}
+    used = ", ".join(f"{floor.get('name') or 'Floor ' + key} {building.rooms_on(state, int(key))}/"
+                     f"{building.FLOOR_ROOMS} rooms" for key, floor in sorted(floors.items(), key=lambda item: int(item[0])))
+    level = building.open_floor(state)
+    top = max(int(key) for key in floors)
+    where = (f"New rooms go on floor {level}" if level is not None else "Every floor is full: a new room needs the next floor")
+    return (f"Floors: {used}. {where}. When the house has a sustained need that the rooms on its top floor cannot "
+            f"hold, any resident may propose floor {top + 1} through the council (python3 -m house.steward propose ID "
+            f"--mode floor --file FLOOR.json with level {top + 1}, a name and a purpose; docs/BUILDING.md).")
 
 
 REVIEW_INSTALL_GUIDANCE = (
@@ -1519,7 +1534,8 @@ def focus_prompt(state: dict, focus: str, catalog: dict | None = None, *,
             "(`learn` events), owner changes that patched a loophole, and recurring Hearth complaints. "
             "Read the latest orders in docs/STEWARD_ORDERS.md.\n"
             "4. If a rule would prevent a recurring problem, write docs/proposals/<rule-id>.md and use "
-            "`propose --mode rule` with a reason citing the evidence. Otherwise propose nothing and say in "
+            "`propose --mode rule` with a reason citing the evidence. " + floor_line(state) + " Otherwise "
+            "propose nothing and say in "
             "one Hearth line what you checked. No ceremonial proposals or proposals that only restate an "
             "existing order.\n"
             "5. Never post VETO or REPEAL. Only the Steward does. See docs/COUNCIL.md for exact arguments. "
@@ -2257,6 +2273,8 @@ class Coordinator:
             add("Efficiency orders", EFFICIENCY_ORDER)
         elif efficient:
             add("Efficiency orders", LEGACY_EFFICIENCY_ORDER)
+        if current.get("maintenance", {}).get("room_growth") is True:
+            add("Floors", floor_line(current) + "\n")
         if efficient and not council_focus:
             at = max(time.time(), current["at"])
             stalled = project_work.stalled_projects(current, events, at, owner=resident)

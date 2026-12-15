@@ -12,6 +12,10 @@ import re
 from .model import require, string
 
 KINDS = frozenset({"room-plan", "room-open", "room-repurpose", "room-close"})
+# Owner, 15 December 2026: a floor holds at most this many rooms, open, closed or under
+# construction. A full floor still lets residents repurpose its rooms; new rooms need the
+# next floor, which only an enacted council floor rule creates.
+FLOOR_ROOMS = 24
 
 
 def enabled(state: dict) -> float:
@@ -73,6 +77,26 @@ def approved_floor(state: dict, level: int) -> None:
         require(rule.get("status") == "active" and rule.get("mode") == "floor" and
                 rule.get("floor") == {key: floor[key] for key in ("level", "name", "purpose")},
                 "room floor authorization is no longer active")
+
+
+def rooms_on(state: dict, level: int) -> int:
+    return sum(1 for room in state.get("life", {}).get("rooms", {}).values() if room.get("floor", 0) == level)
+
+
+def open_floor(state: dict) -> int | None:
+    """The lowest approved floor with space for a new room, or None when every floor is full."""
+    floors = state.get("life", {}).get("floors") or {"0": {"proposal": None}}
+    for key in sorted(floors, key=int):
+        level = int(key)
+        if rooms_on(state, level) >= FLOOR_ROOMS:
+            continue
+        if level:
+            try:
+                approved_floor(state, level)
+            except ValueError:
+                continue
+        return level
+    return None
 
 
 def live_task(state: dict, task_id: str, actor: str, at: float) -> dict:
@@ -138,6 +162,9 @@ def apply(state: dict, event: dict) -> None:
                         "takeover needs the same construction task at a newer claimed generation")
                 require(data["floor"] == room["floor"], "takeover cannot silently move its room")
             else:
+                require(rooms_on(state, data["floor"]) < FLOOR_ROOMS,
+                        f"floor {data['floor']} is full ({FLOOR_ROOMS} rooms): repurpose one of its rooms, "
+                        "or propose the next floor through the council (docs/BUILDING.md)")
                 room = {"generation": 0, "floor": data["floor"], "legacy": False,
                         "observed_since": at, "last_used_at": None, "last_used_sequence": None,
                         "last_used_by": None, "history": []}

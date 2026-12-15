@@ -76,6 +76,26 @@ class RoomTurnTests(unittest.TestCase):
         self.assertNotIn("visitor", line)
 
 
+class FloorLineTests(unittest.TestCase):
+    def test_room_lines_say_how_full_each_floor_is_and_how_to_earn_the_next(self):
+        current = state(True)
+        current["life"]["rooms"] = {f"room-{index}": {"name": f"Room {index}", "status": "open", "floor": 0,
+                                                       "opened_at": 100.0} for index in range(23)}
+        line = home.room_line(current)
+        self.assertIn("Ground floor 23/24 rooms", line)
+        self.assertIn("New rooms go on floor 0", line)
+        self.assertIn("propose floor 1 through the council", line)
+        self.assertIn("--mode floor", line)
+        current["life"]["rooms"]["room-23"] = {"name": "Room 23", "status": "closed", "floor": 0}
+        line = home.room_line(current)
+        self.assertIn("Every floor is full", line)
+        self.assertIn("floor 0, task", line)
+        current["maintenance"]["migrations"][shelf.HOUSE_WORK_MATTERS] = {"at": 2}
+        line = home.room_line(current)
+        self.assertIn("only when an active house project's milestone needs one", line)
+        self.assertIn("Every floor is full", line)
+
+
 class CouncilTurnTests(unittest.TestCase):
     def setUp(self):
         self.state = state(True)
