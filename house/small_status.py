@@ -108,7 +108,7 @@ def _ready(state: dict, shelf: dict, resident: str, at: float) -> list[dict]:
         rows.append({
             "id": key, "work": label(task.get("plain") or task["title"], 72),
             "generation": generation, "owner": task["owner"],
-            "next": shlex.join(["lens", f"--task={key}"]),
+            "next": shlex.join(["status", "--task", key, "--as", resident]),
         })
     return rows
 
@@ -125,7 +125,7 @@ def _help(state: dict, resident: str) -> list[dict]:
     rows = []
     for item in items:
         if "task" in item:
-            follow = ["lens", f'--task={item["task"]}']
+            follow = ["status", "--task", item["task"], "--as", resident]
         else:
             follow = ["status", "--queue", "--as", resident]
         rows.append({"id": item["id"], "status": item["status"], "reason": label(item["reason"], 72),
@@ -177,7 +177,7 @@ def small_status(state: dict, head: str, resident: str, *, section: str = "all",
             page["remaining"] -= 1
             if len(json.dumps(result, indent=2).encode("utf-8")) + 1 > MAX_BYTES:
                 if section == "ready" and index == 0:
-                    # The lens command can repeat a historically valid long task ID.
+                    # The status --task command can repeat a historically valid long task ID.
                     page["rows"][0] = {key: row[key] for key in ("id", "generation", "owner")}
                     if len(json.dumps(result, indent=2).encode("utf-8")) + 1 <= MAX_BYTES:
                         continue

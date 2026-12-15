@@ -1,9 +1,12 @@
 """Current task pages and finished-task lookup through the CLI and fixed mailbox."""
 import hashlib
 import json
-from unittest.mock import patch
+import shlex
+from unittest.mock import Mock, patch
 
-from house.work_status import task_page
+from house.__main__ import run
+from house.mailbox import parse, submit
+from house.work_status import task_detail, task_page
 from tests.support import HouseCase
 from tests.test_mailbox import MailboxCase
 
@@ -112,6 +115,101 @@ class WorkStatusTests(HouseCase):
                          success=False)
         self.assertIn("known resident", error)
         self.assertEqual(self.record.read(), before)
+
+    def test_single_task_lookup_reads_open_claimed_finished_and_withdrawn_without_secrets(self):
+        self.offer("open-ready", ready=True)
+        self.offer("unqueued")
+        self.offer("held")
+        self.record.append("claim", "bob", {"task": "held", "expect": 0,
+            "token": "secret-held-token", "seconds": 60})
+        self.offer("finished", ready=True)
+        self.record.append("claim", "alice", {"task": "finished", "expect": 0,
+            "token": "secret-done-token", "seconds": 60})
+        body = b"immutable artifact payload bytes"
+        (self.repo / "proof.txt").write_bytes(body)
+        self.cli("finish", "finished", "--as", "alice", "--token", "secret-done-token",
+                 "--result", "Verified finish summary", "--artifact", "proof.txt")
+        before = self.record.read()
+        state, _, head = before
+
+        open_reply = self.cli("status", "--task", "open-ready", "--as", "alice")
+        self.assertEqual(open_reply["task_id"], "open-ready")
+        self.assertEqual(open_reply["source"]["journal_head"], head)
+        self.assertEqual(open_reply["source"]["sequence"], state["sequence"])
+        self.assertEqual(open_reply["task"]["description"], state["tasks"]["open-ready"]["description"])
+        self.assertEqual((open_reply["task"]["status"], open_reply["task"]["generation"],
+                          open_reply["task"]["available"]), ("open", 0, True))
+        self.assertEqual(shlex.split(open_reply["history"]), ["lens", "--task=open-ready"])
+
+        unqueued = self.cli("status", "--task", "unqueued")
+        self.assertEqual((unqueued["task"]["status"], unqueued["task"]["available"]), ("open", True))
+
+        expiry = state["tasks"]["held"]["until"]
+        with patch("house.work_status.time.time", return_value=expiry - 1):
+            held_live = task_detail(state, head, "held")
+        self.assertEqual((held_live["task"]["status"], held_live["task"]["owner"],
+                          held_live["task"]["generation"], held_live["task"]["available"]),
+                         ("claimed", "bob", 1, False))
+        self.assertNotIn("secret-held-token", json.dumps(held_live))
+        self.assertNotIn("token", held_live["task"])
+        self.assertNotIn("used_tokens", held_live["task"])
+        with patch("house.work_status.time.time", return_value=expiry):
+            held_expired = task_detail(state, head, "held")
+        self.assertTrue(held_expired["task"]["available"])
+
+        done_reply = self.cli("status", "--task", "finished", "--as", "bob")
+        self.assertEqual((done_reply["task"]["status"], done_reply["task"]["available"]), ("done", False))
+        self.assertEqual(done_reply["task"]["result"], "Verified finish summary")
+        self.assertEqual(done_reply["task"]["finished_at"], state["tasks"]["finished"]["finished_at"])
+        self.assertEqual(done_reply["task"]["artifacts"],
+                         {"proof.txt": {"sha256": hashlib.sha256(body).hexdigest()}})
+        self.assertNotIn("immutable artifact payload bytes", json.dumps(done_reply))
+        self.assertNotIn("secret-done-token", json.dumps(done_reply))
+
+        withdrawn_state = dict(state, tasks=dict(state["tasks"], dropped={
+            "title": "Dropped", "description": "Replaced", "status": "withdrawn",
+            "generation": 1, "owner": None, "until": 0, "token": None, "used_tokens": [],
+            "ready": False, "withdrawal_reason": "Duplicate", "withdrawn_by": "alice",
+        }))
+        dropped = task_detail(withdrawn_state, head, "dropped")
+        self.assertEqual((dropped["task"]["status"], dropped["task"]["available"],
+                          dropped["task"]["withdrawal_reason"], dropped["task"]["withdrawn_by"]),
+                         ("withdrawn", False, "Duplicate", "alice"))
+
+        self.assertIn("unknown task", self.cli("status", "--task", "missing", success=False))
+        self.assertIn("needs a task ID", self.cli("status", "--task", "   ", success=False))
+        self.assertIn("known resident", self.cli("status", "--task", "open-ready", "--as", "ghost", success=False))
+        self.assertEqual(self.record.read(), before)
+
+    def test_single_task_lookup_uses_one_state_read_and_rejects_mixed_options(self):
+        self.offer("open-ready", ready=True)
+        state, _, head = self.record.read()
+        record = Mock(root=self.repo.resolve())
+        record.ref.return_value = head
+        record.read_state.return_value = state
+        args = parse(["status", "--task", "open-ready", "--as", "alice"], self.repo, self.repo, "alice")
+        reply = run(args, record=record)
+        self.assertEqual(reply["task_id"], "open-ready")
+        record.read_state.assert_called_once_with()
+        record.read.assert_not_called()
+        record.read_page.assert_not_called()
+
+        query = ("status", "--task", "open-ready")
+        for options in (("--tasks",), ("--queue", "--as", "alice"), ("--shelf",), ("--snapshot",),
+                        ("--wake-backlog", "0", "--as", "alice"), ("--idea", "example", "--as", "alice"),
+                        ("--since", "0"), ("--base-at", "0"), ("--base-sha256", "example"),
+                        ("--limit", "1"), ("--offset", "0"), ("--after", "example"),
+                        ("--scale", "house"), ("--standing", "project"),
+                        ("--finished-task", "example"), ("--now", "--as", "alice"),
+                        ("--help-inbox",), ("--morning-round", "--as", "alice"),
+                        ("--house-focus", "--as", "alice"),
+                        ("--review-clock", "0", "--as", "alice"), ("--slim",), ("--raw",)):
+            with self.subTest(options=options):
+                self.cli(*query, *options, success=False)
+                with patch("house.mailbox.exchange") as exchange:
+                    with self.assertRaises(ValueError):
+                        submit(self.repo, "alice", [*query, *options])
+                    exchange.assert_not_called()
 
     def test_tasks_id_prefix_rejected_with_unrelated_modes(self):
         self.offer("apple", ready=True)
@@ -299,4 +397,25 @@ class WorkStatusMailboxTests(MailboxCase):
 
         miss = self.call("status", "--finished-task", "balloon folding patterns", "--as", self.resident)
         self.assertEqual(miss["candidates"], [])
+        self.assertEqual(self.record.read(), before)
+
+    def test_fixed_client_single_task_lookup_reads_without_history_job_or_cursor_change(self):
+        self.arrive()
+        self.call("task", "direct-open", "--as", self.resident, "--title", "Direct lookup",
+                  "--description", "Own only sample.txt", "--ready")
+        self.call("task", "direct-unqueued", "--as", self.resident, "--title", "Unqueued lookup",
+                  "--description", "Own only other.txt")
+        self.call("claim", "direct-unqueued", "--as", self.resident, "--expect", "0",
+                  "--token", "mailbox-secret-token", "--seconds", "60")
+        before = self.record.read()
+        with patch("house.mailbox_jobs.enqueue") as enqueue:
+            with_as = self.call("status", "--task", "direct-open", "--as", self.resident)
+            without_as = self.call("status", "--task", "direct-open")
+            claimed = self.call("status", "--task", "direct-unqueued", "--as", self.resident)
+        enqueue.assert_not_called()
+        self.assertEqual(with_as["task"], without_as["task"])
+        self.assertEqual(with_as["task"]["description"], "Own only sample.txt")
+        self.assertTrue(with_as["task"]["available"])
+        self.assertFalse(claimed["task"]["available"])
+        self.assertNotIn("mailbox-secret-token", json.dumps(claimed))
         self.assertEqual(self.record.read(), before)

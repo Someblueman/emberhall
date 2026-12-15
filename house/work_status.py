@@ -1,7 +1,43 @@
-"""A read-only task queue page, separate from the full historical briefing."""
+"""Read-only task queue and single-task views from verified journal state."""
 from __future__ import annotations
 
+import shlex
 import time
+
+
+def task_detail(state: dict, head: str, task_id: str) -> dict:
+    if not isinstance(task_id, str) or not task_id.strip():
+        raise ValueError("status --task needs a task ID")
+    task = state["tasks"].get(task_id)
+    if task is None:
+        raise ValueError(f"unknown task: {task_id}")
+    at = time.time()
+    fields = ("title", "plain", "description", "status", "generation", "owner", "until",
+              "ready", "project", "ballot_choice", "helper", "review_run",
+              "claim_sequence", "finished_at", "result", "withdrawal_reason", "withdrawn_by")
+    detail = {key: task[key] for key in fields if key in task}
+    detail["available"] = (task["status"] == "open"
+                           or (task["status"] == "claimed" and task["until"] <= at))
+    if "artifacts" in task:
+        detail["artifacts"] = {
+            name: {"sha256": value["sha256"]} for name, value in task["artifacts"].items()
+        }
+    return {
+        "house_id": state["house_id"],
+        "name": state["name"],
+        "source": {"journal_head": head, "sequence": state["sequence"], "as_of": at},
+        "task_id": task_id,
+        "task": detail,
+        "history": shlex.join(["lens", f"--task={task_id}"]),
+        "limitations": [
+            "Read-only projection from verified state: does not scan full history, acknowledge "
+            "events, reserve work or change a claim.",
+            "Available describes the lease at as_of, not a stopped process or permission to edit; "
+            "inspect ownership and claim the current generation before working.",
+            "Claim tokens, used tokens and inline artifact payloads are omitted; use history for "
+            "event-by-event records.",
+        ],
+    }
 
 
 def task_page(state: dict, head: str, *, limit: int, offset: int, id_prefix: str | None = None) -> dict:
