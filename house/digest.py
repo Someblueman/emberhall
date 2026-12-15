@@ -274,12 +274,17 @@ def build_digest(
     payloads: list[Any],
     *,
     wake_snapshot: dict[str, Any] | None = None,
+    brief: bool = False,
 ) -> dict[str, Any]:
     """Build a structured offline digest from one or more journal/read JSON payloads.
 
     Offline callers pass only ``payloads`` and receive a pure projection of those
     payloads with no journal or caller-frame inspection. Live CLI/mailbox callers
     pass an explicit ``wake_snapshot`` built at the same verified journal head.
+
+    With ``brief=True`` the reply stays compact: one short line per event in
+    ``groups``, possible failures by sequence in ``flagged_sequences``, and no
+    wake sections. The standard reply keeps its existing fields.
     """
     events, cursor = _extract_events_and_meta(payloads)
 
@@ -325,16 +330,27 @@ def build_digest(
     if cursor["gaps"]:
         limitations.append(f"Sequence gaps detected in supplied events: {cursor['gaps']}.")
 
-    result: dict[str, Any] = {
-        "cursor": cursor,
+    groups = {
         "claims_and_tasks": claims_and_tasks,
         "project_choices": project_choices,
         "corrections": corrections,
         "lessons_and_reviews": lessons_and_reviews,
-        "errors_and_failures": errors_and_failures,
         "statements": statements,
         "telemetry": telemetry_items,
         "other_operations": other_operations,
+    }
+    if brief:
+        return {
+            "cursor": cursor,
+            "groups": {name: [_brief_item(item) for item in items]
+                       for name, items in groups.items() if items},
+            "flagged_sequences": [item["sequence"] for item in errors_and_failures],
+            "limitations": limitations,
+        }
+    result: dict[str, Any] = {
+        "cursor": cursor,
+        **groups,
+        "errors_and_failures": errors_and_failures,
         "limitations": limitations,
     }
     if wake_snapshot is not None:
@@ -490,6 +506,16 @@ def _slim_detail(detail: str, sequence: int) -> str:
         return flat
     clipped = flat[:SLIM_DETAIL_LIMIT].rstrip()
     return f"{clipped}... (+more; read --full {sequence})"
+
+
+def _brief_item(item: dict[str, Any]) -> str:
+    """One short line per event for a compact digest, starting with its sequence."""
+    parts = [str(item["sequence"]), str(item["op"]), str(item["actor"])]
+    header_keys = {"sequence", "op", "actor", "id", "detail"}
+    parts.extend(f"{key}={value}" for key, value in item.items() if key not in header_keys)
+    if item.get("detail"):
+        parts.append(" ".join(item["detail"].split()))
+    return " | ".join(parts)
 
 
 def slim_lines(payload: Any) -> dict[str, Any]:
