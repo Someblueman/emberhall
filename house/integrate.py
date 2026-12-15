@@ -793,14 +793,33 @@ def _is_authoritative_evidence_filename(filename: str) -> bool:
     return lowered in _AUTHORITATIVE_EVIDENCE_MARKERS or lowered.startswith("owner-")
 
 
+_RELAXED_POLICY_TERMS = (
+    "owner-", "objective", "addition", "authorization", "scope", "steering",
+    "charter", "ratification", "authority", "policy", "rules", "instruction",
+    "proposal", "approval",
+)
+
+
+def _is_relaxed_authoritative_filename(filename: str) -> bool:
+    if _is_authoritative_evidence_filename(filename):
+        return True
+    lowered = filename.lower()
+    return any(term in lowered for term in _RELAXED_POLICY_TERMS)
+
+
 def _is_new_evidence_note_path(path: str) -> bool:
     if not re.fullmatch(r"evidence/(?:[A-Za-z0-9][A-Za-z0-9._-]*/)+[A-Za-z0-9][A-Za-z0-9._-]*\.md", path):
         return False
     category = path.split("/", 2)[1]
     filename = path.rsplit("/", 1)[-1]
+    if category == "native-residents":
+        return (
+            not re.fullmatch(r"choice-[0-9]+", category)
+            and not _is_authoritative_evidence_filename(filename)
+        )
     return (
         not re.fullmatch(r"choice-[0-9]+", category)
-        and not _is_authoritative_evidence_filename(filename)
+        and not _is_relaxed_authoritative_filename(filename)
     )
 
 
@@ -810,8 +829,10 @@ def _has_authoritative_evidence_marker(candidate: Path, base: str, category: str
          "--", f"evidence/{category}"],
         cwd=candidate, capture_output=True, check=True, timeout=30,
     ).stdout
+    matcher = (_is_authoritative_evidence_filename if category == "native-residents"
+               else _is_relaxed_authoritative_filename)
     return any(
-        _is_authoritative_evidence_filename(
+        matcher(
             name.rsplit(b"/", 1)[-1].decode("utf-8", errors="ignore"))
         for name in output.split(b"\0") if name
     )
