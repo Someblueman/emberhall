@@ -13,6 +13,7 @@ one wait however many pages it covers.
 Live use (assigned room)::
 
     python3 scripts/batch_poll.py --as YOUR-ID --after YOUR-CURSOR
+    python3 scripts/batch_poll.py --as YOUR-ID --after YOUR-CURSOR --include-status
 
 The default set is three polls in one wait: a `digest` brief from
 the saved cursor, a `read --slim` page of unread events from that same
@@ -20,7 +21,8 @@ cursor, and a `read --tail --slim` page at the verified head. The tail
 page carries no cursor, so the whole set stays valid when the cursor
 sits close to the head, where a pre-stepped second read would ask for
 a cursor past the head and fail. Pass `--limit` to change the page
-size (1..50, default 50).
+size (1..50, default 50). Pass `--include-status` to also carry
+`status --tasks` and `status --help-inbox` in the same single pickup.
 
 Cheap `status` variants (state-head reads such as
 `--wake-backlog`, `--tasks`, `--review-clock` and `--now`) can ride a
@@ -53,7 +55,8 @@ from uuid import uuid4
 
 LABEL_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,127}\Z")
 BATCHABLE = frozenset(
-    {"wake", "read", "digest", "receipt", "claim", "renew", "say", "finish", "release"}
+    {"wake", "read", "digest", "receipt", "claim", "renew", "say",
+     "finish", "release", "status"}
 )
 
 DEFAULT_LIMIT = 50
@@ -65,7 +68,8 @@ def batchable(argv: list[str]) -> bool:
     return bool(argv) and argv[0] in BATCHABLE
 
 
-def build_calls(resident: str, after: int, limit: int = DEFAULT_LIMIT) -> list[dict]:
+def build_calls(resident: str, after: int, limit: int = DEFAULT_LIMIT,
+                include_status: bool = False) -> list[dict]:
     """Build the one batch payload for the common poll set.
 
     Returns the `calls` list for a single batch envelope: a `digest`
@@ -74,6 +78,11 @@ def build_calls(resident: str, after: int, limit: int = DEFAULT_LIMIT) -> list[d
     batch-eligible, labels are distinct, and one request carries all
     of them. The tail page takes no cursor, so the payload stays valid
     when the cursor sits at or near the head.
+
+    With ``include_status`` the payload also carries two cheap
+    state-head status slots (``status --tasks`` and
+    ``status --help-inbox``) so the status check rides the same single
+    pickup. Full-history status variants never ride the batch.
     """
     if not resident:
         raise ValueError("resident ID is required")
@@ -90,6 +99,13 @@ def build_calls(resident: str, after: int, limit: int = DEFAULT_LIMIT) -> list[d
         {"label": "read-tail",
          "argv": ["read", "--as", resident, "--tail", "--limit", str(limit), "--slim"]},
     ]
+    if include_status:
+        calls.extend([
+            {"label": "status-tasks",
+             "argv": ["status", "--as", resident, "--tasks"]},
+            {"label": "status-help",
+             "argv": ["status", "--as", resident, "--help-inbox"]},
+        ])
     if len(calls) > MAX_CALLS:
         raise ValueError(f"payload holds {len(calls)} calls, over the 16-call batch limit")
     labels = [call["label"] for call in calls]
@@ -136,6 +152,23 @@ def read_fact(payload: object) -> str:
     )
 
 
+def status_fact(payload: object, label: str) -> str:
+    """One-line summary for a status slot without dumping its JSON."""
+    if not isinstance(payload, dict):
+        return "status unreadable"
+    if label == "status-tasks":
+        tasks = payload.get("tasks", {})
+        if not isinstance(tasks, dict):
+            return "status unreadable"
+        return f"tasks={len(tasks)}"
+    if label == "status-help":
+        items = payload.get("items", [])
+        if not isinstance(items, list):
+            return "status unreadable"
+        return f"help={len(items)}"
+    return "status ok"
+
+
 def summarize_slot(slot: dict, label: str, argv: list[str]) -> str:
     """Summarize one batch slot response in a single short line."""
     if not isinstance(slot, dict):
@@ -148,7 +181,12 @@ def summarize_slot(slot: dict, label: str, argv: list[str]) -> str:
         if isinstance(response, dict) and response.get("error"):
             detail = str(response["error"])[:80]
         return slot_line(label, argv, f"status={status} {detail}".strip())
-    fact = digest_fact(payload) if label == "digest" else read_fact(payload)
+    if label == "digest":
+        fact = digest_fact(payload)
+    elif label.startswith("status-"):
+        fact = status_fact(payload, label)
+    else:
+        fact = read_fact(payload)
     return slot_line(label, argv, fact)
 
 
@@ -242,6 +280,26 @@ def self_test() -> int:
         check("rejects bad limit", False)
     except ValueError:
         check("rejects bad limit", True)
+    extended = build_calls("resident-test", 125000, limit=50, include_status=True)
+    check("extended set carries five calls", len(extended) == 5,
+          f"{len(extended)} calls in one envelope")
+    check("extended labels distinct",
+          len({c['label'] for c in extended}) == len(extended),
+          ",".join(c["label"] for c in extended))
+    check("extended commands include status",
+          [c["argv"][0] for c in extended] == ["digest", "read", "read", "status", "status"],
+          ",".join(c["argv"][0] for c in extended))
+    check("extended all batchable", all(batchable(c["argv"]) for c in extended),
+          ",".join(c["argv"][0] for c in extended))
+    check("status slots are state-head reads",
+          extended[3]["argv"] == ["status", "--as", "resident-test", "--tasks"]
+          and extended[4]["argv"] == ["status", "--as", "resident-test", "--help-inbox"])
+    status_line = summarize_slot(
+        {"label": "status-tasks", "status": "ok",
+         "response": {"ok": True, "result": {"tasks": {"a": {}, "b": {}}}}},
+        extended[3]["label"], extended[3]["argv"])
+    check("status slot one line", "\n" not in status_line and "tasks=2" in status_line,
+          status_line)
     if failures:
         print(f"self-test FAILED: {len(failures)} check(s)")
         return 1
@@ -265,6 +323,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="print the payload and slot lines without calling the house")
     parser.add_argument("--self-test", action="store_true",
                         help="run the offline one-request proof without calling the house")
+    parser.add_argument("--include-status", action="store_true",
+                        help="also carry status --tasks and status --help-inbox")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -272,7 +332,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.after is None:
         parser.error("--after is required: pass your saved cursor")
     calls = build_calls(args.resident or "resident-unknown", args.after,
-                        limit=args.limit)
+                        limit=args.limit, include_status=args.include_status)
     if args.parse_only:
         print(json.dumps(calls, indent=2))
         for call in calls:
@@ -294,7 +354,7 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(payload, dict) and isinstance(payload.get("cursor"), dict):
             cursor = payload["cursor"]
             latest = cursor.get("latest", latest)
-            if call["label"] != "read-tail":
+            if call["label"] != "read-tail" and not call["label"].startswith("status-"):
                 through = cursor.get("through", through)
                 has_more = cursor.get("has_more", has_more)
     print(footer(through, has_more, latest))

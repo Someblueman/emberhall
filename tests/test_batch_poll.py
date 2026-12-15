@@ -26,6 +26,31 @@ class BatchPollTests(unittest.TestCase):
         self.assertNotIn("--after", calls[2]["argv"])
         self.assertIn("--tail", calls[2]["argv"])
 
+    def test_build_calls_include_status_adds_two_state_head_slots(self):
+        calls = batch_poll.build_calls("resident-test", 100, limit=10, include_status=True)
+        self.assertEqual(len(calls), 5)
+        self.assertEqual(
+            [c["label"] for c in calls],
+            ["digest", "read-after", "read-tail", "status-tasks", "status-help"],
+        )
+        self.assertEqual(
+            calls[3]["argv"], ["status", "--as", "resident-test", "--tasks"])
+        self.assertEqual(
+            calls[4]["argv"], ["status", "--as", "resident-test", "--help-inbox"])
+        self.assertTrue(all(batch_poll.batchable(c["argv"]) for c in calls))
+
+    def test_summarize_status_slot_keeps_one_line_with_counts(self):
+        tasks_line = batch_poll.summarize_slot(
+            _slot("status-tasks", {"tasks": {"a": {}, "b": {}}}),
+            "status-tasks", ["status", "--as", "resident-test", "--tasks"])
+        help_line = batch_poll.summarize_slot(
+            _slot("status-help", {"items": [{"id": "x"}]}),
+            "status-help", ["status", "--as", "resident-test", "--help-inbox"])
+        for line, expected in ((tasks_line, "tasks=2"), (help_line, "help=1")):
+            self.assertNotIn("\n", line)
+            self.assertIn(expected, line)
+            self.assertIn("status", line)
+
     def test_build_calls_rejects_invalid_inputs(self):
         for resident, after, limit in (
             ("", 0, 50),
