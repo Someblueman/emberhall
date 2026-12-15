@@ -754,6 +754,33 @@ class EvidenceProsePlanTests(unittest.TestCase):
                 self.assertEqual(check_plan(self.repo, self.base, head), foundation)
                 git(self.repo, "reset", "--hard", self.base)
 
+    def test_new_note_beside_daughter_charter_in_seed_trial_plans_foundation(self):
+        from house.integrate import check_plan
+        from house.testrun import SUITE_ARGS
+
+        foundation = ("foundation", [[sys.executable, *SUITE_ARGS]])
+        self.write_note("evidence/seed-trial/daughter-charter.md", "Reedbank founding charter.\n")
+        self.base = self.commit("add seed-trial charter")
+        self.write_note("evidence/seed-trial/ordinary-note.md", "Ordinary note beside charter.\n")
+        head = self.commit("add seed-trial ordinary note")
+        self.assertEqual(check_plan(self.repo, self.base, head), foundation)
+
+    def test_relaxed_marker_filename_outside_native_residents_plans_foundation(self):
+        from house.integrate import check_plan
+        from house.testrun import SUITE_ARGS
+
+        foundation = ("foundation", [[sys.executable, *SUITE_ARGS]])
+        for path in (
+            "evidence/ordinary-category/charter-notes.md",
+            "evidence/ordinary-category/policy-notes.md",
+            "evidence/ordinary-category/owner-notes.md",
+        ):
+            with self.subTest(path=path):
+                self.write_note(path, "Relaxed marker addition.\n")
+                head = self.commit(f"add relaxed marker {path}")
+                self.assertEqual(check_plan(self.repo, self.base, head), foundation)
+                git(self.repo, "reset", "--hard", self.base)
+
     def test_native_residents_prose_addition_still_validates_content(self):
         from house.integrate import check_plan
 
