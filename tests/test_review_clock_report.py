@@ -163,5 +163,110 @@ class ReviewClockReportTests(unittest.TestCase):
         self.assertIn("NoneType", proc.stderr)
 
 
+def _hold_state():
+    """60 first assignments: original 30 (seq 1-30) plus later 30 (seq 31-60).
+
+    The first original request is decided only on a later reassignment
+    (seq 61), so a bound on first assignment must still count it decided.
+    """
+    state = {"at": 100 * HOUR, "sequence": 200, "tasks": {}, "life": {"requests": {}, "runs": {}}}
+    requests = state["life"]["requests"]
+    for idx in range(30):
+        seq = idx + 1
+        key = f"orig-{seq:02d}"
+        if seq == 1:
+            requests[key] = {
+                "review_run": f"builder-{key}",
+                "status": "resolved",
+                "resolved_at": 90 * HOUR,
+            }
+            state["life"]["runs"][f"rev-{seq}"] = {
+                "help_request": key,
+                "started_sequence": seq,
+                "started_at": 5 * HOUR,
+                "review": {"target": f"builder-{key}", "deadline": 6 * HOUR},
+            }
+            state["life"]["runs"]["rev-reassign"] = {
+                "help_request": key,
+                "started_sequence": 61,
+                "started_at": 85 * HOUR,
+                "review": {"target": f"builder-{key}", "outcome": "approved", "decided_at": 90 * HOUR},
+            }
+        else:
+            requests[key] = {"review_run": f"builder-{key}", "status": "assigned"}
+            state["life"]["runs"][f"rev-{seq}"] = {
+                "help_request": key,
+                "started_sequence": seq,
+                "started_at": 5 * HOUR,
+                "review": {"target": f"builder-{key}", "deadline": 200 * HOUR},
+            }
+    for idx in range(30):
+        seq = 31 + idx
+        key = f"later-{seq:02d}"
+        requests[key] = {"review_run": f"builder-{key}", "status": "assigned"}
+        state["life"]["runs"][f"rev-{seq}"] = {
+            "help_request": key,
+            "started_sequence": seq,
+            "started_at": 5 * HOUR,
+            "review": {"target": f"builder-{key}", "deadline": 200 * HOUR},
+        }
+    return state
+
+
+class HoldAfterCohortTests(unittest.TestCase):
+    def test_rolling_window_replaces_original_thirty(self):
+        state = _hold_state()
+        rolling = build_report(state)
+        self.assertEqual(rolling["total"], 30)
+        self.assertEqual((rolling["decided"], rolling["pending"]), (0, 30))
+        keys = [row["request"] for row in rolling["window"]]
+        self.assertEqual(keys[0], "later-31")
+        self.assertEqual(keys[-1], "later-60")
+        self.assertNotIn("orig-01", keys)
+        self.assertIsNone(rolling["until_sequence"])
+        self.assertEqual(rolling["exactly_once"]["total"], 30)
+        self.assertEqual((rolling["exactly_once"]["settled_once"], rolling["exactly_once"]["pending"]), (0, 30))
+        self.assertTrue(rolling["attempts"]["available"])
+        self.assertEqual(rolling["attempts"]["total"], 30)
+        self.assertEqual(rolling["attempts"]["attempts"], 30)
+
+    def test_until_bound_holds_original_thirty_with_reassignment_decision(self):
+        state = _hold_state()
+        held = build_report(state, until_sequence=30)
+        self.assertEqual(held["total"], 30)
+        self.assertEqual((held["decided"], held["pending"]), (1, 29))
+        keys = [row["request"] for row in held["window"]]
+        self.assertEqual(keys[0], "orig-01")
+        self.assertEqual(keys[-1], "orig-30")
+        self.assertNotIn("later-31", keys)
+        row = held["window"][0]
+        self.assertEqual(row["assignment_sequences"], [1, 61])
+        self.assertEqual(row["outcome"], "decided")
+        self.assertEqual(held["until_sequence"], 30)
+        self.assertTrue(held["exactly_once"]["ok"])
+        self.assertEqual((held["exactly_once"]["settled_once"], held["exactly_once"]["pending"]), (1, 29))
+        attempts = held["attempts"]
+        self.assertFalse(attempts["available"])
+        self.assertIn("held bound", attempts.get("reason", ""))
+        self.assertEqual(attempts["attempts"], 0)
+
+    def test_until_bound_validation_and_cli(self):
+        state = _hold_state()
+        with self.assertRaises(ValueError):
+            build_report(state, until_sequence=-1)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            path.write_text(json.dumps(state), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPT), str(path), "--until-sequence", "30"],
+                check=True, capture_output=True, text=True, timeout=10)
+        report = json.loads(proc.stdout)
+        self.assertEqual(report["total"], 30)
+        self.assertEqual(report["window"][0]["request"], "orig-01")
+        self.assertEqual(report["exactly_once"]["settled_once"], 1)
+        self.assertFalse(report["attempts"]["available"])
+        self.assertIn("held bound", report["attempts"].get("reason", ""))
+
+
 if __name__ == "__main__":
     unittest.main()

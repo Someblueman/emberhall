@@ -49,7 +49,14 @@ def assignment_outcome(attempt: dict, cutoff: float) -> str:
     return "overdue" if deadline <= cutoff else "within_deadline"
 
 
-def _cohort(state: dict, after_sequence: int):
+def _check_bounds(after_sequence: int, until_sequence: int | None) -> None:
+    if type(after_sequence) is not int or after_sequence < 0:
+        raise ValueError("after_sequence must be a nonnegative integer")
+    if until_sequence is not None and (type(until_sequence) is not int or until_sequence < 0):
+        raise ValueError("until_sequence must be None or a nonnegative integer")
+
+
+def _cohort(state: dict, after_sequence: int, until_sequence: int | None = None):
     """Shared last-30 window selection for measure and check_exactly_one."""
     life = state.get("life", {})
     requests = life.get("requests", {})
@@ -66,13 +73,15 @@ def _cohort(state: dict, after_sequence: int):
 
     for attempts in assignments.values():
         attempts.sort(key=lambda run: run["started_sequence"])
+    _check_bounds(after_sequence, until_sequence)
     eligible = [(key, attempts) for key, attempts in assignments.items()
-                if attempts[0]["started_sequence"] > after_sequence]
+                if attempts[0]["started_sequence"] > after_sequence
+                and (until_sequence is None or attempts[0]["started_sequence"] <= until_sequence)]
     eligible.sort(key=lambda item: item[1][0]["started_sequence"])
     return requests, eligible[-WINDOW_SIZE:]
 
 
-def measure(state: dict, *, after_sequence: int = 0) -> dict:
+def measure(state: dict, *, after_sequence: int = 0, until_sequence: int | None = None) -> dict:
     cutoff = state["at"]
     sequence = state["sequence"]
     if type(cutoff) not in (int, float) or not math.isfinite(cutoff):
@@ -80,7 +89,7 @@ def measure(state: dict, *, after_sequence: int = 0) -> dict:
     if type(sequence) is not int or sequence < 1:
         raise ValueError("journal state needs a positive event sequence")
 
-    requests, window_pairs = _cohort(state, after_sequence)
+    requests, window_pairs = _cohort(state, after_sequence, until_sequence)
 
     window = []
     counts = Counter()
@@ -114,6 +123,7 @@ def measure(state: dict, *, after_sequence: int = 0) -> dict:
         "as_of_sequence": sequence,
         "as_of_at": cutoff,
         "after_sequence": after_sequence,
+        "until_sequence": until_sequence,
         "window_size": WINDOW_SIZE,
         "window": window,
         "total": total,
@@ -146,7 +156,7 @@ def _ends(request: dict, attempts: list[dict]) -> list[tuple[str, float]]:
     return ends
 
 
-def check_exactly_one(state: dict, *, after_sequence: int = 0) -> dict:
+def check_exactly_one(state: dict, *, after_sequence: int = 0, until_sequence: int | None = None) -> dict:
     """Flag any request in the last-30 window that does not end exactly once.
 
     Pending requests with no ends are reported, not flagged, unless a known
@@ -159,7 +169,7 @@ def check_exactly_one(state: dict, *, after_sequence: int = 0) -> dict:
     if type(sequence) is not int or sequence < 1:
         raise ValueError("journal state needs a positive event sequence")
 
-    requests, window_pairs = _cohort(state, after_sequence)
+    requests, window_pairs = _cohort(state, after_sequence, until_sequence)
 
     violations = []
     settled_once = 0
@@ -204,6 +214,7 @@ def check_exactly_one(state: dict, *, after_sequence: int = 0) -> dict:
         "as_of_sequence": sequence,
         "as_of_at": cutoff,
         "after_sequence": after_sequence,
+        "until_sequence": until_sequence,
         "window_size": WINDOW_SIZE,
         "total": len(window_pairs),
         "settled_once": settled_once,
