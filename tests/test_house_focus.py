@@ -209,3 +209,99 @@ class HouseFocusCLITests(HouseCase):
                          {"available": True, "total": 1, "shown": 0})
         self.assertEqual(combined_queue["next"], "status --queue --as resident-later --offset 5")
         self.assertEqual(status("--queue", "--offset", "5")["items"], [expected_wait])
+
+
+class SlimHouseFocusTests(unittest.TestCase):
+    def _long_state(self):
+        # Live-like proportions: three house projects with long display text.
+        state = _state()
+        long_text = "A long passage that carries the bytes a resident re-reads on every later step " * 12
+        state["shelf"]["projects"]["house-proj"]["milestone"] = long_text
+        for extra in ("p2", "p3"):
+            state["shelf"]["projects"][extra] = {"idea": "h-idea", "status": "active",
+                                                 "slot": "house", "milestone": long_text,
+                                                 "stage": 0, "deadline": 1797600000.0}
+        for pid in ("house-proj", "p2", "p3"):
+            for index in range(2):
+                state["tasks"][f"open-{pid}-{index}"] = {
+                    "title": "Open " + long_text, "status": "open", "generation": 0,
+                    "owner": None, "project": pid, "ready": True, "description": long_text}
+            for index in range(4):
+                state["tasks"][f"done-{pid}-{index}"] = {
+                    "title": "Done " + long_text, "status": "done", "finished_at": 20 + index,
+                    "project": pid, "result": long_text}
+        for index in range(5):
+            state["life"]["requests"][f"help-long{index}"] = {
+                "status": "pending", "resident": "bob", "at": 1797270000.0 - index,
+                "reason": "Please review the stopped contribution " + long_text,
+                "task": "open-house-proj-0",
+            }
+        return state
+
+    def test_slim_keeps_pick_and_shrinks(self):
+        state = self._long_state()
+        before = copy.deepcopy(state)
+        full = house_focus(state, "head", "alice", at=1797270000.0)
+        slim = house_focus(state, "head", "alice", at=1797270000.0, slim=True)
+        full_bytes = len(json.dumps(full, indent=2).encode())
+        slim_bytes = len(json.dumps(slim, indent=2).encode())
+        self.assertLessEqual(slim_bytes * 5, full_bytes * 3)
+        self.assertEqual([row["id"] for row in slim["projects"]], [row["id"] for row in full["projects"]])
+        for srow, frow in zip(slim["projects"], full["projects"]):
+            self.assertEqual([t["task"] for t in srow["tasks"]["open"]],
+                             [t["task"] for t in frow["tasks"]["open"]])
+            self.assertEqual(srow["tasks"]["open"][0]["generation"], frow["tasks"]["open"][0]["generation"])
+            self.assertEqual(srow["tasks"]["finished"][0]["task"], frow["tasks"]["finished"][0]["task"])
+            self.assertLessEqual(len(srow["tasks"]["finished"]), 1)
+        for key in ("availability", "start_blocker", "generation", "shelved", "by_standing", "house_bench"):
+            self.assertEqual(slim["shelf"][key], full["shelf"][key])
+        self.assertEqual([r["id"] for r in slim["ready"]], [r["id"] for r in full["ready"]])
+        self.assertEqual(slim["tasks"]["page"]["total"], full["tasks"]["page"]["total"])
+        self.assertEqual(slim["help_inbox"]["page"]["total"], full["help_inbox"]["page"]["total"])
+        self.assertEqual([i["id"] for i in slim["help_inbox"]["items"]],
+                         [i["id"] for i in full["help_inbox"]["items"]])
+        self.assertEqual(state, before)
+
+    def test_slim_drops_only_display_hints(self):
+        state = _state()
+        state["life"]["requests"]["help-1"] = {"status": "pending", "resident": "bob",
+                                                "at": 1797269900.0, "reason": "Please review this work",
+                                                "task": "open-1"}
+        full = house_focus(state, "head", "alice", at=1797270000.0)
+        slim = house_focus(state, "head", "alice", at=1797270000.0, slim=True)
+        for section in ("ready", "checks", "help", "choices"):
+            for row in slim[section]:
+                self.assertNotIn("next", row)
+            for row in full[section]:
+                if "next" in row:
+                    self.assertIn("next", row)
+        slim_item = slim["help_inbox"]["items"][0]
+        full_item = full["help_inbox"]["items"][0]
+        self.assertNotIn("at", slim_item)
+        self.assertIn("at", full_item)
+        self.assertEqual(slim_item["status"], full_item["status"])
+        self.assertEqual(len(full["projects"][0]["tasks"]["finished"]), 2)
+        self.assertEqual(len(slim["projects"][0]["tasks"]["finished"]), 1)
+        self.assertEqual(slim["projects"][0]["tasks"]["finished"][0]["task"], "done-1")
+
+
+class SlimHouseFocusCLITests(HouseCase):
+    def test_cli_slim_returns_short_view_without_mutation(self):
+        self.record.append("task", "alice",
+                           {"task": "house-work", "title": "House work",
+                            "description": "Own house/example.py."})
+        state, events, head = self.record.read()
+        full = self.cli("status", "--house-focus", "--as", "alice")
+        slim = self.cli("status", "--house-focus", "--slim", "--as", "alice")
+        json.dumps(slim)
+        self.assertEqual(slim["resident"], "alice")
+        self.assertEqual([row["id"] for row in slim["projects"]],
+                         [row["id"] for row in full["projects"]])
+        self.assertNotIn("next", slim["tasks"])
+        self.assertIn("next", full["tasks"])
+        self.assertEqual(self.record.read(), (state, events, head))
+
+    def test_cli_rejects_raw_with_house_focus(self):
+        args = parser().parse_args(["status", "--house-focus", "--raw", "--as", "alice"])
+        with self.assertRaises(ValueError):
+            run(args, record=self.record)

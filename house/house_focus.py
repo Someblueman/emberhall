@@ -24,6 +24,15 @@ if TYPE_CHECKING:
 MAX_OPEN_TASKS = 5
 MAX_FINISHED_TASKS = 3
 MAX_QUEUE_ROWS = 5
+# Slim caps (status --house-focus --slim): shorten display text only.
+SLIM_FINISHED_TASKS = 1
+SLIM_TITLE_MAX = 40
+SLIM_MILESTONE_MAX = 64
+SLIM_SCOPE_MAX = 60
+SLIM_RESULT_MAX = 110
+SLIM_COVERED_MILESTONE_MAX = 96
+SLIM_INBOX_REASON_MAX = 60
+SLIM_CATEGORY_REASON_MAX = 60
 QUEUE_ITEM_FIELDS = {
     "kind", "id", "status", "task", "review_run", "targeted", "reason", "generation", "until",
     "expired", "ready", "project", "prerequisite_run", "prerequisite_source",
@@ -43,7 +52,7 @@ def _label(text: object, limit: int = 180) -> str:
     return clean if len(clean) <= limit else clean[:limit - 1] + "…"
 
 
-def _project_tasks(state: dict, project_id: str) -> dict:
+def _project_tasks(state: dict, project_id: str, *, slim: bool = False) -> dict:
     tasks = state.get("tasks", {})
     opened: list[dict] = []
     finished: list[dict] = []
@@ -60,50 +69,53 @@ def _project_tasks(state: dict, project_id: str) -> dict:
                 "ready": bool(task.get("ready")),
             }
             if task.get("description"):
-                row["scope"] = _label(task["description"], 240)
+                row["scope"] = _label(task["description"], SLIM_SCOPE_MAX if slim else 240)
             opened.append(row)
         elif kind == "done":
             seq = task.get("finished_at")
             row = base | {"finish_sequence": seq}
             if task.get("result"):
-                row["result"] = _label(task["result"], 240)
-            if type(seq) is int and seq >= 1:
+                row["result"] = _label(task["result"], SLIM_RESULT_MAX if slim else 240)
+            if type(seq) is int and seq >= 1 and not slim:
                 row["read"] = {"after": seq - 1, "limit": 1}
             finished.append(row)
     finished.sort(key=lambda row: row.get("finish_sequence") or 0, reverse=True)
     opened.sort(key=lambda row: (row["status"] != "claimed", row["task"]))
+    finished_max = SLIM_FINISHED_TASKS if slim else MAX_FINISHED_TASKS
     return {
         "open": opened[:MAX_OPEN_TASKS],
-        "finished": finished[:MAX_FINISHED_TASKS],
+        "finished": finished[:finished_max],
         "omitted": {
             "open": max(0, len(opened) - MAX_OPEN_TASKS),
-            "finished": max(0, len(finished) - MAX_FINISHED_TASKS),
+            "finished": max(0, len(finished) - finished_max),
         },
     }
 
 
-def _task_summary(state: dict, head: str, resident: str, at: float) -> dict:
+def _task_summary(state: dict, head: str, resident: str, at: float, *, slim: bool = False) -> dict:
     reply = task_page(state, head, limit=MAX_QUEUE_ROWS, offset=0)
     fields = ("status", "generation", "owner", "ready", "project")
     items = []
     for name, task in reply["tasks"].items():
         items.append({
             "task": name,
-            "title": _label(task.get("title"), 72),
+            "title": _label(task.get("title"), SLIM_TITLE_MAX if slim else 72),
             **{key: task[key] for key in fields if key in task},
             # The dedicated pager samples its own clock; use this view's time.
             "available": task["status"] == "open" or task["until"] <= at,
         })
-    return {
+    summary = {
         "items": items,
         "page": reply["page"],
         "omitted": reply["omitted"],
-        "next": _follow_up("--tasks", resident, reply["page"]),
     }
+    if not slim:
+        summary["next"] = _follow_up("--tasks", resident, reply["page"])
+    return summary
 
 
 def house_focus(state: dict, head: str, resident: str, *, at: float | None = None,
-                record: Record | None = None) -> dict:
+                record: Record | None = None, slim: bool = False) -> dict:
     """Combine house-focus reads at one verified state and observation time."""
     if resident not in state["residents"]:
         raise ValueError("status --house-focus needs a known resident")
@@ -122,6 +134,9 @@ def house_focus(state: dict, head: str, resident: str, *, at: float | None = Non
         }
     delay = covered_research.delay_status(state, at)
     covered_projects = covered_research.covered_work_projects(state, at)
+    if slim:
+        # projects rows already carry titles and milestones; keep the covered set.
+        covered_projects = [row["covered_by"] for row in covered_projects]
     measures = covered_measures(state, at)
     small = small_status(state, head, resident, section="all", at=at)
     small_sections = small["sections"]
@@ -143,12 +158,12 @@ def house_focus(state: dict, head: str, resident: str, *, at: float | None = Non
         row: dict = {
             "id": key,
             "idea": idea_key,
-            "title": label(idea.get("title", idea_key), 72),
-            "milestone": label(project.get("milestone", ""), 96),
+            "title": label(idea.get("title", idea_key), SLIM_TITLE_MAX if slim else 72),
+            "milestone": label(project.get("milestone", ""), SLIM_MILESTONE_MAX if slim else 96),
             "stage": project.get("stage", 0) + 1,
             "stages": len(project.get("milestones", ())) or 1,
-            "tasks": _project_tasks(state, key),
-            "next": f"status --idea {idea_key} --slim --as {resident}",
+            "tasks": _project_tasks(state, key, slim=slim),
+            **({} if slim else {"next": f"status --idea {idea_key} --slim --as {resident}"}),
         }
         if key in needs:
             row["waiting_on_need"] = needs[key]
@@ -161,6 +176,32 @@ def house_focus(state: dict, head: str, resident: str, *, at: float | None = Non
         which: sum(1 for item in ideas.values() if isinstance(item, dict) and item.get("status") == which)
         for which in ("shelved", "graveyard", "project")
     }
+    small_rows = {name: section["rows"] for name, section in small_sections.items()}
+    if slim:
+        # Follow-up hints are not pick decisions; the dedicated pagers still show them.
+        def _slim_row(row: dict) -> dict:
+            slim_row = {key: value for key, value in row.items() if key != "next"}
+            for text_key in ("work", "title", "reason"):
+                if text_key in slim_row:
+                    slim_row[text_key] = _label(slim_row[text_key], SLIM_TITLE_MAX)
+            return slim_row
+        small_rows = {name: [_slim_row(row) for row in rows] for name, rows in small_rows.items()}
+    if slim:
+        categories = {
+            name: ({**category, "reason": _label(category["reason"], SLIM_CATEGORY_REASON_MAX)}
+                   if "reason" in category else category)
+            for name, category in queue["categories"].items()
+        }
+    else:
+        categories = queue["categories"]
+    if slim:
+        inbox_items = [
+            {**{key: value for key, value in item.items() if key != "at"},
+             "reason": _label(item["reason"], SLIM_INBOX_REASON_MAX)}
+            for item in inbox["items"]
+        ]
+    else:
+        inbox_items = inbox["items"]
     return {
         "house_id": state["house_id"],
         "name": state["name"],
@@ -188,29 +229,32 @@ def house_focus(state: dict, head: str, resident: str, *, at: float | None = Non
             "covered_work_projects": covered_projects,
             "covered_measures": measures,
         },
-        "ready": small_sections["ready"]["rows"],
+        "ready": small_rows["ready"],
         "ready_remaining": small_sections["ready"]["remaining"],
-        "checks": small_sections["checks"]["rows"],
+        "checks": small_rows["checks"],
         "checks_remaining": small_sections["checks"]["remaining"],
-        "help": small_sections["help"]["rows"],
+        "help": small_rows["help"],
         "help_remaining": small_sections["help"]["remaining"],
-        "choices": small_sections["choices"]["rows"],
+        "choices": small_rows["choices"],
         "choices_remaining": small_sections["choices"]["remaining"],
-        "tasks": _task_summary(state, head, resident, at),
+        "tasks": _task_summary(state, head, resident, at, slim=slim),
         "queue": {
-            "categories": queue["categories"],
+            "categories": categories,
             "page": queue["page"],
             "items": [{key: value for key, value in item.items() if key in QUEUE_ITEM_FIELDS}
                       for item in queue["items"]],
-            "next": _follow_up("--queue", resident, queue["page"]),
+            **({} if slim else {"next": _follow_up("--queue", resident, queue["page"])}),
         },
         "help_inbox": {
-            "items": inbox["items"],
+            "items": inbox_items,
             "page": inbox["page"],
-            "next": _follow_up("--help-inbox", resident, inbox["page"]),
+            **({} if slim else {"next": _follow_up("--help-inbox", resident, inbox["page"])}),
         },
-        "limitations": [
+        "limitations": ([
+            "Read-only snapshot.",
+            "Inspect a task before claiming. Finished rows record the resident result.",
+        ] if slim else [
             "Read-only snapshot. If the head changes, restart paging.",
             "Inspect a task before claiming its shown generation. Finished rows record the resident result.",
-        ],
+        ]),
     }
