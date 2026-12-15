@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Measure whole-review cost from the fixed client's journal pages."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from statistics import median
+import subprocess
+
+
+KINDS = ("run-start", "review-decided", "run-finish")
+FILTERS = tuple(f"life:{kind}" for kind in KINDS)
+TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens")
+CLIENT = Path(__file__).resolve().parents[1] / ".house-client"
+
+
+def read_page(resident, after):
+    command = [str(CLIENT), "read", "--raw", "--as", resident, "--after", str(after), "--limit", "200"]
+    command.extend(f"--kind={kind}" for kind in FILTERS)
+    result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=150)
+    if result.returncode:
+        raise ValueError(f"journal read after {after} failed: {result.stderr.strip()}")
+    return json.loads(result.stdout)
+
+
+def window_events(after, through, fetch):
+    if not 0 <= after < through:
+        raise ValueError("expected 0 <= after < through")
+    cursor = after
+    while cursor < through:
+        page = fetch(cursor)
+        end = page["through"]
+        latest = page["latest"]
+        if set(page.get("kinds", ())) != set(FILTERS):
+            raise ValueError("expected raw pages with all three review event filters")
+        if type(end) is not int or type(latest) is not int or not cursor < end <= latest:
+            raise ValueError(f"journal page made no valid progress after {cursor}")
+        if latest < through or page["has_more"] != (end < latest):
+            raise ValueError("journal page does not cover the requested window")
+        previous = cursor
+        for event in page["events"]:
+            sequence = event["sequence"]
+            if type(sequence) is not int or not previous < sequence <= end:
+                raise ValueError("journal events are out of order or outside their page")
+            data = event["data"]
+            if event["op"] != "life" or data["kind"] not in KINDS:
+                raise ValueError("journal page returned an unexpected event kind")
+            if sequence <= through and event["actor"] == "watch-keeper":
+                yield event
+            previous = sequence
+        cursor = end
+
+
+def review_runs(events):
+    runs = {}
+    for event in events:
+        data = event["data"]
+        run = data["run"]
+        kind = data["kind"]
+        if kind == "run-start":
+            if data["mode"] == "review":
+                runs[run] = {
+                    "route": f"{data['agent']}/{data['model']}",
+                    "start": event["sequence"],
+                    "finish": None,
+                    "decision": None,
+                    "decision_outcome": None,
+                    "elapsed_seconds": None,
+                    "usage": {},
+                }
+            continue
+        if run not in runs:
+            continue
+        row = runs[run]
+        if kind == "review-decided":
+            row.update(decision=event["sequence"], decision_outcome=data["outcome"])
+        elif kind == "run-finish":
+            row.update(finish=event["sequence"], elapsed_seconds=data["elapsed_seconds"], usage=data["usage"])
+    return list(runs.values())
+
+
+def summarize(runs):
+    finished = [run for run in runs if run["finish"] is not None]
+    durations = [run["elapsed_seconds"] / 60 for run in finished]
+    token_summary = {}
+    for field in TOKEN_FIELDS:
+        values = [run["usage"][field] for run in finished if field in run["usage"]]
+        token_summary[field] = {
+            "reported": len(values),
+            "missing": len(finished) - len(values),
+            "median": median(values) if values else None,
+            "sum": sum(values) if values else None,
+        }
+    return {
+        "admitted": len(runs),
+        "finished": len(finished),
+        "unfinished": len(runs) - len(finished),
+        "recorded_source_decisions": sum(run["decision"] is not None for run in runs),
+        "finished_without_recorded_source_decision": sum(run["decision"] is None for run in finished),
+        "median_elapsed_minutes": round(median(durations), 3) if durations else None,
+        "tokens": token_summary,
+    }
+
+
+def measure(after, through, fetch, *, details=False):
+    runs = review_runs(window_events(after, through, fetch))
+    by_route = {}
+    for run in runs:
+        by_route.setdefault(run["route"], []).append(run)
+    report = {
+        "after_exclusive": after,
+        "through_inclusive": through,
+        "cohort": "Supervisor review-mode admissions, observed through the upper sequence.",
+        "scope": "Elapsed time covers the whole resident run. Test time and suite executions are unmeasured.",
+        "all": summarize(runs),
+        "by_route": {route: summarize(rows) for route, rows in sorted(by_route.items())},
+    }
+    if details:
+        report["runs"] = runs
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--as", dest="resident", required=True)
+    parser.add_argument("--after", type=int, required=True, help="exclusive first sequence")
+    parser.add_argument("--through", type=int, required=True, help="inclusive observation cutoff")
+    parser.add_argument("--details", action="store_true", help="include start, finish and decision sequences per run")
+    args = parser.parse_args()
+    try:
+        report = measure(args.after, args.through, lambda after: read_page(args.resident, after), details=args.details)
+    except (ValueError, KeyError, TypeError, OSError, subprocess.TimeoutExpired) as error:
+        parser.exit(1, f"{parser.prog}: {error}\n")
+    print(json.dumps(report, sort_keys=True, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()
