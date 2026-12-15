@@ -16,12 +16,14 @@ def _reason_preview(reason: str) -> str:
 
 
 def help_page(state: dict, head: str, *, limit: int, offset: int, at: float | None = None) -> dict:
+    from .source_delivery import active_reviewers, review_target
     if not 1 <= limit <= 50 or offset < 0:
         raise ValueError("help inbox page limit must be 1..50 and offset nonnegative")
     if at is None:
         at = time.time()
     requests = state.get("life", {}).get("requests", {})
     tasks = state["tasks"]
+    reviewers = active_reviewers(state)
     open_requests = sorted(
         ((key, request) for key, request in requests.items()
          if request["status"] in ("pending", "assigned") and not note(state, request)
@@ -43,6 +45,9 @@ def help_page(state: dict, head: str, *, limit: int, offset: int, at: float | No
         for field in ("target_resident", "task", "review_run"):
             if field in request:
                 item[field] = request[field]
+        holder = reviewers.get(review_target(request, tasks))
+        if holder is not None:
+            item["holder"] = holder
         items.append(item)
 
     following = offset + len(items)

@@ -17,7 +17,8 @@ def brief(reply: dict) -> str:
     for item in items:
         age = timedelta(seconds=item["wait_seconds"])
         details = [f"{item['status']}, waiting {age}, from {item['from']}"]
-        for field, label in (("target_resident", "to"), ("task", "task"), ("review_run", "review")):
+        for field, label in (("target_resident", "to"), ("task", "task"), ("review_run", "review"),
+                             ("holder", "holder")):
             if field in item:
                 details.append(f"{label} {item[field]}")
         lines.append(f"{item['id']} [{', '.join(details)}] {item['reason']}")
