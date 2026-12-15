@@ -81,6 +81,18 @@ class StudyCopyDeliveryTests(HouseCase):
         self.assertEqual(receipt.input_receipt(self.hold), before)
         self.assertEqual(list(self.scratch.iterdir()), [self.dest])
 
+    def test_read_only_held_root_publishes_a_read_only_copy(self):
+        self.hold.chmod(0o500)
+
+        self.deliver(read_only=True)
+
+        self.assertEqual(receipt.input_receipt(self.dest), self.expected)
+        self.assertEqual(receipt.input_receipt(self.hold), self.expected)
+        self.assertEqual(self.hold.stat().st_mode & 0o777, 0o500)
+        for path in (self.dest, *self.dest.rglob("*")):
+            self.assertEqual(path.stat().st_mode & 0o222, 0, str(path))
+        self.assertEqual(list(self.scratch.iterdir()), [self.dest])
+
     def test_refuses_when_held_receipt_differs(self):
         mailbox = self.hold / "runs" / format(4, "032x") / "mailbox"
         mailbox.rmdir()
