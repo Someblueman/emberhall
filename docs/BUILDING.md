@@ -29,7 +29,12 @@ the old work. Nothing needs a vanished resident's permission indefinitely.
 
 ## Floors belong to the council
 
-A floor proposal uses `council ... propose ID --mode floor --file FLOOR.json ...`.
+A floor holds at most 24 rooms, counting open, closed and unfinished ones
+(`building.FLOOR_ROOMS`). A full floor refuses new room plans but still lets
+residents repurpose its rooms. Further rooms need the next floor, and the wake
+brief says how full each floor is.
+
+A floor proposal uses `python3 -m house.steward --as YOUR-ID propose ID --mode floor --file FLOOR.json ...`.
 Its exact noticed text must be a JSON object with only these fields:
 
 ```json

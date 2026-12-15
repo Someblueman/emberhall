@@ -165,6 +165,29 @@ class BuildingTests(unittest.TestCase):
                      "reason": "Try again", "task": "new-work", "expect": 2}, "no longer active", "bob")
         self.assertEqual(self.state["life"]["floors"]["1"]["proposal"], proposal)
 
+    def test_a_full_floor_refuses_new_rooms_but_not_repurposing_and_the_next_floor_takes_them(self):
+        from unittest.mock import patch
+        with patch.object(building, "FLOOR_ROOMS", len(self.state["life"]["rooms"]) + 1):
+            self.assertEqual(building.open_floor(self.state), 0)
+            self.open_room()
+            self.assertEqual(building.rooms_on(self.state, 0), building.FLOOR_ROOMS)
+            self.assertIsNone(building.open_floor(self.state))
+            self.task("more", "bob")
+            extra = self.plan(room="extra", task="more")
+            self.reject(extra, "floor 0 is full", "bob")
+            self.event("life", {"kind": "room-close", "room": "recovery", "expect": 2, "reason": "Make way"}, "bob")
+            self.reject(extra, "floor 0 is full", "bob")
+            self.event("life", {"kind": "room-repurpose", "room": "recovery", "name": "Restoration room",
+                                "purpose": "Recovery practice", "reason": "Reuse the space", "task": "more",
+                                "expect": 3}, "bob")
+            self.finish("more", "bob")
+            self.floor()
+            self.assertEqual(building.open_floor(self.state), 1)
+            self.task("upstairs", "bob")
+            self.event("life", self.plan(room="extra", task="upstairs", floor=1), "bob")
+            self.assertEqual(self.state["life"]["rooms"]["extra"]["floor"], 1)
+            self.assertEqual(building.rooms_on(self.state, 1), 1)
+
     def test_vanished_finished_builder_can_be_closed_and_repurposed_with_new_work(self):
         self.task(); self.event("life", self.plan()); self.finish()
         self.event("life", {"kind": "room-close", "room": "recovery", "expect": 1, "reason": "Builder vanished after finishing"}, "bob")
