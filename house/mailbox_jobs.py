@@ -508,6 +508,11 @@ def retained_inspection(args) -> bool:
     return action_lane(args) == "inspection" and args.command != "lens"
 
 
+def mid_tick_inspection(args) -> bool:
+    """Read-only inspections that write neither room files nor per-run counters."""
+    return (args.command == "integrate" and args.inspect) or args.command in JOURNAL_READ_JOBS
+
+
 def unfinished_changes(record: Record, run: str) -> list[dict]:
     changes = []
     for item in jobs(record):
@@ -701,10 +706,9 @@ def _tick(record: Record, root: Path, *, launch_new: bool, inspection_runs: set[
             if inspection_runs is None:
                 complete(record, item, {"ok": False, "error": "invalid trusted action command"})
             continue
-        if inspection_runs is not None and (name != "inspection" or args.command != "integrate"
-                                            or not args.inspect):
-            # Mid-tick polls start only read-only source inspections; view and
-            # read-site write room files, so they wait for the end of reap.
+        if inspection_runs is not None and (name != "inspection" or not mid_tick_inspection(args)):
+            # Mid-tick polls start only read-only source and journal inspections;
+            # view and read-site write room files, so they wait for the end of reap.
             continue
         if name == "inspection":
             waited = time.time() - item["created_at"]

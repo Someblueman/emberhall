@@ -697,6 +697,76 @@ class InspectionRetryTests(MailboxCase):
         self.assertNotEqual(first, second)
         self.assertEqual(2, len(mailbox_jobs.jobs(self.record)))
 
+    def test_mid_tick_starts_journal_reads_and_holds_room_writers(self):
+        self.arrive()
+        self.record._mailbox_runtime = self.runtime
+        lens_job = mailbox_jobs.enqueue(self.record, self.run, ["lens", "--task", "example"], "mid-lens")
+        receipt_job = mailbox_jobs.enqueue(self.record, self.run, ["receipt", "req-1"], "mid-receipt")
+        inspect_job = mailbox_jobs.enqueue(
+            self.record, self.run, ["integrate", "old-review", "--as", self.resident, "--inspect"], "mid-inspect")
+        view_job = mailbox_jobs.enqueue(
+            self.record, self.run, ["view", "--as", self.resident, "page.html"], "mid-view")
+        site_job = mailbox_jobs.enqueue(
+            self.record, self.run, ["read-site", "--as", self.resident, "index.html"], "mid-site")
+        worker_job = mailbox_jobs.enqueue(
+            self.record, self.run, ["council", "--as", self.resident, "status"], "mid-worker")
+        reedbank_job = mailbox_jobs.enqueue(
+            self.record, self.run, ["reedbank", "--as", self.resident, "status"], "mid-reedbank")
+        with patch.object(mailbox_jobs, "start", return_value=True) as start:
+            mailbox_jobs.tick(self.record, inspection_runs={self.run})
+        launched = [call.args[1]["id"] for call in start.call_args_list]
+        self.assertEqual([lens_job, receipt_job, inspect_job], launched)
+        for held in (view_job, site_job, worker_job, reedbank_job):
+            self.assertEqual("queued", mailbox_jobs.read(self.private / "jobs" / held / "job.json")["status"])
+
+    def test_mid_tick_journal_read_does_not_preempt_assigned_review_inspection(self):
+        self.arrive()
+        self.record._mailbox_runtime = self.runtime
+        lens_job = mailbox_jobs.enqueue(self.record, self.run, ["lens", "--task", "example"], "prio-lens")
+        review_job = mailbox_jobs.enqueue(
+            self.record, self.run, ["integrate", "assigned-run", "--as", self.resident, "--inspect"], "prio-review")
+        state, head = mailbox.state_snapshot(self.record)
+        state = {
+            **state,
+            "life": {
+                **state["life"],
+                "runs": {
+                    **state["life"]["runs"],
+                    self.run: {
+                        **state["life"]["runs"][self.run],
+                        "review": {"target": "assigned-run", "deadline": time.time() + 3600},
+                    },
+                },
+            },
+        }
+        with patch.object(mailbox, "state_snapshot", return_value=(state, head)), \
+             patch.object(mailbox_jobs, "lane_slots", return_value=1), \
+             patch.object(mailbox_jobs, "start", return_value=True) as start:
+            mailbox_jobs.tick(self.record, inspection_runs={self.run})
+        launched = [call.args[1]["id"] for call in start.call_args_list]
+        self.assertEqual([review_job], launched)
+        self.assertEqual("queued", mailbox_jobs.read(self.private / "jobs" / lens_job / "job.json")["status"])
+
+    def test_mid_tick_applies_queue_bound_to_journal_reads_without_expiring_room_writers(self):
+        self.arrive()
+        self.record._mailbox_runtime = self.runtime
+        stale_lens = mailbox_jobs.enqueue(self.record, self.run, ["lens", "--task", "example"], "stale-lens")
+        stale_site = mailbox_jobs.enqueue(
+            self.record, self.run, ["read-site", "--as", self.resident, "index.html"], "stale-site")
+        for job_id in (stale_lens, stale_site):
+            path = self.private / "jobs" / job_id / "job.json"
+            item = mailbox_jobs.read(path)
+            item["created_at"] -= mailbox_jobs.INSPECT_QUEUE_BOUND + 5
+            mailbox_jobs.write(path, item)
+        with patch.object(mailbox_jobs, "start", return_value=True) as start:
+            mailbox_jobs.tick(self.record, inspection_runs={self.run})
+        start.assert_not_called()
+        lens_result = mailbox_jobs.result(self.record, stale_lens)
+        self.assertIsNotNone(lens_result)
+        self.assertFalse(lens_result["ok"])
+        self.assertEqual("queue-wait", lens_result["status"])
+        self.assertEqual("queued", mailbox_jobs.read(self.private / "jobs" / stale_site / "job.json")["status"])
+
     def check_completed_retry(self, *, overlap):
         self.arrive()
         self.record._mailbox_runtime = self.runtime

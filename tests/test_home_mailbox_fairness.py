@@ -455,6 +455,13 @@ class MailboxFairnessTests(fixtures.MailboxCase):
         start.assert_not_called()
         self.assertEqual("queued", mailbox_jobs.read(queued / "job.json")["status"])
 
+    def queued_journal_read(self, *argv):
+        key = self.raw(list(argv))
+        self.coordinator.service_mailboxes(poll_workers=False)
+        job = next(item for item in mailbox_jobs.jobs(self.record)
+                   if item["requestid"] == "mailbox-" + self.run + "-" + key)
+        return key, job, self.private / "jobs" / job["id"]
+
     def test_light_checkpoint_launches_only_inspections(self):
         _, inspection, _ = self.queued_action('integrate', 'contribution', '--inspect')
         _, _, worker = self.queued_action()
@@ -469,6 +476,75 @@ class MailboxFairnessTests(fixtures.MailboxCase):
         self.assertEqual(mailbox_jobs.LEGACY_INSPECTION_SLOTS, start.call_args.kwargs['limit'])
         for path in (worker, checkpoint):
             self.assertEqual('queued', mailbox_jobs.read(path / 'job.json')['status'])
+
+    def test_light_checkpoint_launches_journal_read_inspections_mid_tick(self):
+        _, lens_job, _ = self.queued_journal_read('lens', '--resident', self.resident)
+        _, receipt_job, _ = self.queued_journal_read('receipt', 'missing-request')
+        _, _, view = self.queued_action('view', 'page.html')
+        _, _, site = self.queued_action('read-site', 'index.html')
+        _, _, worker = self.queued_action()
+        _, _, checkpoint = self.queued_action('checkpoint', '--task', 'task', '--token', 'token')
+        with patch.object(mailbox_jobs, 'start', return_value=True) as start:
+            self.coordinator.service_light_mailboxes()
+        launched = [(call.args[1]['id'], call.args[2], call.kwargs['limit']) for call in start.call_args_list]
+        self.assertEqual(
+            [
+                (lens_job['id'], 'inspection', mailbox_jobs.LEGACY_INSPECTION_SLOTS),
+                (receipt_job['id'], 'inspection', mailbox_jobs.LEGACY_INSPECTION_SLOTS),
+            ],
+            launched,
+        )
+        for path in (view, site, worker, checkpoint):
+            self.assertEqual('queued', mailbox_jobs.read(path / 'job.json')['status'])
+
+    def test_light_checkpoint_holds_journal_reads_for_exited_resident_and_install_pause(self):
+        _, _, lens_path = self.queued_journal_read('lens', '--resident', self.resident)
+        _, _, receipt_path = self.queued_journal_read('receipt', 'missing-request')
+        with patch.object(self.coordinator, 'live_install_due', return_value=True), \
+             patch.object(mailbox_jobs, 'start', return_value=True) as start:
+            self.coordinator.service_light_mailboxes()
+        start.assert_not_called()
+        for path in (lens_path, receipt_path):
+            self.assertEqual('queued', mailbox_jobs.read(path / 'job.json')['status'])
+
+        self.coordinator.next_action_poll = 0
+        self.coordinator.running[self.run].process.poll.return_value = 0
+        with patch.object(mailbox_jobs, 'start', return_value=True) as start:
+            self.coordinator.service_light_mailboxes()
+        start.assert_not_called()
+        for path in (lens_path, receipt_path):
+            self.assertEqual('queued', mailbox_jobs.read(path / 'job.json')['status'])
+
+    def test_light_checkpoint_completes_real_lens_and_receipt_without_room_writes(self):
+        saved = self.record.append('say', self.resident, {'text': 'mid-tick witness'}, 'mid-tick-say-receipt')
+        before_room = sorted(
+            str(path.relative_to(self.workspace))
+            for path in self.workspace.rglob('*')
+            if '.house-mailbox' not in path.parts
+        )
+        lens_key, lens_job, lens_path = self.queued_journal_read('lens', '--resident', self.resident)
+        receipt_key, receipt_job, receipt_path = self.queued_journal_read('receipt', 'mid-tick-say-receipt')
+        self.coordinator.service_light_mailboxes()
+        workers = [self.record._mailbox_processes[job['id']] for job in (lens_job, receipt_job)]
+        for worker in workers:
+            self.assertEqual(0, worker.wait(timeout=15))
+        self.coordinator.next_action_poll = 0
+        with patch.object(mailbox_jobs, 'group_members', return_value=[]), \
+             patch.object(mailbox_jobs, 'group_stopped', return_value=True):
+            self.coordinator.service_light_mailboxes()
+        self.assertEqual('done', mailbox_jobs.read(lens_path / 'job.json')['status'])
+        self.assertEqual('done', mailbox_jobs.read(receipt_path / 'job.json')['status'])
+        self.coordinator.service_mailboxes(poll_workers=False)
+        lens_reply = self.reply(lens_key)['result']
+        receipt_reply = self.reply(receipt_key)['result']
+        self.assertEqual(saved['sequence'], receipt_reply['sequence'])
+        self.assertTrue(any(row['sequence'] == saved['sequence'] for row in lens_reply['events']))
+        after_room = sorted(
+            str(path.relative_to(self.workspace))
+            for path in self.workspace.rglob('*')
+            if '.house-mailbox' not in path.parts
+        )
+        self.assertEqual(before_room, after_room)
 
     def test_light_checkpoint_collects_but_does_not_launch_during_install_pause(self):
         key, finished, path = self.queued_action()
