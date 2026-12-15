@@ -260,17 +260,46 @@ class IntegrationVerificationTests(unittest.TestCase):
 
         with (patch.dict(os.environ, {TRIAL_ENV: "1"}),
               patch("house.integrate.check_plan", return_value=("fixture", COMMANDS)),
+              patch("house.integrate.perf_counter", side_effect=[7.0, 10.0, 20.0, 24.0]),
               patch("house.test_sandbox.run", side_effect=checks)):
             original = integrate(fixture.record, "one", "alice")
             self.assertEqual(original["status"], "reviewed")
             self.assertEqual(calls, COMMANDS)
+            verification = original["verification"]
+            tree = test_integrate.git(fixture.private / original["candidate"], "rev-parse", "HEAD^{tree}")
+            self.assertEqual(verification["candidate_tree"], tree)
+            self.assertEqual(verification["mode"], "full")
+            self.assertEqual(verification["full_seconds"], 3.0)
             reused = integrate(fixture.record, "one", "bob")
             self.assertEqual(reused["verification"]["mode"], "reuse")
+            self.assertEqual(reused["verification"]["candidate_tree"], tree)
+            self.assertEqual(reused["verification"]["digest"], verification["digest"])
+            self.assertEqual(reused["verification"]["spot_check"], COMMANDS[-1])
+            self.assertGreaterEqual(reused["verification"]["spot_seconds"], 0.0)
+            self.assertNotIn("full_seconds", reused["verification"])
             self.assertEqual(calls, [*COMMANDS, COMMANDS[-1]])
             (fixture.private / "one" / "verification.output").write_bytes(b"changed")
             fallback = integrate(fixture.record, "one", "bob")
             self.assertEqual(fallback["status"], "reviewed")
+            self.assertEqual(fallback["verification"]["mode"], "full")
+            self.assertEqual(fallback["verification"]["full_seconds"], 4.0)
             self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], *COMMANDS])
+            with patch.dict(os.environ, {TRIAL_ENV: "0"}):
+                normal = integrate(fixture.record, "one", "bob")
+            self.assertEqual(normal["status"], "reviewed")
+            self.assertNotIn("verification", normal)
+            self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], *COMMANDS, *COMMANDS])
+
+        prefix = "house-integration-v1 "
+        events = fixture.record.read()[1]
+        notices = [json.loads(event["data"]["text"][len(prefix):])
+                   for event in events if event["op"] == "say"
+                   and event["data"]["text"].startswith(prefix)]
+        observed = [notice for notice in notices if notice["run"] == "one"]
+        self.assertEqual([notice.get("verification") for notice in observed],
+                         [original["verification"], reused["verification"],
+                          fallback["verification"], None])
+        self.assertEqual([notice["test_commands"] for notice in observed], [COMMANDS] * 4)
         self.assertFalse(list(fixture.private.rglob("verification.key")))
 
 

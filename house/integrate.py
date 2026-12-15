@@ -19,6 +19,7 @@ import stat
 import sys
 import tempfile
 import uuid
+from time import perf_counter
 
 from .home_work import (
     RETAINED_SOURCE, _clone_room, _copy_room, git, validate_contribution_identity,
@@ -1082,6 +1083,7 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
             # Keep the contribution lock and allow unrelated integration
             # decisions to proceed during either kind of candidate test.
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+            full_seconds = None
             try:
                 if trial and commands and isinstance(trusted_digest, str):
                     sealed_receipt = load_receipt(private / run)
@@ -1101,11 +1103,14 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                             receipt["verification"] = {
                                 "path": "verification.json", "mode": "reuse",
                                 "digest": trusted_digest, "note": note, "spot_seconds": seconds,
+                                "candidate_tree": candidate_tree,
+                                "spot_check": sealed_receipt["spot_check"],
                                 "output_sha256": sealed_receipt["output_sha256"]}
                 if reused:
                     log.write_text("Verification reuse: sealed receipt verified "
                                    "and spot-check passed; full commands not re-run\n")
                 else:
+                    full_started = perf_counter() if trial else None
                     with log.open("w") as output:
                         output.write("Acceptance scope: " + scope + "\n")
                         for command in commands:
@@ -1115,6 +1120,8 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                             test_exit = tested.returncode
                             if test_exit:
                                 break
+                    if full_started is not None:
+                        full_seconds = perf_counter() - full_started
             except subprocess.TimeoutExpired:
                 # A stalled acceptance run is a decided outcome, not a silent
                 # error: record it so the review ends and can be retried.
@@ -1165,7 +1172,9 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                               test_exit=0, output_bytes=log.read_bytes(),
                               changed_paths=trial_paths, root=candidate)
                 receipt["verification"] = {
-                    "path": "verification.json", "digest": sealed["input_digest"],
+                    "path": "verification.json", "mode": "full",
+                    "candidate_tree": candidate_tree, "full_seconds": full_seconds,
+                    "digest": sealed["input_digest"],
                     "output_sha256": sealed["output_sha256"]}
             except (OSError, ValueError):
                 pass
