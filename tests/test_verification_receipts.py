@@ -1,7 +1,9 @@
 """Verification receipts: one passing run is sealed, a second reviewer reuses it."""
 import copy
+import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -195,6 +197,114 @@ class IntegrationVerificationTests(unittest.TestCase):
             self.assertEqual(fallback["status"], "reviewed")
             self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], *COMMANDS])
         self.assertFalse(list(fixture.private.rglob("verification.key")))
+
+
+class ForgeryProofTests(unittest.TestCase):
+    """Sequence 144769: a candidate must not forge a reusable receipt.
+
+    The keyed trial that shared verification.key with candidates was rejected
+    and removed (merged ca409c03 asserts no key file exists). Trust now comes
+    from the journal integration digest plus reviewer-recomputed body fields.
+    These tests prove candidate code cannot plant a receipt the reviewer
+    will reuse, whichever files it is allowed to write.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.private = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def sealed(self):
+        receipt = seal(private_dir=self.private, run="trial", actor="alice",
+                       base="b" * 40, contribution="c" * 40,
+                       candidate_tree="d" * 40, test_scope="projects:proj",
+                       test_commands=COMMANDS, test_exit=0, output_bytes=OUTPUT)
+        self.trusted_digest = receipt["input_digest"]
+        return receipt
+
+    def kwargs(self, receipt):
+        return {"base": "b" * 40, "contribution": "c" * 40,
+                "candidate_tree": "d" * 40, "test_scope": "projects:proj",
+                "test_commands": COMMANDS, "output_bytes": OUTPUT,
+                "trusted_digest": receipt["input_digest"]}
+
+    @unittest.skipUnless(Path('/usr/bin/sandbox-exec').exists(), 'macOS sandbox required')
+    @unittest.skipIf(os.environ.get("EMBERHALL_CANDIDATE_SANDBOX") == "1",
+                     "host-only sandbox boundary fixture cannot nest macOS sandboxes")
+    def test_candidate_sandbox_cannot_write_private_receipt_state(self):
+        from house import test_sandbox
+
+        receipt = self.sealed()
+        sealed_json = (self.private / "trial" / "verification.json").read_bytes()
+        sealed_output = (self.private / "trial" / "verification.output").read_bytes()
+        room = self.private / "room"
+        room.mkdir()
+        code = '''
+import pathlib, sys
+for name in ("verification.json", "verification.output", "integration.json"):
+    try: pathlib.Path(%r, name).write_bytes(b"forged")
+    except PermissionError: pass
+    else: raise AssertionError("private path writable: " + name)
+pathlib.Path("inside").write_text("allowed")
+''' % str(self.private / "trial")
+        with tempfile.TemporaryFile() as output:
+            result = test_sandbox.run([sys.executable, '-c', code], room,
+                                      stdout=output, timeout=10)
+            output.seek(0)
+            self.assertEqual(result.returncode, 0, output.read().decode())
+        self.assertEqual((self.private / "trial" / "verification.json").read_bytes(), sealed_json)
+        self.assertEqual((self.private / "trial" / "verification.output").read_bytes(), sealed_output)
+        self.assertFalse((self.private / "trial" / "integration.json").exists())
+        self.assertEqual(receipt["input_digest"], load_receipt(self.private / "trial")["input_digest"])
+
+    def test_forged_room_files_do_not_change_reviewer_decision(self):
+        receipt = self.sealed()
+        forged = copy.deepcopy(receipt)
+        forged["output_sha256"] = "0" * 64
+        room = self.private / "room"
+        room.mkdir()
+        (room / "verification.json").write_text(
+            json.dumps(forged, indent=2, sort_keys=True) + "\n")
+        (room / "verification.output").write_bytes(b"forged OK\n")
+
+        def fake_run(command, cwd, stdout, timeout, terminals=False):
+            return type("R", (), {"returncode": 0})()
+
+        with patch("house.test_sandbox.run", side_effect=fake_run):
+            with_forgeries, why, _, _ = reviewer_decision(
+                load_receipt(self.private / "trial"),
+                candidate=room, **self.kwargs(receipt))
+            self.assertEqual(with_forgeries, "reuse", why)
+            self.assertEqual(
+                (room / "verification.json").read_text(),
+                json.dumps(forged, indent=2, sort_keys=True) + "\n")
+            (room / "verification.json").unlink()
+            (room / "verification.output").unlink()
+            without_forgeries, why, _, _ = reviewer_decision(
+                load_receipt(self.private / "trial"),
+                candidate=room, **self.kwargs(receipt))
+        self.assertEqual(without_forgeries, "reuse", why)
+        self.assertEqual(load_receipt(self.private / "trial")["output_sha256"],
+                         receipt["output_sha256"])
+
+    def test_forged_private_receipt_falls_back_without_spot_check(self):
+        for field, forged_value, needle in (("output_sha256", "0" * 64, "output"),
+                                            ("input_digest", "0" * 64, "digest")):
+            with self.subTest(field=field):
+                receipt = self.sealed()
+                forged = copy.deepcopy(receipt)
+                forged[field] = forged_value
+                (self.private / "trial" / "verification.json").write_text(
+                    json.dumps(forged, indent=2, sort_keys=True) + "\n")
+                with patch("house.test_sandbox.run") as run:
+                    decision, why, _, _ = reviewer_decision(
+                        load_receipt(self.private / "trial"),
+                        candidate=Path("."), **self.kwargs(receipt))
+                self.assertEqual(decision, "full-check")
+                self.assertIn(needle, why)
+                run.assert_not_called()
 
 
 if __name__ == "__main__":

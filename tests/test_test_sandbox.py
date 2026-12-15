@@ -42,6 +42,35 @@ else: raise AssertionError('network unexpectedly allowed')
             self.assertEqual(outside.read_text(), 'unchanged')
             self.assertEqual((room / 'inside').read_text(), 'allowed')
 
+    def test_candidate_cannot_write_verification_receipt_state(self):
+        # Sequence 144769: a shared signing key was readable and forgeries
+        # could pass. The merged design has no key file; receipt state lives
+        # in private run directories the sandbox must refuse to write.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            room = root / 'room'
+            room.mkdir()
+            state = root / 'authority' / 'house-home' / 'trial'
+            state.mkdir(parents=True)
+            (state / 'verification.json').write_text('sealed')
+            (state / 'verification.output').write_text('output')
+            code = '''
+import pathlib
+for name in ("verification.json", "verification.output", "integration.json"):
+    try: pathlib.Path(%r, name).write_bytes(b"forged")
+    except PermissionError: pass
+    else: raise AssertionError("receipt state writable: " + name)
+pathlib.Path("inside").write_text("allowed")
+''' % str(state)
+            with tempfile.TemporaryFile() as output:
+                result = test_sandbox.run([sys.executable, '-c', code], room, stdout=output, timeout=10)
+                output.seek(0)
+                self.assertEqual(result.returncode, 0, output.read().decode())
+            self.assertEqual((state / 'verification.json').read_text(), 'sealed')
+            self.assertEqual((state / 'verification.output').read_text(), 'output')
+            self.assertFalse((state / 'integration.json').exists())
+            self.assertEqual((room / 'inside').read_text(), 'allowed')
+
     def test_timeout_stops_child_and_grandchild_before_removing_scratch(self):
         with tempfile.TemporaryDirectory() as temporary:
             room = Path(temporary).resolve()
