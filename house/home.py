@@ -119,7 +119,7 @@ def inspect(record: Record) -> dict:
     return status
 
 
-def _deferred_signature(record, state: dict, at: float, evidence_waits: dict) -> str:
+def _deferred_signature(record, state: dict, at: float) -> str:
     """Fingerprint the live inputs to a tick's deferred review decision."""
     from .source_delivery import review_target
 
@@ -196,26 +196,24 @@ def _deferred_signature(record, state: dict, at: float, evidence_waits: dict) ->
         "retry": {key: retry[key] for key in sorted(retry)},
         "files": {run: file_digest(run) for run in file_runs},
         "refs": ref_stamp,
-        "evidence": {run: evidence_waits[run] for run in sorted(evidence_waits)
-                      if run in file_runs},
     }
     canonical = json.dumps(projection, sort_keys=True, separators=(",", ":"),
                            default=str)
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def _cached_deferred(record, state: dict, at: float, probe, cache: dict,
-                     evidence_waits: dict) -> dict:
+def _cached_deferred(record, state: dict, at: float, probe, cache: dict) -> dict:
     """Share one deferred-review scan across a coordinator round while inputs hold."""
     from .source_delivery import deferred_reviews
-    signature = _deferred_signature(record, state, at, evidence_waits)
+    signature = _deferred_signature(record, state, at)
     if signature in cache:
         return cache[signature]
     result = deferred_reviews(record, state, at, evidence_wait=probe)
-    after = _deferred_signature(record, state, at, evidence_waits)
+    # Evidence probes already memoize their first answer for the tick.
+    # Cache under the inputs observed before scanning. If a receipt or ref
+    # changes during the scan, the next lookup must compute a new decision.
+    cache.clear()
     cache[signature] = result
-    if after != signature:
-        cache[after] = result
     return result
 
 
@@ -3344,10 +3342,14 @@ class Coordinator:
                 evidence_waits[run] = review_evidence_wait(record, state, run)
             return evidence_waits[run]
 
+        def scan_deferred(record, state, at):
+            return _cached_deferred(record, state, at, probe_evidence, deferred_cache)
+
         if start and not self.stopping:
             try:
                 with queue_review_observers(
                     probe_evidence, lambda state: service_trace.review_queue_depth(self, state),
+                    scan_deferred=scan_deferred,
                 ):
                     service_trace.call(self, "source_review", queue_review, self.record, self.private)
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
@@ -3382,8 +3384,7 @@ class Coordinator:
                         demand["explore_generation"] = None
                     from .source_delivery import integration_inflight
                     demand = review_demand(state, demand, self.private, integration_inflight(self.record, self.private),
-                                           _cached_deferred(self.record, state, at, probe_evidence,
-                                                            deferred_cache, evidence_waits))
+                                           scan_deferred(self.record, state, at))
                     if not demand["wanted_starts"]:
                         break
                     planning = demand.get("planning_projects", {})

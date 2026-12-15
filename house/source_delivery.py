@@ -114,13 +114,13 @@ def review_evidence_wait(record, state: dict, run: str, *, fresh: bool = False) 
     return None
 
 
-_queue_review_observers = ContextVar("queue_review_observers", default=(None, None))
+_queue_review_observers = ContextVar("queue_review_observers", default=(None, None, None))
 
 
 @contextmanager
-def queue_review_observers(probe, observe_state):
-    """Share the tick's evidence probe and observe the queue's input state."""
-    token = _queue_review_observers.set((probe, observe_state))
+def queue_review_observers(probe, observe_state, *, scan_deferred=None):
+    """Share tick-local review decisions and observe the queue's input state."""
+    token = _queue_review_observers.set((probe, observe_state, scan_deferred))
     try:
         yield
     finally:
@@ -544,12 +544,19 @@ def close_pending_present_review(record, private: Path, state: dict, candidates:
 def queue_review(record, private: Path) -> None:
     from .home import pending_contributions
     state = record.read_state()
-    probe, observe_state = _queue_review_observers.get()
+    probe, observe_state, scan_deferred = _queue_review_observers.get()
     if observe_state is not None:
         observe_state(state)
     if not enabled(state):
         return
     evidence_wait = probe or review_evidence_wait
+
+    def scan(state):
+        at = max(time.time(), state.get("at", 0))
+        if scan_deferred is not None:
+            return scan_deferred(record, state, at)
+        return deferred_reviews(record, state, at, evidence_wait=evidence_wait)
+
     if sweep_expired_reviews(record, private, state=state):
         state = record.read_state()
     if close_never_taken_reviews(record, state):
@@ -576,8 +583,7 @@ def queue_review(record, private: Path) -> None:
     requests = state["life"]["requests"]
     limit = max(1, slots)
     if not changed:
-        deferred = deferred_reviews(record, state, max(time.time(), state.get("at", time.time())),
-                                    evidence_wait=evidence_wait)
+        deferred = scan(state)
         if opened(requests) >= limit:
             return  # Before the Steward's migration of 30 November, one review assignment at a time.
     candidates = pending_contributions(private, skip_unreadable=backoff)
@@ -585,8 +591,7 @@ def queue_review(record, private: Path) -> None:
         if close_pending_present_review(record, private, state, candidates):
             state = record.read_state()
             requests = state["life"]["requests"]
-        deferred = deferred_reviews(record, state, max(time.time(), state.get("at", time.time())),
-                                    evidence_wait=evidence_wait)
+        deferred = scan(state)
     automatic = automatic_reviews(requests)
     reviewers = active_reviewers(state)
     runs = state["life"]["runs"]
