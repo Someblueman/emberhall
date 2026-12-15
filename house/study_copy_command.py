@@ -475,7 +475,16 @@ def provision(record: Record, resident: str, run: str) -> dict:
                     _run, approval = study_copy_grant.approval_for(record.read_state(), key)
                     binding = _approval_binding(run, approval) | {"need": key}
                 write_json(slot, "claim.json", binding, JSON_LIMIT)
-                _deliver(record, approval, resident, run, source, receipt, scratch, read_only=legacy is None)
+                try:
+                    _deliver(record, approval, resident, run, source, receipt, scratch, read_only=legacy is None)
+                except ValueError as error:
+                    if legacy is None and not os.path.lexists(target):
+                        # Nothing reached the recipient: return the grant
+                        # (up to FAILED_DELIVERIES times) and free the slot.
+                        record.append("life", CONTROLLER, {"kind": "study-copy-unbind", "need": key,
+                                                           "run": run, "reason": str(error)[:500]})
+                        os.unlink("claim.json", dir_fd=slot)
+                    raise
             with record.locked():
                 require_access(record, approval, resident=resident, run=run, held_receipt=receipt)
                 write_json(slot, "receipt.json", receipt, JSON_LIMIT)

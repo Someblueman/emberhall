@@ -504,6 +504,9 @@ def apply(state, event):
         if kind == "study-copy-bind":
             from .study_copy_grant import bind
             bind(state, data, at, seq)
+        elif kind == "study-copy-unbind":
+            from .study_copy_grant import unbind
+            unbind(state, data)
         elif kind == "run-start":
             from .home_control import paused
             require(not paused(state, at), "owner paused admissions")

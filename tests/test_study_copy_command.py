@@ -276,6 +276,36 @@ class StudyCopyCommandTests(HouseCase):
         self.assertIn("study_copy_binding", needs["study-access-again"])
         self.assertNotIn("study_copy_binding", needs["study-access"])
 
+    def test_refused_delivery_returns_the_grant_until_three_failures(self):
+        answer = self.open_study_need()
+        self.record.append("shelf", "alice", answer)
+        room = self.launch_claimant("study-reader", "reader", "reader-token")
+        with patch.object(command, "_deliver", side_effect=ValueError("delivery failed: [Errno 13] Permission denied")):
+            for attempt in range(1, 4):
+                with self.assertRaisesRegex(ValueError, "Permission denied"):
+                    self.provision_real("reader", "study-reader", room)
+                need = self.study_need()
+                self.assertEqual(need["study_copy_failures"], attempt)
+                self.assertEqual("study_copy_binding" in need, attempt == 3)
+                slot = next(self.root.glob("emberhall-study-*"))
+                self.assertEqual({path.name for path in slot.iterdir()}, {"lock"})
+        self.record = Record(self.repo, checkpoint_dir=None)
+        self.assertEqual(self.study_need()["study_copy_failures"], 3)
+        with self.assertRaisesRegex(ValueError, "already been consumed"):
+            self.provision_real("reader", "study-reader", room)
+
+    def test_refused_delivery_then_success_binds_once(self):
+        answer = self.open_study_need()
+        self.record.append("shelf", "alice", answer)
+        room = self.launch_claimant("study-reader", "reader", "reader-token")
+        with patch.object(command, "_deliver", side_effect=ValueError("delivery failed: refused")):
+            with self.assertRaisesRegex(ValueError, "refused"):
+                self.provision_real("reader", "study-reader", room)
+        self.assertNotIn("study_copy_binding", self.study_need())
+        result = self.provision_real("reader", "study-reader", room)
+        self.assertEqual(input_receipt(Path(result["copy"])), self.receipt)
+        self.assertEqual(self.study_need()["study_copy_binding"]["run"], "study-reader")
+
     def test_grant_still_checks_receipt_and_disk_floor_before_binding(self):
         answer = self.open_study_need()
         self.record.append("shelf", "alice", answer)

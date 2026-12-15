@@ -9,6 +9,8 @@ from .study_copy_access import StudyCopyApproval, require_eligible
 
 MAX_APPROVAL_SECONDS = 24 * 3600
 CONSUMED = "study copy grant has already been consumed"
+# A delivery the host refuses returns the grant this many times, then it stays spent.
+FAILED_DELIVERIES = 3
 
 
 def validate_grant(state: dict, grant: object) -> dict:
@@ -83,3 +85,18 @@ def approval_for(state: dict, key: str) -> tuple[str, StudyCopyApproval] | None:
     approval = StudyCopyApproval(state["house_id"], grant["producer"], binding["resident"], grant["task"],
                                  binding["generation"], binding["expires_at"], grant["receipt_sha256"])
     return binding["run"], approval
+
+
+def unbind(state: dict, data: dict) -> None:
+    """Replay a refused delivery: nothing was published, so the grant is usable again."""
+    require(set(data) == {"kind", "need", "run", "reason"}, "invalid study copy unbind fields")
+    key = string(data, "need", 100)
+    run = string(data, "run", 100)
+    string(data, "reason", 500)
+    need = state.get("shelf", {}).get("needs", {}).get(key, {})
+    binding = need.get("study_copy_binding")
+    require(binding is not None and binding["run"] == run, "no matching study copy binding")
+    failures = need.get("study_copy_failures", 0) + 1
+    need["study_copy_failures"] = failures
+    if failures < FAILED_DELIVERIES:
+        del need["study_copy_binding"]
