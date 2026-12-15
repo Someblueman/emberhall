@@ -1,0 +1,116 @@
+diff --git a/house/__main__.py b/house/__main__.py
+index 0f162469e9..c6f9189990 100644
+--- a/house/__main__.py
++++ b/house/__main__.py
+@@ -48,7 +48,7 @@ def parser() -> argparse.ArgumentParser:
+     status.add_argument("--idea", help="read one idea and its current brief revision")
+     idea_view = status.add_mutually_exclusive_group()
+     idea_view.add_argument("--slim", dest="idea_view", action="store_const", const="slim",
+-                           help="with --idea, print a compact brief with intact evidence references")
++                           help="with --idea, print brief excerpts and intact evidence references")
+     idea_view.add_argument("--raw", dest="idea_view", action="store_const", const="raw",
+                            help="with --idea, print the complete stored idea")
+     status.add_argument("--as", dest="actor", default=argparse.SUPPRESS,
+diff --git a/house/idea_status.py b/house/idea_status.py
+index 01e4e26773..107fd0e998 100644
+--- a/house/idea_status.py
++++ b/house/idea_status.py
+@@ -3,6 +3,21 @@ from __future__ import annotations
+ 
+ from shlex import join
+ 
++BRIEF_BODY_LIMIT = 600
++BRIEF_PROSE_FIELDS = ("benefit", "interest", "reach", "rather", "exists", "first_version", "check",
++                      "audience", "risks")
++
++
++def _brief_excerpt_limit(lengths: list[int]) -> int:
++    """Give long fields equal space after paying for shorter fields in full."""
++    remaining = BRIEF_BODY_LIMIT
++    for index, length in enumerate(sorted(lengths)):
++        share = remaining // (len(lengths) - index)
++        if length > share:
++            return share
++        remaining -= length
++    return BRIEF_BODY_LIMIT
++
+ 
+ def _compact_idea(idea: dict, brief: dict) -> tuple[dict, list[str]]:
+     shortened: list[str] = []
+@@ -21,18 +36,22 @@ def _compact_idea(idea: dict, brief: dict) -> tuple[dict, list[str]]:
+ 
+     if brief:
+         case = {field: brief[field] for field in ("for", "field", "worth", "author") if field in brief}
+-        for field in ("benefit", "interest", "reach", "rather", "exists", "first_version", "check",
+-                      "audience", "risks"):
+-            if field in brief:
+-                case[field] = excerpt(brief[field], f"idea.brief.{field}")
++        prose = {field: brief[field] for field in BRIEF_PROSE_FIELDS if field in brief}
++        citations = brief.get("asked", [])
++        excerpt_limit = _brief_excerpt_limit(
++            [min(len(value), 240) for value in prose.values()]
++            + [min(len(entry["said"]), 160) for entry in citations]
++        )
++        for field, value in prose.items():
++            case[field] = excerpt(value, f"idea.brief.{field}", min(240, excerpt_limit))
+         if "asked" in brief:
+             case["asked"] = []
+-            for index, entry in enumerate(brief["asked"]):
++            for index, entry in enumerate(citations):
+                 path = f"idea.brief.asked[{index}]"
+                 case["asked"].append({
+                     "who": excerpt(entry["who"], f"{path}.who", 80),
+                     "where": entry["where"],
+-                    "said": excerpt(entry["said"], f"{path}.said", 160),
++                    "said": excerpt(entry["said"], f"{path}.said", min(160, excerpt_limit)),
+                 })
+         compact["brief"] = case
+     return compact, shortened
+@@ -84,7 +103,8 @@ def idea_status(state: dict, head: str, idea_id: str, actor: str | None, *, slim
+         del reply["caller"]["current_checks"], reply["caller"]["earlier_checks"]
+         reply["expand"] = join(("status", "--as", actor, "--idea", idea_id, "--raw"))
+         reply["limitations"][1] = (
+-            "Compact view. Listed excerpts end in …; check findings and other omitted fields "
++            f"Brief prose and quotes share a {BRIEF_BODY_LIMIT}-character limit. "
++            "Listed excerpts end in …; check findings and other omitted fields "
+             "are available through expand. Open the original citations before voting or checking."
+         )
+     return reply
+diff --git a/tests/test_idea_status.py b/tests/test_idea_status.py
+index b26b5a167c..a943690ab8 100644
+--- a/tests/test_idea_status.py
++++ b/tests/test_idea_status.py
+@@ -76,6 +76,33 @@ class IdeaStatusTests(unittest.TestCase):
+         self.assertLess(len(json.dumps(compact, indent=2)), len(json.dumps(raw, indent=2)))
+         self.assertEqual(self.state, before)
+ 
++    def test_compact_brief_shares_one_budget_across_prose_and_quotes(self):
++        brief = self.entry["brief"]
++        prose_fields = ("benefit", "interest", "reach", "rather", "exists", "first_version", "check")
++        brief.update({field: f"{field} 灯 " * 100 for field in prose_fields})
++        brief["reach"] = "All readers"
++        brief["asked"] = [
++            {"who": f"Reader {index}", "where": f"https://example.org/evidence/{index}", "said": "灯" * 550}
++            for index in range(8)
++        ]
++        raw = idea_status(self.state, "head", "an-idea", "bob")
++        compact = idea_status(self.state, "head", "an-idea", "bob", slim=True)
++        excerpt = compact["idea"]["brief"]
++
++        body_size = sum(len(excerpt[field]) for field in prose_fields)
++        body_size += sum(len(entry["said"]) for entry in excerpt["asked"])
++        self.assertLessEqual(body_size, 600)
++        self.assertGreater(body_size, 580)
++        self.assertEqual(excerpt["reach"], brief["reach"])
++        self.assertTrue(excerpt["check"].endswith("…"))
++        self.assertEqual(
++            [(entry["who"], entry["where"]) for entry in excerpt["asked"]],
++            [(entry["who"], entry["where"]) for entry in brief["asked"]],
++        )
++        self.assertTrue(all(entry["said"].endswith("…") for entry in excerpt["asked"]))
++        self.assertEqual(compact["checks"], {"total": 2, "current": 1})
++        self.assertEqual(idea_status(self.state, "head", "an-idea", "bob"), raw)
++
+     def test_older_unbriefed_and_retired_ideas_remain_readable(self):
+         del self.entry["seconds"]
+         self.assertEqual(idea_status(self.state, "h", "an-idea", "bob")

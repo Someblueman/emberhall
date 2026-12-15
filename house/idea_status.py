@@ -3,9 +3,24 @@ from __future__ import annotations
 
 from shlex import join
 
+BRIEF_BODY_LIMIT = 600
+BRIEF_PROSE_FIELDS = ("benefit", "interest", "reach", "rather", "exists", "first_version", "check",
+                      "audience", "risks")
+
 MAX_TASK_ROWS = 12
 TASK_SCOPE_LIMIT = 480
 TASK_RESULT_LIMIT = 440
+
+
+def _brief_excerpt_limit(lengths: list[int]) -> int:
+    """Give long fields equal space after paying for shorter fields in full."""
+    remaining = BRIEF_BODY_LIMIT
+    for index, length in enumerate(sorted(lengths)):
+        share = remaining // (len(lengths) - index)
+        if length > share:
+            return share
+        remaining -= length
+    return BRIEF_BODY_LIMIT
 
 
 def _label(text: object, limit: int = 180) -> str:
@@ -72,18 +87,22 @@ def _compact_idea(idea: dict, brief: dict) -> tuple[dict, list[str]]:
 
     if brief:
         case = {field: brief[field] for field in ("for", "field", "worth", "author") if field in brief}
-        for field in ("benefit", "interest", "reach", "rather", "exists", "first_version", "check",
-                      "audience", "risks"):
-            if field in brief:
-                case[field] = excerpt(brief[field], f"idea.brief.{field}")
+        prose = {field: brief[field] for field in BRIEF_PROSE_FIELDS if field in brief}
+        citations = brief.get("asked", [])
+        excerpt_limit = _brief_excerpt_limit(
+            [min(len(value), 240) for value in prose.values()]
+            + [min(len(entry["said"]), 160) for entry in citations]
+        )
+        for field, value in prose.items():
+            case[field] = excerpt(value, f"idea.brief.{field}", min(240, excerpt_limit))
         if "asked" in brief:
             case["asked"] = []
-            for index, entry in enumerate(brief["asked"]):
+            for index, entry in enumerate(citations):
                 path = f"idea.brief.asked[{index}]"
                 case["asked"].append({
                     "who": excerpt(entry["who"], f"{path}.who", 80),
                     "where": entry["where"],
-                    "said": excerpt(entry["said"], f"{path}.said", 160),
+                    "said": excerpt(entry["said"], f"{path}.said", min(160, excerpt_limit)),
                 })
         compact["brief"] = case
     return compact, shortened
@@ -136,6 +155,7 @@ def idea_status(state: dict, head: str, idea_id: str, actor: str | None, *, slim
         del reply["caller"]["current_checks"], reply["caller"]["earlier_checks"]
         reply["expand"] = join(("status", "--as", actor, "--idea", idea_id, "--raw"))
         reply["limitations"][1] = (
+            f"Brief prose and quotes share a {BRIEF_BODY_LIMIT}-character limit. "
             "Compact view. Shortened excerpts end in …. Use expand for the full idea and checks. "
             "Open the original citations before voting or checking. "
             f"Project task lists show up to {MAX_TASK_ROWS} rows each and count omitted rows. "
