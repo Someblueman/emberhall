@@ -135,6 +135,8 @@ def _deferred_signature(record, state: dict, at: float, evidence_waits: dict) ->
     backoff = providers.help_backoff_changed(state)
     pending = {key: item.get("review_run") for key, item in requests.items()
                if item.get("status") == "pending" and "review_run" in item}
+    if not pending:
+        return ""  # The empty queue always has the same deferred result.
     attempts = {}
     if backoff:
         for run in runs.values():
@@ -168,10 +170,11 @@ def _deferred_signature(record, state: dict, at: float, evidence_waits: dict) ->
                 digests.append(None)
         return digests
 
-    observed_runs = {item.get("review_run") for item in requests.values()}
-    observed_runs |= {run.get("source_prerequisite", {}).get("run")
-                      for run in runs.values() if run.get("source_prerequisite")}
-    file_runs = sorted(run for run in observed_runs if run)
+    # Only pending targets and their prerequisites can affect deferred_reviews.
+    pending_targets = set(pending.values())
+    prerequisites = {prerequisite["run"] for target in pending_targets
+                     if (prerequisite := runs.get(target, {}).get("source_prerequisite"))}
+    file_runs = sorted(run for run in pending_targets | prerequisites if run)
     ref_stamp = []
     for name in ("refs/heads/main", "packed-refs"):
         try:
