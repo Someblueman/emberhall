@@ -9,7 +9,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from house import home, source_delivery
-from house.providers import HELP_BACKOFF
+from house.maintenance import DELIVERY_SCOPE
+from house.providers import HELP_BACKOFF, REVIEW_QUEUE
 
 
 class DeferredCacheTests(unittest.TestCase):
@@ -51,10 +52,10 @@ class DeferredCacheTests(unittest.TestCase):
         return None
 
     def cached(self, state, at, cache):
-        return home._cached_deferred(self.record, state, at, self.probe, cache, {})
+        return home._cached_deferred(self.record, state, at, self.probe, cache)
 
     def signature(self, state, at):
-        return home._deferred_signature(self.record, state, at, {})
+        return home._deferred_signature(self.record, state, at)
 
     def test_unchanged_inputs_share_one_scan(self):
         state = self.state()
@@ -65,6 +66,67 @@ class DeferredCacheTests(unittest.TestCase):
             results = [self.cached(state, at, cache) for _ in range(5)]
         self.assertEqual(1, scan.call_count)
         self.assertTrue(all(result == results[0] for result in results))
+
+    def test_coordinator_shares_queue_scan_until_a_request_changes(self):
+        state = self.state()
+        state["maintenance"]["migrations"] = {
+            scope: {} for scope in (DELIVERY_SCOPE, HELP_BACKOFF, REVIEW_QUEUE)
+        }
+        self.record.read_state = lambda: state
+        runtime = self.record.root / "test-runtime.pyz"
+        runtime.touch()
+        coordinator = home.Coordinator(self.record, runtime)
+        coordinator.recorded_checked = True
+
+        for change_request, expected_scans in ((False, 1), (True, 2)):
+            with self.subTest(change_request=change_request):
+                changed = False
+
+                def service():
+                    nonlocal changed
+                    # The mailbox step after queue_review may have changed the journal
+                    # before admission reads it.
+                    if change_request and scan.call_count and not changed:
+                        requests = state["life"]["requests"]
+                        requests["help-2"] = {"status": "pending", "review_run": "target-2"}
+                        changed = True
+
+                with (
+                    patch.object(coordinator, "reap", return_value=[]),
+                    patch.object(coordinator, "resolve_completed_help"),
+                    patch.object(coordinator, "observe_allowance"),
+                    patch.object(coordinator, "renovate", return_value=False),
+                    patch.object(coordinator, "service_mailboxes", side_effect=service),
+                    patch.object(coordinator, "service_light_mailboxes"),
+                    patch.object(home.staffing, "capacity", return_value={"total_limit": 1}),
+                    patch.object(home, "workload", return_value={}),
+                    patch.object(home, "review_demand", return_value={"wanted_starts": 0}) as demand,
+                    patch.object(source_delivery, "review_evidence_wait", return_value="Unreadable"),
+                    patch.object(source_delivery, "deferred_reviews",
+                                 wraps=source_delivery.deferred_reviews) as scan,
+                ):
+                    self.assertEqual([], coordinator.tick(poll=False)["started"])
+                self.assertEqual(expected_scans, scan.call_count)
+                expected_keys = {"help-1", "help-2"} if change_request else {"help-1"}
+                self.assertEqual(expected_keys, set(demand.call_args.args[4]))
+
+    def test_receipt_written_during_scan_is_seen_on_next_lookup(self):
+        state = self.state()
+        at = state["at"]
+        cache = {}
+        room = self.common / "house-home" / "target-1"
+        room.mkdir()
+        (room / "contribution.json").write_text(json.dumps({"commit": "abc"}))
+
+        def integrate_during_probe(record, current, run):
+            (room / "integration.json").write_text(json.dumps({
+                "run": run, "contribution": "abc", "status": "integrated",
+            }))
+            return "Unreadable"
+
+        first = home._cached_deferred(self.record, state, at, integrate_during_probe, cache)
+        self.assertIn("help-1", first)
+        self.assertEqual({}, self.cached(state, at, cache))
 
     def test_unrelated_state_churn_still_shares(self):
         state = self.state()
