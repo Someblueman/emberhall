@@ -241,7 +241,7 @@ class VerificationReceiptTests(unittest.TestCase):
 
 class IntegrationVerificationTests(unittest.TestCase):
 
-    def test_reuse_and_fallback_preserve_review_locks(self):
+    def test_default_reuse_and_fallback_preserve_review_locks(self):
         fixture = test_integrate.IntegrationTests()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
@@ -258,10 +258,11 @@ class IntegrationVerificationTests(unittest.TestCase):
                 self.assertEqual(decision["status"], "rejected")
             return subprocess.CompletedProcess(command, 0)
 
-        with (patch.dict(os.environ, {TRIAL_ENV: "1"}),
+        with (patch.dict(os.environ),
               patch("house.integrate.check_plan", return_value=("fixture", COMMANDS)),
               patch("house.integrate.perf_counter", side_effect=[7.0, 10.0, 20.0, 24.0]),
               patch("house.test_sandbox.run", side_effect=checks)):
+            os.environ.pop(TRIAL_ENV, None)
             original = integrate(fixture.record, "one", "alice")
             self.assertEqual(original["status"], "reviewed")
             self.assertEqual(calls, COMMANDS)
@@ -274,21 +275,22 @@ class IntegrationVerificationTests(unittest.TestCase):
             self.assertEqual(reused["verification"]["mode"], "reuse")
             self.assertEqual(reused["verification"]["candidate_tree"], tree)
             self.assertEqual(reused["verification"]["digest"], verification["digest"])
+            self.assertEqual(reused["verification"]["output_sha256"], verification["output_sha256"])
             self.assertEqual(reused["verification"]["spot_check"], COMMANDS[-1])
             self.assertGreaterEqual(reused["verification"]["spot_seconds"], 0.0)
             self.assertNotIn("full_seconds", reused["verification"])
             self.assertEqual(calls, [*COMMANDS, COMMANDS[-1]])
             (fixture.private / "one" / "verification.output").write_bytes(b"changed")
-            fallback = integrate(fixture.record, "one", "bob")
+            fallback = integrate(fixture.record, "one", "bob", verification_trial=True)
             self.assertEqual(fallback["status"], "reviewed")
             self.assertEqual(fallback["verification"]["mode"], "full")
             self.assertEqual(fallback["verification"]["full_seconds"], 4.0)
             self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], *COMMANDS])
             with patch.dict(os.environ, {TRIAL_ENV: "0"}):
-                normal = integrate(fixture.record, "one", "bob")
-            self.assertEqual(normal["status"], "reviewed")
-            self.assertNotIn("verification", normal)
-            self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], *COMMANDS, *COMMANDS])
+                repeated = integrate(fixture.record, "one", "bob", publish=True)
+            self.assertEqual(repeated["status"], "integrated")
+            self.assertEqual(repeated["verification"]["mode"], "reuse")
+            self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], *COMMANDS, COMMANDS[-1]])
 
         prefix = "house-integration-v1 "
         events = fixture.record.read()[1]
@@ -298,7 +300,7 @@ class IntegrationVerificationTests(unittest.TestCase):
         observed = [notice for notice in notices if notice["run"] == "one"]
         self.assertEqual([notice.get("verification") for notice in observed],
                          [original["verification"], reused["verification"],
-                          fallback["verification"], None])
+                          fallback["verification"], repeated["verification"]])
         self.assertEqual([notice["test_commands"] for notice in observed], [COMMANDS] * 4)
         self.assertFalse(list(fixture.private.rglob("verification.key")))
 
