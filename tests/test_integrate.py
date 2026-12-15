@@ -667,3 +667,107 @@ class BundleCommandTests(unittest.TestCase):
                         ["--inspect", "--bundle", "--content-after", "0"]):
             refused = subprocess.run(command + options, capture_output=True, text=True)
             self.assertEqual(refused.returncode, 2, options)
+
+
+class EvidenceProsePlanTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+
+        self.temp = tempfile.TemporaryDirectory(prefix="house-integrate-prose-")
+        self.addCleanup(self.temp.cleanup)
+        self.repo = Path(self.temp.name)
+        git(self.repo, "init", "-q")
+        git(self.repo, "config", "user.name", "Integration test")
+        git(self.repo, "config", "user.email", "integration@local")
+        for path, body in (
+            ("evidence/keep-moving/owner-objective.md", "Owner objective.\n"),
+            ("evidence/room-growth/REVIEW.md", "Authoritative review marker.\n"),
+            ("evidence/native-residents/charter-current-rules-jump.md", "Task report about charter links.\n"),
+            ("evidence/native-residents/scoped-integration-dom-patch.md", "Task report about scoped checks.\n"),
+            ("evidence/native-residents/workshop-owner-to-beds.md", "Task report about workshop labels.\n"),
+            ("evidence/native-residents/personal-queue-renovation-proposal.md", "Task report about queue proposal.\n"),
+        ):
+            target = self.repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(body, encoding="utf-8")
+        git(self.repo, "add", ".")
+        self.base = self.commit("base")
+
+    def commit(self, message):
+        git(self.repo, "-c", "commit.gpgsign=false", "commit", "-m", message)
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def write_note(self, path, content="Verified review findings.\n"):
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        git(self.repo, "add", path)
+        return target
+
+    def test_single_new_note_in_native_residents_plans_prose_without_foundation(self):
+        from house.integrate import check_plan
+
+        for path in (
+            "evidence/native-residents/cinder-review-a8e3.md",
+            "evidence/native-residents/evidence-prose-integration-scope-fix-20261213.md",
+        ):
+            with self.subTest(path=path):
+                self.write_note(path)
+                head = self.commit(f"add {path}")
+                self.assertEqual(check_plan(self.repo, self.base, head), ("prose", []))
+                self.base = head
+
+    def test_modified_marker_and_existing_notes_still_plan_foundation(self):
+        from house.integrate import check_plan
+        from house.testrun import SUITE_ARGS
+
+        foundation = ("foundation", [[sys.executable, *SUITE_ARGS]])
+        for path, body in (
+            ("evidence/keep-moving/owner-objective.md", "Changed owner objective.\n"),
+            ("evidence/room-growth/REVIEW.md", "Changed authoritative review marker.\n"),
+            ("evidence/native-residents/charter-current-rules-jump.md", "Edited existing note.\n"),
+            ("evidence/keep-moving/new-note.md", "Addition in protected owner category.\n"),
+            ("evidence/room-growth/new-note.md", "Addition in marker-bearing category.\n"),
+        ):
+            with self.subTest(path=path):
+                self.write_note(path, body)
+                head = self.commit(f"change {path}")
+                self.assertEqual(check_plan(self.repo, self.base, head), foundation)
+                self.base = head
+
+    def test_new_authoritative_marker_filename_in_native_residents_plans_foundation(self):
+        from house.integrate import check_plan
+        from house.testrun import SUITE_ARGS
+
+        foundation = ("foundation", [[sys.executable, *SUITE_ARGS]])
+        for path in (
+            "evidence/native-residents/owner-policy.md",
+            "evidence/native-residents/review.md",
+            "evidence/native-residents/summary.md",
+            "evidence/native-residents/README.md",
+            "evidence/native-residents/AGENTS.md",
+        ):
+            with self.subTest(path=path):
+                self.write_note(path, "Attempted marker.\n")
+                head = self.commit(f"add marker {path}")
+                self.assertEqual(check_plan(self.repo, self.base, head), foundation)
+                git(self.repo, "reset", "--hard", self.base)
+
+    def test_native_residents_prose_addition_still_validates_content(self):
+        from house.integrate import check_plan
+
+        bad = self.repo / "evidence/native-residents/bad-binary.md"
+        bad.write_bytes(b"ok\x00bad\n")
+        git(self.repo, "add", "evidence/native-residents/bad-binary.md")
+        head = self.commit("binary note")
+        with self.assertRaisesRegex(ValueError, "binary Markdown"):
+            check_plan(self.repo, self.base, head)
+
+        self.base = head
+        executable = self.write_note("evidence/native-residents/exec-note.md", "text\n")
+        executable.chmod(0o755)
+        git(self.repo, "add", "evidence/native-residents/exec-note.md")
+        head = self.commit("executable note")
+        with self.assertRaisesRegex(ValueError, "non-executable regular"):
+            check_plan(self.repo, self.base, head)

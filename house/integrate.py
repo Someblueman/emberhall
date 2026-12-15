@@ -780,19 +780,27 @@ def _is_ordinary_prose_path(path: str) -> bool:
     )
 
 
+_AUTHORITATIVE_EVIDENCE_MARKERS = frozenset({
+    "agents.md", "skill.md", "readme.md", "contributing.md", "instructions.md",
+    "prompt.md", "claude.md", "gemini.md", "summary.md", "continue.md",
+    "review.md", "disposition.md",
+    "charter.md", "rules.md", "authority.md", "policy.md",
+})
+
+
+def _is_authoritative_evidence_filename(filename: str) -> bool:
+    lowered = filename.lower()
+    return lowered in _AUTHORITATIVE_EVIDENCE_MARKERS or lowered.startswith("owner-")
+
+
 def _is_new_evidence_note_path(path: str) -> bool:
     if not re.fullmatch(r"evidence/(?:[A-Za-z0-9][A-Za-z0-9._-]*/)+[A-Za-z0-9][A-Za-z0-9._-]*\.md", path):
         return False
     category = path.split("/", 2)[1]
-    filename = path.rsplit("/", 1)[-1].lower()
+    filename = path.rsplit("/", 1)[-1]
     return (
         not re.fullmatch(r"choice-[0-9]+", category)
-        and filename not in {
-            "agents.md", "skill.md", "readme.md", "contributing.md", "instructions.md",
-            "prompt.md", "claude.md", "gemini.md", "owner-objective.md", "owner-addition.md",
-            "owner-authorization.md", "owner-scope.md", "owner-steering.md",
-            "charter.md", "rules.md", "authority.md", "policy.md",
-        }
+        and not _is_authoritative_evidence_filename(filename)
     )
 
 
@@ -802,19 +810,9 @@ def _has_authoritative_evidence_marker(candidate: Path, base: str, category: str
          "--", f"evidence/{category}"],
         cwd=candidate, capture_output=True, check=True, timeout=30,
     ).stdout
-    markers = {
-        "agents.md", "skill.md", "readme.md", "contributing.md", "instructions.md",
-        "prompt.md", "claude.md", "gemini.md", "summary.md", "continue.md",
-        "review.md", "disposition.md",
-    }
-    policy_terms = (
-        "owner-", "objective", "addition", "authorization", "scope", "steering",
-        "charter", "ratification", "authority", "policy", "rules", "instruction",
-        "proposal", "approval",
-    )
     return any(
-        (filename := name.rsplit(b"/", 1)[-1].decode("utf-8", errors="ignore").lower()) in markers
-        or any(term in filename for term in policy_terms)
+        _is_authoritative_evidence_filename(
+            name.rsplit(b"/", 1)[-1].decode("utf-8", errors="ignore"))
         for name in output.split(b"\0") if name
     )
 
