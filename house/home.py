@@ -1476,7 +1476,7 @@ def room_line(state: dict, bigger: str = "") -> str:
         return ("Build a room only when an active house project's milestone needs one (docs/BUILDING.md). "
                 + floor_line(state) + "\n")
     rooms = state.get("life", {}).get("rooms", {})
-    names = ", ".join(f"{room['name']} ({room['status']})" for room in rooms.values())
+    names = ", ".join(f"{room.get('name', key)} ({room.get('status', 'open')})" for key, room in rooms.items())
     return (
         "the house's rooms (docs/BUILDING.md). Rooms now: " + names + ". Room growth is on" + (
             f"; the last room opened {max(0, round((state['at'] - newest) / 86400))} day(s) ago"
@@ -1489,7 +1489,8 @@ def room_line(state: dict, bigger: str = "") -> str:
         "visitor cannot yet see the Steward's standing orders and wishes and what the house did about "
         "each), and if so build that room in this run: create "
         "and claim a task, record life kind room-plan (room, expect 0, name, purpose, reason, floor "
-        + str(building.open_floor(state) if building.open_floor(state) is not None else 0) + ", task), "
+        + (str(level) if (level := building.open_floor(state)) is not None else
+           "N once the council has enacted a floor with space") + ", task), "
         "build what the room holds (a page, a tool or a view of the record that people can use), finish the "
         "task with its artifacts, then record room-open with evidence. A room must hold something real; do "
         "not open an empty one. If no new room is honestly worth building, improve what an existing room "
@@ -1505,10 +1506,13 @@ def floor_line(state: dict) -> str:
                      f"{building.FLOOR_ROOMS} rooms" for key, floor in sorted(floors.items(), key=lambda item: int(item[0])))
     level = building.open_floor(state)
     top = max(int(key) for key in floors)
-    where = (f"New rooms go on floor {level}" if level is not None else "Every floor is full: a new room needs the next floor")
+    where = (f"New rooms go on floor {level}" if level is not None else
+             "No approved floor has space: a new room needs the next floor")
     return (f"Floors: {used}. {where}. When the house has a sustained need that the rooms on its top floor cannot "
-            f"hold, any resident may propose floor {top + 1} through the council (python3 -m house.steward propose ID "
-            f"--mode floor --file FLOOR.json with level {top + 1}, a name and a purpose; docs/BUILDING.md).")
+            f"hold, any resident may propose floor {top + 1} through the council: write FLOOR.json with only level "
+            f"{top + 1}, a name and a purpose, then `python3 -m house.steward --as YOUR-ID propose FLOOR-ID --mode floor "
+            "--title TITLE --file FLOOR.json --reason REASON` (in an assigned room, send `council` through your "
+            "journal channel); the usual trial, two endorsements and 24-hour notice follow (docs/BUILDING.md).")
 
 
 REVIEW_INSTALL_GUIDANCE = (
@@ -1534,7 +1538,8 @@ def focus_prompt(state: dict, focus: str, catalog: dict | None = None, *,
             "(`learn` events), owner changes that patched a loophole, and recurring Hearth complaints. "
             "Read the latest orders in docs/STEWARD_ORDERS.md.\n"
             "4. If a rule would prevent a recurring problem, write docs/proposals/<rule-id>.md and use "
-            "`propose --mode rule` with a reason citing the evidence. " + floor_line(state) + " Otherwise "
+            "`propose --mode rule` with a reason citing the evidence. "
+            + (floor_line(state) + " " if state.get("maintenance", {}).get("room_growth") is True else "") + "Otherwise "
             "propose nothing and say in "
             "one Hearth line what you checked. No ceremonial proposals or proposals that only restate an "
             "existing order.\n"

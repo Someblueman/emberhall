@@ -85,15 +85,16 @@ class FloorLineTests(unittest.TestCase):
         self.assertIn("Ground floor 23/24 rooms", line)
         self.assertIn("New rooms go on floor 0", line)
         self.assertIn("propose floor 1 through the council", line)
-        self.assertIn("--mode floor", line)
+        self.assertIn("--as YOUR-ID propose FLOOR-ID --mode floor --title TITLE --file FLOOR.json --reason", line)
         current["life"]["rooms"]["room-23"] = {"name": "Room 23", "status": "closed", "floor": 0}
         line = home.room_line(current)
-        self.assertIn("Every floor is full", line)
-        self.assertIn("floor 0, task", line)
+        self.assertIn("No approved floor has space", line)
+        self.assertIn("floor N once the council has enacted a floor with space, task", line)
+        self.assertNotIn("floor 0, task", line)
         current["maintenance"]["migrations"][shelf.HOUSE_WORK_MATTERS] = {"at": 2}
         line = home.room_line(current)
         self.assertIn("only when an active house project's milestone needs one", line)
-        self.assertIn("Every floor is full", line)
+        self.assertIn("No approved floor has space", line)
 
 
 class CouncilTurnTests(unittest.TestCase):
