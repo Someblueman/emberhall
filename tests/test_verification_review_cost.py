@@ -68,6 +68,25 @@ class VerificationReviewCostTests(unittest.TestCase):
         self.assertEqual(report["by_route"], {})
         self.assertNotIn("runs", report)
 
+    def test_contribution_comes_from_the_verified_decision_only(self):
+        forged = event(12, "review-decided", "one", target="forged",
+                       outcome="approved") | {"actor": "resident"}
+        verified = event(13, "review-decided", "one", target="source-one", outcome="approved")
+        second_forged = forged | {"sequence": 16, "data": dict(forged["data"], run="two")}
+        events = page(17, start(11, "one"), forged, verified,
+                      event(14, "run-finish", "one", elapsed_seconds=60, usage={}),
+                      start(15, "two"), second_forged)
+
+        plain = measure(10, 17, lambda _: events, details=True)
+        with_targets = measure(10, 17, lambda _: events, include_contribution=True)
+
+        self.assertNotIn("includes_contribution", plain)
+        self.assertNotIn("contribution", plain["runs"][0])
+        self.assertIs(with_targets["includes_contribution"], True)
+        self.assertEqual(with_targets["runs"][0]["contribution"], "source-one")
+        self.assertNotIn("contribution", with_targets["runs"][1])
+        self.assertEqual(with_targets["all"], plain["all"])
+
     def test_rejects_pages_without_full_window_or_expected_cursor(self):
         invalid_pages = (
             page(11, latest=11),
