@@ -1,0 +1,104 @@
+"""Locate verification receipt leads. Run with python3 -m scripts.verification_receipt_notice_scan."""
+
+import argparse
+from collections import defaultdict
+import json
+import subprocess
+
+from scripts.verification_receipt_pair import compare
+from scripts.verification_review_cost import CLIENT
+
+PREFIX = "house-integration-v1 "
+
+
+def read_page(resident, after):
+    result = subprocess.run(
+        [str(CLIENT), "read", "--raw", "--as", resident, "--after", str(after),
+         "--limit", "200", "--kind=say"],
+        capture_output=True, text=True, check=True, timeout=120,
+    )
+    return json.loads(result.stdout)
+
+
+def window_events(after, through, fetch):
+    if not 0 <= after < through:
+        raise ValueError("expected 0 <= after < through")
+    while after < through:
+        page = fetch(after)
+        end = page["through"]
+        if (page.get("kinds") != ["say"] or not after < end <= page["latest"]
+                or page["latest"] < through):
+            raise ValueError(f"journal page does not cover the requested window after {after}")
+        previous = after
+        for event in page["events"]:
+            sequence = event["sequence"]
+            if event["op"] != "say" or not previous < sequence <= end:
+                raise ValueError("journal notice is out of order or outside its page")
+            if sequence <= through:
+                yield event
+            previous = sequence
+        after = end
+
+
+def scan(events):
+    full = defaultdict(list)
+    seen = set()
+    paired = set()
+    counts = {"full_notices": 0, "reuse_notices": 0}
+    leads = []
+    for event in events:
+        message = event["data"]["text"]
+        if not message.startswith(PREFIX):
+            continue
+        try:
+            result = json.loads(message[len(PREFIX):])
+        except (ValueError, RecursionError):
+            continue
+        proof = result.get("verification") if isinstance(result, dict) else None
+        if not isinstance(proof, dict):
+            continue
+        run, digest = result.get("run"), proof.get("digest")
+        if not isinstance(run, str) or not isinstance(digest, str):
+            continue
+        key = run, digest
+        mode = proof.get("mode")
+        encoded = json.dumps(result, sort_keys=True)
+        first_notice = encoded not in seen
+        seen.add(encoded)
+        if mode is None or mode in ("full", "full-check"):
+            counts["full_notices"] += int(first_notice)
+            if first_notice and result.get("status") == "reviewed":
+                full[key].append((event["sequence"], result))
+        elif mode == "reuse":
+            counts["reuse_notices"] += int(first_notice)
+            if key in paired:
+                continue
+            for full_sequence, prior in reversed(full.get(key, ())):
+                try:
+                    compare(prior, result)
+                except ValueError:
+                    continue
+                leads.append({"run": run, "full_sequence": full_sequence,
+                              "reuse_sequence": event["sequence"]})
+                paired.add(key)
+                break
+    return {"evidence": "journal notice leads; verify against trusted worker records",
+            **counts, "leads": leads}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--as", dest="resident", required=True)
+    parser.add_argument("--after", type=int, required=True, help="exclusive lower sequence")
+    parser.add_argument("--through", type=int, required=True, help="inclusive upper sequence")
+    args = parser.parse_args()
+    try:
+        report = scan(window_events(args.after, args.through,
+                                    lambda after: read_page(args.resident, after)))
+    except (ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        parser.exit(1, f"journal scan failed: {error}\n")
+    print(json.dumps({"after": args.after, "through": args.through, **report}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

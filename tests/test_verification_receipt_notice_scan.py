@@ -1,0 +1,49 @@
+from copy import deepcopy
+import json
+import unittest
+
+from scripts.verification_receipt_notice_scan import PREFIX, scan, window_events
+
+
+def notice(sequence, result):
+    return {"sequence": sequence, "op": "say",
+            "data": {"text": PREFIX + json.dumps(result)}}
+
+
+class VerificationNoticeScanTests(unittest.TestCase):
+    def setUp(self):
+        self.full = {
+            "run": "trial", "base": "a" * 40, "contribution": "b" * 40,
+            "status": "reviewed", "test_exit": 0, "test_scope": "house",
+            "test_commands": [["python3", "-m", "unittest"]],
+            "verification": {
+                "mode": "full", "candidate_tree": "c" * 40, "digest": "d" * 64,
+                "output_sha256": "e" * 64, "full_seconds": 12,
+            },
+        }
+        self.reuse = deepcopy(self.full)
+        self.reuse["verification"].update(mode="reuse", spot_check=["true"], spot_seconds=1)
+
+    def test_pair_requires_matching_binding_and_prior_full_review(self):
+        mismatch = dict(self.reuse, test_commands=[["other"]])
+        report = scan([notice(1, self.reuse), notice(2, self.full), notice(3, mismatch),
+                       notice(4, self.full), notice(5, self.reuse), notice(6, self.reuse)])
+
+        self.assertEqual(report["leads"], [{"run": "trial", "full_sequence": 2, "reuse_sequence": 5}])
+        self.assertEqual(report["full_notices"], 1)
+        self.assertIn("trusted worker records", report["evidence"])
+
+    def test_empty_filtered_page_advances_and_upper_bound_excludes_later_match(self):
+        pages = {
+            1: {"through": 2, "latest": 5, "kinds": ["say"], "events": []},
+            2: {"through": 5, "latest": 5, "kinds": ["say"],
+                "events": [notice(3, self.full), notice(5, self.reuse)]},
+        }
+        report = scan(window_events(1, 4, pages.__getitem__))
+        self.assertEqual(report["full_notices"], 1)
+        self.assertEqual(report["leads"], [])
+
+    def test_incomplete_page_fails_instead_of_reporting_no_pairs(self):
+        page = {"through": 2, "latest": 2, "kinds": ["say"], "events": []}
+        with self.assertRaisesRegex(ValueError, "does not cover"):
+            scan(window_events(1, 3, lambda _: page))
