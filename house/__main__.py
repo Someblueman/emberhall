@@ -322,18 +322,19 @@ def validate_status_options(args: argparse.Namespace) -> None:
         raise ValueError("status --before-window and --after-window require --covered-research")
     if getattr(args, "id_prefix", None) is not None and not (getattr(args, "queue", False) or args.tasks):
         raise ValueError("status --id-prefix requires --queue or --tasks")
-    if args.idea_view is not None and args.idea is None and args.now is None:
+    if (args.idea_view is not None and not args.house_focus
+            and args.idea is None and args.now is None):
         raise ValueError(f"status --{args.idea_view} requires --idea")
     if args.house_focus:
         if (args.tasks or args.queue or args.shelf or args.morning_round or args.help_inbox
-                or args.idea_view is not None
+                or args.idea_view not in (None, "slim")
                 or getattr(args, "id_prefix", None) is not None
                 or any(value is not None for value in (
                     args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
                     args.finished_task, args.wake_backlog, args.now,
                     args.limit, args.offset, args.after, args.scale, args.standing,
                     args.review_clock, args.covered_research))):
-            raise ValueError("status --house-focus accepts only --as")
+            raise ValueError("status --house-focus accepts only --as and --slim")
         if not hasattr(args, "actor"):
             raise ValueError("status --house-focus requires --as with a known resident")
     if args.now is not None:
@@ -516,7 +517,8 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             state, head = read_state_head(record, allow_event_fallback=False)
             if args.actor not in state["residents"]:
                 raise ValueError("status --house-focus requires a known resident")
-            return house_focus(state, head, args.actor, record=record)
+            return house_focus(state, head, args.actor, record=record,
+                                slim=args.idea_view == "slim")
         if args.finished_task is not None:
             from .already_done import finished_task_search
             state, head = read_state_head(record, allow_event_fallback=False)
