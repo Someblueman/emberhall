@@ -146,6 +146,50 @@ class DeferredCacheTests(unittest.TestCase):
                         "actor": "alice", "test_exit": 0}))
         self.assertNotEqual(before, self.signature(state, at))
 
+    def test_closed_review_file_changes_keep_pending_result_cached(self):
+        state = self.state()
+        at = state["at"]
+        state["life"]["requests"]["closed"] = {"status": "resolved", "review_run": "old"}
+        old = self.common / "house-home" / "old"
+        old.mkdir()
+        cache = {}
+        expected = self.cached(state, at, cache)
+        (old / "integration.json").write_text("{}")
+        (old / "contribution.json").write_text("{}")
+        with patch.object(source_delivery, "deferred_reviews",
+                          side_effect=AssertionError("closed review forced a scan")):
+            self.assertEqual(expected, self.cached(state, at, cache))
+
+    def test_no_pending_reviews_skip_signature_file_reads(self):
+        state = self.state()
+        del state["life"]["requests"]["help-1"]
+        with patch.object(Path, "read_bytes", side_effect=AssertionError("unused review file")):
+            self.assertEqual({}, self.cached(state, state["at"], {}))
+
+    def test_prerequisite_receipt_refreshes_cached_wait(self):
+        state = self.state()
+        at = state["at"]
+        cache = {}
+        source, accepted = "a" * 40, "b" * 40
+        state["life"]["runs"]["target-1"]["source_prerequisite"] = {
+            "run": "target-2", "source": source,
+        }
+        self.assertEqual(source_delivery.PREREQUISITE_WAIT,
+                         self.cached(state, at, cache)["help-1"]["reason"])
+
+        earlier = self.common / "house-home" / "target-2"
+        earlier.mkdir()
+        (earlier / "contribution.json").write_text(json.dumps({"commit": source}))
+        (earlier / "integration.json").write_text(json.dumps({
+            "run": "target-2", "contribution": source, "status": "integrated",
+            "candidate_head": accepted, "actor": "alice", "test_exit": 0,
+        }))
+        with patch("house.source_delivery.ancestor", return_value=True):
+            fresh = source_delivery.deferred_reviews(
+                self.record, state, at, evidence_wait=self.probe)
+            self.assertEqual({}, fresh)
+            self.assertEqual(fresh, self.cached(state, at, cache))
+
     def test_prerequisite_pin_change_invalidates(self):
         state = self.state()
         at = state["at"]
