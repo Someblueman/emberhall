@@ -232,7 +232,7 @@ class IdeaStatusCLITests(HouseCase):
         self.assertFalse(reply["caller"]["checked_current_brief"])
         for tail in (("--idea", "missing", "--as", "bob"), ("--idea", "alpha"),
                      ("--idea", "alpha", "--as", "unknown"), ("--as", "bob"),
-                     ("--slim",), ("--tasks", "--slim"), ("--raw",), ("--tasks", "--raw"),
+                     ("--slim",), ("--raw",), ("--tasks", "--raw"),
                      ("--idea", "alpha", "--as", "bob", "--slim", "--raw"),
                      ("--idea", "alpha", "--as", "bob", "--tasks"),
                      ("--idea", "alpha", "--as", "bob", "--limit", "1"),
@@ -241,6 +241,7 @@ class IdeaStatusCLITests(HouseCase):
         self.assertEqual(self.record.read(), before)
         self.assertIn("tasks", self.cli("status"))
         self.assertIn("page", self.cli("status", "--tasks"))
+        self.assertIn("page", self.cli("status", "--tasks", "--slim"))
 
 
 class IdeaStatusMailboxTests(MailboxCase):

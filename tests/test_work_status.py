@@ -231,6 +231,54 @@ class WorkStatusTests(HouseCase):
         error = self.cli("status", "--as", "alice", success=False)
         self.assertIn("status --as requires", error)
 
+    def test_tasks_slim_caps_long_descriptions_and_keeps_everything_else(self):
+        long_body = "Work " + "x" * 1265
+        short_body = "Short note"
+        for index in range(6):
+            self.offer(f"long-{index}", ready=True, description=long_body)
+        self.offer("short", ready=True, description=short_body)
+        before = self.record.read()
+
+        full = self.cli("status", "--tasks")
+        slim = self.cli("status", "--tasks", "--slim")
+        self.assertEqual(full["tasks"]["long-0"]["description"], long_body)
+
+        capped = slim["tasks"]["long-0"]["description"]
+        self.assertEqual(capped, long_body[:157] + "...")
+        self.assertEqual(len(capped), 160)
+        self.assertEqual(slim["tasks"]["short"]["description"], short_body)
+        self.assertEqual(slim["tasks"]["long-0"]["title"], full["tasks"]["long-0"]["title"])
+        self.assertEqual(slim["tasks"]["long-0"]["generation"], full["tasks"]["long-0"]["generation"])
+        self.assertEqual(slim["tasks"]["long-0"]["ready"], full["tasks"]["long-0"]["ready"])
+        self.assertEqual(slim["tasks"]["long-0"]["available"], full["tasks"]["long-0"]["available"])
+        self.assertEqual(slim["page"], full["page"])
+        self.assertEqual(slim["omitted"], full["omitted"])
+        full_bytes = len(json.dumps(full, sort_keys=True).encode())
+        slim_bytes = len(json.dumps(slim, sort_keys=True).encode())
+        self.assertLess(slim_bytes, full_bytes * 0.35)
+        self.assertEqual(self.record.read(), before)
+
+        state, _, head = self.record.read()
+        capped_direct = task_page(state, head, limit=10, offset=0, slim=True)
+        self.assertEqual(capped_direct["tasks"]["long-0"]["description"], capped)
+        uncapped = task_page(state, head, limit=10, offset=0)
+        self.assertEqual(uncapped["tasks"]["long-0"]["description"], long_body)
+        with self.assertRaises(ValueError):
+            task_page(state, head, limit=10, offset=0, slim="yes")
+
+    def test_tasks_slim_rejected_outside_tasks_and_idea(self):
+        self.offer("apple", ready=True)
+        before = self.record.read()
+        for tail in (("--slim",), ("--slim", "--as", "alice"), ("--tasks", "--raw"),
+                     ("--tasks", "--slim", "--shelf"), ("--tasks", "--slim", "--limit", "0")):
+            with self.subTest(tail=tail):
+                self.cli("status", *tail, success=False)
+        error = self.cli("status", "--slim", success=False)
+        self.assertIn("requires --idea or --tasks", error)
+        error = self.cli("status", "--tasks", "--raw", success=False)
+        self.assertIn("requires --idea", error)
+        self.assertEqual(self.record.read(), before)
+
     def test_finished_task_lookup_rejects_mixed_modes_and_invalid_queries(self):
         query = ("status", "--finished-task", "exact deletion bound")
         for options in (("--tasks",), ("--queue",), ("--shelf",), ("--snapshot",),

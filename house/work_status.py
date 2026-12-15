@@ -40,11 +40,17 @@ def task_detail(state: dict, head: str, task_id: str) -> dict:
     }
 
 
-def task_page(state: dict, head: str, *, limit: int, offset: int, id_prefix: str | None = None) -> dict:
+SLIM_DESCRIPTION_MAX = 160
+
+
+def task_page(state: dict, head: str, *, limit: int, offset: int, id_prefix: str | None = None,
+              slim: bool = False) -> dict:
     if not 1 <= limit <= 50 or offset < 0:
         raise ValueError("task page limit must be 1..50 and offset must be nonnegative")
     if id_prefix is not None and not isinstance(id_prefix, str):
         raise ValueError("id-prefix must be a string")
+    if not isinstance(slim, bool):
+        raise ValueError("slim must be a boolean")
     at = time.time()
     tasks = state["tasks"]
     prefix = id_prefix or ""
@@ -58,6 +64,10 @@ def task_page(state: dict, head: str, *, limit: int, offset: int, id_prefix: str
     for name in names[offset:offset + limit]:
         task = tasks[name]
         page[name] = {key: task[key] for key in fields if key in task}
+        if slim and isinstance(page[name].get("description"), str):
+            description = page[name]["description"]
+            if len(description) > SLIM_DESCRIPTION_MAX:
+                page[name]["description"] = description[:SLIM_DESCRIPTION_MAX - 3] + "..."
         page[name]["available"] = task["status"] == "open" or task["until"] <= at
     following = offset + len(page)
     more = following < len(names)

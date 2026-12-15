@@ -63,7 +63,7 @@ def parser() -> argparse.ArgumentParser:
     status.add_argument("--idea", help="read one idea and its current brief revision")
     idea_view = status.add_mutually_exclusive_group()
     idea_view.add_argument("--slim", dest="idea_view", action="store_const", const="slim",
-                           help="with --idea, print brief excerpts and intact evidence references")
+                           help="with --idea or --tasks, print short excerpts instead of full text")
     idea_view.add_argument("--raw", dest="idea_view", action="store_const", const="raw",
                            help="with --idea, print the complete stored idea")
     status.add_argument("--as", dest="actor", default=argparse.SUPPRESS,
@@ -329,9 +329,12 @@ def validate_status_options(args: argparse.Namespace) -> None:
         raise ValueError("status --before-window and --after-window require --covered-research")
     if getattr(args, "id_prefix", None) is not None and not (getattr(args, "queue", False) or args.tasks):
         raise ValueError("status --id-prefix requires --queue or --tasks")
-    if (args.idea_view is not None and not args.house_focus
+    if (args.idea_view == "raw" and not args.house_focus
             and args.idea is None and args.now is None):
-        raise ValueError(f"status --{args.idea_view} requires --idea")
+        raise ValueError("status --raw requires --idea")
+    if (args.idea_view == "slim" and not args.house_focus
+            and args.idea is None and args.now is None and not args.tasks):
+        raise ValueError("status --slim requires --idea or --tasks")
     if args.house_focus:
         if (args.tasks or args.queue or args.shelf or args.morning_round or args.help_inbox
                 or args.idea_view not in (None, "slim")
@@ -617,7 +620,8 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             from .work_status import task_page
             return task_page(state, head, limit=10 if args.limit is None else args.limit,
                              offset=0 if args.offset is None else args.offset,
-                             id_prefix=getattr(args, "id_prefix", None))
+                             id_prefix=getattr(args, "id_prefix", None),
+                             slim=args.idea_view == "slim")
         if hasattr(args, "actor") and not args.tasks:
             raise ValueError("status --as requires --tasks, --shelf, --idea, --queue, --help-inbox, "
                              "--wake-backlog, --morning-round, --house-focus, --now, --task or --finished-task")
