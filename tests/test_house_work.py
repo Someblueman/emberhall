@@ -353,7 +353,7 @@ class HouseWorkTests(unittest.TestCase):
                                            "status": "active", "resident": "newbie"}}, "requests": {}, "rooms": {}}
         state["tasks"] = {}
         state["wake_policy"] = None
-        stub = types.SimpleNamespace(record=types.SimpleNamespace(read=lambda: (state, [], 0)), focus=None,
+        stub = types.SimpleNamespace(record=types.SimpleNamespace(read=lambda: (state, [], 0), read_state=lambda: state), focus=None,
                                      running={}, private=Path(tempfile.mkdtemp()))
         with tempfile.TemporaryDirectory() as folder, patch("house.home.active_prompt", lambda state: ""):
             prompt = home.Coordinator.prompt(stub, state, "run1", "newbie", Path(folder), Path(folder) / "client", None)
@@ -415,7 +415,7 @@ class HouseWorkTests(unittest.TestCase):
         state.setdefault("residents", {})["elder"] = {"name": "Elder"}
         state["tasks"] = {}
         state["wake_policy"] = None
-        stub = types.SimpleNamespace(record=types.SimpleNamespace(read=lambda: (state, [], 0)), focus=None,
+        stub = types.SimpleNamespace(record=types.SimpleNamespace(read=lambda: (state, [], 0), read_state=lambda: state), focus=None,
                                      running={}, private=Path(tempfile.mkdtemp()))
         with tempfile.TemporaryDirectory() as folder, patch("house.home.active_prompt", lambda state: ""):
             before = home.Coordinator.prompt(stub, state, "run1", "newbie", Path(folder), Path(folder) / "client", None)

@@ -249,7 +249,7 @@ class ResearchProcedureJournalTests(HouseCase):
                 "outcome": "success", "started_sequence": 1,
             }
             state["tasks"][home.SLIM_DOOR_WITNESS] = {"title": "Witness", "description": "Read the wake."}
-            stub = SimpleNamespace(record=SimpleNamespace(read=lambda: (state, events, head)),
+            stub = SimpleNamespace(record=SimpleNamespace(read=lambda: (state, events, head), read_state=lambda: state),
                                    running={}, private=self.root, focus=None)
             with patch("house.home.active_prompt", return_value=""):
                 for slim in (False, True):

@@ -20,7 +20,7 @@ class NamePromptTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.coordinator = home.Coordinator.__new__(home.Coordinator)
         self.coordinator.private = Path(self.temp.name)
-        self.coordinator.record = SimpleNamespace(read=lambda: (self.state, [], "fixture"))
+        self.coordinator.record = SimpleNamespace(read=lambda: (self.state, [], "fixture"), read_state=lambda: self.state)
 
     def prompt(self):
         with patch("house.home.active_prompt", return_value="Fixture council text"):
