@@ -44,6 +44,33 @@ class ReadKindMailboxTests(MailboxCase):
         self.assertIsNone(last["next"])
         self.assertEqual(self.record.read_state()["residents"][self.resident]["cursor"], 0)
 
+    def test_integration_notice_selector_matches_exact_prefix_across_pages(self):
+        self.arrive()
+        messages = [
+            "Discussing house-integration-v1 {}",
+            'house-integration-v1 {"status":"reviewed"}',
+            "house-integration-v10 {}",
+            'house-integration-v1{"status":"reviewed"}',
+            'house-integration-v1 {"status":"integrated"}',
+            "An unrelated statement",
+        ]
+        for message in messages:
+            self.record.append("say", self.resident, {"text": message})
+
+        read = ["read", "--as", self.resident, "--raw"]
+        all_statements = self.call(*read, "--after", "0", "--kind", "say")
+        self.assertEqual([event["data"]["text"] for event in all_statements["events"]], messages)
+        selector = ["--kind", "say:house-integration-v1"]
+        first = self.call(*read, "--after", "0", "--limit", "1", *selector)
+        self.assertEqual(first["events"], all_statements["events"][1:2])
+        self.assertEqual(first["through"], first["events"][0]["sequence"])
+        self.assertTrue(first["has_more"])
+
+        last = self.call(*read, "--after", str(first["through"]), *selector)
+        self.assertEqual(last["events"], all_statements["events"][4:5])
+        self.assertEqual(last["through"], all_statements["through"])
+        self.assertFalse(last["has_more"])
+
 
 class ReadKindScanTests(unittest.TestCase):
     def test_empty_scan_is_bounded_and_resumes_before_first_match(self):

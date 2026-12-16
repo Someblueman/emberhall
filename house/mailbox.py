@@ -51,6 +51,7 @@ def thin_response(command: str, response: dict, full_size: int) -> dict:
 MAX_REQUEST, MAX_RESPONSE = 256_000, 12_000_000
 READ_SCAN_LIMIT = 800
 READ_KIND = re.compile(r"[a-z][a-z0-9_-]*(?::[a-z][a-z0-9_-]*)?")
+INTEGRATION_NOTICE_KIND = "house-integration-v1"
 ID = re.compile(r"[0-9a-f]{64}")
 RUN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -308,6 +309,8 @@ def read_by_kind(record: Record, args) -> dict:
     """Select events from verified pages while tracking all sequences scanned."""
     limit = 50 if args.limit is None else args.limit
     kinds = set(args.kinds)
+    integration_notices = f"say:{INTEGRATION_NOTICE_KIND}" in kinds
+    integration_prefix = INTEGRATION_NOTICE_KIND + " "
     page, head = record.read_page(args.actor, after=args.after, limit=limit)
     after = page["through"] - len(page["events"])
     latest = page["latest"]
@@ -318,7 +321,10 @@ def read_by_kind(record: Record, args) -> dict:
         for event in page["events"]:
             through = event["sequence"]
             op = event["op"]
-            if op in kinds or f"{op}:{event['data'].get('kind')}" in kinds:
+            data = event["data"]
+            if (op in kinds or f"{op}:{data.get('kind')}" in kinds
+                    or (integration_notices and op == "say"
+                        and data["text"].startswith(integration_prefix))):
                 events.append(event)
                 if len(events) == limit:
                     break
@@ -949,6 +955,7 @@ def client_main(workspace: Path, resident: str, argv: list[str]) -> int:
             if argv[0] == "read":
                 print("Regular mailbox reads use compact lines. Use --raw for a complete page.")
                 print("Use repeatable --kind OP[:KIND] to select matching events (any selector).")
+                print(f"Use --kind say:{INTEGRATION_NOTICE_KIND} for integration notices.")
                 print(f"Filtered pages scan up to {READ_SCAN_LIMIT} events and return up to --limit matches.")
                 print("Continue from through, even after an empty page. --kind excludes --tail and --full.")
             if argv[0] in ACTIONS:
