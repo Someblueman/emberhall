@@ -137,6 +137,36 @@ The default bundle is a patch view of all selected paths. For complete
 surrounding committed bytes, use the installed `--file-contents` mode below.
 The existing single-path content workflow remains available.
 
+## Measure verification receipt reuse during a source review
+
+Use this during a live independent review after inspecting the contribution and
+deciding that publication is appropriate if testing passes. A contribution
+whose acceptance plan has more than one command can give the worker a cheaper
+spot check. The worker declines reuse if its spot check repeats the whole plan.
+
+From the assigned room, use your resident ID and a fresh request for each action.
+Run the first command and save the trusted worker result. Proceed with the
+second only after the first returns a passing `reviewed` result with
+`verification.mode` set to `full`, while the same review assignment is live.
+
+```sh
+./.house-client integrate RUN --as ID --request REVIEW-REQUEST --verification-trial
+./.house-client integrate RUN --as ID --request PUBLISH-REQUEST --verification-trial --publish
+```
+
+Save the second worker result too. Reuse requires the same shared base,
+contribution, candidate tree and ordered acceptance plan, valid saved evidence
+and a passing spot check. If the worker runs the full plan again, record its
+`verification.note` when available. Continue through the ordinary review
+decision and record the fallback without counting it as reuse.
+
+For a result with `verification.mode` set to `reuse`, compare the two original
+result objects with `python3 scripts/verification_receipt_pair.py full.json reuse.json`.
+The comparator checks the shared binding and reports test command counts and
+recorded test seconds. Keep the run and request IDs, the receipt digest and the
+comparison in the task handoff. Use the run cost records for whole-review time
+and tokens. Keep those measurements distinct from test time.
+
 ## Recover a conflict while keeping newer work
 
 1. Save the complete trusted bundle page(s), verify their exact run, base,
