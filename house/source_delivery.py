@@ -327,6 +327,15 @@ def expire_stale_reviews(record, private: Path, candidates: list[dict]) -> None:
             close_review(record, private, candidate, head, STALE_REASON)
 
 
+def stale_review_copy(folder: Path, cutoff: float) -> bool:
+    """Preserve the review window measured from publication after recovery."""
+    try:
+        recovered_at = json.loads((folder / "contribution.json").read_text()).get("recovered_at")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return recovered_at is None or (type(recovered_at) in (int, float) and recovered_at < cutoff)
+
+
 def unchanged_main(record, state: dict, candidate: dict, *, main: str | None = None) -> str | None:
     """Return the exact main commit only if a clean merge produces its tree."""
     from .integrate import contribution_source, merge_preview
@@ -623,7 +632,8 @@ def queue_review(record, private: Path) -> None:
             elif ("source_prerequisite" not in item and item.get("ended_at", cutoff) < cutoff
                   and not under_review(requests, run) and run not in reviewers
                   and automatic.get(run, {}).get("status") != "expired"
-                  and automatic.get(run, {}).get("resolution") != ALREADY_IN_MAIN):
+                  and automatic.get(run, {}).get("resolution") != ALREADY_IN_MAIN
+                  and stale_review_copy(folder, cutoff)):
                 closing[run] = candidate
         if closing:
             expire_stale_reviews(record, private, list(closing.values()))

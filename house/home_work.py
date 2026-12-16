@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 from .record import Record
 from .resident_client import client
@@ -434,7 +435,8 @@ def retain_source(workspace: Path, base: str, head: str, destination: Path) -> N
 def contribution(workspace: Path, base: str, destination: Path, *,
                  journal_artifacts: dict[str, dict], message: str = FALLBACK_MESSAGE,
                  wide_reports: bool = False, private_review_notes: bool = False,
-                 before_move=None, resume_commit: str | None = None) -> dict:
+                 before_move=None, resume_commit: str | None = None,
+                 recovered: bool = False) -> dict:
     """Capture a standalone candidate commit without changing source or losing work.
 
     Safe finished bytes are queued even when unrelated worktree state is
@@ -496,6 +498,8 @@ def contribution(workspace: Path, base: str, destination: Path, *,
             report["retained_source_error"] = type(error).__name__
         else:
             report["retained_source"] = RETAINED_SOURCE
+    if recovered:
+        report["recovered_at"] = time.time()
     write_contribution(destination, report)
     return report
 
@@ -612,5 +616,5 @@ def recover_contribution(record: Record, private: Path, run: str, state: dict,
     contribution(workspace, base, destination, journal_artifacts=artifacts,
                  message=contribution_message(finished_titles(state, events, item)),
                  wide_reports=wide_reports, private_review_notes=private_review_notes,
-                 before_move=verify_candidate, resume_commit=resume)
+                 before_move=verify_candidate, resume_commit=resume, recovered=True)
     return True

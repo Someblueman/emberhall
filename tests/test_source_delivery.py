@@ -180,6 +180,28 @@ class SourceDeliveryTests(HouseCase):
         self.assertIn("Publication reuses the sealed receipt", reason)
         self.assertIn("If publication runs the full checks again, record its verification note", reason)
 
+    def test_old_run_gets_a_full_review_window_after_its_copy_is_recovered(self):
+        for run in ("one", "recent-copy", "old-copy"):
+            self.waiting_contribution(run, run, requested=False)
+        now = delivery.time.time() + delivery.STALE_REVIEW_SECONDS + 10
+        cutoff = now - delivery.STALE_REVIEW_SECONDS
+        for run, recovered_at in (("recent-copy", cutoff), ("old-copy", cutoff - 1)):
+            path = self.private / run / "contribution.json"
+            report = json.loads(path.read_text())
+            report["recovered_at"] = recovered_at
+            path.write_text(json.dumps(report))
+
+        with (patch("house.providers.review_queue_changed", return_value=True),
+              patch("house.staffing.review_slots", return_value=1),
+              patch("house.source_delivery.time.time", return_value=now)):
+            delivery.queue_review(self.record, self.private)
+
+        for run in ("one", "old-copy"):
+            self.assertEqual(delivery.review_result(self.private, run)["reason"], delivery.STALE_REASON)
+        self.assertIsNone(delivery.review_result(self.private, "recent-copy"))
+        requests = self.record.read_state()["life"]["requests"]
+        self.assertEqual(requests["source-review-recent-copy"]["status"], "pending")
+
     def test_pending_present_review_frees_a_full_slot(self):
         present = self.waiting_contribution("one", "accepted")
         waiting = self.waiting_contribution("two", "different", requested=False)

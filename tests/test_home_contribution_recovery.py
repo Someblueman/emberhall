@@ -58,7 +58,8 @@ class MissingReviewCopyTests(HouseCase):
             baseline = monotonic() - start
             start = monotonic()
             coordinator = SimpleNamespace(private=self.private, record=self.record)
-            with patch.object(self.record, "read", return_value=(self.state, self.events, "")):
+            with (patch.object(self.record, "read", return_value=(self.state, self.events, "")),
+                  patch.object(home_work.time, "time", return_value=123_456)):
                 Coordinator.recover_missing_review_copy(coordinator)
             report = inspect_contribution(self.record, self.run, "reviewer")
             elapsed = monotonic() - start
@@ -66,6 +67,8 @@ class MissingReviewCopyTests(HouseCase):
                 source(self.record, self.run, "author")
         self.assertEqual(report["status"], "inspection")
         self.assertEqual(report["paths"], ["source.txt"])
+        saved = json.loads((self.folder / "contribution.json").read_text())
+        self.assertEqual(saved["recovered_at"], 123_456)
         self.assertFalse(self.recover())
         self.assertTrue((self.folder / "preservation-error.json").exists())
         print(f"Missing-copy fixture: failed lookup {baseline:.3f}s, recovery and lookup {elapsed:.3f}s")
