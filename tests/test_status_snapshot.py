@@ -42,9 +42,15 @@ class StatusSnapshotMailboxTests(MailboxCase):
         output = bytearray()
         with patch("house.__main__.briefing", return_value=original):
             full = self.raw_reply("status")
-            self.assertFalse(full["ok"])
-            self.assertIn("bound", full["error"])
-            command = ["status", "--snapshot"]
+            # Bare status answers with the first snapshot page instead of erroring.
+            self.assertTrue(full["ok"], full.get("error"))
+            page = full["result"]
+            self.assertEqual(page["head"], head)
+            self.assertEqual(page["total_bytes"], len(expected))
+            self.assertEqual(page["offset"], 0)
+            output.extend(base64.b64decode(page["data_base64"], validate=True))
+            cursor = page["continuation"]
+            command = ["status", "--snapshot", cursor] if cursor else []
             while command:
                 response = self.raw_reply(*command)
                 self.assertTrue(response["ok"], response.get("error"))

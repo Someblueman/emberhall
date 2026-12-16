@@ -31,6 +31,19 @@ LIGHT_COMMANDS = frozenset({"status", "read", "digest"})
 CHEAP_COMMANDS = LIGHT_COMMANDS | {"wake", "claim", "task", "wait"}
 
 
+def _bare_status(args) -> bool:
+    """True when a status request has no mode flag and asks for the full read."""
+    return (
+        args.snapshot is None and args.since is None and args.base_at is None
+        and args.base_sha256 is None and args.review_clock is None
+        and not args.review_clock_audit and args.covered_research is None
+        and not args.tasks and getattr(args, "task", None) is None
+        and args.finished_task is None and not args.queue and not args.help_inbox
+        and args.wake_backlog is None and not args.morning_round
+        and not args.house_focus and args.now is None and args.idea is None
+        and getattr(args, "idea_view", None) is None and not hasattr(args, "actor"))
+
+
 def thin_response(command: str, response: dict, full_size: int) -> dict:
     """Compact stub for a successful read-only response; full copy goes to the room.
 
@@ -563,6 +576,14 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
             answer["result"] = dispatch(args, record=record)
         response = {"id": key, "sha256": signature, **answer}
         full_size = len(json.dumps(response).encode())
+        if full_size > MAX_RESPONSE and args.command == "status" and _bare_status(args):
+            from .status_snapshot import snapshot_page
+            from .__main__ import briefing
+            page_state, page_head = state_snapshot(record)
+            answer["result"] = snapshot_page(
+                page_head, "", lambda at: briefing(page_state, observed_at=at))
+            response = {"id": key, "sha256": signature, **answer}
+            full_size = len(json.dumps(response).encode())
         if full_size > MAX_RESPONSE:
             raise ValueError("response exceeds mailbox bound; request a smaller read")
         retained_response = thin_response(args.command, response, full_size)
