@@ -100,7 +100,7 @@ class Window:
         omitted = 0
         while True:
             encoded = json.dumps(report, separators=(",", ":"), allow_nan=False)
-            if len(encoded) < MAX_BYTES:  # json.dumps defaults to ASCII.
+            if len(PREFIX) + len(encoded) < MAX_BYTES:  # json.dumps defaults to ASCII.
                 return encoded
             if not ranked:
                 raise ValueError("coordinator timing exceeds its byte cap")

@@ -73,7 +73,7 @@ class TimingMathTests(unittest.TestCase):
         with patch.object(timing, "PHASE_NAMES", frozenset(names)):
             aggregate.observe(batch)
         encoded = aggregate.window.encode(4600)
-        self.assertLess(len(encoded.encode()), 8000)
+        self.assertLess(len((timing.PREFIX + encoded).encode()), 8000)
         report = json.loads(encoded)
         self.assertNotIn("runtime_sha256", report)
         self.assertNotIn("waiting_reviews", report)
