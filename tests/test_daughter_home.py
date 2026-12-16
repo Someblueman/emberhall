@@ -468,7 +468,7 @@ class DaughterHomeTests(HouseCase):
                 "status": "queued", "files": {"house/home.py": "3" * 64}}, renovation.review_request_id(run))
 
     def test_emberhall_can_still_validate_its_original_renovation_paths(self):
-        files = {"house/home.py": "a" * 64, "house/daughter_home.py": "b" * 64, "house/daughter_policy.py": "c" * 64}
+        files = {"house/home.py": "a" * 64, "house/life.py": "b" * 64}
         state = self.parent.read_state()
         before = state["maintenance"]["migrations"][providers.INSTALL_AFTER_REVIEW]["sequence"] - 1
         _, _, _, historical = self.parent.read_with_replay_base(before)
@@ -478,5 +478,6 @@ class DaughterHomeTests(HouseCase):
                           "text": json.dumps(value), "reason": "Historical check", "base": historical["rule_revision"]}}
         proposal = apply_event(historical, event)["proposals"]["source-paths"]
         self.assertEqual(files, proposal["renovation"]["files"])
-        with self.assertRaisesRegex(ValueError, "Steward-only"):
-            renovation.descriptor(json.dumps(value | {"files": {"house/daughter.py": "a" * 64}}))
+        for name in ("house/daughter.py", "house/daughter_home.py", "house/daughter_policy.py"):
+            with self.assertRaisesRegex(ValueError, "Steward-only"):
+                renovation.descriptor(json.dumps(value | {"files": {name: "a" * 64}}))
