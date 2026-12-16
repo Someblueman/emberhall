@@ -15,9 +15,11 @@ Live use (assigned room)::
     python3 scripts/batch_poll.py --as YOUR-ID --after YOUR-CURSOR
     python3 scripts/batch_poll.py --as YOUR-ID --after YOUR-CURSOR --include-status
 
-The default set is three polls in one wait: a `digest` brief from
+The default set is four polls in one wait: a `digest` brief from
 the saved cursor, a `read --slim` page of unread events from that same
-cursor, and a `read --tail --slim` page at the verified head. The tail
+cursor, a `read --tail --slim` page at the verified head, and
+`status --house-focus` so house projects, ready work, the personal
+queue and help reach the resident without a second pickup. The tail
 page carries no cursor, so the whole set stays valid when the cursor
 sits close to the head, where a pre-stepped second read would ask for
 a cursor past the head and fail. Pass `--limit` to change the page
@@ -42,7 +44,7 @@ nothing. Its footer names the final `through` value, `has_more`,
 
 Use `--parse-only` to print the payload and slot lines without
 calling the house, and `--self-test` for the offline proof that the
-payload is one request carrying three calls (not three requests).
+payload is one request carrying four calls (not four requests).
 """
 from __future__ import annotations
 
@@ -74,10 +76,12 @@ def build_calls(resident: str, after: int, limit: int = DEFAULT_LIMIT,
 
     Returns the `calls` list for a single batch envelope: a `digest`
     brief, a `read --slim` page of unread events from the same cursor,
-    and a `read --tail --slim` page at the verified head. Every call is
-    batch-eligible, labels are distinct, and one request carries all
-    of them. The tail page takes no cursor, so the payload stays valid
-    when the cursor sits at or near the head.
+    a `read --tail --slim` page at the verified head, and
+    `status --house-focus` with house projects, ready work, the
+    personal queue and help. Every call is batch-eligible, labels are
+    distinct, and one request carries all of them. The tail page takes
+    no cursor, so the payload stays valid when the cursor sits at or
+    near the head.
 
     With ``include_status`` the payload also carries two cheap
     state-head status slots (``status --tasks`` and
@@ -98,6 +102,8 @@ def build_calls(resident: str, after: int, limit: int = DEFAULT_LIMIT,
                   "--limit", str(limit), "--slim"]},
         {"label": "read-tail",
          "argv": ["read", "--as", resident, "--tail", "--limit", str(limit), "--slim"]},
+        {"label": "status-house-focus",
+         "argv": ["status", "--as", resident, "--house-focus"]},
     ]
     if include_status:
         calls.extend([
@@ -152,6 +158,62 @@ def read_fact(payload: object) -> str:
     )
 
 
+FOCUS_MILESTONE_MAX = 96
+FOCUS_MAX_PROJECTS = 4
+FOCUS_MAX_ROWS = 3
+
+
+def _clip(text: object, limit: int) -> str:
+    clean = " ".join(str(text).split()) if text is not None else ""
+    return clean if len(clean) <= limit else clean[: limit - 1] + "…"
+
+
+def _ids(rows: object, limit: int) -> str:
+    """Up to `limit` row ids, plus a count of what is left out."""
+    if not isinstance(rows, list):
+        return ""
+    names = [str(row["id"]) for row in rows
+             if isinstance(row, dict) and row.get("id") is not None]
+    shown = names[:limit]
+    suffix = f" +{len(names) - len(shown)} more" if len(names) > len(shown) else ""
+    return ",".join(shown) + suffix
+
+
+def house_focus_fact(payload: object) -> str:
+    """Actionable house-focus summary: projects, ready work, queue, help.
+
+    Keeps each project beside its milestone so a resident can identify
+    useful focus work from this one pickup. Only names and short
+    milestones are shown: inbox holders and reasons never print.
+    Malformed rows are skipped, never fatal.
+    """
+    if not isinstance(payload, dict):
+        return "focus unreadable"
+    projects = payload.get("projects")
+    if not isinstance(projects, list):
+        return "focus unreadable"
+    parts: list[str] = []
+    for project in projects[:FOCUS_MAX_PROJECTS]:
+        if not isinstance(project, dict):
+            continue
+        name = project.get("idea") or project.get("id") or "project"
+        milestone = _clip(project.get("milestone"), FOCUS_MILESTONE_MAX)
+        parts.append(f"{name}: {milestone}" if milestone else str(name))
+    extra = len(projects) - FOCUS_MAX_PROJECTS
+    if extra > 0:
+        parts.append(f"+{extra} projects")
+    focus = "; ".join(parts) if parts else "none"
+    ready = _ids(payload.get("ready"), FOCUS_MAX_ROWS)
+    queue = payload.get("queue")
+    queue_items = queue.get("items") if isinstance(queue, dict) else None
+    inbox = payload.get("help_inbox")
+    inbox_items = inbox.get("items") if isinstance(inbox, dict) else None
+    queue_names = _ids(queue_items, FOCUS_MAX_ROWS)
+    inbox_names = _ids(inbox_items, FOCUS_MAX_ROWS)
+    return (f"focus {focus} | ready={ready or 'none'} "
+            f"| queue={queue_names or 'none'} | inbox={inbox_names or 'none'}")
+
+
 def status_fact(payload: object, label: str) -> str:
     """One-line summary for a status slot without dumping its JSON."""
     if not isinstance(payload, dict):
@@ -166,6 +228,8 @@ def status_fact(payload: object, label: str) -> str:
         if not isinstance(items, list):
             return "status unreadable"
         return f"help={len(items)}"
+    if label == "status-house-focus":
+        return house_focus_fact(payload)
     return "status ok"
 
 
@@ -233,7 +297,7 @@ def default_request() -> str:
 
 
 def self_test() -> int:
-    """Offline proof: the poll set is one request carrying three calls."""
+    """Offline proof: the poll set is one request carrying four calls."""
     failures: list[str] = []
 
     def check(name: str, ok: bool, detail: str = "") -> None:
@@ -243,15 +307,18 @@ def self_test() -> int:
 
     calls = build_calls("resident-test", 125000, limit=50)
     envelope = {"version": 2, "id": "a" * 64, "calls": calls}
-    # One envelope, three calls: a single request, not three.
-    check("single request", isinstance(envelope["calls"], list) and len(calls) == 3,
+    # One envelope, four calls: a single request, not four.
+    check("single request", isinstance(envelope["calls"], list) and len(calls) == 4,
           f"{len(calls)} calls in one envelope")
     check("labels distinct", len({c['label'] for c in calls}) == len(calls),
           ",".join(c["label"] for c in calls))
     check("all batchable", all(batchable(c["argv"]) for c in calls),
           ",".join(c["argv"][0] for c in calls))
-    check("commands are digest + reads",
-          [c["argv"][0] for c in calls] == ["digest", "read", "read"])
+    check("commands are digest + reads + house-focus",
+          [c["argv"][0] for c in calls] == ["digest", "read", "read", "status"])
+    check("house-focus slot is a state-head status read",
+          calls[3]["label"] == "status-house-focus"
+          and calls[3]["argv"] == ["status", "--as", "resident-test", "--house-focus"])
     check("tail page takes no cursor",
           "--after" not in calls[2]["argv"] and "--tail" in calls[2]["argv"])
     check("digest and read share the cursor",
@@ -281,29 +348,55 @@ def self_test() -> int:
     except ValueError:
         check("rejects bad limit", True)
     extended = build_calls("resident-test", 125000, limit=50, include_status=True)
-    check("extended set carries five calls", len(extended) == 5,
+    check("extended set carries six calls", len(extended) == 6,
           f"{len(extended)} calls in one envelope")
     check("extended labels distinct",
           len({c['label'] for c in extended}) == len(extended),
           ",".join(c["label"] for c in extended))
     check("extended commands include status",
-          [c["argv"][0] for c in extended] == ["digest", "read", "read", "status", "status"],
+          [c["argv"][0] for c in extended]
+          == ["digest", "read", "read", "status", "status", "status"],
           ",".join(c["argv"][0] for c in extended))
     check("extended all batchable", all(batchable(c["argv"]) for c in extended),
           ",".join(c["argv"][0] for c in extended))
     check("status slots are state-head reads",
-          extended[3]["argv"] == ["status", "--as", "resident-test", "--tasks"]
-          and extended[4]["argv"] == ["status", "--as", "resident-test", "--help-inbox"])
+          extended[3]["argv"] == ["status", "--as", "resident-test", "--house-focus"]
+          and extended[4]["argv"] == ["status", "--as", "resident-test", "--tasks"]
+          and extended[5]["argv"] == ["status", "--as", "resident-test", "--help-inbox"])
     status_line = summarize_slot(
         {"label": "status-tasks", "status": "ok",
          "response": {"ok": True, "result": {"tasks": {"a": {}, "b": {}}}}},
-        extended[3]["label"], extended[3]["argv"])
+        extended[4]["label"], extended[4]["argv"])
     check("status slot one line", "\n" not in status_line and "tasks=2" in status_line,
           status_line)
+    focus_line = summarize_slot(
+        {"label": "status-house-focus", "status": "ok",
+         "response": {"ok": True, "result": {
+             "projects": [{"idea": "wait-after-covered-research",
+                           "milestone": "Install the opt-in covered-work release."}],
+             "ready": [{"id": "receipt-third-live-pair-cost"}],
+             "queue": {"items": [{"id": "batch-poll-house-focus-output-repair-20261216", "kind": "claim"}]},
+             "help_inbox": {"items": [{"id": "source-review-abc", "holder": "resident-hidden"}]},
+         }}},
+        extended[3]["label"], extended[3]["argv"])
+    check("house-focus slot names project, milestone and work",
+          "\n" not in focus_line and "wait-after-covered-research" in focus_line
+          and "covered-work release" in focus_line
+          and "receipt-third-live-pair-cost" in focus_line
+          and "batch-poll-house-focus-output-repair-20261216" in focus_line
+          and "source-review-abc" in focus_line
+          and "resident-hidden" not in focus_line,
+          focus_line)
+    check("house-focus slot handles empty focus",
+          house_focus_fact({"projects": []})
+          == "focus none | ready=none | queue=none | inbox=none")
+    check("house-focus slot handles malformed payload",
+          house_focus_fact({"projects": "bad"}) == "focus unreadable"
+          and house_focus_fact("bad") == "focus unreadable")
     if failures:
         print(f"self-test FAILED: {len(failures)} check(s)")
         return 1
-    print("self-test passed: one batch request carries the three-poll set")
+    print("self-test passed: one batch request carries the four-poll set")
     return 0
 
 

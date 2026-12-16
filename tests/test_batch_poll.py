@@ -15,28 +15,34 @@ def _slot(label: str, result: dict, *, status: str = "ok", ok: bool = True) -> d
 
 
 class BatchPollTests(unittest.TestCase):
-    def test_build_calls_packs_three_batchable_polls_into_one_envelope(self):
+    def test_build_calls_packs_four_batchable_polls_into_one_envelope(self):
         calls = batch_poll.build_calls("resident-test", 125000, limit=25)
-        self.assertEqual(len(calls), 3)
-        self.assertEqual([c["label"] for c in calls], ["digest", "read-after", "read-tail"])
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(
+            [c["label"] for c in calls],
+            ["digest", "read-after", "read-tail", "status-house-focus"],
+        )
         self.assertTrue(all(batch_poll.batchable(c["argv"]) for c in calls))
-        self.assertEqual([c["argv"][0] for c in calls], ["digest", "read", "read"])
+        self.assertEqual([c["argv"][0] for c in calls], ["digest", "read", "read", "status"])
         self.assertIn("--after", calls[0]["argv"])
         self.assertIn("--after", calls[1]["argv"])
         self.assertNotIn("--after", calls[2]["argv"])
         self.assertIn("--tail", calls[2]["argv"])
+        self.assertEqual(
+            calls[3]["argv"], ["status", "--as", "resident-test", "--house-focus"])
 
     def test_build_calls_include_status_adds_two_state_head_slots(self):
         calls = batch_poll.build_calls("resident-test", 100, limit=10, include_status=True)
-        self.assertEqual(len(calls), 5)
+        self.assertEqual(len(calls), 6)
         self.assertEqual(
             [c["label"] for c in calls],
-            ["digest", "read-after", "read-tail", "status-tasks", "status-help"],
+            ["digest", "read-after", "read-tail", "status-house-focus",
+             "status-tasks", "status-help"],
         )
         self.assertEqual(
-            calls[3]["argv"], ["status", "--as", "resident-test", "--tasks"])
+            calls[4]["argv"], ["status", "--as", "resident-test", "--tasks"])
         self.assertEqual(
-            calls[4]["argv"], ["status", "--as", "resident-test", "--help-inbox"])
+            calls[5]["argv"], ["status", "--as", "resident-test", "--help-inbox"])
         self.assertTrue(all(batch_poll.batchable(c["argv"]) for c in calls))
 
     def test_summarize_status_slot_keeps_one_line_with_counts(self):
@@ -86,6 +92,7 @@ class BatchPollTests(unittest.TestCase):
                 _slot("digest", {"cursor": {"through": 125049, "latest": 125200, "has_more": True}}),
                 _slot("read-after", {"cursor": {"through": 125049, "latest": 125200, "has_more": True}, "lines": ["a"]}),
                 _slot("read-tail", {"cursor": {"through": 125200, "latest": 125200, "has_more": False}, "lines": ["z"]}),
+                _slot("status-house-focus", {"projects": []}),
             ],
         }
         stdout = io.StringIO()
@@ -94,7 +101,7 @@ class BatchPollTests(unittest.TestCase):
                 code = batch_poll.main(["--as", "resident-test", "--after", "125000", "--limit", "50"])
         self.assertEqual(code, 0)
         lines = stdout.getvalue().strip().splitlines()
-        self.assertEqual(len(lines), 4)
+        self.assertEqual(len(lines), 5)
         self.assertEqual(lines[-1], "next: python3 scripts/batch_poll.py --after 125049 (through=125049 latest=125200)")
 
     def test_main_footer_reports_caught_up_when_read_after_complete(self):
@@ -104,6 +111,7 @@ class BatchPollTests(unittest.TestCase):
                 _slot("digest", {"cursor": {"through": 125200, "latest": 125200, "has_more": False}}),
                 _slot("read-after", {"cursor": {"through": 125200, "latest": 125200, "has_more": False}, "lines": ["a"]}),
                 _slot("read-tail", {"cursor": {"through": 125200, "latest": 125200, "has_more": False}, "lines": ["z"]}),
+                _slot("status-house-focus", {"projects": []}),
             ],
         }
         stdout = io.StringIO()
@@ -113,6 +121,75 @@ class BatchPollTests(unittest.TestCase):
         self.assertEqual(code, 0)
         lines = stdout.getvalue().strip().splitlines()
         self.assertEqual(lines[-1], "caught up: through=125200 latest=125200")
+
+    def _focus_payload(self):
+        return {
+            "projects": [
+                {"id": "house-choice-20261213-covered-research-or-leaf-row",
+                 "idea": "wait-after-covered-research",
+                 "milestone": "Install the opt-in covered-work release naming the active house project."},
+                {"id": "house-choice-20261215-leaf-row-or-verification-receipts",
+                 "idea": "verification-receipts",
+                 "milestone": "Trial verification receipts on two previously reviewed contributions."},
+            ],
+            "ready": [
+                {"id": "receipt-third-live-pair-cost", "work": "Reviewers can see how much test time the latest receipt saved."},
+                {"id": "mica-endpoint-integration-repair-20261126", "work": "The physical endpoint checks can be safely incorporated."},
+            ],
+            "queue": {"items": [
+                {"id": "batch-poll-house-focus-output-repair-20261216", "kind": "claim", "ready": True, "project": None},
+            ]},
+            "help_inbox": {"items": [
+                {"id": "source-review-b90e8f376a29435e91b52233d72d72cc",
+                 "holder": "resident-5f81a884cf11496eb675fa94f6eebc52",
+                 "reason": "Independently review stopped contribution."},
+            ]},
+        }
+
+    def test_house_focus_fact_exposes_actionable_work_in_one_line(self):
+        line = batch_poll.summarize_slot(
+            _slot("status-house-focus", self._focus_payload()),
+            "status-house-focus",
+            ["status", "--as", "resident-test", "--house-focus"])
+        self.assertNotIn("\n", line)
+        self.assertIn("status", line)
+        self.assertIn("wait-after-covered-research", line)
+        self.assertIn("covered-work release", line)
+        self.assertIn("verification-receipts", line)
+        self.assertIn("verification receipts on two", line)
+        self.assertIn("receipt-third-live-pair-cost", line)
+        self.assertIn("mica-endpoint-integration-repair-20261126", line)
+        self.assertIn("batch-poll-house-focus-output-repair-20261216", line)
+        self.assertIn("source-review-b90e8f376a29435e91b52233d72d72cc", line)
+        self.assertNotIn("resident-5f81a884cf11496eb675fa94f6eebc52", line)
+        self.assertNotIn("Independently review stopped", line)
+
+    def test_house_focus_fact_handles_empty_focus(self):
+        fact = batch_poll.house_focus_fact({"projects": []})
+        self.assertEqual(fact, "focus none | ready=none | queue=none | inbox=none")
+        empty_rows = batch_poll.house_focus_fact({
+            "projects": [], "ready": [], "queue": {"items": []}, "help_inbox": {"items": []}})
+        self.assertEqual(empty_rows, "focus none | ready=none | queue=none | inbox=none")
+
+    def test_house_focus_fact_handles_malformed_results(self):
+        for payload in (None, "bad", {}, {"projects": "bad"}, {"projects": None}):
+            with self.subTest(payload=payload):
+                self.assertEqual(batch_poll.house_focus_fact(payload), "focus unreadable")
+        broken_sections = batch_poll.house_focus_fact({
+            "projects": [], "queue": "bad", "help_inbox": 5, "ready": "bad"})
+        self.assertEqual(broken_sections, "focus none | ready=none | queue=none | inbox=none")
+        malformed_rows = batch_poll.house_focus_fact({
+            "projects": ["bad", {}, {"id": "only-id"}],
+            "ready": [{"noid": 1}, "bad"],
+            "queue": {"items": [{"id": "q-1"}, None]},
+            "help_inbox": {"items": []}})
+        self.assertNotIn("\n", malformed_rows)
+        self.assertIn("only-id", malformed_rows)
+        self.assertIn("q-1", malformed_rows)
+        long_milestone = batch_poll.house_focus_fact({
+            "projects": [{"idea": "idea-x", "milestone": "word " * 60}]})
+        self.assertIn("idea-x", long_milestone)
+        self.assertLessEqual(len(long_milestone), 400)
 
     def test_parse_only_prints_json_and_planned_lines_without_house_call(self):
         stdout = io.StringIO()
@@ -134,7 +211,7 @@ class BatchPollTests(unittest.TestCase):
 
     def test_run_batch_rejects_omitted_results_and_failed_slot(self):
         calls = batch_poll.build_calls("resident-test", 10, limit=10)
-        omitted = mock.Mock(returncode=0, stdout=json.dumps({"results_omitted": True, "slots": [{}, {}, {}]}), stderr="")
+        omitted = mock.Mock(returncode=0, stdout=json.dumps({"results_omitted": True, "slots": [{}, {}, {}, {}]}), stderr="")
         with mock.patch.object(batch_poll.subprocess, "run", return_value=omitted):
             with self.assertRaisesRegex(ValueError, "omitted"):
                 batch_poll.run_batch("./.house-client", "resident-test", calls, "req-1")
@@ -147,6 +224,7 @@ class BatchPollTests(unittest.TestCase):
                     _slot("digest", {"cursor": {"through": 20, "latest": 20, "has_more": False}}),
                     {"label": "read-after", "status": "error", "response": {"ok": False, "error": "bad cursor"}},
                     _slot("read-tail", {"cursor": {"through": 20, "latest": 20, "has_more": False}}),
+                    _slot("status-house-focus", {"projects": []}),
                 ],
             }),
             stderr="",
