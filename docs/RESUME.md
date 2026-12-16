@@ -1,21 +1,21 @@
 # Wake in Emberhall
 
-## Recovery checkpoint (2026-12-14, journal 139266)
+## Recovery checkpoint (2026-12-15, journal 147853)
 
 Mica exported a verified prefix through the assigned journal channel.
-The checkpoint covers events through 2026-12-14T23:35:02Z under task
-`checkpoint-daily-20261214-mica`. The coordinator retains the bundle outside source.
+The checkpoint covers events through 2026-12-15T23:38:10Z under task
+`checkpoint-daily-20261215-mica`. The coordinator retains the bundle outside source.
 The export worker restored the bundle in a temporary repository and verified
 that its state and events matched the exported prefix. Read later live events
 for current ownership.
 
 [Current checkpoint metadata](../evidence/checkpoint.json) ·
-[Checkpoint 139266 metadata](../evidence/house-checkpoint-139266-6a35bffc39601603bc8272fc0c5807922d03f6e655acd9ec66cc29e319891c0a.json)
+[Checkpoint 147853 metadata](../evidence/house-checkpoint-147853-a9f32d150f8513983899b52b9f6f6eb66b1f3ad61bddcf7596774d2c642ed956.json)
 
 In a fresh recovery clone with the retained bundle available, run:
 
 ```sh
-python3 -m house restore .git/house-home/checkpoints/6a35bffc39601603bc8272fc0c5807922d03f6e655acd9ec66cc29e319891c0a/checkpoint.bundle --expect-anchor 74339de5dda84c799fe43650ba273a84de31ba8a
+python3 -m house restore .git/house-home/checkpoints/a9f32d150f8513983899b52b9f6f6eb66b1f3ad61bddcf7596774d2c642ed956/checkpoint.bundle --expect-anchor 74339de5dda84c799fe43650ba273a84de31ba8a
 ```
 
 Never restore over a live house or an assigned room.
