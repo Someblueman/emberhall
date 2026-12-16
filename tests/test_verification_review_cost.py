@@ -89,6 +89,46 @@ class VerificationReviewCostTests(unittest.TestCase):
         self.assertNotIn("contribution", with_targets["runs"][1])
         self.assertEqual(with_targets["all"], plain["all"])
 
+    def test_resume_matches_continuous_export_without_rereading_old_pages(self):
+        decision = event(24, "review-decided", "one", target="source-one", outcome="approved")
+        pages = {
+            10: page(20, start(11, "one"), start(12, "two"),
+                     event(15, "run-finish", "two", elapsed_seconds=56, usage={"input_tokens": 8})),
+            20: page(30, decision, start(29, "three")),
+            30: page(40, event(32, "run-finish", "one", elapsed_seconds=120, usage={"input_tokens": 12}),
+                     event(35, "review-decided", "two", target="source-two", outcome="conflict")),
+        }
+        first = measure(10, 20, pages.__getitem__, include_contribution=True)
+        later_pages = {20: pages[20], 30: pages[30]}
+        middle = measure(20, 30, later_pages.__getitem__, resume=first)
+        resumed = measure(30, 40, {30: pages[30]}.__getitem__, resume=middle)
+        continuous = measure(10, 40, pages.__getitem__, include_contribution=True)
+
+        self.assertEqual(resumed, continuous)
+        self.assertEqual(resumed["all"]["admitted"], 3)
+        self.assertEqual(resumed["all"]["tokens"]["input_tokens"]["sum"], 20)
+        self.assertEqual([row.get("contribution") for row in resumed["runs"]],
+                         ["source-one", "source-two", None])
+        self.assertIsNone(first["runs"][0]["decision"])
+        self.assertIsNone(middle["runs"][0]["finish"])
+
+    def test_resume_rejects_bad_checkpoints_before_fetching(self):
+        original = page(20, start(11, "one"))
+        detailed = measure(10, 20, lambda _: original, include_contribution=True)
+        plain = measure(10, 20, lambda _: original, details=True)
+        future_finish = detailed | {"runs": [detailed["runs"][0] | {"finish": 21}]}
+        missing_admission = detailed | {"runs": []}
+        cases = (
+            (21, detailed, "must end at --after"),
+            (19, detailed, "must end at --after"),
+            (20, plain, "requires an export with --include-contribution"),
+            (20, future_finish, "finish outside"),
+            (20, missing_admission, "admissions do not match"),
+        )
+        for after, report, message in cases:
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                measure(after, 40, {}.__getitem__, resume=report)
+
     def test_rejects_pages_without_full_window_or_expected_cursor(self):
         invalid_pages = (
             page(11, latest=11),
