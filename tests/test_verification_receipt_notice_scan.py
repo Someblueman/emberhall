@@ -10,6 +10,13 @@ def notice(sequence, result):
             "data": {"text": PREFIX + json.dumps(result)}}
 
 
+def checkout_notice(sequence, result, checkout):
+    event = notice(sequence, dict(result, actor="reviewer"))
+    event["actor"] = "reviewer"
+    event["data"]["verification_test_checkout"] = checkout * 64
+    return event
+
+
 class VerificationNoticeScanTests(unittest.TestCase):
     def setUp(self):
         self.full = {
@@ -32,6 +39,25 @@ class VerificationNoticeScanTests(unittest.TestCase):
         self.assertEqual(report["leads"], [{"run": "trial", "full_sequence": 2, "reuse_sequence": 5}])
         self.assertEqual(report["full_notices"], 1)
         self.assertIn("trusted worker records", report["evidence"])
+
+    def test_full_repeat_requires_matching_binding_and_distinct_checkouts(self):
+        publication = deepcopy(self.full)
+        publication["status"] = "integrated"
+        publication["verification"].update(digest="f" * 64, output_sha256="0" * 64)
+        mismatch = dict(publication, test_commands=[["other"]])
+        events = [
+            checkout_notice(1, self.full, "1"),
+            checkout_notice(2, publication, "1"),
+            checkout_notice(3, mismatch, "2"),
+            notice(4, publication),
+            checkout_notice(5, publication, "2"),
+            checkout_notice(6, publication, "2"),
+        ]
+        expected = [{"run": "trial", "full_sequence": 1, "publication_sequence": 5}]
+
+        self.assertEqual(scan(events, report_after=4)["full_repeat_leads"], expected)
+        self.assertEqual(scan(events[:4])["full_repeat_leads"], [])
+        self.assertEqual(scan(events, report_after=5)["full_repeat_leads"], [])
 
     def test_empty_filtered_page_advances_and_upper_bound_excludes_later_match(self):
         pages = {

@@ -5,7 +5,8 @@ from collections import defaultdict
 import json
 import subprocess
 
-from scripts.verification_receipt_pair import compare
+from scripts.verification_receipt_pair import compare, passing_result
+from scripts.verification_review_cohorts import evidence_result, publication_kind
 from scripts.verification_review_cost import CLIENT
 
 NOTICE_KIND = "say:house-integration-v1"
@@ -51,6 +52,9 @@ def scan(events, *, report_after=0):
     unsealed = {"count": 0, "first_sequence": None}
     full_check_reasons = {}
     leads = []
+    full_repeat_leads = []
+    full_review_checkouts = defaultdict(dict)
+    paired_publications = set()
     pending = {}
     for event in events:
         message = event["data"]["text"]
@@ -72,6 +76,28 @@ def scan(events, *, report_after=0):
         proof = result.get("verification")
         digest = proof.get("digest") if isinstance(proof, dict) else None
         mode = proof.get("mode") if isinstance(proof, dict) else None
+        if mode == "full" and result.get("status") in ("reviewed", "integrated"):
+            try:
+                checked = evidence_result(event)
+                passing_result(checked, "full", ("reviewed", "integrated"))
+            except ValueError:
+                pass  # Older notices lack the checkout evidence needed for a repeat.
+            else:
+                checkout = checked["verification_test_checkout"]
+                reviews = full_review_checkouts[run]
+                if checked["status"] == "reviewed":
+                    reviews.setdefault(checkout, (sequence, checked))
+                elif (run, checkout) not in paired_publications:
+                    for full_sequence, prior in reversed(reviews.values()):
+                        try:
+                            publication_kind(prior, checked)
+                        except ValueError:
+                            continue
+                        if in_window:
+                            full_repeat_leads.append({"run": run, "full_sequence": full_sequence,
+                                                      "publication_sequence": sequence})
+                        paired_publications.add((run, checkout))
+                        break
         if first_notice and mode != "reuse":
             pending.pop(run, None)
         if not isinstance(digest, str):
@@ -119,6 +145,7 @@ def scan(events, *, report_after=0):
     return {"evidence": "journal notice leads; verify against trusted worker records",
             **counts, "unsealed_passing_notices": unsealed,
             "full_check_reasons": list(full_check_reasons.values()), "leads": leads,
+            "full_repeat_leads": full_repeat_leads,
             "pending_review_leads": list(pending.values())}
 
 
