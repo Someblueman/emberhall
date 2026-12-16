@@ -32,6 +32,11 @@ class StatusSnapshotMailboxTests(MailboxCase):
         self.assertLess(len(raw), mailbox.MAX_RESPONSE)
         return json.loads(raw)
 
+    def raw_bytes(self, *args):
+        request_id = self.raw(list(args))
+        mailbox.service(self.record, self.private, self.run)
+        return (self.responses / (request_id + ".json")).read_bytes()
+
     def test_large_single_record_round_trips_through_bounded_mailbox_replies(self):
         original = briefing(self.record.read_state())
         # One oversized record also rules out a design that pages only by rows.
@@ -41,14 +46,18 @@ class StatusSnapshotMailboxTests(MailboxCase):
         head = self.record.read()[2]
         output = bytearray()
         with patch("house.__main__.briefing", return_value=original):
-            full = self.raw_reply("status")
-            # Bare status answers with the first snapshot page instead of erroring.
+            raw = self.raw_bytes("status")
+            # Bare status answers with a compact summary instead of erroring.
+            self.assertLess(len(raw), 8192)
+            full = json.loads(raw)
             self.assertTrue(full["ok"], full.get("error"))
             page = full["result"]
             self.assertEqual(page["head"], head)
             self.assertEqual(page["total_bytes"], len(expected))
-            self.assertEqual(page["offset"], 0)
-            output.extend(base64.b64decode(page["data_base64"], validate=True))
+            self.assertEqual(page["sha256"], hashlib.sha256(expected).hexdigest())
+            self.assertNotIn("data_base64", page)
+            self.assertTrue(page["summary"])
+            self.assertIn("status --snapshot", page["retry"])
             cursor = page["continuation"]
             command = ["status", "--snapshot", cursor] if cursor else []
             while command:
@@ -61,9 +70,30 @@ class StatusSnapshotMailboxTests(MailboxCase):
                 output.extend(base64.b64decode(page["data_base64"], validate=True))
                 cursor = page["continuation"]
                 command = ["status", "--snapshot", cursor] if cursor else []
-        self.assertEqual(output, expected)
+        # The retry through the cursor returns the exact paged status bytes.
+        self.assertEqual(bytes(output), expected)
         self.assertEqual(page["sha256"], hashlib.sha256(expected).hexdigest())
         self.assertEqual(self.record.read()[2], head)
+
+    def test_compact_summary_cursor_refuses_after_head_change(self):
+        original = briefing(self.record.read_state())
+        original["life"]["oversized"] = "λ" * (mailbox.MAX_RESPONSE // 6 + 1000)
+        with patch("house.__main__.briefing", return_value=original):
+            summary = self.raw_reply("status")["result"]
+            cursor = summary["continuation"]
+            self.assertIsNotNone(cursor)
+        self.record.append("say", "alice", {"text": "head moves on"})
+        stale = self.raw_reply("status", "--snapshot", cursor)
+        self.assertFalse(stale["ok"])
+        self.assertIn("head changed", stale["error"])
+
+    def test_oversized_shelf_keeps_bound_error(self):
+        # The shelf page (~2.3KB) exceeds a bound the ~250B error reply fits:
+        # --shelf must keep the bound error, never the compact summary.
+        with patch.object(mailbox, "MAX_RESPONSE", 1000):
+            response = self.raw_reply("status", "--shelf")
+            self.assertFalse(response["ok"])
+            self.assertIn("response exceeds mailbox bound", response["error"])
 
     def test_lease_observation_is_pinned_and_head_changes_are_refused(self):
         self.record.append("task", "alice", {

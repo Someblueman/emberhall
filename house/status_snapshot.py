@@ -16,6 +16,31 @@ def snapshot_cursor(head, observed_at, offset=0):
     return f"{head}:{observed_at}:{offset}"
 
 
+def snapshot_summary(head, briefing):
+    """Compact metadata for a full-status reply that exceeds the mailbox bound.
+
+    Encodes the same bytes as snapshot_page but returns only the head,
+    sequence, total size, checksum, and the page-1 cursor plus a short
+    summary and an explicit retry instruction. A caller that follows the
+    cursor with status --snapshot reconstructs the exact hashed bytes.
+    """
+    at = time.time()
+    status = briefing(at)
+    full = (json.dumps(status, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    digest = hashlib.sha256(full).hexdigest()
+    cursor = snapshot_cursor(head, at)
+    return {
+        "head": head,
+        "sequence": status["sequence"],
+        "observed_at": at,
+        "total_bytes": len(full),
+        "sha256": digest,
+        "continuation": cursor,
+        "summary": f"status at sequence {status['sequence']}: {len(full)} bytes, sha256 {digest}",
+        "retry": f"status --snapshot {cursor}",
+    }
+
+
 def snapshot_page(head, continuation, briefing):
     if continuation:
         try:

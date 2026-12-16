@@ -41,6 +41,9 @@ def _bare_status(args) -> bool:
         and args.finished_task is None and not args.queue and not args.help_inbox
         and args.wake_backlog is None and not args.morning_round
         and not args.house_focus and args.now is None and args.idea is None
+        and not args.shelf and args.limit is None and args.offset is None
+        and args.after is None and args.scale is None and args.standing is None
+        and getattr(args, "id_prefix", None) is None
         and getattr(args, "idea_view", None) is None and not hasattr(args, "actor"))
 
 
@@ -577,11 +580,11 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
         response = {"id": key, "sha256": signature, **answer}
         full_size = len(json.dumps(response).encode())
         if full_size > MAX_RESPONSE and args.command == "status" and _bare_status(args):
-            from .status_snapshot import snapshot_page
+            from .status_snapshot import snapshot_summary
             from .__main__ import briefing
             page_state, page_head = state_snapshot(record)
-            answer["result"] = snapshot_page(
-                page_head, "", lambda at: briefing(page_state, observed_at=at))
+            answer["result"] = snapshot_summary(
+                page_head, lambda at: briefing(page_state, observed_at=at))
             response = {"id": key, "sha256": signature, **answer}
             full_size = len(json.dumps(response).encode())
         if full_size > MAX_RESPONSE:
