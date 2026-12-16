@@ -634,6 +634,8 @@ class SeveralHouseProjectsTests(HouseWorkTests):
         self.assertIn("Lost 3 house choices", d["history"][-1]["lesson"])
         self.assertEqual(0, d["losses"], "the outward loss counter is untouched")
         self.assertNotIn("d", shelf.shelf_ids(f.state["shelf"]))
+        d["history"].append({"returned_by": "v2", "changed": "A sharper case", "sequence": 1})
+        self.assertEqual(0, shelf.house_choice_losses(f.state["shelf"], d), "a returned idea starts again")
 
     def test_without_the_migration_the_period_keeps_one_house_project(self):
         f = self.f

@@ -291,8 +291,12 @@ def house_losses_retire(state: dict | None) -> bool:
 
 
 def house_choice_losses(shelf: dict, idea: dict) -> int:
-    """How many closed house choices this idea entered and lost (rejected shortlists are already graveyard)."""
-    return sum(1 for entry in idea.get("history", [])
+    """How many closed house choices this idea lost since it last came back from the graveyard
+    (rejected shortlists are already graveyard)."""
+    history = idea.get("history", [])
+    returns = [index for index, entry in enumerate(history) if "returned_by" in entry]
+    since = returns[-1] + 1 if returns else 0
+    return sum(1 for entry in history[since:]
                if entry.get("won") is False and not entry.get("rejected")
                and shelf["choices"].get(entry.get("choice"), {}).get("slot") == "house")
 
