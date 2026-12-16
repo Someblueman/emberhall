@@ -31,6 +31,8 @@ def parser():
             mode.add_argument("--reject")
             command.add_argument("--verification-trial", action="store_true",
                                  help="seal or spot-check an exact verification receipt")
+            command.add_argument("--repeat-verification", action="store_true",
+                                 help="with --publish, repeat matching full checks for a cost comparison")
             command.add_argument("--path")
             command.add_argument("--diff-after", type=int)
             command.add_argument("--content-after", type=int)
@@ -82,6 +84,8 @@ def parse(argv: list[str], resident: str):
     if (args.command == "integrate" and args.verification_trial
             and (args.inspect or args.export_patch or args.reject is not None)):
         raise ValueError("--verification-trial requires a testing review or publish")
+    if args.command == "integrate" and args.repeat_verification and not args.publish:
+        raise ValueError("--repeat-verification requires --publish")
     return args
 
 
@@ -206,7 +210,8 @@ def execute(record: Record, workspace: Path, resident: str, run: str, argv: list
                     "retry with a new request id so the house can replay it")
             return result
         result = integrate(record, args.target, resident, publish=args.publish, reject=args.reject,
-                           verification_trial=args.verification_trial)
+                           verification_trial=args.verification_trial,
+                           repeat_verification=args.repeat_verification)
         if not isinstance(result, dict) or not result:
             raise ValueError(
                 f"integration of {args.target} produced no answer; "

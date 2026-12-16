@@ -10,9 +10,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from house.integrate import integrate
+from house.resident_actions import execute
 from house.verification_receipts import (
     RECEIPT_FILENAME, TRIAL_ENV, load_receipt, reviewer_decision, seal, verify,
 )
+from scripts.verification_review_cohorts import evidence_result, publication_kind
 from tests import test_integrate
 
 COMMANDS = [["python3", "-m", "unittest", "discover", "proj"],
@@ -242,6 +244,48 @@ class VerificationReceiptTests(unittest.TestCase):
 
 
 class IntegrationVerificationTests(unittest.TestCase):
+
+    def test_fixed_publish_records_a_full_repeat_control(self):
+        fixture = test_integrate.IntegrationTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        fixture.candidate("one", "first\n")
+        fixture.record.append("life", "watch-keeper", {"kind": "run-start", "run": "reviewer",
+            "resident": "reviewer", "agent": "codex", "model": "gpt-6.1-sol", "source_head": fixture.base,
+            "workspace": "residents/reviewer", "policy_revision": "fixture", "mode": "work"})
+        fixture.record.append("arrive", "reviewer", {"name": "Reviewer"})
+        fixture.record.append("life", "watch-keeper", {"kind": "run-launched", "run": "reviewer",
+                                                        "pgid": os.getpid()})
+        workspace = test_integrate.room(fixture.record, fixture.private, "reviewer", fixture.base)
+        argv = ["integrate", "one", "--as", "reviewer", "--repeat-verification"]
+
+        with self.assertRaisesRegex(ValueError, "requires --publish"):
+            execute(fixture.record, workspace, "reviewer", "reviewer", argv, "invalid")
+        argv.append("--publish")
+        with (patch("house.integrate.check_plan", return_value=("fixture", COMMANDS)) as plan,
+              patch("house.test_sandbox.run", return_value=subprocess.CompletedProcess([], 0)) as tests):
+            original = integrate(fixture.record, "one", "alice")
+            self.assertEqual(original["status"], "reviewed")
+
+            plan.return_value = "fixture", COMMANDS[:1]
+            with self.assertRaisesRegex(ValueError, "same source and test plan"):
+                execute(fixture.record, workspace, "reviewer", "reviewer", argv, "mismatch")
+            self.assertEqual(tests.call_count, len(COMMANDS))
+            self.assertEqual(test_integrate.git(fixture.repo, "rev-parse", "HEAD"), fixture.base)
+
+            plan.return_value = "fixture", COMMANDS
+            with patch("house.integrate.publish_prepared", side_effect=ValueError("interrupted publication")):
+                with self.assertRaisesRegex(ValueError, "interrupted publication"):
+                    execute(fixture.record, workspace, "reviewer", "reviewer", argv, "interrupted")
+            published = execute(fixture.record, workspace, "reviewer", "reviewer", argv, "resume")
+            self.assertEqual(published["status"], "integrated")
+            self.assertEqual(published["verification"]["note"], "reviewer requested a full repeat for comparison")
+            self.assertEqual([call.args[0] for call in tests.call_args_list], COMMANDS * 2)
+
+        notices = [evidence_result(event) for event in fixture.record.read()[1]
+                   if event["op"] == "say" and event["data"]["text"].startswith("house-integration-v1 ")]
+        initial, final = notices
+        self.assertEqual(publication_kind(initial, final), "full_repeat")
 
     def test_default_reuse_and_fallback_preserve_review_locks(self):
         fixture = test_integrate.IntegrationTests()

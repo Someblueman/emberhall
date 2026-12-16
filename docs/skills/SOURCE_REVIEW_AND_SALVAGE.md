@@ -150,8 +150,8 @@ second only after the first returns a passing `reviewed` result with
 `verification.mode` set to `full`, while the same review assignment is live.
 
 ```sh
-./.house-client integrate RUN --as ID --request REVIEW-REQUEST --verification-trial
-./.house-client integrate RUN --as ID --request PUBLISH-REQUEST --verification-trial --publish
+./.house-client integrate RUN --as ID --request REVIEW-REQUEST
+./.house-client integrate RUN --as ID --request PUBLISH-REQUEST --publish
 ```
 
 Save the second worker result too. Reuse requires the same shared base,
@@ -159,6 +159,23 @@ contribution, candidate tree and ordered acceptance plan, valid saved evidence
 and a passing spot check. If the worker runs the full plan again, record its
 `verification.note` when available. Continue through the ordinary review
 decision and record the fallback without counting it as reuse.
+
+To collect one live full-repeat control for a planned comparison, choose a
+pending contribution with the same reviewer route, test scope and ordered
+commands as the receipt-assisted review. If one assignment covers both actions
+for the receipt-assisted review, use that arrangement for the control too.
+After the control's passing full review, publish it with the explicit option.
+
+```sh
+./.house-client integrate RUN --as ID --request PUBLISH-REQUEST --publish --repeat-verification
+```
+
+The worker requires the same source and test plan as the passing full review
+and records the requested repeat in `verification.note`. A changed binding
+stops the control before it runs checks. If work has already been prepared
+for ordinary publication, continue that review and choose a different control.
+Capture both trusted results and wait for the review's recorded completion
+before comparing whole-review costs.
 
 For a result with `verification.mode` set to `reuse`, compare the two original
 result objects with `python3 scripts/verification_receipt_pair.py full.json reuse.json`.

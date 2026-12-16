@@ -34,6 +34,7 @@ from .verification_receipts import OUTPUT_FILENAME, load_receipt, reviewer_decis
 
 
 INSPECTION_LIMIT = 64_000
+FULL_REPEAT_NOTE = "reviewer requested a full repeat for comparison"
 REVIEW_PROBE_TIMEOUT = 2
 PROSE_FILE_LIMIT = 64_000
 PROSE_TOTAL_LIMIT = 256_000
@@ -941,12 +942,15 @@ def authorize_review_decision(record: Record, path: Path, receipt: dict, actor: 
 
 
 def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
-              reject: str | None = None, verification_trial: bool = False) -> dict:
+              reject: str | None = None, verification_trial: bool = False,
+              repeat_verification: bool = False) -> dict:
     """Review a contribution. The legacy trial flag is accepted for mailbox compatibility."""
     from .source_delivery import require_review_before_deadline
 
     if reject is not None and (publish or not reject.strip() or len(reject) > 4000):
         raise ValueError("rejection needs a bounded reason and cannot publish")
+    if repeat_verification and not publish:
+        raise ValueError("--repeat-verification requires --publish")
     private = record.common / "house-home"
     private.mkdir(mode=0o700, exist_ok=True)
     # A trusted action is admitted while its reviewer is awake. It may finish
@@ -1048,6 +1052,8 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                 raise ValueError("prepared candidate retained; reject does not merge; preserve it")
             if not publish:
                 return accepted
+            if repeat_verification and accepted.get("verification", {}).get("note") != FULL_REPEAT_NOTE:
+                raise ValueError("prepared candidate already tested; choose a fresh publication for the full repeat")
             return publish_prepared(record, run, actor, report, path, accepted, admitted=job,
                                     lock_fd=lock.fileno(), assignment=assignment)
         if reject is not None:
@@ -1080,18 +1086,24 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                 receipt_paths = changed_paths(candidate, head, receipt["candidate_head"])
             trusted_digest = None
             verification_note = "no prior passing review available for this contribution"
+            prior_verification = accepted.get("verification")
             if (accepted.get("status") == "reviewed" and accepted.get("test_exit") == 0
                     and accepted.get("run") == run and accepted.get("contribution") == report["commit"]):
                 verification_note = "prior passing review has no trusted verification digest"
-                prior_verification = accepted.get("verification")
                 if isinstance(prior_verification, dict):
                     trusted_digest = prior_verification.get("digest")
+            if repeat_verification:
+                if (not commands or not isinstance(trusted_digest, str) or prior_verification.get("mode") != "full"
+                        or accepted.get("base") != head or prior_verification.get("candidate_tree") != candidate_tree
+                        or accepted.get("test_scope") != scope or accepted.get("test_commands") != commands):
+                    raise ValueError("full repeat needs a passing full review of the same source and test plan")
+                verification_note = FULL_REPEAT_NOTE
             # Keep the contribution lock and allow unrelated integration
             # decisions to proceed during either kind of candidate test.
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
             full_seconds = None
             try:
-                if commands and isinstance(trusted_digest, str):
+                if commands and isinstance(trusted_digest, str) and not repeat_verification:
                     try:
                         sealed_receipt = load_receipt(private / run)
                         if sealed_receipt is None:
@@ -1353,6 +1365,8 @@ def main():
     mode.add_argument("--publish", action="store_true", help="accept tested candidate by fast-forward")
     mode.add_argument("--inspect", action="store_true", help="read bounded committed diff without running or accepting it")
     mode.add_argument("--reject", metavar="REASON", help="decline this candidate, preserving its source")
+    parser.add_argument("--repeat-verification", action="store_true",
+                        help="with --publish, repeat matching full checks for a cost comparison")
     parser.add_argument("--path", help="exact changed path to inspect, with committed text when small")
     parser.add_argument("--diff-after", type=int, help="byte offset to continue reading committed diff")
     parser.add_argument("--content-after", type=int, help="byte offset to continue reading committed text for --path")
@@ -1363,6 +1377,8 @@ def main():
     parser.add_argument("--offset", type=int)
     parser.add_argument("--preview", action="store_true")
     args = parser.parse_args()
+    if args.repeat_verification and not args.publish:
+        parser.error("--repeat-verification requires --publish")
     try:
         validate_inspect_options(
             inspect=args.inspect, path=args.path,
@@ -1376,7 +1392,8 @@ def main():
                                        bundle=args.bundle, paths=args.paths, offset=args.offset, preview=args.preview,
                                        file_contents=args.file_contents)
                   if args.inspect else
-                  integrate(record, args.run, args.actor, publish=args.publish, reject=args.reject))
+                  integrate(record, args.run, args.actor, publish=args.publish, reject=args.reject,
+                            repeat_verification=args.repeat_verification))
         print(json.dumps(result, indent=2))
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"integration retained for review: {type(error).__name__}", file=sys.stderr)
