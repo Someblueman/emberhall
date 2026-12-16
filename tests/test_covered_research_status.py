@@ -21,7 +21,7 @@ from tests import test_covered_research, test_mailbox
 
 
 class CoveredResearchStatusMailboxTests(test_mailbox.MailboxCase):
-    def _build_matched_journal(self):
+    def _build_matched_journal(self, *, exact: bool = False):
         """Seed the house, then an ordinary before-window launch and a covered after-window wait."""
         now = time.time()
         seed = test_covered_research._seed_house_journal(now)
@@ -102,20 +102,28 @@ class CoveredResearchStatusMailboxTests(test_mailbox.MailboxCase):
                        "--before-window", f"{rel_before['sequence']}:{before_end}",
                        "--after-window", f"{rel_after['sequence']}:{after_end}",
                        "--as", self.resident)
+            if exact:
+                command = command + ("--exact",)
             reply = self.call(*command)
             apply_event.reset_mock()
             state, events, head = Record(self.repo).read()
             before = (rel_before["sequence"], before_end)
             after = (rel_after["sequence"], after_end)
             expected = covered_research_windows.build_report(
-                state, project_id=project_id, before=before, after=after, events=events)
-            self.assertEqual(apply_event.call_count, state["sequence"] + after_end)
-
+                state, project_id=project_id, before=before, after=after,
+                events=events if exact else None)
+            if exact:
+                self.assertEqual(apply_event.call_count, state["sequence"] + after_end)
+            else:
+                self.assertEqual(apply_event.call_count, state["sequence"])
             apply_event.reset_mock()
             args = parser().parse_args(["--repo", str(self.repo), *command])
             self.assertEqual(run(args, record=Record(self.repo)), reply)
-            self.assertEqual(apply_event.call_count, state["sequence"] + after_end - before[0] + 1)
-
+            if exact:
+                self.assertEqual(apply_event.call_count, state["sequence"] + after_end - before[0] + 1)
+            else:
+                # Fast head-state path replays only the cached head, not the prefix.
+                self.assertLess(apply_event.call_count, state["sequence"] + after_end)
             reader = ReaderRecord(self.repo)
             reader.inspection = True
             with patch("house.mailbox_jobs.warm_workers_changed", return_value=False):
@@ -125,18 +133,32 @@ class CoveredResearchStatusMailboxTests(test_mailbox.MailboxCase):
                 reader.read_state()
                 apply_event.reset_mock()
                 self.assertEqual(run(args, record=reader), reply)
-                self.assertEqual(apply_event.call_count, after_end)
+                if exact:
+                    self.assertEqual(apply_event.call_count, after_end)
+                else:
+                    # Fast head-state status replays only the tail from the warmed state.
+                    self.assertLessEqual(apply_event.call_count, after_end)
 
             self.assertEqual(reply, expected | {"journal_head": head})
             self.assertEqual(reply["format"], "covered-research-before-after-v1")
-            self.assertEqual(reply["project_match"]["status"], "matched")
             self.assertEqual(reply["before"]["explorer_run_ids"], ["exp-before-1"])
             self.assertEqual(reply["before"]["tokens"]["missing_usage_runs"], 0)
-            self.assertEqual(reply["gate"]["status"], "met")
+            if exact:
+                self.assertEqual(reply["project_match"]["status"], "matched")
+                self.assertEqual(reply["gate"]["status"], "met")
+            else:
+                # Fast head-state keeps launch/token counts but bench is incomplete without events.
+                self.assertEqual(reply["before"]["explorer_launches"], 1)
+                self.assertEqual(reply["gate"]["status"], "indeterminate")
+                self.assertIn("bench", " ".join(reply["gate"]["reasons"]).lower())
             self.assertEqual(record.read()[2], before_head)  # read-only: journal unchanged
 
     def test_verdict_via_status_matches_direct_report_and_is_read_only(self):
-        self._build_matched_journal()
+        self._build_matched_journal(exact=True)
+
+    def test_fast_head_state_returns_counts_but_indeterminate_gate(self):
+        # Fast path keeps quick launch/token counts but cannot prove bench/backstop without events.
+        self._build_matched_journal(exact=False)
 
     def test_requires_a_known_resident(self):
         err = self.collect(self.start(
