@@ -7,6 +7,10 @@ from house.verification_receipts import seal
 from scripts.verification_receipt_pair import compare
 
 
+def with_assignment(result, review_run):
+    return dict(result, verification=dict(result["verification"], review_assignment=review_run))
+
+
 class VerificationReceiptPairTests(unittest.TestCase):
     def setUp(self):
         plan = [["python3", "-m", "unittest", module]
@@ -118,3 +122,64 @@ class VerificationReceiptPairTests(unittest.TestCase):
         self.assertEqual(result["test_seconds"], {"full": None, "reuse": 0.75, "saved": None})
         self.assertEqual(result["command_executions"], {"full": 1, "reuse": 1, "saved": 0})
         self.assertEqual(result["full_plan_executions"], {"full": 1, "reuse": 1})
+
+    def test_attributes_distinct_whole_review_costs_by_test_assignment(self):
+        full = with_assignment(self.full, "full-review")
+        reuse = with_assignment(dict(self.reuse, review_assignment="different-review"), "reuse-review")
+        full_cost = {"review_run": "full-review", "route": "codex/sol", "start": 10, "decision": None,
+                     "finish": 20, "elapsed_seconds": 345, "usage": {"input_tokens": 1500}}
+        reuse_cost = dict(full_cost, review_run="reuse-review", start=25, decision=28, finish=30,
+                          elapsed_seconds=75, usage={"input_tokens": 300}, contribution=full["run"])
+        reports = [{"includes_contribution": True, "runs": [row]} for row in (full_cost, reuse_cost)]
+
+        paired = compare(full, reuse, review_costs=reports)
+
+        self.assertEqual(paired.pop("whole_review_cost"), {
+            "full": {"review_run": "full-review", "status": "matched"},
+            "reuse": {"review_run": "reuse-review", "status": "matched"},
+            "shared_review_run": False,
+            "runs": [full_cost, reuse_cost],
+        })
+        self.assertEqual(paired, compare(full, reuse))
+
+    def test_counts_one_review_only_once_when_it_performed_both_actions(self):
+        full = with_assignment(self.full, "shared")
+        reuse = with_assignment(self.reuse, "shared")
+        row = {"review_run": "shared", "decision": 11, "finish": 12, "contribution": full["run"],
+               "elapsed_seconds": 90, "usage": {}}
+        report = {"includes_contribution": True, "runs": [row]}
+
+        costs = compare(full, reuse, review_costs=[report, report])["whole_review_cost"]
+
+        self.assertTrue(costs["shared_review_run"])
+        self.assertEqual(costs["runs"], [row])
+
+    def test_never_substitutes_the_publication_assignment_or_estimates_missing_costs(self):
+        full = dict(self.full, review_assignment="publisher")
+        reuse = with_assignment(dict(self.reuse, review_assignment="publisher"), "reuse-review")
+        publisher = {"review_run": "publisher", "decision": 11, "finish": 13, "contribution": reuse["run"]}
+        open_review = {"review_run": "reuse-review", "decision": None, "finish": None}
+        report = {"includes_contribution": True, "runs": [publisher]}
+
+        for rows, status in (([publisher], "outside-cost-windows"),
+                             ([publisher, open_review], "unfinished")):
+            with self.subTest(status=status):
+                costs = compare(full, reuse, review_costs=[dict(report, runs=rows)])["whole_review_cost"]
+                self.assertEqual(costs["full"], {"review_run": None, "status": "no-test-assignment"})
+                self.assertEqual(costs["reuse"], {"review_run": "reuse-review", "status": status})
+                self.assertIsNone(costs["shared_review_run"])
+                self.assertEqual(costs["runs"], [])
+
+    def test_refuses_incompatible_or_conflicting_review_exports(self):
+        full = with_assignment(self.full, "full-review")
+        unmatched = {"review_run": "full-review", "decision": 12, "finish": 13, "contribution": "other-task"}
+        report = {"includes_contribution": True, "runs": [unmatched]}
+
+        with self.assertRaisesRegex(ValueError, "decided a different contribution"):
+            compare(full, self.reuse, review_costs=[report])
+        with self.assertRaisesRegex(ValueError, "conflicting cost rows"):
+            compare(full, self.reuse, review_costs=[report, dict(report, runs=[dict(unmatched, finish=14)])])
+        with self.assertRaisesRegex(ValueError, "lacks a review run ID"):
+            compare(full, self.reuse, review_costs=[dict(report, runs=[{}])])
+        with self.assertRaisesRegex(ValueError, "--include-contribution"):
+            compare(full, self.reuse, review_costs=[{"runs": [unmatched]}])

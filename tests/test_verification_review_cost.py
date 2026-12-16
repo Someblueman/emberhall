@@ -82,7 +82,9 @@ class VerificationReviewCostTests(unittest.TestCase):
 
         self.assertNotIn("includes_contribution", plain)
         self.assertNotIn("contribution", plain["runs"][0])
+        self.assertNotIn("review_run", plain["runs"][0])
         self.assertIs(with_targets["includes_contribution"], True)
+        self.assertEqual([run["review_run"] for run in with_targets["runs"]], ["one", "two"])
         self.assertEqual(with_targets["runs"][0]["contribution"], "source-one")
         self.assertNotIn("contribution", with_targets["runs"][1])
         self.assertEqual(with_targets["all"], plain["all"])

@@ -70,6 +70,8 @@ def review_runs(events, *, include_contribution=False):
                     "elapsed_seconds": None,
                     "usage": {},
                 }
+                if include_contribution:
+                    runs[run]["review_run"] = run
             continue
         if run not in runs:
             continue
@@ -133,7 +135,7 @@ def main():
     parser.add_argument("--through", type=int, required=True, help="inclusive observation cutoff")
     parser.add_argument("--details", action="store_true", help="include start, finish and decision sequences per run")
     parser.add_argument("--include-contribution", action="store_true",
-                        help="include detailed runs and the stopped contribution from each decision")
+                        help="include review run IDs and the stopped contribution from each decision")
     args = parser.parse_args()
     try:
         report = measure(args.after, args.through, lambda after: read_page(args.resident, after),
