@@ -43,6 +43,24 @@ class VerificationNoticeScanTests(unittest.TestCase):
         self.assertEqual(report["full_notices"], 1)
         self.assertEqual(report["leads"], [])
 
+    def test_mismatched_reuse_leaves_pending_lead_at_window_boundary(self):
+        mismatch = dict(self.reuse, test_commands=[["other"]])
+        pages = {
+            99: {"through": 101, "latest": 102, "kinds": ["say"],
+                 "events": [notice(100, self.full), notice(101, mismatch)]},
+            101: {"through": 102, "latest": 102, "kinds": ["say"],
+                  "events": [notice(102, self.reuse)]},
+        }
+        early = scan(window_events(99, 101, pages.__getitem__))
+        self.assertEqual(early["leads"], [])
+        self.assertEqual(early["pending_review_leads"], [{"run": "trial", "full_sequence": 100}])
+
+        later = scan(window_events(99, 102, pages.__getitem__))
+        self.assertEqual(later["pending_review_leads"], [])
+        self.assertEqual(later["leads"], [
+            {"run": "trial", "full_sequence": 100, "reuse_sequence": 102},
+        ])
+
     def test_reasons_count_distinct_full_notices_with_first_sequence(self):
         fallback = deepcopy(self.full)
         fallback["verification"]["note"] = "saved verification receipt is missing or unreadable"
