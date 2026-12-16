@@ -41,6 +41,8 @@ def parser() -> argparse.ArgumentParser:
                         help="before window for --covered-research (inclusive sequence bounds)")
     status.add_argument("--after-window", metavar="START:END",
                         help="after window for --covered-research (inclusive sequence bounds)")
+    status.add_argument("--exact", action="store_true",
+                        help="use full event replay for exact verdict (slower); default is fast head-state counts")
     status.add_argument("--tasks", action="store_true",
                         help="page through queued open and claimed tasks, without finished history")
     status.add_argument("--task", metavar="TASK",
@@ -322,11 +324,11 @@ def validate_status_options(args: argparse.Namespace) -> None:
                     getattr(args, "task", None),
                     args.limit, args.offset, args.after, args.scale, args.standing,
                     args.review_clock))):
-            raise ValueError("status --covered-research accepts only its project, --before-window, --after-window and --as")
+            raise ValueError("status --covered-research accepts only its project, --before-window, --after-window, --exact and --as")
         if args.before_window is None or args.after_window is None or not hasattr(args, "actor"):
             raise ValueError("status --covered-research requires --before-window, --after-window and --as")
-    elif args.before_window is not None or args.after_window is not None:
-        raise ValueError("status --before-window and --after-window require --covered-research")
+    elif args.before_window is not None or args.after_window is not None or getattr(args, "exact", False):
+        raise ValueError("status --before-window, --after-window and --exact require --covered-research")
     if getattr(args, "id_prefix", None) is not None and not (getattr(args, "queue", False) or args.tasks):
         raise ValueError("status --id-prefix requires --queue or --tasks")
     if (args.idea_view == "raw" and not args.house_focus
@@ -498,7 +500,12 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             after = _covered_window(args.after_window)
             if before[1] >= after[0]:
                 raise ValueError("before window must strictly precede after window without overlap")
-            state, events, head, replay_base = record.read_with_replay_base(before[0] - 1)
+            if getattr(args, "exact", False):
+                state, events, head, replay_base = record.read_with_replay_base(before[0] - 1)
+            else:
+                state, head = read_state_head(record, allow_event_fallback=False)
+                events = None
+                replay_base = None
             if args.actor not in state["residents"]:
                 raise ValueError("status --covered-research requires a known resident")
             report = build_report(
