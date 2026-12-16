@@ -15,7 +15,7 @@ class HelperFocusTests(unittest.TestCase):
         state = {"house_id": "fixture-house", "residents": {}, "tasks": {"work": {"title": "Work", "description": "Bounded work"}},
                  "life": {"runs": {"run": assigned}}}
         coordinator = object.__new__(Coordinator)
-        coordinator.record = SimpleNamespace(read=lambda: (state, [], None))
+        coordinator.record = SimpleNamespace(read=lambda: (state, [], None), read_state=lambda: state)
         coordinator.private = workspace
         with patch("house.home.pending_contributions", return_value=[]), \
              patch("house.home.active_prompt", return_value="Fixture policy"):

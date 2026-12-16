@@ -49,7 +49,7 @@ class LightRunTests(unittest.TestCase):
             state["life"]["runs"]["run1"] = {"agent": "codex", "model": "gpt-6.1-sol", "status": "active",
                                              "resident": "newbie"}
             state["wake_policy"] = None
-            stub = types.SimpleNamespace(record=types.SimpleNamespace(read=lambda: (state, [], 0)), focus=None,
+            stub = types.SimpleNamespace(record=types.SimpleNamespace(read=lambda: (state, [], 0), read_state=lambda: state), focus=None,
                                          running={}, private=Path(tempfile.mkdtemp()))
             with tempfile.TemporaryDirectory() as folder, patch("house.home.active_prompt", lambda state: ""):
                 prompt = home.Coordinator.prompt(stub, state, "run1", "newbie", Path(folder),

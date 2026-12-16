@@ -412,7 +412,7 @@ class ReclassifyRecordedTests(unittest.TestCase):
         scopes = [providers.ROUTES] if after else []
         state = {"maintenance": migrations(*scopes), "life": {"runs": self.runs, "requests": self.requests}}
         stub = types.SimpleNamespace(private=self.private,
-                                     record=types.SimpleNamespace(read=lambda: (state, self.events, "head")))
+                                     record=types.SimpleNamespace(read=lambda: (state, self.events, "head"), read_state=lambda: state))
         return home.Coordinator.reclassify_recorded(stub)
 
     def stored(self, run):
@@ -701,7 +701,7 @@ class KeepDocsPromptTests(unittest.TestCase):
                  "life": {"runs": {"run1": {"agent": "codex", "model": "gpt-6.1-sol", "status": "active",
                                             "resident": "newbie"}}, "requests": {}, "rooms": {}},
                  "tasks": {}, "residents": {}, "wake_policy": None}
-        stub = types.SimpleNamespace(record=types.SimpleNamespace(read=lambda: (state, [], 0)), focus=None,
+        stub = types.SimpleNamespace(record=types.SimpleNamespace(read=lambda: (state, [], 0), read_state=lambda: state), focus=None,
                                      running={}, private=Path(tempfile.mkdtemp()))
         with tempfile.TemporaryDirectory() as folder, patch("house.home.active_prompt", lambda state: ""):
             return home.Coordinator.prompt(stub, state, "run1", "newbie", Path(folder),
