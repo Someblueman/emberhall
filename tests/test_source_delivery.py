@@ -161,6 +161,22 @@ class SourceDeliveryTests(HouseCase):
         report = json.loads(path.read_text())
         return {"run": run, "commit": report["commit"], "paths": report["paths"]}
 
+    def test_queued_review_instructs_the_receipt_two_step(self):
+        self.waiting_contribution("one", "accepted")
+        self.waiting_contribution("two", "different", requested=False)
+        with (patch("house.providers.review_queue_changed", return_value=True),
+              patch("house.staffing.review_slots", return_value=1)):
+            with patch.object(delivery, "close_pending_present_review", return_value=False):
+                delivery.queue_review(self.record, self.private)
+            delivery.queue_review(self.record, self.private)
+        requests = self.record.read_state()["life"]["requests"]
+        reason = requests["source-review-two"]["reason"]
+        self.assertIn("integrate two first (a testing review", reason)
+        self.assertIn("Only after it returns a passing reviewed result", reason)
+        self.assertIn("run integrate two --publish", reason)
+        self.assertIn("reuses the sealed receipt", reason)
+        self.assertIn("If the publish step runs the full checks again", reason)
+
     def test_pending_present_review_frees_a_full_slot(self):
         present = self.waiting_contribution("one", "accepted")
         waiting = self.waiting_contribution("two", "different", requested=False)
