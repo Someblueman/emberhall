@@ -61,3 +61,22 @@ class VerificationNoticeScanTests(unittest.TestCase):
         page = {"through": 2, "latest": 2, "kinds": ["say"], "events": []}
         with self.assertRaisesRegex(ValueError, "does not cover"):
             scan(window_events(1, 3, lambda _: page))
+
+    def test_pending_leads_track_latest_distinct_notices_in_the_window(self):
+        rejected = {"run": "rejected", "status": "rejected"}
+        pending = dict(self.full, run="pending")
+        renewed = dict(pending, verification=dict(pending["verification"], full_seconds=10))
+        report = scan([
+            notice(1, pending),
+            notice(2, dict(self.full, run="rejected")),
+            notice(3, rejected),
+            notice(4, dict(self.full, run="rejected")),
+            notice(5, self.full),
+            notice(6, dict(self.reuse, status="integrated")),
+            notice(7, dict(self.full, run="direct", status="integrated")),
+            notice(8, renewed),
+            notice(9, dict(self.full, run="failed", test_exit=1)),
+        ])
+
+        self.assertEqual(report["pending_review_leads"], [{"run": "pending", "full_sequence": 8}])
+        self.assertEqual(report["leads"], [{"run": "trial", "full_sequence": 5, "reuse_sequence": 6}])

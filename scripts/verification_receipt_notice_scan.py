@@ -47,6 +47,7 @@ def scan(events):
     counts = {"full_notices": 0, "reuse_notices": 0}
     full_check_reasons = {}
     leads = []
+    pending = {}
     for event in events:
         message = event["data"]["text"]
         if not message.startswith(PREFIX):
@@ -55,17 +56,21 @@ def scan(events):
             result = json.loads(message[len(PREFIX):])
         except (ValueError, RecursionError):
             continue
-        proof = result.get("verification") if isinstance(result, dict) else None
-        if not isinstance(proof, dict):
+        run = result.get("run") if isinstance(result, dict) else None
+        if not isinstance(run, str):
             continue
-        run, digest = result.get("run"), proof.get("digest")
-        if not isinstance(run, str) or not isinstance(digest, str):
-            continue
-        key = run, digest
-        mode = proof.get("mode")
         encoded = json.dumps(result, sort_keys=True)
         first_notice = encoded not in seen
         seen.add(encoded)
+        if first_notice:
+            pending.pop(run, None)
+
+        proof = result.get("verification")
+        digest = proof.get("digest") if isinstance(proof, dict) else None
+        if not isinstance(digest, str):
+            continue
+        key = run, digest
+        mode = proof.get("mode")
         if mode is None or mode in ("full", "full-check"):
             if not first_notice:
                 continue
@@ -77,6 +82,8 @@ def scan(events):
             summary["count"] += 1
             if result.get("status") == "reviewed":
                 full[key].append((event["sequence"], result))
+                if result.get("test_exit") == 0:
+                    pending[run] = {"run": run, "full_sequence": event["sequence"]}
         elif mode == "reuse":
             counts["reuse_notices"] += int(first_notice)
             if key in paired:
@@ -91,7 +98,8 @@ def scan(events):
                 paired.add(key)
                 break
     return {"evidence": "journal notice leads; verify against trusted worker records",
-            **counts, "full_check_reasons": list(full_check_reasons.values()), "leads": leads}
+            **counts, "full_check_reasons": list(full_check_reasons.values()), "leads": leads,
+            "pending_review_leads": list(pending.values())}
 
 
 def main():
