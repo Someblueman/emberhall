@@ -161,7 +161,7 @@ class SourceDeliveryTests(HouseCase):
         report = json.loads(path.read_text())
         return {"run": run, "commit": report["commit"], "paths": report["paths"]}
 
-    def test_queued_review_instructs_the_receipt_two_step(self):
+    def test_queued_review_explains_direct_prose_publication_and_receipt_reuse(self):
         self.waiting_contribution("one", "accepted")
         self.waiting_contribution("two", "different", requested=False)
         with (patch("house.providers.review_queue_changed", return_value=True),
@@ -171,11 +171,14 @@ class SourceDeliveryTests(HouseCase):
             delivery.queue_review(self.record, self.private)
         requests = self.record.read_state()["life"]["requests"]
         reason = requests["source-review-two"]["reason"]
-        self.assertIn("integrate two first (a testing review", reason)
-        self.assertIn("Only after it returns a passing reviewed result", reason)
-        self.assertIn("run integrate two --publish", reason)
-        self.assertIn("reuses the sealed receipt", reason)
-        self.assertIn("If the publish step runs the full checks again", reason)
+        self.assertIn("all changes are new Markdown task reports in evidence/native-residents/, "
+                      "run integrate two --publish directly", reason)
+        self.assertIn("The worker applies its usual acceptance checks", reason)
+        self.assertIn("For other acceptable changes, run integrate two first to test and seal "
+                      "a verification receipt", reason)
+        self.assertIn("After a passing reviewed result, run integrate two --publish", reason)
+        self.assertIn("Publication reuses the sealed receipt", reason)
+        self.assertIn("If publication runs the full checks again, record its verification note", reason)
 
     def test_pending_present_review_frees_a_full_slot(self):
         present = self.waiting_contribution("one", "accepted")
