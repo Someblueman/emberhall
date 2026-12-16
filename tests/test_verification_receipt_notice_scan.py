@@ -3,6 +3,7 @@ import json
 import unittest
 from unittest.mock import Mock
 
+from house.integrate import FULL_REPEAT_NOTE
 from scripts.verification_receipt_notice_scan import (
     NOTICE_KIND, PREFIX, scan, scan_with_review_costs, window_events,
 )
@@ -41,11 +42,12 @@ class VerificationNoticeScanTests(unittest.TestCase):
         self.reuse = deepcopy(self.full)
         self.reuse["verification"].update(mode="reuse", spot_check=["true"], spot_seconds=1)
 
-    def publication_window(self):
+    def publication_window(self, *, repeat_note=FULL_REPEAT_NOTE):
         control = dict(self.full, run="control",
                        verification=dict(self.full["verification"], review_assignment="review-a"))
         repeat = dict(control, status="integrated",
-                      verification=dict(control["verification"], digest="f" * 64, output_sha256="0" * 64))
+                      verification=dict(control["verification"], digest="f" * 64,
+                                        output_sha256="0" * 64, note=repeat_note))
         full = dict(self.full, verification=dict(self.full["verification"], review_assignment="review-b"))
         reuse = dict(self.reuse, status="integrated",
                      verification=dict(self.reuse["verification"], review_assignment="review-b"))
@@ -86,6 +88,18 @@ class VerificationNoticeScanTests(unittest.TestCase):
         group, = expected["groups"]
         self.assertEqual(group["median_deltas_reuse_minus_full_repeat"],
                          {"elapsed_seconds": -35, "input_tokens": -130})
+
+    def test_combined_read_keeps_fallback_leads_out_of_cost_comparison(self):
+        events = self.publication_window(repeat_note="spot-check failed: run the full checks")
+        report = scan_with_review_costs(events, after=0, through=11, report_after=0)
+        self.assertEqual(report["full_repeat_leads"], [{
+            "run": "control", "full_sequence": 2, "publication_sequence": 3,
+        }])
+        comparison = report["whole_review_comparison"]
+        self.assertEqual(comparison["verified_publication_pairs"], 2)
+        self.assertEqual(comparison["excluded"], {"full_repeat_not_requested": 1})
+        group, = comparison["groups"]
+        self.assertEqual(group["median_deltas_reuse_minus_full_repeat"], {})
 
     def test_combined_read_needs_a_trusted_publication_and_completed_cost(self):
         for missing in ("checkout", "finish"):

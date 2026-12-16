@@ -1,4 +1,4 @@
-"""Compare observed full-repeat and receipt-assisted publication reviews."""
+"""Compare deliberately repeated and receipt-assisted publication reviews."""
 
 import argparse
 from collections import Counter, defaultdict
@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from statistics import median
 
+from house.integrate import FULL_REPEAT_NOTE
 from scripts.verification_receipt_pair import (
     DIGEST,
     compare as compare_receipt,
@@ -111,6 +112,9 @@ def compare(pairs, reports):
                 raise ValueError("conflicting publication evidence for one review run")
             continue
         seen[final] = evidence
+        if kind == "full_repeat" and publication["verification"].get("note") != FULL_REPEAT_NOTE:
+            excluded["full_repeat_not_requested"] += 1
+            continue
         if publication.get("review_assignment", final) != final:
             excluded["test_and_decision_assignments_differ"] += 1
             continue
