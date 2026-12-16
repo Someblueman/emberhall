@@ -211,6 +211,32 @@ class IntegrationTests(HouseCase):
         self.assertFalse(path.with_suffix(".tmp").exists())
         self.assertEqual(pending_contributions(self.private), [])
 
+    def test_publish_retry_reuses_sealed_checks_after_assignment_loss(self):
+        self.candidate("one", "first\n")
+        path = self.private / "one/integration.json"
+        commands = [[sys.executable, "-m", "unittest", "tests.test_document"],
+                    [sys.executable, "-m", "unittest", "discover"]]
+        journal = self.record.read()[2]
+        with patch("house.integrate.check_plan", return_value=("foundation", commands)), \
+                patch("house.integrate.test_sandbox.run",
+                      return_value=subprocess.CompletedProcess([], 0)) as run_checks:
+            with patch("house.integrate.require_same_review",
+                       side_effect=ValueError("source review assignment changed during integration")):
+                with self.assertRaisesRegex(ValueError, "assignment changed"):
+                    integrate(self.record, "one", "alice", publish=True)
+            retained = json.loads(path.read_text())
+            self.assertEqual(retained["status"], "reviewed")
+            self.assertEqual(retained["verification"]["mode"], "full")
+            self.assertEqual(git(self.repo, "rev-parse", "HEAD"), self.base)
+            self.assertEqual(self.record.read()[2], journal)
+
+            result = integrate(self.record, "one", "bob", publish=True)
+        self.assertEqual(result["status"], "integrated")
+        self.assertEqual(result["actor"], "bob")
+        self.assertEqual(result["verification"]["mode"], "reuse")
+        self.assertEqual([call.args[0] for call in run_checks.call_args_list],
+                         [*commands, commands[-1]])
+
     def test_operator_acceptance_survives_later_commits_without_self_review(self):
         workspace = self.candidate("one", "first\n")
         (self.repo / "document.txt").write_text("first\n")

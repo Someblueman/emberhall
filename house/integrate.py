@@ -1184,6 +1184,10 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
             except (OSError, ValueError):
                 pass
         if publish and receipt["status"] == "reviewed":
+            if "verification" in receipt:
+                # Keep the coordinator's digest if the assignment ends here.
+                # A reviewed receipt can seed a retry but cannot authorize a merge.
+                persist_result(path, receipt)
             require_same_review(record.read_state(), run, actor, assignment)
             receipt["status"] = "prepared"
             persist_result(path, receipt)
