@@ -8,13 +8,14 @@ import subprocess
 from scripts.verification_receipt_pair import compare
 from scripts.verification_review_cost import CLIENT
 
+NOTICE_KIND = "say:house-integration-v1"
 PREFIX = "house-integration-v1 "
 
 
 def read_page(resident, after):
     result = subprocess.run(
         [str(CLIENT), "read", "--raw", "--as", resident, "--after", str(after),
-         "--limit", "200", "--kind=say"],
+         "--limit", "200", f"--kind={NOTICE_KIND}"],
         capture_output=True, text=True, check=True, timeout=120,
     )
     return json.loads(result.stdout)
@@ -26,14 +27,15 @@ def window_events(after, through, fetch):
     while after < through:
         page = fetch(after)
         end = page["through"]
-        if (page.get("kinds") != ["say"] or not after < end <= page["latest"]
+        if (page.get("kinds") != [NOTICE_KIND] or not after < end <= page["latest"]
                 or page["latest"] < through):
             raise ValueError(f"journal page does not cover the requested window after {after}")
         previous = after
         for event in page["events"]:
             sequence = event["sequence"]
-            if event["op"] != "say" or not previous < sequence <= end:
-                raise ValueError("journal notice is out of order or outside its page")
+            if (event["op"] != "say" or not previous < sequence <= end
+                    or not event["data"]["text"].startswith(PREFIX)):
+                raise ValueError("journal event does not match its notice page")
             if sequence <= through:
                 yield event
             previous = sequence
