@@ -49,8 +49,9 @@ _TEST_FAILURE = re.compile(r"(ERROR|FAIL): (.+)")
 _TEST_SEPARATOR = re.compile(r"-{4,}|={4,}")
 _TEST_SUMMARY = re.compile(r"FAILED(?: \([a-z0-9=, ]+\))?|Ran [0-9]+ tests?(?: in [0-9.]+s)?")
 _ANSI_SEQUENCE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-# The shared notice excludes private candidate names, test output and recovery state.
-JOURNAL_EXCLUDED_FIELDS = frozenset({"candidate", "diagnostics", "review_install_pending"})
+# The shared notice text excludes private candidate names, test output and recovery state.
+JOURNAL_EXCLUDED_FIELDS = frozenset({"candidate", "diagnostics", "review_install_pending",
+                                     "verification_test_checkout"})
 
 
 def source(record: Record, run: str, actor: str, *, admitted: bool = False,
@@ -1183,9 +1184,12 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                     "output_sha256": sealed["output_sha256"]}
             except (OSError, ValueError):
                 pass
-        if assignment is not None and "verification" in receipt:
-            # Attribute this test action separately from any publication decision.
-            receipt["verification"]["review_assignment"] = assignment
+        if "verification" in receipt:
+            # Persist the execution ID before preparing publication so recovery emits the same notice.
+            receipt["verification_test_checkout"] = hashlib.sha256(candidate.name.encode("ascii")).hexdigest()
+            if assignment is not None:
+                # Attribute this test action separately from any publication decision.
+                receipt["verification"]["review_assignment"] = assignment
         if publish and receipt["status"] == "reviewed":
             if "verification" in receipt:
                 # Keep the coordinator's digest if the assignment ends here.
@@ -1331,6 +1335,9 @@ def save_result(record: Record, actor: str, path: Path, receipt: dict, request: 
     persist_result(path, receipt)
     notice = {"text": "house-integration-v1 " + json.dumps({
         k: v for k, v in receipt.items() if k not in JOURNAL_EXCLUDED_FIELDS}, sort_keys=True)}
+    if "verification_test_checkout" in receipt:
+        # Resident `say` commands only supply text. Keep worker evidence in event metadata.
+        notice["verification_test_checkout"] = receipt["verification_test_checkout"]
     if check is None:
         record.append("say", actor, notice, request)
     else:

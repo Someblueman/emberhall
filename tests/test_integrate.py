@@ -1,4 +1,5 @@
 """Independent review and conflicting real source contributions preserve work."""
+import hashlib
 import json
 import os
 import shutil
@@ -7,8 +8,9 @@ import sys
 import unittest
 from unittest.mock import patch
 from house.home_work import contribution, git, room
-from house.integrate import integrate
+from house.integrate import integrate, save_result
 from house.home import pending_contributions
+from scripts.verification_review_cohorts import evidence_result
 from tests.support import HouseCase
 
 
@@ -261,15 +263,34 @@ class IntegrationTests(HouseCase):
             published = integrate(self.record, "one", "reviewer", publish=True)
 
         prefix = "house-integration-v1 "
-        notices = [json.loads(event["data"]["text"].removeprefix(prefix))
-                   for event in self.record.read()[1]
+        events = [event for event in self.record.read()[1]
                    if event["op"] == "say" and event["data"]["text"].startswith(prefix)]
-        self.assertEqual(len(notices), 2)
-        for result, notice, mode in zip((reviewed, published), notices, ("full", "reuse")):
-            self.assertEqual(result["verification"], notice["verification"])
-            self.assertEqual(notice["verification"]["mode"], mode)
-            self.assertEqual(notice["verification"]["review_assignment"], "reviewer")
+        self.assertEqual(len(events), 2)
+        for result, event, mode in zip((reviewed, published), events, ("full", "reuse")):
+            notice = event["data"]
+            payload = json.loads(notice["text"].removeprefix(prefix))
+            self.assertEqual(result["verification"], payload["verification"])
+            self.assertEqual(payload["verification"]["mode"], mode)
+            self.assertEqual(payload["verification"]["review_assignment"], "reviewer")
+            checkout = hashlib.sha256(result["candidate"].encode("ascii")).hexdigest()
+            self.assertEqual(notice["verification_test_checkout"], checkout)
+            self.assertEqual(result["verification_test_checkout"], checkout)
+            self.assertNotIn(result["candidate"], notice["text"])
+            self.assertNotIn("verification_test_checkout", payload)
+            self.assertEqual(evidence_result({"event": event}), evidence_result(result))
+        self.assertNotEqual(reviewed["verification_test_checkout"], published["verification_test_checkout"])
         self.assertEqual(published["review_assignment"], "reviewer")
+
+    def test_older_integration_notice_replays_without_new_checkout_evidence(self):
+        request = "integrated-for-review-install:one"
+        receipt = {"status": "integrated", "verification": {"mode": "reuse"},
+                   "candidate": "integration-" + "1" * 32}
+        text = "house-integration-v1 " + json.dumps({"status": "integrated", "verification": {"mode": "reuse"}},
+                                                   sort_keys=True)
+        self.record.append("say", "alice", {"text": text}, request)
+        before = self.record.read()[2]
+        save_result(self.record, "alice", self.private / "integration.json", receipt, request)
+        self.assertEqual(self.record.read()[2], before)
 
     def test_operator_acceptance_survives_later_commits_without_self_review(self):
         workspace = self.candidate("one", "first\n")

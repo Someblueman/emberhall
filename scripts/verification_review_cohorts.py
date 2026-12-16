@@ -2,12 +2,14 @@
 
 import argparse
 from collections import Counter, defaultdict
+import hashlib
 import json
 from pathlib import Path
 import re
 from statistics import median
 
 from scripts.verification_receipt_pair import (
+    DIGEST,
     compare as compare_receipt,
     matches,
     measured_seconds,
@@ -19,6 +21,38 @@ from scripts.verification_review_cost import TOKEN_FIELDS, summarize
 
 
 CANDIDATE = re.compile(r"integration-[0-9a-f]{32}")
+NOTICE_PREFIX = "house-integration-v1 "
+
+
+def evidence_result(value):
+    """Read an original worker reply or a worker notice from a verified journal read."""
+    if not isinstance(value, dict):
+        raise ValueError("test evidence must be a JSON object")
+    event = value.get("event", value)
+    if event is value and "op" not in value:
+        candidate = value.get("candidate")
+        if not matches(CANDIDATE, candidate):
+            raise ValueError("original worker results must identify their test checkout")
+        checkout = hashlib.sha256(candidate.encode("ascii")).hexdigest()
+        if value.get("verification_test_checkout", checkout) != checkout:
+            raise ValueError("worker checkout evidence does not match its test checkout")
+        record = dict(value, verification_test_checkout=checkout)
+        del record["candidate"]
+        record.pop("review_install", None)  # Publication queues installation after recording test evidence.
+        return record
+    data = event.get("data") if isinstance(event, dict) else None
+    if not isinstance(data, dict):
+        raise ValueError("journal event lacks worker checkout evidence")
+    text = data.get("text")
+    checkout = data.get("verification_test_checkout")
+    if (event.get("op") != "say" or not isinstance(text, str) or not text.startswith(NOTICE_PREFIX)
+            or not matches(DIGEST, checkout)):
+        raise ValueError("journal event lacks worker checkout evidence")
+    result = json.loads(text.removeprefix(NOTICE_PREFIX))
+    if (not isinstance(result, dict) or not isinstance(result.get("actor"), str)
+            or result["actor"] != event.get("actor") or "candidate" in result):
+        raise ValueError("invalid integration worker notice")
+    return dict(result, verification_test_checkout=checkout)
 
 
 def publication_kind(full, publication):
@@ -26,9 +60,7 @@ def publication_kind(full, publication):
     final, final_tree = passing_result(publication, "publication", ("integrated",))
     if first.get("mode") != "full":
         raise ValueError("the initial review must record a full execution")
-    if not all(matches(CANDIDATE, result.get("candidate")) for result in (full, publication)):
-        raise ValueError("both original worker results must identify their test checkout")
-    if full["candidate"] == publication["candidate"]:
+    if full["verification_test_checkout"] == publication["verification_test_checkout"]:
         raise ValueError("the initial review and publication show the same test checkout")
     mode = final.get("mode")
     if mode == "reuse":
@@ -65,18 +97,20 @@ def compare(pairs, reports):
     excluded = Counter()
     seen = {}
     for pair in pairs:
-        full, publication = pair["full"], pair["publication"]
+        full = evidence_result(pair["full"])
+        publication = evidence_result(pair["publication"])
         kind = publication_kind(full, publication)
         initial = review_cost_for(full, by_run)["review_run"]
         final = review_cost_for(publication, by_run)["review_run"]
         if initial is None or final is None:
             excluded["missing_test_assignment"] += 1
             continue
+        evidence = (full, publication)
         if final in seen:
-            if seen[final] != pair:
+            if seen[final] != evidence:
                 raise ValueError("conflicting publication evidence for one review run")
             continue
-        seen[final] = pair
+        seen[final] = evidence
         if publication.get("review_assignment", final) != final:
             excluded["test_and_decision_assignments_differ"] += 1
             continue
@@ -120,7 +154,8 @@ def compare(pairs, reports):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("pairs", type=Path, help="JSON array of trusted worker result pairs (full, publication)")
+    parser.add_argument("pairs", type=Path,
+                        help="JSON array of full/publication pairs from worker replies or verified journal events")
     parser.add_argument("costs", type=Path, nargs="+", help="trusted review cost exports with --include-contribution")
     args = parser.parse_args()
     try:

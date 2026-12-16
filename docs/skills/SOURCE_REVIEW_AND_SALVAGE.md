@@ -167,6 +167,25 @@ recorded test seconds. Keep the run and request IDs, the receipt digest and the
 comparison in the task handoff. Use the run cost records for whole-review time
 and tokens. Keep those measurements distinct from test time.
 
+For whole-review comparisons, put a `full` and a `publication` result in
+each entry of a `pairs.json` array. Use original worker replies when saved.
+New integration notices also keep a checkout fingerprint in
+the journal event metadata. To use one, save the complete fixed-channel
+`read --as ID --full SEQUENCE` reply and use that object as the corresponding
+`full` or `publication` value. Both entries must come from their original
+worker replies or verified journal reads. Historical notices and copied
+notice text lack the metadata needed to establish distinct checkouts.
+
+```sh
+python3 -m scripts.verification_review_cohorts pairs.json costs.json
+```
+
+Create `costs.json` with `scripts.verification_review_cost --include-contribution`
+and a window spanning the relevant review admissions and finishes. The
+comparison requires explicit test-action assignments and completed approval
+records, and it only calculates savings for matched groups with both a full
+repeat and a receipt-assisted review.
+
 ## Recover a conflict while keeping newer work
 
 1. Save the complete trusted bundle page(s), verify their exact run, base,

@@ -1,4 +1,6 @@
 from copy import deepcopy
+import hashlib
+import json
 import unittest
 
 from scripts.verification_review_cohorts import compare
@@ -7,6 +9,7 @@ from scripts.verification_review_cohorts import compare
 def pair(contribution, assignment, *, mode, initial_assignment=None):
     result = {
         "run": contribution,
+        "actor": "reviewer",
         "base": "a" * 40,
         "contribution": "b" * 40,
         "test_scope": "foundation",
@@ -27,6 +30,15 @@ def pair(contribution, assignment, *, mode, initial_assignment=None):
                        review_assignment=assignment,
                        verification=dict(verified, review_assignment=assignment))
     return {"full": full, "publication": publication}
+
+
+def notice(result):
+    payload = dict(result)
+    checkout = hashlib.sha256(payload.pop("candidate").encode("ascii")).hexdigest()
+    return {"op": "say", "actor": payload["actor"], "data": {
+        "text": "house-integration-v1 " + json.dumps(payload),
+        "verification_test_checkout": checkout,
+    }}
 
 
 def row(start, run, contribution, *, seconds=100, route="codex/sol", usage=None):
@@ -58,6 +70,32 @@ class VerificationReviewCohortsTests(unittest.TestCase):
         self.assertEqual(group["full_repeat"]["finished"], 1)
         self.assertEqual(group["receipt_reuse"]["finished"], 1)
         self.assertEqual(group["decision_sequences"], {"full_repeat": [11], "receipt_reuse": [21]})
+
+    def test_verified_events_recover_the_same_comparison_and_deduplicate_worker_replies(self):
+        costs = report(self.control_cost, self.reuse_cost)
+        originals = [self.control, self.reuse]
+        events = [{"full": {"event": notice(pair["full"])}, "publication": notice(pair["publication"])}
+                  for pair in originals]
+        expected = compare(originals, [costs])
+        self.assertEqual(compare(events, [costs]), expected)
+
+        published = self.reuse["publication"]
+        published["verification_test_checkout"] = events[1]["publication"]["data"]["verification_test_checkout"]
+        published["review_install"] = {"status": "queued"}
+        self.assertEqual(compare(events + originals, [costs]), expected)
+
+    def test_statement_only_and_same_checkout_events_cannot_supply_execution_evidence(self):
+        initial = notice(self.control["full"])
+        final = notice(self.control["publication"])
+        statement = deepcopy(initial)
+        del statement["data"]["verification_test_checkout"]
+        statement["data"]["text"] = "house-integration-v1 " + json.dumps(self.control["full"])
+        with self.assertRaisesRegex(ValueError, "lacks worker checkout evidence"):
+            compare([{"full": statement, "publication": final}], [])
+
+        final["data"]["verification_test_checkout"] = initial["data"]["verification_test_checkout"]
+        with self.assertRaisesRegex(ValueError, "same test checkout"):
+            compare([{"full": initial, "publication": final}], [])
 
     def test_different_route_plan_or_review_shape_prevents_matching(self):
         other_plan = deepcopy(self.reuse)
