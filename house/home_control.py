@@ -31,7 +31,7 @@ def apply(state: dict, event: dict) -> None:
 
 
 def main() -> None:
-    from . import council, maintenance
+    from . import council, daughter_policy, maintenance
     from .owner_upgrade import authenticate_owner
     from .record import Record
     parser = argparse.ArgumentParser(description=__doc__)
@@ -42,9 +42,12 @@ def main() -> None:
     parser.add_argument("--reason", required=True)
     parser.add_argument("--request", required=True)
     args = parser.parse_args()
-    authenticate_owner()
     record = Record(args.repo)
     state = record.read_state()
+    if daughter_policy.profile(state) is not None:
+        authenticate_owner(check_bell=False)
+    else:
+        authenticate_owner()
     data = {"house": state["house_id"], "owner_id": council.OWNER_ID,
             "scope": maintenance.KEEP_MOVING_SCOPE,
             "approval_sha256": maintenance.KEEP_MOVING_SHA256,

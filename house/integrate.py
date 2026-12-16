@@ -119,9 +119,12 @@ def probe_inspection_diff(workspace: Path, report: dict, *, fresh: bool = False)
         PROBE_CACHE.store(key, workspace_fingerprint(workspace))
 
 
-def require_resident_changes(workspace: Path, base: str, commit: str) -> None:
-    from .renovation import STEWARD_ONLY
-    blocked = sorted(STEWARD_ONLY.intersection(changed_paths(workspace, base, commit)))
+def require_resident_changes(workspace: Path, base: str, commit: str, state: dict) -> None:
+    from .renovation import STEWARD_ONLY, require_daughter_review_paths
+
+    paths = changed_paths(workspace, base, commit)
+    require_daughter_review_paths(state, paths)
+    blocked = sorted(STEWARD_ONLY.intersection(paths))
     if blocked:
         raise ValueError("These Steward-only files need the Steward to integrate them: " + ", ".join(blocked))
 
@@ -1032,7 +1035,7 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
             path.replace(path.with_name("integration-timeout-" + uuid.uuid4().hex + ".json"))
             accepted = {}
         if after_review and reject is None:
-            require_resident_changes(workspace, report["base"], report["commit"])
+            require_resident_changes(workspace, report["base"], report["commit"], state)
         assignment = None
         if not (accepted.get("status") == "prepared" and review_decision_recorded(state, accepted, "approved")):
             assignment = require_review_before_deadline(state, run, actor)
@@ -1237,7 +1240,7 @@ def publish_prepared(record: Record, run: str, actor: str, report: dict, path: P
             raise ValueError("shared source changed during review; candidate retained")
         state = record.read_state()
         if install_after_review(state):
-            require_resident_changes(record.root, head, target)
+            require_resident_changes(record.root, head, target, state)
             authorize_review_decision(record, path, receipt, actor, "approved", assignment)
             receipt["review_install_pending"] = True
             persist_result(path, receipt)

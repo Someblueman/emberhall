@@ -61,15 +61,15 @@ PROTECTED_FILES = frozenset("house/" + name + ".py" for name in (
     "life", "inbox", "publish", "body", "integrate", "home", "home_work", "watch_recovery", "runtime", "__main__", "watch", "files", "__init__"))
 
 
-def approval(source: str, snapshot: dict) -> dict:
+def approval(source: str, snapshot: dict, *, prompt: str = INITIAL_PROMPT) -> dict:
     require(PROTECTED_FILES <= snapshot["files"].keys(), "protected runtime sources are missing")
     return {"source": source, "source_sha256": APPROVED_SOURCE_SHA256,
-            "prompt_sha256": digest(INITIAL_PROMPT), "envelope_sha256": ENVELOPE_SHA256,
+            "prompt_sha256": digest(prompt), "envelope_sha256": ENVELOPE_SHA256,
             "source_head": snapshot["source_head"],
             "protected_files": {name: snapshot["files"][name] for name in sorted(PROTECTED_FILES)}}
 
 
-def authorize(state: dict, event: dict) -> None:
+def authorize(state: dict, event: dict, *, prompt: str = INITIAL_PROMPT) -> None:
     data = event["data"]
     fields(data, {"source", "source_sha256", "prompt_sha256", "envelope_sha256",
                   "source_head", "protected_files"})
@@ -80,7 +80,8 @@ def authorize(state: dict, event: dict) -> None:
             isinstance(data["source_head"], str) and re.fullmatch(r"[0-9a-f]{40}", data["source_head"]),
             "invalid protected runtime manifest")
     snapshot = {"source_head": data["source_head"], "files": data["protected_files"]}
-    require(data == approval(text(data, "source"), snapshot), "wrong wake-policy Steward authorization")
+    require(data == approval(text(data, "source"), snapshot, prompt=prompt),
+            "wrong wake-policy Steward authorization")
     state["wake_policy"] = {**data, "protected_files": dict(data["protected_files"]),
                              "authorized_at": event["at"],
                              "authorized_sequence": state["sequence"] + 1, "tests": {}}
@@ -101,6 +102,9 @@ def active_policy(state: dict) -> dict:
             authority["envelope_sha256"] == ENVELOPE_SHA256,
             "protected wake envelope changed without Steward authorization")
     proposal, prompt, sequence = None, INITIAL_PROMPT, authority["authorized_sequence"]
+    from . import daughter_policy
+    if daughter_policy.profile(state) is not None:
+        prompt = daughter_policy.BRIEF
     for name, item in state["council"]["rules"].items():
         if item.get("mode") == "wake-prompt" and item["status"] == "active":
             proposal, prompt, sequence = name, item["text"], item["enacted_sequence"]

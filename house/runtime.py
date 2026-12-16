@@ -54,6 +54,11 @@ def recover_install(record: Record) -> bool:
         installs.extend((entry, "renovation", proposal)
                         for proposal, entry in maintenance.get("renovations", {}).items()
                         if "owner_migration" not in entry)
+        if "daughter_home" in state:
+            # Imported feature flags are not runtime installations in Reedbank.
+            installs = [install for install in installs if not install[0].get("inherited")]
+            if not installs:
+                return False
         entry, kind, name = max(installs, key=lambda install: install[0]["sequence"])
         try:
             active = selected(record)

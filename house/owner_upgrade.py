@@ -27,7 +27,7 @@ import tempfile
 import time
 import zipfile
 
-from . import maintenance, runtime, steward, test_sandbox, wake_policy
+from . import daughter_policy, maintenance, runtime, steward, test_sandbox, wake_policy
 from .home import single_coordinator
 from .model import apply_event, require
 from .providers import install_after_review
@@ -59,8 +59,9 @@ def atomic_json(path: Path, value: dict) -> None:
 from .testrun import SUITE_ARGS
 
 
-def authenticate_owner() -> None:
-    steward.context()
+def authenticate_owner(*, check_bell: bool = True) -> None:
+    if check_bell:
+        steward.context()
     identity, _ = steward.github("user")
     require(identity.get("id") == steward.council.OWNER_ID, "authenticated Steward account required")
 
@@ -255,7 +256,10 @@ def apply(record: Record, plan_path: Path, *, coordinator: bool = False) -> dict
                     "accepted owner migration differs; preserve state")
         else:
             if not coordinator:
-                authenticate_owner()
+                if daughter_policy.profile(state) is not None:
+                    authenticate_owner(check_bell=False)
+                else:
+                    authenticate_owner()
             if not live_install:
                 require(wake_policy.source_snapshot(record.root) == plan["snapshot"], "prepared owner source changed")
         selected = runtime.selected(record)
@@ -287,7 +291,11 @@ def request_install(record: Record, actor: str, scope: str, note: str) -> dict:
     state = record.read()[0]
     require(maintenance.general_upgrade(state, scope), "general owner upgrades are not installed yet")
     require(scope not in state.get("maintenance", {}).get("migrations", {}), "that upgrade name is already used")
-    authenticate_owner()
+    if daughter_policy.profile(state) is not None:
+        require(actor == daughter_policy.OPERATOR, "daughter upgrade requires its owner operator")
+        authenticate_owner(check_bell=False)
+    else:
+        authenticate_owner()
     snapshot = wake_policy.source_snapshot(record.root)
     if install_after_review(state):
         from .renovation import require_clean_main
@@ -412,7 +420,7 @@ def release_opencode(record: Record, actor: str, scope: str = maintenance.RETRY_
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path("."))
-    parser.add_argument("--as", dest="actor", default="keeper-01")
+    parser.add_argument("--as", dest="actor")
     sub = parser.add_subparsers(dest="command", required=True)
     stage = sub.add_parser("prepare")
     stage.add_argument("--scope", required=True,
@@ -429,16 +437,20 @@ def main() -> int:
     args = parser.parse_args()
     try:
         record = Record(args.repo)
+        actor = args.actor
+        if actor is None and args.command in {"prepare", "install", "release-opencode"}:
+            actor = (daughter_policy.OPERATOR if daughter_policy.profile(record.read_state()) is not None
+                     else "keeper-01")
         if args.command == "prepare":
-            result = {"plan": str(prepare(record, args.actor, args.scope, args.approval_file, args.source_commit))}
+            result = {"plan": str(prepare(record, actor, args.scope, args.approval_file, args.source_commit))}
         elif args.command == "apply":
             result = apply(record, args.plan)
         elif args.command == "install":
-            result = request_install(record, args.actor, args.scope, args.note)
+            result = request_install(record, actor, args.scope, args.note)
         elif args.command == "status":
             result = status(record)
         else:
-            result = release_opencode(record, args.actor, args.scope)
+            result = release_opencode(record, actor, args.scope)
         print(json.dumps(result, indent=2)); return 0
     except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
         print(f"owner upgrade: {error}", file=sys.stderr); return 2

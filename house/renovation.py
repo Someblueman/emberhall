@@ -30,12 +30,20 @@ STEWARD_ONLY = frozenset({
     # Reading the house's public site is a web safeguard loosened by the Steward alone, to exactly one origin.
     "house/site_read.py",
     # The door to the daughter house: the Steward alone decides how many wakes there are and what they may do.
-    "house/daughter.py",
+    "house/daughter.py", "house/daughter_home.py", "house/daughter_policy.py",
 })
 PATH = re.compile(r"house/[a-z_][a-z0-9_]*\.py")
 MAX_FILES = 40
 LAUNCHER = "launcher.py"
 INSTALL_INTERVAL_SECONDS = 3 * 3600
+
+
+def require_daughter_review_paths(state: dict, paths) -> None:
+    from .daughter_policy import REVIEW_PROTECTED, profile
+
+    if profile(state) is not None:
+        blocked = sorted(REVIEW_PROTECTED.intersection(paths))
+        require(not blocked, "These files require a Reedbank owner upgrade: " + ", ".join(blocked))
 
 
 def enabled(state: dict) -> bool:
@@ -142,6 +150,7 @@ def review_snapshot(record, commit: str) -> dict:
 
 def review_files(record, state: dict, active: dict, snapshot: dict) -> dict:
     """Compute the whole runtime delta, including modules outside the protected manifest."""
+    from .daughter_policy import REVIEW_PROTECTED, profile
     from .maintenance import protected_manifest
     files = snapshot["files"]
     packaged = packaged_files(active["files"])
@@ -149,9 +158,13 @@ def review_files(record, state: dict, active: dict, snapshot: dict) -> dict:
     changed = {name for name in packaged.keys() | packaged_files(files).keys()
                if packaged.get(name) != files.get(name)}
     changed.update(name for name in protected if protected[name] != files.get(name))
+    paths = STEWARD_ONLY
+    if profile(state) is not None:
+        paths = paths | REVIEW_PROTECTED
     steward_changes = record.git("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z",
                                  active["source_head"], snapshot["source_head"], "--",
-                                 *sorted(STEWARD_ONLY)).decode().split("\0")
+                                 *sorted(paths)).decode().split("\0")
+    require_daughter_review_paths(state, changed | set(steward_changes))
     blocked = sorted((changed | set(steward_changes)) & STEWARD_ONLY)
     require(not blocked, "Steward-only files differ from the active runtime: " + ", ".join(blocked))
     unsupported = sorted(name for name in changed if not PATH.fullmatch(name))
@@ -270,6 +283,7 @@ def apply_request(state: dict, event: dict) -> None:
         del state["maintenance"]["review_install"]
         return
     require(isinstance(files, dict) and files, "review install requires runtime changes")
+    require_daughter_review_paths(state, files)
     for name, value in files.items():
         require(PATH.fullmatch(name) and name not in STEWARD_ONLY
                 and (value is None or isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)),
@@ -576,11 +590,14 @@ os.execv(python, [python, "-I", str(entry), "home", "--repo", str(repo), "--runt
 '''
 
 
-def write_launcher(private: Path) -> Path:
+def write_launcher(private: Path, *, parent_journal: Path | None = None) -> Path:
     """The LaunchAgent runs this so a restarted coordinator loads the selected runtime."""
     path = private / LAUNCHER
     temporary = private / (LAUNCHER + ".tmp")
-    temporary.write_text(LAUNCHER_SOURCE)
+    source = LAUNCHER_SOURCE
+    if parent_journal is not None:
+        source = source.replace('"--publish", "serve"', f'"--parent-journal", {str(parent_journal)!r}, "serve"')
+    temporary.write_text(source)
     temporary.chmod(0o600)
     os.replace(temporary, path)
     return path

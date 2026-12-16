@@ -73,7 +73,7 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
     Only Record publishes validated events. No caller may reuse a projection after
     failed validation, or share it with a persisted cache or another operation.
     Event data stays independent from the derived mutable projection.
-    Only the council-stalls migration uses the verified event prefix.
+    Project progress initialization uses the verified event prefix.
     """
     require(set(event) == {"id", "op", "actor", "at", "data"}, "invalid event envelope")
     string(event, "id", 200)
@@ -100,8 +100,14 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
     require(at >= state["at"], "clock moved backwards")
     seq = state["sequence"] + 1
     actor = event["actor"]
-    if op == "arrive":
+    if op == "daughter-bootstrap":
+        from .daughter_policy import apply
+        apply(state, event, prior_events=prior_events)
+    elif op == "arrive":
         require(actor not in state["residents"], "resident already exists")
+        if actor == "reedbank-steward":
+            from .daughter_policy import KNOWN_DAUGHTERS
+            require(state["house_id"] not in KNOWN_DAUGHTERS, "reserved daughter owner operator")
         string(event, "actor", 100)
         name = (validate_resident_name(state, actor, data.get("name"))
                 if state.get("maintenance", {}).get("resident_names") is True else string(data, "name", 100))

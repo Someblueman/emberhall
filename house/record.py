@@ -621,6 +621,11 @@ class Record:
             self._maybe_save_checkpoint(anchor, commits, state)
         return state, commits, head
 
+    def _check_event_foundation(self, event: dict) -> None:
+        if event["op"] == "daughter-bootstrap":
+            require(isinstance(event["data"], dict) and event["data"].get("foundation") == self.ref(ANCHOR),
+                    "daughter bootstrap foundation differs from verified journal")
+
     def _replay_state_from(self, commits: list[str], done: int, state: dict | None) -> dict:
         """Verify and apply commits[done:] without retaining an in-memory event list."""
         if done == len(commits):
@@ -629,6 +634,7 @@ class Record:
         seq = done
         for _, event in self._read_verified_commit_stream(commits, done):
             record_work.bump(self, 2)
+            self._check_event_foundation(event)
             state = apply_event(state, event, prior_events=_LazyEventPrefix(self, commits, 0, seq))
             seq += 1
         assert state is not None
@@ -667,6 +673,7 @@ class Record:
             return state, events
         for _, event in self._read_verified_commit_stream(commits, done, stop):
             record_work.bump(self, 2)
+            self._check_event_foundation(event)
             state = apply_event(state, event, prior_events=events)
             events.append(event)
         assert state is not None
@@ -720,6 +727,7 @@ class Record:
                      "at": max(time.time(), work_state["at"]), "data": data}
             require(len(canonical(event)) <= 8000000, "event exceeds 8 MB")
             record_work.bump(self, 3)
+            self._check_event_foundation(event)
             next_state = apply_event(work_state, event, prior_events=prior_events)
             if op == "shelf" and data.get("kind") == "need-answer" and "study_copy_grant" in data:
                 # Check live inputs only at admission. Replay must also work on

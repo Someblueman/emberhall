@@ -73,6 +73,9 @@ def private_root(record: Record) -> Path:
 
 
 def admission_state(record: Record, state: dict, history: list[dict], now: float) -> tuple:
+    from .daughter_policy import profile
+    if profile(state) is not None:
+        return "use-reedbank-coordinator", None
     if any(task["status"] == "claimed" and task["until"] > now
            for task in state["tasks"].values()):
         return "live-task-claim", None
