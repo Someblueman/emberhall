@@ -116,6 +116,22 @@ class VerificationNoticeScanTests(unittest.TestCase):
                 self.assertEqual(comparison["verified_publication_pairs"], 1 if missing == "checkout" else 2)
                 self.assertEqual(comparison["excluded"], {} if missing == "checkout" else {"no_completed_decision": 1})
 
+    def test_combined_read_identifies_admission_missing_from_cost_context(self):
+        events = self.publication_window()
+        report = scan_with_review_costs(events[6:], after=6, through=11, report_after=8)
+        comparison = report["whole_review_comparison"]
+        self.assertEqual(comparison["verified_publication_pairs"], 1)
+        self.assertEqual(comparison["excluded"], {"missing_review_admission": 1})
+        self.assertEqual(comparison["missing_review_admissions"], ["review-b"])
+
+        report = scan_with_review_costs(events[5:], after=5, through=11, report_after=8)
+        comparison = report["whole_review_comparison"]
+        self.assertEqual(comparison["excluded"], {})
+        self.assertEqual(comparison["missing_review_admissions"], [])
+        group, = comparison["groups"]
+        self.assertEqual(group["receipt_reuse"]["finished"], 1)
+        self.assertEqual(group["receipt_reuse"]["tokens"]["input_tokens"]["median"], 870)
+
     def test_pair_requires_matching_binding_and_prior_full_review(self):
         mismatch = dict(self.reuse, test_commands=[["other"]])
         report = scan([notice(1, self.reuse), notice(2, self.full), notice(3, mismatch),

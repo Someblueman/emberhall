@@ -96,6 +96,7 @@ def compare(pairs, reports):
     by_run = cost_index(reports)
     groups = defaultdict(lambda: defaultdict(list))
     excluded = Counter()
+    missing_admissions = []
     seen = {}
     for pair in pairs:
         full = evidence_result(pair["full"])
@@ -119,7 +120,11 @@ def compare(pairs, reports):
             excluded["test_and_decision_assignments_differ"] += 1
             continue
         row = by_run.get(final)
-        if row is None or row["finish"] is None or row["decision"] is None:
+        if row is None:
+            excluded["missing_review_admission"] += 1
+            missing_admissions.append(final)
+            continue
+        if row["finish"] is None or row["decision"] is None:
             excluded["no_completed_decision"] += 1
             continue
         if row["decision_outcome"] != "approved":
@@ -153,7 +158,8 @@ def compare(pairs, reports):
             "decision_sequences": {kind: sorted(row["decision"] for row in rows) for kind, rows in kinds.items()},
             "median_deltas_reuse_minus_full_repeat": deltas,
         })
-    return {"groups": comparisons, "excluded": dict(excluded)}
+    return {"groups": comparisons, "excluded": dict(excluded),
+            "missing_review_admissions": sorted(missing_admissions)}
 
 
 def main():

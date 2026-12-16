@@ -135,7 +135,7 @@ class VerificationReviewCohortsTests(unittest.TestCase):
         cases = [
             (unlinked, report(self.control_cost, self.reuse_cost), "missing_test_assignment"),
             (split, report(self.control_cost, self.reuse_cost), "test_and_decision_assignments_differ"),
-            (self.reuse, report(self.control_cost), "no_completed_decision"),
+            (self.reuse, report(self.control_cost), "missing_review_admission"),
             (self.reuse, report(self.control_cost, dict(self.reuse_cost, finish=None)), "no_completed_decision"),
             (self.reuse, report(self.control_cost, dict(self.reuse_cost, elapsed_seconds=None)), "no_elapsed_time"),
         ]
@@ -143,6 +143,8 @@ class VerificationReviewCohortsTests(unittest.TestCase):
             with self.subTest(reason=reason):
                 result = compare([self.control, candidate], [costs])
                 self.assertEqual(result["excluded"], {reason: 1})
+                missing_admissions = ["review-b"] if reason == "missing_review_admission" else []
+                self.assertEqual(result["missing_review_admissions"], missing_admissions)
                 group, = result["groups"]
                 self.assertEqual(group["median_deltas_reuse_minus_full_repeat"], {})
         with self.assertRaisesRegex(ValueError, "decided a different contribution"):
