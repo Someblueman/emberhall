@@ -1877,10 +1877,11 @@ class Coordinator:
         self.publish = publish
         self.daughter = daughter_policy.profile(record.read_state())
         if self.daughter is not None:
-            from .daughter_home import parent_record
             if parent_journal is None:
                 raise ValueError("Reedbank's launcher must supply the Emberhall journal path")
-            self.parent_record = parent_record(parent_journal)
+            self.parent_journal = parent_journal.resolve()
+            self.parent_quota_cache = None
+            write_private(self.private / daughter_policy.PARENT_LINK, {"repo": str(self.parent_journal)})
             self.publish = self.daughter["publish"]
         self.pack_codex_transcripts = pack_codex_transcripts
         self.running: dict[str, Running] = {}
@@ -2239,8 +2240,15 @@ class Coordinator:
             task = assigned.get("task") or (help_request or {}).get("task")
             if task:
                 add("Task assignment", f"Read task {task} in the journal before starting it.\n")
-            if help_request and help_request.get("review_run"):
-                add("Review assignment", f"Review the source contribution from run {help_request['review_run']}.\n")
+            review = (help_request or {}).get("review_run") or state["tasks"].get(task, {}).get("review_run")
+            if review:
+                add("Review assignment", f"Inspect the stopped contribution with integrate {review} --inspect. "
+                    f"If it passes independent review, use integrate {review} --publish to test and merge it "
+                    "locally in Reedbank. Wait for the result before leaving your handoff.\n")
+            if self.focus == daughter_policy.IDLE_FOCUS:
+                add("Focus", daughter_policy.IDLE_BRIEF)
+                add("Lesson exchange", f"Use reedbank --as {resident} --request NEW-ID read. "
+                    "For another page, pass the returned through value as --after.\n")
             return render()
 
         from . import shelf as shelf_model
@@ -2662,7 +2670,7 @@ class Coordinator:
                         resident for resident in state["residents"]
                         if resident not in authors and ballot_work.eligible(state, bound_task, resident)
                         and return_eligible(state, resident, kind, model, at)]
-            if not eligible and ("review_run" in bound_task or
+            if not eligible and (("review_run" in bound_task and daughter is None) or
                                  (ballot_work.enabled(state) and "ballot_choice" in bound_task
                                   and state["shelf"]["choices"][bound_task["ballot_choice"]]["status"] == "open")):
                 return None
@@ -2701,7 +2709,7 @@ class Coordinator:
                 extra["ballot_open"] = state["shelf"]["choices"][bound_task["ballot_choice"]]["status"] == "open"
         if planning_project is not None:
             extra["planning_project"] = planning_project
-        if project_work.enabled(state) or providers.review_queue_changed(state):
+        if daughter is not None or project_work.enabled(state) or providers.review_queue_changed(state):
             mode = "review" if review_source is not None else "work"
         else:
             candidates = pending_contributions(self.private, skip_unreadable=providers.help_backoff_changed(state))
@@ -2733,6 +2741,7 @@ class Coordinator:
             clean = message in {"owner paused admissions", "Explorer demand changed", "resident capacity reached",
                                 "three residents are already home", "provider is cooling down", "help already taken",
                                 "daughter concurrent run limit reached", "daughter daily run limit reached",
+                                "daughter task generation changed", "daughter ready task changed",
                                 "project task demand changed", "project task generation changed",
                                 "project help demand changed", "project planning demand changed",
                                 "ballot task generation changed", "ballot task demand changed",
@@ -3006,20 +3015,54 @@ class Coordinator:
         return ended
 
     def parent_allows(self, kind: str, model: str) -> bool:
-        from . import council, steward
-        from .record import ANCHOR
+        from .daughter_home import QUOTA_CACHE_SECONDS, parent_quota_tail, parent_record
+        from .record import REF
 
         try:
-            parent = self.parent_record.read_state()
-            if parent["house_id"] != council.APPROVED_HOUSE or self.parent_record.ref(ANCHOR) != steward.FOUNDATION:
+            parent = parent_record(self.parent_journal)
+            head = parent.ref(REF)
+            if head is None:
                 return False
-        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            key = (parent.journal_root, head)
+            now = time.monotonic()
+            cached = self.parent_quota_cache
+            if cached is None or cached[0] != key or cached[1] <= now:
+                rests = parent_quota_tail(parent, head, time.time())
+                cached = self.parent_quota_cache = (key, time.monotonic() + QUOTA_CACHE_SECONDS, rests)
+            rests = cached[2]
+            return max(rests.get((kind, None), 0), rests.get((kind, model), 0)) <= time.time()
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, subprocess.SubprocessError):
+            self.parent_quota_cache = None
             return False
-        at = time.time()
-        life = parent.get("life", {})
-        family = life.get("budgets", {}).get(kind, {})
-        route = life.get("model_budgets", {}).get(kind, {}).get(model, {})
-        return max(family.get("until", 0), route.get("until", 0)) <= at
+
+    def start_daughter_turn(self, state: dict, at: float, demand: dict) -> str | None:
+        from .home_control import paused
+        from .source_delivery import review_target
+
+        if paused(state, at):
+            return None
+        kind = choose_provider(state, at)
+        if kind is None:
+            return None
+        requests = state.get("life", {}).get("requests", {})
+        pending = [key for key in demand["pending_help"] if
+                   "target_resident" not in requests[key] or requests[key].get("agent") == kind]
+        for key in pending:
+            if review_target(requests[key], state["tasks"]) is not None:
+                return self.start(kind, key, scheduled=True)
+        if demand["uncovered_task_ids"]:
+            task = demand["uncovered_task_ids"][0]
+            return self.start(kind, backlog=True, scheduled=True, task_id=task,
+                              task_generation=state["tasks"][task]["generation"])
+        if pending:
+            return self.start(kind, pending[0], scheduled=True)
+        if demand["ready_tasks"] or any(item["status"] == "pending" and review_target(item, state["tasks"])
+                                        for item in requests.values()):
+            return None
+        focus = self.home_focus(state, idle=True)
+        if focus is not None:
+            return self.start(kind, scheduled=True, focus=focus)
+        return None
 
     def home_focus(self, state: dict, idle: bool = False, *, allow_council: bool = True) -> str | None:
         """The house focus for the next ordinary run, or None while one is under way or recent.
@@ -3027,7 +3070,14 @@ class Coordinator:
         Under the higher bar an empty project slot is expected. A run with nothing else selected then
         works on the house, however recently another did.
         """
-        if daughter_policy.profile(state) is not None:
+        daughter = daughter_policy.profile(state)
+        if daughter is not None:
+            runs = state.get("life", {}).get("runs", {})
+            at = max(time.time(), state["at"])
+            last = max((run["started_at"] for run in runs.values()), default=-math.inf)
+            if idle and not self.running and not daughter_policy.admission_refusal(daughter, runs, at):
+                if at - last >= daughter_policy.IDLE_SECONDS:
+                    return daughter_policy.IDLE_FOCUS
             return None
         from . import course, shelf as shelf_model
         repairing = shelf_model.house_only(state)
@@ -3490,6 +3540,12 @@ class Coordinator:
                     from .source_delivery import integration_inflight
                     demand = review_demand(state, demand, self.private, integration_inflight(self.record, self.private),
                                            scan_deferred(self.record, state, at))
+                    if daughter is not None:
+                        run = service_trace.call(self, "admission.start", self.start_daughter_turn, state, at, demand)
+                        self.service_mailboxes()
+                        if run is not None:
+                            started.append(run)
+                        break
                     if not demand["wanted_starts"]:
                         break
                     planning = demand.get("planning_projects", {})
@@ -3536,9 +3592,6 @@ class Coordinator:
                                if not staffing.helper(state["life"]["requests"][key]) or
                                (not provider_available(state, "codex", at) and
                                 "target_resident" not in state["life"]["requests"][key])]
-                    if daughter is not None:
-                        pending = [(key, request) for key, request in pending
-                                   if "target_resident" not in request or request.get("agent") == daughter["agent"]]
                     # The places a waiting review adds are the review's (staffing.review_room): past the usual
                     # limit only the coordinator's own reviews start, oldest first, so building work cannot
                     # take them and a review that finds no reviewer holds only its own place.

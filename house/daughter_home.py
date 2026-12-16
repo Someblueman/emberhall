@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
@@ -12,16 +13,60 @@ import tempfile
 
 from . import council, daughter, daughter_policy, maintenance, owner_upgrade, renovation, runtime, steward, wake_policy
 from .model import require
-from .record import ANCHOR, REF, Record
+from .record import ANCHOR, REF, Record, _MAX_OBJECT_BYTES
 
 CHECKPOINT_HEAD = "0614fe2127acac5078d140f986413adb2e35a05e"
 LABEL = "local.reedbank.watch"
+QUOTA_TAIL_EVENTS = 100_000
+QUOTA_TAIL_SECONDS = 14 * 24 * 3600
+QUOTA_CACHE_SECONDS = 60
 
 
 def parent_record(path: Path) -> Record:
     record = Record(path, checkpoint_dir=None)
     require(record.ref(ANCHOR) == steward.FOUNDATION, "parent must have Emberhall's foundation")
     return record
+
+
+def parent_quota_tail(parent: Record, head: str, at: float) -> dict:
+    """Read only the bounded, newest-first budget history, without replaying Emberhall."""
+    env = {**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1"}
+    command = ["git", "-C", str(parent.journal_root)]
+    commits = subprocess.check_output([*command, "rev-list", "--first-parent",
+                                       f"--max-count={QUOTA_TAIL_EVENTS}", head], env=env).splitlines()
+    require(bool(commits), "parent journal has no events")
+    rests = {}
+    with tempfile.TemporaryFile() as queries:
+        queries.write(b"".join(oid + b":event.json\n" for oid in commits))
+        queries.seek(0)
+        with subprocess.Popen([*command, "cat-file", "--batch"], stdin=queries,
+                              stdout=subprocess.PIPE, env=env) as process:
+            stream = process.stdout
+            try:
+                for _ in commits:
+                    header = stream.readline(128).split()
+                    require(len(header) == 3 and header[1] == b"blob", "missing parent journal event")
+                    size = int(header[2])
+                    require(0 < size <= _MAX_OBJECT_BYTES, "invalid parent journal event size")
+                    body = stream.read(size)
+                    require(len(body) == size and stream.read(1) == b"\n", "truncated parent journal event")
+                    event = json.loads(body)
+                    clock = event["at"]
+                    require(type(clock) in (int, float) and math.isfinite(clock), "invalid parent journal clock")
+                    if clock < at - QUOTA_TAIL_SECONDS:
+                        break
+                    if event["op"] == "life" and event["data"]["kind"] == "budget":
+                        data = event["data"]
+                        until = data["until"]
+                        require(type(until) in (int, float) and math.isfinite(until), "invalid parent quota rest")
+                        key = (data["agent"], data.get("model"))
+                        rests[key] = max(rests.get(key, 0), until)
+                else:
+                    require(not stream.read(1) and process.wait() == 0, "invalid parent journal object stream")
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+    return rests
 
 
 def _parent_configuration(parent: Record) -> tuple[dict, str]:
@@ -63,7 +108,7 @@ def _bootstrap(record: Record, parent: Record) -> dict:
         "parent_manifest_sha256": maintenance.fingerprint(protected),
         "source_sha256": source["source_sha256"],
         "protected_files": {name: source["files"][name] for name in sorted(names)},
-        "wake": wake_policy.approval("Steward-authorized Reedbank home", source, prompt=daughter_policy.BRIEF),
+        "wake": wake_policy.approval("Steward-authorized Reedbank home", source, prompt=daughter_policy.BOOTSTRAP_BRIEF),
     }
     return record.append(daughter_policy.OP, daughter_policy.OPERATOR, {
         "foundation": daughter.FOUNDATION, "parent": council.APPROVED_HOUSE,

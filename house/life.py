@@ -608,7 +608,13 @@ def apply(state, event):
             else:
                 require("ballot_open" not in data, "invalid ballot admission")
                 if not staffing.helper(data) and {"task", "task_generation"} & data.keys():
-                    project_work.validate_admission(state, data, at)
+                    if daughter is not None and "project" not in task:
+                        require(type(data.get("task_generation")) is int and
+                                data["task_generation"] == task.get("generation"), "daughter task generation changed")
+                        require(data.get("backlog") is True and task_id in workload(state, at)["uncovered_task_ids"],
+                                "daughter ready task changed")
+                    else:
+                        project_work.validate_admission(state, data, at)
             if "backlog" in data:
                 require(data["backlog"] is True and "help_request" not in data,
                         "invalid backlog admission")

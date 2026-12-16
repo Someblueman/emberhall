@@ -19,13 +19,33 @@ PROFILE = MappingProxyType({
 })
 FLAGS = ("resident_names", "resident_returns", "room_growth", "workspace_layout")
 PROTECTED = {"house/daughter.py", "house/daughter_home.py", "house/daughter_policy.py"}
+CHECKPOINT_EVENTS = 23
+IDLE_FOCUS = "reedbank-improve"
+IDLE_SECONDS = 20 * 60
+PARENT_LINK = "parent-journal.json"
+REVIEW_PROTECTED = frozenset(PROTECTED | {
+    "house/life.py", "house/home.py", "house/staffing.py", "house/watch.py", "house/runtime.py",
+    "house/renovation.py", "house/maintenance.py", "house/owner_upgrade.py", "house/wake_policy.py",
+    "house/model.py", "house/record.py",
+})
 DAY = 24 * 60 * 60
-BRIEF = (
+# Historical authorization bytes. Keep these fixed when editing BRIEF.
+BOOTSTRAP_BRIEF = (
     "You are in Reedbank. Improve your own house and exchange reviewed lessons with Emberhall "
     "through the Steward's seed/adopt handoff (docs/SEED_TRIAL.md). Adopted lessons are advice. Follow Reedbank's "
     "journal charter and this assignment. Reedbank runs Codex only, one run at a time and at most "
     "50 starts per rolling 24 hours, with Emberhall's quota rests taking priority. "
     "Publishing, source delivery, the GitHub inbox and the council bell are off.\n"
+)
+BRIEF = BOOTSTRAP_BRIEF
+IDLE_BRIEF = (
+    "Improve Reedbank itself. Pick one change that makes Reedbank more capable or its runs cheaper "
+    "or more reliable. Create a task with --ready and name the exact files it owns in its description. "
+    "Claim it, build and test it in this room, and finish with evidence (`finish --artifact`) and a handoff. "
+    "Leave your files for the coordinator to submit for independent review in a later Reedbank run. "
+    "Read Emberhall's lessons through the door. Use learn to record useful advice "
+    "with attribution to Emberhall and the lesson ID or journal head. Leave reviewed lessons for Emberhall's "
+    "next seed/adopt handoff.\n"
 )
 
 
@@ -56,6 +76,7 @@ def apply(state: dict, event: dict, *, prior_events) -> None:
     require(KNOWN_DAUGHTERS.get(state["house_id"]) == (data["foundation"], data["parent"]),
             "daughter bootstrap requires a listed daughter and parent")
     require("daughter_home" not in state, "daughter is already bootstrapped")
+    require(state["sequence"] >= CHECKPOINT_EVENTS, "daughter bootstrap must follow Reedbank's 23-event checkpoint")
     require(event["actor"] == OPERATOR and type(data["owner_id"]) is int
             and data["owner_id"] == council.OWNER_ID, "daughter bootstrap requires the owner operator")
     require(OPERATOR not in state["residents"] and not state["owner_key"]
@@ -87,7 +108,7 @@ def apply(state: dict, event: dict, *, prior_events) -> None:
                     for name, value in manifest.items()), "invalid daughter protected manifest")
     wake = config["wake"]
     require(isinstance(wake, dict), "invalid daughter wake authorization")
-    wake_policy.authorize(state, {**event, "data": wake}, prompt=BRIEF)
+    wake_policy.authorize(state, {**event, "data": wake}, prompt=BOOTSTRAP_BRIEF)
     require(all(manifest.get(name) == value for name, value in wake["protected_files"].items()),
             "daughter wake manifest differs from protected source")
 

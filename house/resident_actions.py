@@ -143,6 +143,9 @@ def execute(record: Record, workspace: Path, resident: str, run: str, argv: list
     from .daughter_policy import profile
     daughter = profile(state)
     if daughter is not None:
+        if args.command == "reedbank" and args.door == "read":
+            from .daughter import parent_lessons
+            return parent_lessons(record, args.after, args.limit)
         if args.command in {"reedbank", "read-site", "study-copy"}:
             raise ValueError("this action is only available in Emberhall")
         if args.command == "council" and args.action in {"sync", "notice", "enact"}:

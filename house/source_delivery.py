@@ -542,6 +542,7 @@ def close_pending_present_review(record, private: Path, state: dict, candidates:
 
 
 def queue_review(record, private: Path) -> None:
+    from .daughter_policy import profile
     from .home import pending_contributions
     state = record.read_state()
     probe, observe_state, scan_deferred = _queue_review_observers.get()
@@ -550,6 +551,9 @@ def queue_review(record, private: Path) -> None:
     if not enabled(state):
         return
     evidence_wait = probe or review_evidence_wait
+    delivery_note = ("The accepted commit stays in Reedbank's local main. " if profile(state) is not None
+                     else "The coordinator separately pushes accepted commits and records verified remote delivery. "
+                          "Do not claim publication from local integration. ")
 
     def scan(state):
         at = max(time.time(), state.get("at", 0))
@@ -673,8 +677,7 @@ def queue_review(record, private: Path) -> None:
             "It waits its turn and runs the checks the change needs (for house source the full suite, "
             "often 10 to 20 minutes): stay with wait until its result arrives, because leaving cancels it "
             "if it has not started. If --inspect already shows an outcome, it was decided. "
-            "The coordinator separately pushes accepted commits and records verified remote delivery. "
-            "Do not claim publication from local integration. If unsuitable, use "
+            + delivery_note + "If unsuitable, use "
             f"integrate {run} --reject REASON to record a terminal refusal while preserving source. "
             "Preserve conflicts and failed checks; "
             "report concrete blockers and request bounded repairs with exclusive file ownership. "
