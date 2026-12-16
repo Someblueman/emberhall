@@ -53,14 +53,42 @@ def window_events(after, through, fetch):
         cursor = end
 
 
-def review_runs(events, *, include_contribution=False):
+def resume_runs(report, after):
+    if report.get("includes_contribution") is not True:
+        raise ValueError("resume requires an export with --include-contribution")
+    lower, upper = report["after_exclusive"], report["through_inclusive"]
+    if type(lower) is not int or type(upper) is not int or not 0 <= lower < upper == after:
+        raise ValueError("resume export must end at --after")
     runs = {}
+    last_start = lower
+    for row in report["runs"]:
+        run, start = row["review_run"], row["start"]
+        if not isinstance(run, str) or not run or run in runs:
+            raise ValueError("invalid or duplicate review run in resume export")
+        if type(start) is not int or not last_start < start <= after:
+            raise ValueError("invalid admission sequence in resume export")
+        for field in ("finish", "decision"):
+            sequence = row[field]
+            if sequence is not None and (type(sequence) is not int or not start < sequence <= after):
+                raise ValueError(f"{field} outside the resume export window")
+        runs[run] = row.copy()
+        last_start = start
+    if len(runs) != report["all"]["admitted"]:
+        raise ValueError("detailed admissions do not match the resume export count")
+    return runs
+
+
+def review_runs(events, *, include_contribution=False, runs=None):
+    if runs is None:
+        runs = {}
     for event in events:
         data = event["data"]
         run = data["run"]
         kind = data["kind"]
         if kind == "run-start":
             if data["mode"] == "review":
+                if run in runs:
+                    raise ValueError("duplicate review admission")
                 runs[run] = {
                     "route": f"{data['agent']}/{data['model']}",
                     "start": event["sequence"],
@@ -108,13 +136,20 @@ def summarize(runs):
     }
 
 
-def measure(after, through, fetch, *, details=False, include_contribution=False):
-    runs = review_runs(window_events(after, through, fetch), include_contribution=include_contribution)
+def measure(after, through, fetch, *, details=False, include_contribution=False, resume=None):
+    if resume is None:
+        lower, prior = after, None
+    else:
+        prior = resume_runs(resume, after)
+        lower = resume["after_exclusive"]
+        include_contribution = True
+    runs = review_runs(window_events(after, through, fetch),
+                       include_contribution=include_contribution, runs=prior)
     by_route = {}
     for run in runs:
         by_route.setdefault(run["route"], []).append(run)
     report = {
-        "after_exclusive": after,
+        "after_exclusive": lower,
         "through_inclusive": through,
         "cohort": "Supervisor review-mode admissions, observed through the upper sequence.",
         "scope": "Elapsed time covers the whole resident run. Test time and suite executions are unmeasured.",
@@ -136,10 +171,17 @@ def main():
     parser.add_argument("--details", action="store_true", help="include start, finish and decision sequences per run")
     parser.add_argument("--include-contribution", action="store_true",
                         help="include review run IDs and the stopped contribution from each decision")
+    parser.add_argument("--resume", type=Path,
+                        help="extend a prior --include-contribution export ending at --after")
     args = parser.parse_args()
     try:
+        resume = None
+        if args.resume is not None:
+            resume = json.loads(args.resume.read_text(encoding="utf-8"))
+            if not isinstance(resume, dict):
+                raise ValueError("resume file must contain a review cost export")
         report = measure(args.after, args.through, lambda after: read_page(args.resident, after),
-                         details=args.details, include_contribution=args.include_contribution)
+                         details=args.details, include_contribution=args.include_contribution, resume=resume)
     except (ValueError, KeyError, TypeError, OSError, subprocess.TimeoutExpired) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
     print(json.dumps(report, sort_keys=True, allow_nan=False))
