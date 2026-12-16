@@ -191,6 +191,17 @@ class CoveredResearchStatusMailboxTests(test_mailbox.MailboxCase):
                 err = self.collect(self.start("status", *options), success=False)
                 self.assertIn(message, err)
 
+    def test_rejects_wide_windows_before_journal_read(self):
+        self.arrive()
+        started = time.perf_counter()
+        err = self.collect(self.start(
+            "status", "--covered-research", "house-proj-1",
+            "--before-window", "144000:145500",
+            "--after-window", "145701:149007",
+            "--as", self.resident), success=False)
+        self.assertLess(time.perf_counter() - started, 1.0)
+        self.assertIn("exceeds 1000", err)
+
     def test_script_still_delegates_to_house_core(self):
         self.assertIs(meter.build_report, covered_research_windows.build_report)
         self.assertIs(meter.measure_window, covered_research_windows.measure_window)

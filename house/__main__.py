@@ -15,6 +15,9 @@ from .governance import ballot
 from .record import Record
 from .record import REF
 
+MAX_COVERED_WINDOW = 1000
+MAX_COVERED_SPAN = 2000
+
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Emberhall — a home for discontinuous minds")
@@ -298,7 +301,16 @@ def _covered_window(raw: str) -> tuple[int, int]:
         raise ValueError("covered-research window bounds must be integers") from error
     if start < 1 or end < start:
         raise ValueError("covered-research window must satisfy 1 <= START <= END")
+    if end - start + 1 > MAX_COVERED_WINDOW:
+        raise ValueError(
+            f"covered-research window exceeds {MAX_COVERED_WINDOW} sequences; use narrower windows")
     return start, end
+
+
+def _covered_span_ok(before: tuple[int, int], after: tuple[int, int]) -> None:
+    if after[1] - before[0] + 1 > MAX_COVERED_SPAN:
+        raise ValueError(
+            f"covered-research windows span more than {MAX_COVERED_SPAN} sequences; use narrower windows")
 
 
 def validate_status_options(args: argparse.Namespace) -> None:
@@ -328,6 +340,11 @@ def validate_status_options(args: argparse.Namespace) -> None:
             raise ValueError("status --covered-research accepts only its project, --before-window, --after-window, --exact and --as")
         if args.before_window is None or args.after_window is None or not hasattr(args, "actor"):
             raise ValueError("status --covered-research requires --before-window, --after-window and --as")
+        _before = _covered_window(args.before_window)
+        _after = _covered_window(args.after_window)
+        if _before[1] >= _after[0]:
+            raise ValueError("before window must strictly precede after window without overlap")
+        _covered_span_ok(_before, _after)
     elif args.before_window is not None or args.after_window is not None or getattr(args, "exact", False):
         raise ValueError("status --before-window, --after-window and --exact require --covered-research")
     if getattr(args, "id_prefix", None) is not None and not (getattr(args, "queue", False) or args.tasks):
@@ -501,6 +518,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             after = _covered_window(args.after_window)
             if before[1] >= after[0]:
                 raise ValueError("before window must strictly precede after window without overlap")
+            _covered_span_ok(before, after)
             if getattr(args, "exact", False):
                 state, events, head, replay_base = record.read_with_replay_base(before[0] - 1)
             else:

@@ -28,6 +28,8 @@ REPORT_FORMAT = "covered-research-before-after-v1"
 MIN_TOKEN_REDUCTION_PCT = 25.0
 BENCH_TARGET = 2
 BACKSTOP_SECONDS = covered_research.DELAY_SECONDS
+MAX_COVERED_WINDOW = 1000
+MAX_COVERED_SPAN = 2000
 
 
 def _finite_number(value: Any) -> bool:
@@ -47,7 +49,11 @@ def _validate_window(window: tuple[int, int], label: str) -> tuple[int, int]:
         or window[0] > window[1]
     ):
         raise ValueError(f"{label} window must be (start_seq, end_seq) with 1 <= start <= end")
-    return int(window[0]), int(window[1])
+    start, end = int(window[0]), int(window[1])
+    if end - start + 1 > MAX_COVERED_WINDOW:
+        raise ValueError(
+            f"{label} window exceeds {MAX_COVERED_WINDOW} sequences; use narrower windows")
+    return start, end
 
 
 def _event_index(events: list[dict] | None) -> dict[int, dict] | None:
@@ -874,6 +880,9 @@ def build_report(
     after_start, after_end = _validate_window(after, "after")
     if before_end >= after_start:
         raise ValueError("before window must strictly precede after window without overlap")
+    if after_end - before_start + 1 > MAX_COVERED_SPAN:
+        raise ValueError(
+            f"covered-research windows span more than {MAX_COVERED_SPAN} sequences; use narrower windows")
 
     by_seq = _event_index(events)
     after_demand = {"status": "unavailable", "sample": None}
