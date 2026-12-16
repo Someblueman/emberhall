@@ -30,7 +30,7 @@ STEWARD_ONLY = frozenset({
     # Reading the house's public site is a web safeguard loosened by the Steward alone, to exactly one origin.
     "house/site_read.py",
     # The door to the daughter house: the Steward alone decides how many wakes there are and what they may do.
-    "house/daughter.py",
+    "house/daughter.py", "house/daughter_home.py", "house/daughter_policy.py",
 })
 PATH = re.compile(r"house/[a-z_][a-z0-9_]*\.py")
 MAX_FILES = 40
@@ -576,11 +576,14 @@ os.execv(python, [python, "-I", str(entry), "home", "--repo", str(repo), "--runt
 '''
 
 
-def write_launcher(private: Path) -> Path:
+def write_launcher(private: Path, *, parent_journal: Path | None = None) -> Path:
     """The LaunchAgent runs this so a restarted coordinator loads the selected runtime."""
     path = private / LAUNCHER
     temporary = private / (LAUNCHER + ".tmp")
-    temporary.write_text(LAUNCHER_SOURCE)
+    source = LAUNCHER_SOURCE
+    if parent_journal is not None:
+        source = source.replace('"--publish", "serve"', f'"--parent-journal", {str(parent_journal)!r}, "serve"')
+    temporary.write_text(source)
     temporary.chmod(0o600)
     os.replace(temporary, path)
     return path

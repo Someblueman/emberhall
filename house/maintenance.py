@@ -215,9 +215,18 @@ def fingerprint(manifest: dict) -> str:
 
 
 def _owner(state: dict, event: dict) -> None:
+    from .daughter_policy import profile
+
     data = event["data"]
-    require(state["house_id"] == council.APPROVED_HOUSE and
+    daughter = profile(state) is not None
+    require((state["house_id"] == council.APPROVED_HOUSE or daughter) and
             data.get("house") == state["house_id"], "wrong maintenance house")
+    if daughter:
+        scope = data.get("scope")
+        require(event["op"] == "owner-admissions" or
+                (event["op"] == "owner-migrate" and general_upgrade(state, scope)
+                 and scope not in SOURCES and scope not in LIFTS),
+                "Reedbank accepts general owner upgrades and admission control")
     require(data.get("owner_id") == council.OWNER_ID and
             event["actor"] == state["council"]["authorized_by"], "owner operator required")
     require(state["residents"][event["actor"]]["awake"], "owner operator is asleep")

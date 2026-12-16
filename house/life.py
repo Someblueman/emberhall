@@ -508,6 +508,7 @@ def apply(state, event):
             from .study_copy_grant import unbind
             unbind(state, data)
         elif kind == "run-start":
+            from .daughter_policy import admission_refusal, profile
             from .home_control import paused
             require(not paused(state, at), "owner paused admissions")
             from .providers import review_loop_changed, validate_model
@@ -519,6 +520,12 @@ def apply(state, event):
             fields(data, {"kind", "run", "resident", "agent", "model", "source_head",
                           "workspace", "policy_revision", "mode"}, optional)
             validate_model(data["agent"], data["model"])
+            daughter = profile(state)
+            if daughter is not None:
+                require(data["agent"] == daughter["agent"], "daughter agent family is restricted")
+                refusal = admission_refusal(daughter, life["runs"], at)
+                if refusal is not None:
+                    raise ValueError(refusal)
             run = identifier(data, "run")
             resident = identifier(data, "resident")
             require(run not in life["runs"], "run already exists")

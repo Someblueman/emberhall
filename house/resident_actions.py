@@ -140,6 +140,13 @@ def execute(record: Record, workspace: Path, resident: str, run: str, argv: list
             "launched_sequence" not in item or workspace != expected or
             not state["residents"].get(resident, {}).get("awake")):
         raise ValueError("action needs its assigned active, awake resident and fixed room")
+    from .daughter_policy import profile
+    daughter = profile(state)
+    if daughter is not None:
+        if args.command in {"reedbank", "read-site", "study-copy"}:
+            raise ValueError("this action is only available in Emberhall")
+        if args.command == "council" and args.action in {"sync", "notice", "enact"}:
+            raise ValueError("Reedbank's GitHub council bell is off")
     previous = known_result(record, resident, run, argv, requestid)
     if previous is not None:
         if not isinstance(previous, dict) or not previous:

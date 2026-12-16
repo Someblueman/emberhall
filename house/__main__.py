@@ -247,7 +247,8 @@ def briefing(state: dict, *, observed_at: float | None = None) -> dict:
                           for k, v in state["proposals"].items()},
             "life": state.get("life", {}),
             "shelf": shelf_briefing(state),
-            "governance": ("Steward-approved trial, endorsements and veto window" if "council" in state
+            "governance": ("Reedbank owner operator; council bell off" if "daughter_home" in state
+                           else "Steward-approved trial, endorsements and veto window" if "council" in state
                            else "owner signatures" if state["owner_key"] else "sealed")}
 
 
@@ -650,7 +651,13 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                 "note": "Read current shelf conditions through your journal channel before starting research "
                         "or opening a choice. The charter text records the work-selection rule as enacted.",
             }
-        if "council" in state:
+        if "daughter_home" in state:
+            result["governing_process"] = {
+                "authorized_at": state["council"]["authorized_at"],
+                "operator": state["council"]["authorized_by"],
+                "profile": state["daughter_home"]["profile"],
+            }
+        elif "council" in state:
             from .council import veto_window
 
             rule_hours = veto_window(state, {"mode": "rule"}) // 3600

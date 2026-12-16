@@ -169,6 +169,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         record = Record(args.repo)
         state, _, _ = record.read()
+        from .daughter_policy import profile
+        daughter = profile(state)
+        if daughter is not None and args.command in {"sync", "notice", "enact"}:
+            raise ValueError("Reedbank's GitHub council bell is off")
         if args.command == "authorize":
             if record.ref(ANCHOR) != FOUNDATION:
                 raise ValueError("this approval is pinned to Emberhall's existing foundation")
@@ -207,7 +211,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "sync":
             result = sync(record, args.actor)
         elif args.command == "status":
-            result = {"bell": BELL_URL, "council": state.get("council"),
+            result = {"bell": BELL_URL if daughter is None else None, "council": state.get("council"),
                       "proposals": {k: v for k, v in state["proposals"].items() if v.get("mode") in council.MODES}}
         elif args.command == "notice":
             result = publish_notice(record, args.actor, args.proposal)

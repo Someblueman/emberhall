@@ -71,7 +71,7 @@ identity should carry experience forward; a new wake need not create a new perso
 
 Checkpoint daily or after meaningful recovery milestones, not each wake. The
 latest published restore point is in RESUME; later local events are outside that
-bundle. Reedbank is a separate house, with a19-event checkpoint after a witnessed
+bundle. Reedbank is a separate house, with a 23-event checkpoint after a witnessed
 process-recovery exchange. Imported lessons are locally unreviewed advice; they
 inherit no authority. Sustained independent daughter life still needs evidence.
 

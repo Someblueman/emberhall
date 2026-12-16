@@ -41,11 +41,11 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from .daughter_policy import REEDBANK as IDENTITY, REEDBANK_FOUNDATION as FOUNDATION
 from .record import ANCHOR, Record
 
 NAME = "Reedbank"
-IDENTITY = "0f2f93d7-37a9-49b2-9745-3e14829015b3"
-FOUNDATION = "cda48e97bc19afafc0c73fcc00860956b6a669ee"
+MOVED = "moved-home.json"
 BUNDLE = "evidence/daughter-exchange/process-ownership/reedbank-process.bundle"
 BUNDLE_SHA256 = "174cb2593ce9a38b237a2b67317e1ae419e437f78f3288d34e093ebaeb5d7d7d"
 START_HEAD = "39ca2226f6b2992e16efa0a8e04e48c804747914"
@@ -99,6 +99,13 @@ def arguments(command) -> None:
 
 def home(record: Record) -> Path:
     return record.common / "house-home" / "daughters" / "reedbank"
+
+
+def moved_home(base: Path) -> Path | None:
+    try:
+        return Path(json.loads((base / MOVED).read_text())["home"])
+    except FileNotFoundError:
+        return None
 
 
 @contextmanager
@@ -342,13 +349,23 @@ def act(record: Record, resident: str, run: str, args, requestid: str) -> dict:
     require(args.door in DOORS, "not a Reedbank door command")
     base = home(record)
     with locked(base):
-        daughter = house(record, base)
+        moved = moved_home(base)
+        if moved is not None:
+            require(args.door in READ_ONLY,
+                    f"Reedbank now lives at {moved}. Its own coordinator handles writes there.")
+            daughter = Record(moved, checkpoint_dir=None)
+            require(daughter.ref(ANCHOR) == FOUNDATION, "Reedbank's home has a different foundation")
+        else:
+            daughter = house(record, base)
         state, events, head = opened(daughter)
         if args.door == "read":
             return events_page(events, args.after, args.limit)
         if args.door == "bundle":
             return bundle(daughter)
         if args.door == "status":
+            if moved is not None:
+                return {"house": NAME, "home": str(moved), "head": head,
+                        "events": state["sequence"], "foundation": FOUNDATION, "charter": state["rules"]}
             try:
                 wakes = settled(load(base), state)
             except ValueError as problem:
