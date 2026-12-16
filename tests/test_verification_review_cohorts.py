@@ -3,6 +3,7 @@ import hashlib
 import json
 import unittest
 
+from house.integrate import FULL_REPEAT_NOTE
 from scripts.verification_review_cohorts import compare
 
 
@@ -25,7 +26,7 @@ def pair(contribution, assignment, *, mode, initial_assignment=None):
                         spot_check=["python3", "-m", "unittest", "tests.test_example"])
     else:
         verified = dict(proof, mode="full", full_seconds=45,
-                        digest="f" * 64, output_sha256="0" * 64)
+                        digest="f" * 64, output_sha256="0" * 64, note=FULL_REPEAT_NOTE)
     publication = dict(result, status="integrated", candidate="integration-" + "2" * 32,
                        review_assignment=assignment,
                        verification=dict(verified, review_assignment=assignment))
@@ -70,6 +71,22 @@ class VerificationReviewCohortsTests(unittest.TestCase):
         self.assertEqual(group["full_repeat"]["finished"], 1)
         self.assertEqual(group["receipt_reuse"]["finished"], 1)
         self.assertEqual(group["decision_sequences"], {"full_repeat": [11], "receipt_reuse": [21]})
+
+    def test_unrequested_full_repeats_do_not_supply_control_costs(self):
+        costs = report(self.control_cost, self.reuse_cost)
+        fallback = deepcopy(self.control)
+        proof = fallback["publication"]["verification"]
+        del proof["note"]
+        for note in (None, "spot-check failed: run the full checks"):
+            with self.subTest(note=note):
+                if note is not None:
+                    proof["note"] = note
+                result = compare([fallback, self.reuse, deepcopy(fallback)], [costs])
+                self.assertEqual(result["excluded"], {"full_repeat_not_requested": 1})
+                group, = result["groups"]
+                self.assertEqual(group["full_repeat"]["finished"], 0)
+                self.assertEqual(group["receipt_reuse"]["finished"], 1)
+                self.assertEqual(group["median_deltas_reuse_minus_full_repeat"], {})
 
     def test_verified_events_recover_the_same_comparison_and_deduplicate_worker_replies(self):
         costs = report(self.control_cost, self.reuse_cost)
