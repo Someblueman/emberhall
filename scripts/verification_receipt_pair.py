@@ -66,7 +66,46 @@ def measured_seconds(value, field):
     return value
 
 
-def compare(full, reuse):
+def review_cost_for(result, by_run):
+    assignment = result["verification"].get("review_assignment")
+    if assignment is None:
+        return {"review_run": None, "status": "no-test-assignment"}
+    if not isinstance(assignment, str) or not assignment.strip():
+        raise ValueError("invalid test review assignment")
+    row = by_run.get(assignment)
+    status = "outside-cost-windows"
+    if row is not None:
+        if row["decision"] is not None and row.get("contribution") != result["run"]:
+            raise ValueError("test review assignment decided a different contribution")
+        status = "unfinished" if row["finish"] is None else "matched"
+    return {"review_run": assignment, "status": status}
+
+
+def attribute_review_cost(full, reuse, reports):
+    by_run = {}
+    for report in reports:
+        if report.get("includes_contribution") is not True:
+            raise ValueError("review costs require exports with --include-contribution")
+        for row in report["runs"]:
+            run = row.get("review_run")
+            if not isinstance(run, str) or not run.strip():
+                raise ValueError("review cost row lacks a review run ID; re-export the window")
+            if by_run.setdefault(run, row) != row:
+                raise ValueError("conflicting cost rows for one review run")
+    full_cost = review_cost_for(full, by_run)
+    reuse_cost = review_cost_for(reuse, by_run)
+    full_run, reuse_run = full_cost["review_run"], reuse_cost["review_run"]
+    matched = dict.fromkeys(cost["review_run"] for cost in (full_cost, reuse_cost)
+                            if cost["status"] == "matched")
+    return {
+        "full": full_cost,
+        "reuse": reuse_cost,
+        "shared_review_run": full_run == reuse_run if full_run and reuse_run else None,
+        "runs": [by_run[run] for run in matched],
+    }
+
+
+def compare(full, reuse, *, review_costs=None):
     full_proof, full_tree = passing_result(full, "full", ("reviewed",))
     reuse_proof, reuse_tree = passing_result(reuse, "reuse", ("reviewed", "integrated"))
     if full_proof.get("mode") not in (None, "full", "full-check"):
@@ -92,7 +131,7 @@ def compare(full, reuse):
     seconds_saved = None
     if full_seconds is not None and spot_seconds is not None:
         seconds_saved = round(full_seconds - spot_seconds, 6)
-    return {
+    comparison = {
         "run": full["run"],
         "base": full["base"],
         "contribution": full["contribution"],
@@ -105,18 +144,26 @@ def compare(full, reuse):
         "full_plan_executions": {"full": 1, "reuse": int(commands == [spot_command])},
         "test_seconds": {"full": full_seconds, "reuse": spot_seconds, "saved": seconds_saved},
     }
+    if review_costs is not None:
+        comparison["whole_review_cost"] = attribute_review_cost(full, reuse, review_costs)
+    return comparison
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("full", type=Path, help="trusted result that sealed the full run")
     parser.add_argument("reuse", type=Path, help="trusted result that reused that receipt")
+    parser.add_argument("--review-costs", action="append", type=Path,
+                        help="trusted review cost export with --include-contribution (repeatable)")
     args = parser.parse_args()
     try:
         full = json.loads(args.full.read_text(encoding="utf-8"))
         reuse = json.loads(args.reuse.read_text(encoding="utf-8"))
-        print(json.dumps(compare(full, reuse), allow_nan=False))
-    except (OSError, ValueError, OverflowError) as error:
+        costs = None
+        if args.review_costs:
+            costs = [json.loads(path.read_text(encoding="utf-8")) for path in args.review_costs]
+        print(json.dumps(compare(full, reuse, review_costs=costs), allow_nan=False))
+    except (OSError, ValueError, OverflowError, KeyError, TypeError) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
 
 
