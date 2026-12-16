@@ -1,8 +1,13 @@
 from copy import deepcopy
 import json
 import unittest
+from unittest.mock import Mock
 
-from scripts.verification_receipt_notice_scan import NOTICE_KIND, PREFIX, scan, window_events
+from scripts.verification_receipt_notice_scan import (
+    NOTICE_KIND, PREFIX, scan, scan_with_review_costs, window_events,
+)
+from scripts.verification_review_cohorts import compare as compare_cohorts
+from scripts.verification_review_cost import FILTERS, measure
 
 
 def notice(sequence, result):
@@ -15,6 +20,11 @@ def checkout_notice(sequence, result, checkout):
     event["actor"] = "reviewer"
     event["data"]["verification_test_checkout"] = checkout * 64
     return event
+
+
+def review_event(sequence, run, kind, **data):
+    return {"sequence": sequence, "op": "life", "actor": "watch-keeper",
+            "data": dict(data, run=run, kind=kind)}
 
 
 class VerificationNoticeScanTests(unittest.TestCase):
@@ -30,6 +40,67 @@ class VerificationNoticeScanTests(unittest.TestCase):
         }
         self.reuse = deepcopy(self.full)
         self.reuse["verification"].update(mode="reuse", spot_check=["true"], spot_seconds=1)
+
+    def publication_window(self):
+        control = dict(self.full, run="control",
+                       verification=dict(self.full["verification"], review_assignment="review-a"))
+        repeat = dict(control, status="integrated",
+                      verification=dict(control["verification"], digest="f" * 64, output_sha256="0" * 64))
+        full = dict(self.full, verification=dict(self.full["verification"], review_assignment="review-b"))
+        reuse = dict(self.reuse, status="integrated",
+                     verification=dict(self.reuse["verification"], review_assignment="review-b"))
+        return [
+            review_event(1, "review-a", "run-start", mode="review", agent="codex", model="sol"),
+            checkout_notice(2, control, "1"),
+            checkout_notice(3, repeat, "2"),
+            review_event(4, "review-a", "review-decided", target="control", outcome="approved"),
+            review_event(5, "review-a", "run-finish", elapsed_seconds=100,
+                         usage={"input_tokens": 1000, "output_tokens": 40}),
+            review_event(6, "review-b", "run-start", mode="review", agent="codex", model="sol"),
+            checkout_notice(7, full, "3"),
+            notice(8, dict(reuse, status="reviewed")),
+            checkout_notice(9, reuse, "4"),
+            review_event(10, "review-b", "review-decided", target="trial", outcome="approved"),
+            review_event(11, "review-b", "run-finish", elapsed_seconds=65, usage={"input_tokens": 870}),
+        ]
+
+    def test_combined_read_matches_separately_assembled_cohorts(self):
+        events = self.publication_window()
+        kinds = (NOTICE_KIND, *FILTERS)
+        fetch = Mock(return_value={"through": 11, "latest": 11, "kinds": list(kinds), "events": events})
+        report = scan_with_review_costs(
+            window_events(0, 11, fetch, kinds), after=0, through=11, report_after=5)
+        fetch.assert_called_once_with(0)
+
+        cost_page = {"through": 11, "latest": 11, "has_more": False, "kinds": list(FILTERS),
+                     "events": [event for event in events if event["op"] == "life"]}
+        costs = measure(0, 11, lambda _: cost_page, include_contribution=True)
+        expected = compare_cohorts([
+            {"full": events[1], "publication": events[2]},
+            {"full": events[6], "publication": events[8]},
+        ], [costs])
+        self.assertEqual(report["full_repeat_leads"], [])
+        self.assertEqual(report["whole_review_comparison"], {
+            "after_exclusive": 0, "through_inclusive": 11, "verified_publication_pairs": 2, **expected,
+        })
+        group, = expected["groups"]
+        self.assertEqual(group["median_deltas_reuse_minus_full_repeat"],
+                         {"elapsed_seconds": -35, "input_tokens": -130})
+
+    def test_combined_read_needs_a_trusted_publication_and_completed_cost(self):
+        for missing in ("checkout", "finish"):
+            with self.subTest(missing=missing):
+                events = self.publication_window()
+                if missing == "checkout":
+                    del events[8]["data"]["verification_test_checkout"]
+                else:
+                    events.pop()
+                report = scan_with_review_costs(events, after=0, through=11, report_after=0)
+                comparison = report["whole_review_comparison"]
+                group, = comparison["groups"]
+                self.assertEqual(group["median_deltas_reuse_minus_full_repeat"], {})
+                self.assertEqual(comparison["verified_publication_pairs"], 1 if missing == "checkout" else 2)
+                self.assertEqual(comparison["excluded"], {} if missing == "checkout" else {"no_completed_decision": 1})
 
     def test_pair_requires_matching_binding_and_prior_full_review(self):
         mismatch = dict(self.reuse, test_commands=[["other"]])
