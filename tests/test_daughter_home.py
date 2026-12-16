@@ -11,7 +11,7 @@ import time
 from unittest.mock import patch
 import uuid
 
-from house import (council, daughter, daughter_home, daughter_policy, home, integrate, life, maintenance,
+from house import (coordinator_timing, council, daughter, daughter_home, daughter_policy, home, integrate, life, maintenance,
                    owner_upgrade, providers, renovation, resident_actions, runtime, steward, wake_policy, watch)
 from house.files import artifact, workspace_path
 from house.home_work import git, room
@@ -282,6 +282,20 @@ class DaughterHomeTests(HouseCase):
         self.assertIn(daughter_policy.BRIEF, prompt)
         for stale in ("STEWARD_ORDERS", "Emberhall-only", "Gallery", "public site"):
             self.assertNotIn(stale, prompt)
+
+    def test_coordinator_timing_is_recorded_in_the_daughter_journal(self):
+        record, coordinator = self.coordinator()
+        parent_head = self.parent.ref(REF)
+        now = 1000
+        coordinator._coordinator_timing = coordinator_timing.Timing(lambda: now)
+        coordinator.tick(start=False, poll=False)
+        now += coordinator_timing.WINDOW_SECONDS
+        coordinator.tick(start=False, poll=False)
+
+        event = record.read()[1][-1]
+        self.assertEqual(("say", life.CONTROLLER), (event["op"], event["actor"]))
+        self.assertTrue(event["data"]["text"].startswith(coordinator_timing.PREFIX))
+        self.assertEqual(parent_head, self.parent.ref(REF))
 
     def test_parent_family_and_model_rests_defer_a_start_without_writing_parent(self):
         record, coordinator = self.coordinator()
