@@ -43,6 +43,20 @@ class VerificationNoticeScanTests(unittest.TestCase):
         self.assertEqual(report["full_notices"], 1)
         self.assertEqual(report["leads"], [])
 
+    def test_reasons_count_distinct_full_notices_with_first_sequence(self):
+        fallback = deepcopy(self.full)
+        fallback["verification"]["note"] = "saved verification receipt is missing or unreadable"
+        published = dict(fallback, status="integrated")
+        report = scan([notice(1, self.full), notice(2, fallback), notice(3, fallback),
+                       notice(4, published), notice(5, self.reuse)])
+
+        self.assertEqual(report["full_check_reasons"], [
+            {"reason": None, "count": 1, "first_sequence": 1},
+            {"reason": fallback["verification"]["note"], "count": 2, "first_sequence": 2},
+        ])
+        self.assertEqual(report["full_notices"], 3)
+        self.assertEqual(report["reuse_notices"], 1)
+
     def test_incomplete_page_fails_instead_of_reporting_no_pairs(self):
         page = {"through": 2, "latest": 2, "kinds": ["say"], "events": []}
         with self.assertRaisesRegex(ValueError, "does not cover"):
