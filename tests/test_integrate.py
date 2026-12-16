@@ -234,8 +234,42 @@ class IntegrationTests(HouseCase):
         self.assertEqual(result["status"], "integrated")
         self.assertEqual(result["actor"], "bob")
         self.assertEqual(result["verification"]["mode"], "reuse")
+        self.assertNotIn("review_assignment", retained["verification"])
+        self.assertNotIn("review_assignment", result["verification"])
         self.assertEqual([call.args[0] for call in run_checks.call_args_list],
                          [*commands, commands[-1]])
+
+    def test_verification_action_names_its_assigned_review_in_the_notice(self):
+        self.candidate("one", "first\n")
+        self.enterContext(patch("house.source_delivery.enabled", return_value=True))
+        self.record.append("life", "watch-keeper", {"kind": "help", "request": "review-one",
+            "review_run": "one", "reason": "Independent review", "lease_seconds": 600})
+        self.record.append("life", "watch-keeper", {"kind": "run-start", "run": "reviewer",
+            "resident": "reviewer", "agent": "codex", "model": "gpt-6.1-sol",
+            "source_head": self.base, "workspace": "residents/reviewer",
+            "policy_revision": "fixture", "mode": "review", "help_request": "review-one"})
+        self.record.append("arrive", "reviewer", {"name": "Assigned Reviewer"})
+        self.record.append("life", "watch-keeper", {"kind": "run-launched",
+            "run": "reviewer", "pgid": os.getpid()})
+        commands = [[sys.executable, "-m", "unittest", "tests.test_document"],
+                    [sys.executable, "-m", "unittest", "discover"]]
+        with patch("house.integrate.check_plan", return_value=("foundation", commands)), \
+                patch("house.integrate.test_sandbox.run",
+                      return_value=subprocess.CompletedProcess([], 0)):
+            reviewed = integrate(self.record, "one", "reviewer")
+            self.assertNotIn("review_assignment", reviewed)
+            published = integrate(self.record, "one", "reviewer", publish=True)
+
+        prefix = "house-integration-v1 "
+        notices = [json.loads(event["data"]["text"].removeprefix(prefix))
+                   for event in self.record.read()[1]
+                   if event["op"] == "say" and event["data"]["text"].startswith(prefix)]
+        self.assertEqual(len(notices), 2)
+        for result, notice, mode in zip((reviewed, published), notices, ("full", "reuse")):
+            self.assertEqual(result["verification"], notice["verification"])
+            self.assertEqual(notice["verification"]["mode"], mode)
+            self.assertEqual(notice["verification"]["review_assignment"], "reviewer")
+        self.assertEqual(published["review_assignment"], "reviewer")
 
     def test_operator_acceptance_survives_later_commits_without_self_review(self):
         workspace = self.candidate("one", "first\n")

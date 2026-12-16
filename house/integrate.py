@@ -1183,6 +1183,9 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                     "output_sha256": sealed["output_sha256"]}
             except (OSError, ValueError):
                 pass
+        if assignment is not None and "verification" in receipt:
+            # Attribute this test action separately from any publication decision.
+            receipt["verification"]["review_assignment"] = assignment
         if publish and receipt["status"] == "reviewed":
             if "verification" in receipt:
                 # Keep the coordinator's digest if the assignment ends here.
