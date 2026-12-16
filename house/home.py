@@ -2011,6 +2011,40 @@ class Coordinator:
                 f"home-help-{key}-task-withdrawn")
         self.service_light_mailboxes()
 
+    def recover_missing_review_copy(self) -> None:
+        """Attempt at most one newly eligible recovery per housekeeping pass."""
+        for failure in sorted(self.private.glob("*/preservation-error.json")):
+            folder = failure.parent
+            saved = folder / "preservation.json"
+            refusal = folder / "contribution-recovery-refused.json"
+            if (not saved.is_file() or os.path.lexists(folder / "contribution.json")
+                    or os.path.lexists(folder / "integration.json")):
+                continue
+            evidence_id = hashlib.sha256(saved.read_bytes()).hexdigest()
+            if refusal.exists() and json.loads(refusal.read_text()).get("evidence") == evidence_id:
+                continue
+            run = folder.name
+            with ((folder / "decision.lock").open("a+b") as decision,
+                  (self.private / "integration.lock").open("a+b") as integration):
+                try:
+                    fcntl.flock(decision.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(integration.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                state, events, _ = self.record.read()
+                item = state["life"]["runs"].get(run)
+                if not item or item["status"] != "completed":
+                    continue
+                try:
+                    home_work.recover_contribution(
+                        self.record, self.private, run, state, events,
+                        wide_reports=providers.routes_changed(state),
+                        private_review_notes=providers.review_loop_changed(state) and item["mode"] == "review")
+                except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+                    reason = str(error)[:350] if isinstance(error, ValueError) else type(error).__name__
+                    write_private(refusal, {"evidence": evidence_id, "reason": reason})
+                return
+
     def finish(self, run: str, result: dict) -> dict:
         # A submitted action has its own bounded worker and durable result. A
         # normal resident exit cancels only work that has not started.
@@ -3738,6 +3772,7 @@ class Coordinator:
                 service_trace.call(self, "housekeeping", housekeeping.sweep, self.record, self.private,
                                    apply=True, limit=40, active_runtime=self.runtime,
                                    dispatch_records=self.start_record_sweep)
+                service_trace.call(self, "contribution-recovery", self.recover_missing_review_copy)
             except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
                 write_private(self.private / "housekeeping-error.json",
                               {"error": type(error).__name__, "reason": str(error)[:500], "at": time.time()})
