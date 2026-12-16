@@ -278,6 +278,25 @@ def house_work_matters(state: dict | None) -> bool:
     return HOUSE_WORK_MATTERS in (state or {}).get("maintenance", {}).get("migrations", {})
 
 
+# Lost house ideas retire (Steward, 16 December: "Why are we not researching house projects?"). Losing a
+# house choice cost nothing while several house projects ran, so one idea lost eleven house votes in a
+# week and still held one of the two bench seats; research waits for a short bench, so it stopped for 31
+# hours. From this migration, a house idea's third lost house choice sends it to the graveyard.
+HOUSE_LOSSES = "upgrade-20261216-house-idea-losses"
+HOUSE_LOSS_LIMIT = 3
+
+
+def house_losses_retire(state: dict | None) -> bool:
+    return HOUSE_LOSSES in (state or {}).get("maintenance", {}).get("migrations", {})
+
+
+def house_choice_losses(shelf: dict, idea: dict) -> int:
+    """How many closed house choices this idea entered and lost (rejected shortlists are already graveyard)."""
+    return sum(1 for entry in idea.get("history", [])
+               if entry.get("won") is False and not entry.get("rejected")
+               and shelf["choices"].get(entry.get("choice"), {}).get("slot") == "house")
+
+
 def house_eligible(state: dict | None, brief: dict | None) -> bool:
     """Whether this brief can count toward new house work."""
     if not house_improves(state):
@@ -658,7 +677,7 @@ def research_procedure(state: dict, at: float | None = None, selection_version: 
     shelf = empty() | state.get("shelf", {})
     migrations = state.get("maintenance", {}).get("migrations", {})
     all_migrations = (OPEN_RESEARCH, UNBACKED, FLOW, MOMENTUM, HOUSE_WORK, HOUSE_REPAIRS,
-                      HOUSE_RESEARCH, HOUSE_SLOTS, HOUSE_IMPROVES, HOUSE_WORK_MATTERS, WORTH_BUILDING, DEEP_RUNS,
+                      HOUSE_RESEARCH, HOUSE_SLOTS, HOUSE_IMPROVES, HOUSE_WORK_MATTERS, HOUSE_LOSSES, WORTH_BUILDING, DEEP_RUNS,
                       WHO_ASKED, SECOND_LOOK, SHARED, HIGHER, UNLISTED, LONE, ALONE)
     governing = [name for name in all_migrations if name in migrations]
     if house_only(state):
@@ -1277,6 +1296,11 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
                     entry["losses"] += 1
                     if entry["losses"] == 2:
                         entry["status"] = "graveyard"
+                elif house_losses_retire(state) and house_choice_losses(shelf, entry) >= HOUSE_LOSS_LIMIT:
+                    entry["status"] = "graveyard"
+                    entry["history"].append({"retired": True, "sequence": sequence, "lesson":
+                        f"Lost {house_choice_losses(shelf, entry)} house choices: retired so research "
+                        "can fill its bench seat with a fresh idea."})
             plan = choice["milestones"][winner]
             if choice.get("slot") == "great":
                 stages = plan["milestones"]

@@ -618,6 +618,23 @@ class SeveralHouseProjectsTests(HouseWorkTests):
         self.assertEqual(1, shelf.house_capacity(f.state))
         self.assertFalse(shelf.slot_open(f.state, f.state["shelf"], "house"))
 
+    def test_a_house_idea_retires_on_its_third_lost_house_choice(self):
+        f = self.f
+        at = self.four()
+        self.period()
+        f.state["maintenance"]["migrations"][shelf.HOUSE_LOSSES] = {"at": f.state["at"]}
+        self.choose("c1", "a", at)
+        self.choose("c2", "b", at)
+        self.assertEqual("shelved", self.ideas()["d"]["status"], "two lost house choices keep it on the bench")
+        self.assertEqual(2, shelf.house_choice_losses(f.state["shelf"], self.ideas()["d"]))
+        self.choose("c3", "c", at)
+        d = self.ideas()["d"]
+        self.assertEqual("graveyard", d["status"])
+        self.assertTrue(d["history"][-1]["retired"])
+        self.assertIn("Lost 3 house choices", d["history"][-1]["lesson"])
+        self.assertEqual(0, d["losses"], "the outward loss counter is untouched")
+        self.assertNotIn("d", shelf.shelf_ids(f.state["shelf"]))
+
     def test_without_the_migration_the_period_keeps_one_house_project(self):
         f = self.f
         at = self.four()
