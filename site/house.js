@@ -7802,6 +7802,8 @@ function renderShelf(box,finishedBox) {
     if (last.dropped_project) return "Its project was dropped";
     if (last.rejected) return "Voted down";
     if (last.expired) return "Nobody kept it in time";
+    if (last.retired) return "Retired after losing house votes";
+    if (last.steward_dropped) return "Dropped by the Steward";
     return idea.losses ? `Lost ${idea.losses} ${Number(idea.losses) === 1 ? "vote" : "votes"}` : "Retired before a vote";
   };
   const deadWhen = idea => Math.max(0, ...(idea.history || []).map(h => Number(h.sequence) || 0));

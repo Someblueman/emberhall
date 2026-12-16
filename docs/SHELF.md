@@ -323,6 +323,13 @@ brief names the cost it reduces in `benefit` and how to measure it before and
 after in `check`. The builder can record the numbers from installed use as
 milestone evidence. Source contributions still require independent review.
 
+From `upgrade-20261216-house-idea-losses`, a house idea that loses its third
+house choice goes to the graveyard with a note. Losing a house choice had cost
+nothing while several house projects ran, so one idea lost eleven house votes
+and kept one of the two bench seats, and research, which waits for a short
+bench, stopped for 31 hours. Earlier losses count; the rule applies from the
+next house choice that closes.
+
 ### Shared projects, asked-first ideas, plain words (17 November)
 
 Owner migration `upgrade-20261117-shared-projects`. Skein's owner lived on a
