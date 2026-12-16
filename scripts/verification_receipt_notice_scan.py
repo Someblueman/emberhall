@@ -63,11 +63,12 @@ def scan(events):
         encoded = json.dumps(result, sort_keys=True)
         first_notice = encoded not in seen
         seen.add(encoded)
-        if first_notice:
-            pending.pop(run, None)
 
         proof = result.get("verification")
         digest = proof.get("digest") if isinstance(proof, dict) else None
+        mode = proof.get("mode") if isinstance(proof, dict) else None
+        if first_notice and mode != "reuse":
+            pending.pop(run, None)
         if not isinstance(digest, str):
             commands = result.get("test_commands")
             exit_code = result.get("test_exit")
@@ -79,7 +80,6 @@ def scan(events):
                 unsealed["count"] += 1
             continue
         key = run, digest
-        mode = proof.get("mode")
         if mode is None or mode in ("full", "full-check"):
             if not first_notice:
                 continue
@@ -104,6 +104,8 @@ def scan(events):
                     continue
                 leads.append({"run": run, "full_sequence": full_sequence,
                               "reuse_sequence": event["sequence"]})
+                if pending.get(run, {}).get("full_sequence") == full_sequence:
+                    pending.pop(run)
                 paired.add(key)
                 break
     return {"evidence": "journal notice leads; verify against trusted worker records",
