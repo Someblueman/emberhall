@@ -62,6 +62,21 @@ class VerificationNoticeScanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not cover"):
             scan(window_events(1, 3, lambda _: page))
 
+    def test_unsealed_passing_notices_are_visible_without_becoming_leads(self):
+        unsealed = dict(self.full)
+        del unsealed["verification"]
+        report = scan([
+            notice(1, dict(unsealed, test_commands=[])),
+            notice(2, dict(unsealed, status="tests-failed", test_exit=1)),
+            notice(3, unsealed),
+            notice(4, unsealed),
+            notice(5, dict(unsealed, status="integrated")),
+        ])
+        self.assertEqual(report["unsealed_passing_notices"], {"count": 2, "first_sequence": 3})
+        self.assertEqual(report["full_notices"], 0)
+        self.assertEqual(report["pending_review_leads"], [])
+        self.assertEqual(report["leads"], [])
+
     def test_pending_leads_track_latest_distinct_notices_in_the_window(self):
         rejected = {"run": "rejected", "status": "rejected"}
         pending = dict(self.full, run="pending")

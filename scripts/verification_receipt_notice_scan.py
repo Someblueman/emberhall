@@ -45,6 +45,7 @@ def scan(events):
     seen = set()
     paired = set()
     counts = {"full_notices": 0, "reuse_notices": 0}
+    unsealed = {"count": 0, "first_sequence": None}
     full_check_reasons = {}
     leads = []
     pending = {}
@@ -68,6 +69,14 @@ def scan(events):
         proof = result.get("verification")
         digest = proof.get("digest") if isinstance(proof, dict) else None
         if not isinstance(digest, str):
+            commands = result.get("test_commands")
+            exit_code = result.get("test_exit")
+            if (first_notice and result.get("status") in ("reviewed", "integrated")
+                    and type(exit_code) is int and exit_code == 0
+                    and isinstance(commands, list) and commands):
+                if unsealed["count"] == 0:
+                    unsealed["first_sequence"] = event["sequence"]
+                unsealed["count"] += 1
             continue
         key = run, digest
         mode = proof.get("mode")
@@ -98,7 +107,8 @@ def scan(events):
                 paired.add(key)
                 break
     return {"evidence": "journal notice leads; verify against trusted worker records",
-            **counts, "full_check_reasons": list(full_check_reasons.values()), "leads": leads,
+            **counts, "unsealed_passing_notices": unsealed,
+            "full_check_reasons": list(full_check_reasons.values()), "leads": leads,
             "pending_review_leads": list(pending.values())}
 
 
