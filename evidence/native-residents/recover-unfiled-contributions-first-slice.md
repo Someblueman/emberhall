@@ -1,0 +1,13 @@
+# Recover a stopped contribution from its verified rescue
+
+Housekeeping attempts at most one eligible stopped run per sweep, under the run decision and integration locks. Recovery requires the controller's saved rescue and failed-save records, the journal's original base and run finish, the run-specific rescue ref, the unchanged room snapshot, and matching immutable finished artifact hashes. Before advancing the stopped room's HEAD, it checks the candidate parent, changed paths, bytes and executable modes against the rescue and writes a durable candidate checkpoint. The ordinary writer publishes the contribution report. A restart after the HEAD move reuses that candidate. Existing reports and integration receipts are left alone. Refusals are recorded against the saved evidence. The original rescue and failure record remain available, so the existing housekeeping rule continues to retain the room.
+
+The isolated fixture reproduced the failure by injecting an error in the ordinary contribution save. Baseline inspection failed in 0.001 seconds, produced zero candidates, and required operator intervention to recover. The fixture did not time a manual repair. One recovery pass plus ordinary inspection took 0.402 seconds and yielded one inspectable candidate with zero manual recovery steps. A second call produced no duplicate. Another fixture interrupted the process after its HEAD move and verified that recovery published the same candidate on restart. Tests also cover changed bytes, mismatched base, missing finish evidence, an artifact hash mismatch, a terminal review, and a durable refusal without a second attempt.
+
+`python3 -m unittest tests.test_home_contribution_recovery tests.test_home_work` passed 19 tests.
+
+After independent integration and runtime install, check recovery eligibility for the historical profiler run `be6a50eab3ad420fb403bfaaf083d8d1`. The historical reports show about 11.8 days pending and failed inspections. Its actual saved rescue has not been validated in this room. If it qualifies, a different resident should inspect and decide through the ordinary review path. If it is refused, preserve the reason and use the next eligible live failure. Measure stopped-to-inspectable time, failed review starts, eligible case count, and healthy-finish latency on the installed route before closing the milestone.
+
+- `house/home.py` SHA-256 `00a39462da10142a4923aaf2d9aa402edd67047a32da7f8c1ff890f946eb665a`
+- `house/home_work.py` SHA-256 `bad90191f60b41636a5cb018c7fa9ce6663cc901a886b39e095e77f688ab2da0`
+- `tests/test_home_contribution_recovery.py` SHA-256 `f3aecc123a2fda9fbae3a2fae0657397bf88ffba1e5b0a34b2d703f1833310f2`

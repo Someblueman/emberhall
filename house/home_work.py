@@ -1,6 +1,7 @@
 """Private source rooms and reviewable contributions; never a shared worker index."""
 from __future__ import annotations
 
+import base64
 import fcntl
 import hashlib
 import json
@@ -15,8 +16,9 @@ import tempfile
 
 from .record import Record
 from .resident_client import client
-from .watch_recovery import FILE_LIMIT, TOTAL_LIMIT, capture, file_identity, save_rescue, source_head
-from .files import workspace_location
+from .watch_recovery import (FILE_LIMIT, TOTAL_LIMIT, capture, file_identity,
+                             rescue_git, save_rescue, source_head, verify_rescue)
+from .files import artifact, workspace_location, workspace_path
 
 
 def git(root: Path, *args: str) -> str:
@@ -332,7 +334,7 @@ def _classify_working(workspace: Path, changed: list[str],
 
 
 def _commit_safe(workspace: Path, parent: str, safe: list[str], destination: Path,
-                 message: str = FALLBACK_MESSAGE) -> tuple[str, bool]:
+                 message: str = FALLBACK_MESSAGE, *, before_move=None) -> tuple[str, bool]:
     """Build the candidate commit with a private temporary index.
 
     The room index bytes and any pre-existing index.lock stay untouched.
@@ -364,7 +366,9 @@ def _commit_safe(workspace: Path, parent: str, safe: list[str], destination: Pat
              "-c", "user.name=Emberhall resident", "-c", "user.email=resident@local",
              "commit-tree", tree, "-p", parent, "-m", message],
             check=True, capture_output=True, text=True, env=env).stdout.strip()
-        subprocess.run(["git", "-C", str(workspace), "update-ref", "HEAD", commit],
+        if before_move is not None:
+            before_move(commit)
+        subprocess.run(["git", "-C", str(workspace), "update-ref", "HEAD", commit, parent],
                        check=True, capture_output=True)
         return commit, True
     finally:
@@ -429,7 +433,8 @@ def retain_source(workspace: Path, base: str, head: str, destination: Path) -> N
 
 def contribution(workspace: Path, base: str, destination: Path, *,
                  journal_artifacts: dict[str, dict], message: str = FALLBACK_MESSAGE,
-                 wide_reports: bool = False, private_review_notes: bool = False) -> dict:
+                 wide_reports: bool = False, private_review_notes: bool = False,
+                 before_move=None, resume_commit: str | None = None) -> dict:
     """Capture a standalone candidate commit without changing source or losing work.
 
     Safe finished bytes are queued even when unrelated worktree state is
@@ -445,15 +450,24 @@ def contribution(workspace: Path, base: str, destination: Path, *,
     destination.parent.mkdir(parents=True, exist_ok=True)
     parent = git(workspace, "rev-parse", "HEAD")
     scan_error: str | None = None
-    try:
-        working = _working_changed(workspace)
-    except (OSError, subprocess.SubprocessError) as exc:
-        working = []
-        scan_error = f"working-tree-scan-failed: {type(exc).__name__}: {exc}"[:240]
-    safe, excluded = _classify_working(workspace, working, journal_artifacts)
+    excluded = []
+    working = []
     head = parent
-    if safe:
-        head, _moved = _commit_safe(workspace, parent, safe, destination, message)
+    if resume_commit is None:
+        try:
+            working = _working_changed(workspace)
+        except (OSError, subprocess.SubprocessError) as exc:
+            scan_error = f"working-tree-scan-failed: {type(exc).__name__}: {exc}"[:240]
+        safe, excluded = _classify_working(workspace, working, journal_artifacts)
+        if before_move is not None and (scan_error or excluded or not safe):
+            raise ValueError("recovery requires a complete candidate")
+        if safe:
+            head, _moved = _commit_safe(workspace, parent, safe, destination, message,
+                                        before_move=before_move)
+    elif parent != resume_commit:
+        raise ValueError("recovery candidate HEAD changed")
+    if before_move is not None and head == base:
+        raise ValueError("recovery candidate has no changes")
     diff_options = FULL_TREE_DIFF if private_review_notes else ()
     paths_text = git(workspace, "diff", "--name-only", *diff_options, base, head, "--")
     paths = paths_text.splitlines() if paths_text else []
@@ -501,3 +515,102 @@ def write_contribution(destination: Path, report: dict) -> None:
             os.close(directory)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def verify_recovery_tree(workspace: Path, base: str, commit: str, files: dict,
+                         artifacts: dict) -> None:
+    """Require the committed diff to contain exactly the witnessed worktree changes."""
+    if git(workspace, "rev-list", "--parents", "-n", "1", commit) != f"{commit} {base}":
+        raise ValueError("recovery candidate parent changed")
+    raw = _git_bytes(workspace, "diff", "--name-only", *FULL_TREE_DIFF, "-z", base, commit, "--")
+    changed = {entry.decode() for entry in raw.split(b"\0") if entry}
+    if not changed or not changed <= files.keys():
+        raise ValueError("recovery candidate has unwitnessed paths")
+    for name in files.keys() | artifacts.keys():
+        entry = _git_bytes(workspace, "--literal-pathspecs", "ls-tree", "-z", commit, "--", name)
+        if name in files and files[name] is None:
+            if entry or name in artifacts:
+                raise ValueError("recovery candidate deletion mismatch")
+            continue
+        header, _, path = entry.rstrip(b"\0").partition(b"\t")
+        fields = header.split()
+        if len(fields) != 3 or fields[1] != b"blob" or path != name.encode():
+            raise ValueError("recovery candidate is missing a regular file")
+        mode, _, oid = fields
+        if mode not in (b"100644", b"100755") or int(git(workspace, "cat-file", "-s", oid.decode())) > FILE_LIMIT:
+            raise ValueError("recovery candidate file is unsafe")
+        body = _git_bytes(workspace, "cat-file", "blob", oid.decode())
+        if name in files:
+            saved = files[name]
+            expected_mode = b"100755" if saved["mode"] & stat.S_IXUSR else b"100644"
+            if mode != expected_mode or body != base64.b64decode(saved["base64"], validate=True):
+                raise ValueError("recovery candidate differs from saved bytes or mode")
+        if name in artifacts and hashlib.sha256(body).hexdigest() != artifacts[name]["sha256"]:
+            raise ValueError("recovery candidate differs from a finished artifact")
+
+
+def recover_contribution(record: Record, private: Path, run: str, state: dict,
+                         events: list[dict], *, wide_reports: bool, private_review_notes: bool) -> bool:
+    """Recover one stopped room. Caller holds the decision and integration locks."""
+    folder = private / run
+    destination = folder / "contribution.json"
+    failure = folder / "preservation-error.json"
+    if any(os.path.lexists(path) for path in (destination, folder / "integration.json")):
+        return False
+    item = state["life"]["runs"][run]
+    if item["status"] != "completed" or not item.get("launched_sequence") or not item.get("ended_sequence"):
+        return False
+    if json.loads(failure.read_text()).get("workspace_retained") is not True:
+        raise ValueError("missing evidence of a retained room after failure")
+    workspace = workspace_path(record, run, state)
+    base = item["source_head"]
+    saved = json.loads((folder / "preservation.json").read_text())
+    rescue = saved["rescue"]
+    if (saved["workspace"] != "residents/" + run or saved["head"] != base
+            or not isinstance(rescue, dict) or rescue.get("source_head") != base):
+        raise ValueError("saved rescue does not match the run and its original base")
+    commit, digest = rescue["commit"], rescue["fingerprint"]
+    if not re.fullmatch(r"[0-9a-f]{40}", commit) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("invalid rescue identity")
+    store = private / "rescue.git"
+    ref = f"refs/rescues/{run}/{digest}"
+    if rescue_git(store, "rev-parse", "--verify", ref).decode().strip() != commit:
+        raise ValueError("rescue ref does not bind the original run")
+    artifacts = finished_reports(events, item)
+    if not artifacts:
+        raise ValueError("run has no immutable finished artifacts")
+    pending = folder / "contribution-recovery-pending.json"
+    head = git(workspace, "rev-parse", "--verify", "HEAD")
+    resume = None
+    if head == base:
+        payload = capture(Record(workspace))
+        if payload is None or not verify_rescue(private, rescue, payload):
+            raise ValueError("retained room differs from the saved rescue")
+        for name, expected in artifacts.items():
+            if artifact(workspace, name)["sha256"] != expected["sha256"]:
+                raise ValueError("retained room differs from a finished artifact")
+    else:
+        if json.loads(pending.read_text()) != {"base": base, "fingerprint": digest, "commit": head}:
+            raise ValueError("retained room HEAD differs from base and recovery checkpoint")
+        payload = rescue_git(store, "show", commit + ":rescue.json")
+        if hashlib.sha256(payload).hexdigest() != digest:
+            raise ValueError("saved rescue fingerprint changed")
+        resume = head
+    snapshot = json.loads(payload)
+    if snapshot["head"] != base:
+        raise ValueError("rescue payload base changed")
+
+    def verify_candidate(candidate: str) -> None:
+        verify_recovery_tree(workspace, base, candidate, snapshot["files"], artifacts)
+        if resume is None:
+            if capture(Record(workspace)) != payload:
+                raise ValueError("retained room changed during recovery")
+            write_contribution(pending, {"base": base, "fingerprint": digest, "commit": candidate})
+
+    if resume is not None:
+        verify_candidate(resume)
+    contribution(workspace, base, destination, journal_artifacts=artifacts,
+                 message=contribution_message(finished_titles(state, events, item)),
+                 wide_reports=wide_reports, private_review_notes=private_review_notes,
+                 before_move=verify_candidate, resume_commit=resume)
+    return True
