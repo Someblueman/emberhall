@@ -23,11 +23,14 @@ CHECKPOINT_EVENTS = 23
 IDLE_FOCUS = "reedbank-improve"
 IDLE_SECONDS = 20 * 60
 PARENT_LINK = "parent-journal.json"
-REVIEW_PROTECTED = frozenset(PROTECTED | {
-    "house/life.py", "house/home.py", "house/staffing.py", "house/watch.py", "house/runtime.py",
-    "house/renovation.py", "house/maintenance.py", "house/owner_upgrade.py", "house/wake_policy.py",
-    "house/model.py", "house/record.py",
-})
+# Everything the runtime's own enforcement and packaging rest on, including wake_policy.PROTECTED_FILES
+# (listed here by name to avoid an import cycle; a test keeps the two in step).
+REVIEW_PROTECTED = frozenset(PROTECTED | {"house/" + name + ".py" for name in (
+    "life", "home", "staffing", "watch", "runtime", "renovation", "maintenance", "owner_upgrade", "wake_policy",
+    "model", "record", "governance", "providers", "council", "steward", "resident_client", "mailbox",
+    "mailbox_jobs", "resident_actions", "opencode_tool", "test_sandbox", "inbox", "publish", "body",
+    "integrate", "home_work", "watch_recovery", "__main__", "files", "__init__", "home_control",
+    "source_delivery")})
 DAY = 24 * 60 * 60
 # Historical authorization bytes. Keep these fixed when editing BRIEF.
 BOOTSTRAP_BRIEF = (
@@ -68,7 +71,7 @@ def admission_refusal(profile: dict, runs: dict, at: float) -> str | None:
 
 
 def apply(state: dict, event: dict, *, prior_events) -> None:
-    from . import building, maintenance, wake_policy
+    from . import building, maintenance, providers, wake_policy
 
     data = event["data"]
     council.fields(data, {"foundation", "parent", "parent_head", "owner_id", "profile",
@@ -98,7 +101,8 @@ def apply(state: dict, event: dict, *, prior_events) -> None:
     scopes, flags, manifest = config["migrations"], config["flags"], config["protected_files"]
     require(isinstance(scopes, list) and all(isinstance(scope, str) and
             (scope in maintenance.SOURCES or maintenance.UPGRADE.fullmatch(scope)) for scope in scopes)
-            and scopes == sorted(set(scopes)) and maintenance.COURSE_SCOPE in scopes,
+            and scopes == sorted(set(scopes)) and maintenance.COURSE_SCOPE in scopes
+            and providers.INSTALL_AFTER_REVIEW in scopes,
             "invalid daughter feature migrations")
     require(isinstance(flags, dict) and set(flags) == set(FLAGS)
             and all(type(value) is bool for value in flags.values()), "invalid daughter maintenance flags")

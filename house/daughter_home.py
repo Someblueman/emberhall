@@ -63,6 +63,8 @@ def parent_quota_tail(parent: Record, head: str, at: float) -> dict:
                         rests[key] = max(rests.get(key, 0), until)
                 else:
                     require(not stream.read(1) and process.wait() == 0, "invalid parent journal object stream")
+                    # Reaching the event cap without reaching the time window leaves older rests unread.
+                    require(len(commits) < QUOTA_TAIL_EVENTS, "parent quota history exceeds the bounded scan")
             finally:
                 if process.poll() is None:
                     process.terminate()

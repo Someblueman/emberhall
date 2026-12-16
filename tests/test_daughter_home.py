@@ -1,5 +1,6 @@
 """Reedbank's real checkpoint, local setup and simulated coordinator admissions."""
 import copy
+import unittest
 import json
 import os
 from pathlib import Path
@@ -344,7 +345,8 @@ class DaughterHomeTests(HouseCase):
         head = self.parent.ref(REF)
         self.assertEqual({("codex", model): now + 60}, daughter_home.parent_quota_tail(self.parent, head, now))
         with patch.object(daughter_home, "QUOTA_TAIL_EVENTS", 1):
-            self.assertEqual({("codex", model): now + 20}, daughter_home.parent_quota_tail(self.parent, head, now))
+            with self.assertRaisesRegex(ValueError, "exceeds the bounded scan"):
+                daughter_home.parent_quota_tail(self.parent, head, now)
 
     def finish_event(self, record, run):
         record.append("life", life.CONTROLLER, {"kind": "run-finish", "run": run,
@@ -481,3 +483,9 @@ class DaughterHomeTests(HouseCase):
         for name in ("house/daughter.py", "house/daughter_home.py", "house/daughter_policy.py"):
             with self.assertRaisesRegex(ValueError, "Steward-only"):
                 renovation.descriptor(json.dumps(value | {"files": {name: "a" * 64}}))
+
+
+class ReviewProtectedTests(unittest.TestCase):
+    def test_review_protected_covers_the_wake_policy_runtime(self):
+        from house import daughter_policy, wake_policy
+        self.assertLessEqual(wake_policy.PROTECTED_FILES, daughter_policy.REVIEW_PROTECTED)
