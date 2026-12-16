@@ -45,6 +45,7 @@ def scan(events):
     seen = set()
     paired = set()
     counts = {"full_notices": 0, "reuse_notices": 0}
+    full_check_reasons = {}
     leads = []
     for event in events:
         message = event["data"]["text"]
@@ -66,8 +67,15 @@ def scan(events):
         first_notice = encoded not in seen
         seen.add(encoded)
         if mode is None or mode in ("full", "full-check"):
-            counts["full_notices"] += int(first_notice)
-            if first_notice and result.get("status") == "reviewed":
+            if not first_notice:
+                continue
+            counts["full_notices"] += 1
+            note = proof.get("note")
+            reason = note.strip() if isinstance(note, str) and note.strip() else None
+            summary = full_check_reasons.setdefault(
+                reason, {"reason": reason, "count": 0, "first_sequence": event["sequence"]})
+            summary["count"] += 1
+            if result.get("status") == "reviewed":
                 full[key].append((event["sequence"], result))
         elif mode == "reuse":
             counts["reuse_notices"] += int(first_notice)
@@ -83,7 +91,7 @@ def scan(events):
                 paired.add(key)
                 break
     return {"evidence": "journal notice leads; verify against trusted worker records",
-            **counts, "leads": leads}
+            **counts, "full_check_reasons": list(full_check_reasons.values()), "leads": leads}
 
 
 def main():
