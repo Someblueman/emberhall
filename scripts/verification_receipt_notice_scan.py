@@ -42,7 +42,8 @@ def window_events(after, through, fetch):
         after = end
 
 
-def scan(events):
+def scan(events, *, report_after=0):
+    """Use earlier events as context and report activity after report_after."""
     full = defaultdict(list)
     seen = set()
     paired = set()
@@ -62,6 +63,8 @@ def scan(events):
         run = result.get("run") if isinstance(result, dict) else None
         if not isinstance(run, str):
             continue
+        sequence = event["sequence"]
+        in_window = sequence > report_after
         encoded = json.dumps(result, sort_keys=True)
         first_notice = encoded not in seen
         seen.add(encoded)
@@ -74,29 +77,31 @@ def scan(events):
         if not isinstance(digest, str):
             commands = result.get("test_commands")
             exit_code = result.get("test_exit")
-            if (first_notice and result.get("status") in ("reviewed", "integrated")
+            if (in_window and first_notice and result.get("status") in ("reviewed", "integrated")
                     and type(exit_code) is int and exit_code == 0
                     and isinstance(commands, list) and commands):
                 if unsealed["count"] == 0:
-                    unsealed["first_sequence"] = event["sequence"]
+                    unsealed["first_sequence"] = sequence
                 unsealed["count"] += 1
             continue
         key = run, digest
         if mode is None or mode in ("full", "full-check"):
             if not first_notice:
                 continue
-            counts["full_notices"] += 1
-            note = proof.get("note")
-            reason = note.strip() if isinstance(note, str) and note.strip() else None
-            summary = full_check_reasons.setdefault(
-                reason, {"reason": reason, "count": 0, "first_sequence": event["sequence"]})
-            summary["count"] += 1
+            if in_window:
+                counts["full_notices"] += 1
+                note = proof.get("note")
+                reason = note.strip() if isinstance(note, str) and note.strip() else None
+                summary = full_check_reasons.setdefault(
+                    reason, {"reason": reason, "count": 0, "first_sequence": sequence})
+                summary["count"] += 1
             if result.get("status") == "reviewed":
-                full[key].append((event["sequence"], result))
+                full[key].append((sequence, result))
                 if result.get("test_exit") == 0:
-                    pending[run] = {"run": run, "full_sequence": event["sequence"]}
+                    pending[run] = {"run": run, "full_sequence": sequence}
         elif mode == "reuse":
-            counts["reuse_notices"] += int(first_notice)
+            if in_window and first_notice:
+                counts["reuse_notices"] += 1
             if key in paired:
                 continue
             for full_sequence, prior in reversed(full.get(key, ())):
@@ -104,8 +109,9 @@ def scan(events):
                     compare(prior, result)
                 except ValueError:
                     continue
-                leads.append({"run": run, "full_sequence": full_sequence,
-                              "reuse_sequence": event["sequence"]})
+                if in_window:
+                    leads.append({"run": run, "full_sequence": full_sequence,
+                                  "reuse_sequence": sequence})
                 if pending.get(run, {}).get("full_sequence") == full_sequence:
                     pending.pop(run)
                 paired.add(key)
@@ -121,13 +127,21 @@ def main():
     parser.add_argument("--as", dest="resident", required=True)
     parser.add_argument("--after", type=int, required=True, help="exclusive lower sequence")
     parser.add_argument("--through", type=int, required=True, help="inclusive upper sequence")
+    parser.add_argument("--context-after", type=int,
+                        help="start reading after this earlier sequence to find prior full reviews")
     args = parser.parse_args()
+    read_after = args.after if args.context_after is None else args.context_after
+    if not 0 <= read_after <= args.after < args.through:
+        parser.error("expected 0 <= context-after <= after < through")
     try:
-        report = scan(window_events(args.after, args.through,
-                                    lambda after: read_page(args.resident, after)))
+        events = window_events(read_after, args.through, lambda after: read_page(args.resident, after))
+        report = scan(events, report_after=args.after)
     except (ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"journal scan failed: {error}\n")
-    print(json.dumps({"after": args.after, "through": args.through, **report}, indent=2))
+    bounds = {"after": args.after, "through": args.through}
+    if args.context_after is not None:
+        bounds["context_after"] = read_after
+    print(json.dumps({**bounds, **report}, indent=2))
 
 
 if __name__ == "__main__":

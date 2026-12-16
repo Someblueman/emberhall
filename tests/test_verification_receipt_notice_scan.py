@@ -61,6 +61,28 @@ class VerificationNoticeScanTests(unittest.TestCase):
             {"run": "trial", "full_sequence": 100, "reuse_sequence": 102},
         ])
 
+        split = scan(window_events(99, 102, pages.__getitem__), report_after=101)
+        self.assertEqual(split["leads"], later["leads"])
+        self.assertEqual(split["full_notices"], 0)
+        self.assertEqual(split["full_check_reasons"], [])
+        self.assertEqual(split["reuse_notices"], 1)
+        self.assertEqual(split["pending_review_leads"], [])
+
+    def test_context_tracks_pending_but_does_not_report_historical_activity(self):
+        unsealed = dict(self.full, run="unsealed")
+        del unsealed["verification"]
+        pending = dict(self.full, run="pending")
+        report = scan([
+            notice(1, self.full), notice(2, self.reuse), notice(3, unsealed), notice(4, pending),
+            notice(5, self.full), notice(6, self.reuse), notice(7, unsealed),
+        ], report_after=4)
+
+        self.assertEqual(report["full_notices"], 0)
+        self.assertEqual(report["reuse_notices"], 0)
+        self.assertEqual(report["unsealed_passing_notices"], {"count": 0, "first_sequence": None})
+        self.assertEqual(report["leads"], [])
+        self.assertEqual(report["pending_review_leads"], [{"run": "pending", "full_sequence": 4}])
+
     def test_reasons_count_distinct_full_notices_with_first_sequence(self):
         fallback = deepcopy(self.full)
         fallback["verification"]["note"] = "saved verification receipt is missing or unreadable"
