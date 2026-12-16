@@ -224,6 +224,13 @@ def traced(name, *, batch=False):
             finally:
                 try:
                     trace = owner._service_trace
+                    timing = getattr(owner, '_coordinator_timing', None)
+                    if trace is not None and timing is not None:
+                        timing.observe(trace)
+                except Exception:
+                    pass
+                try:
+                    trace = owner._service_trace
                     slot = getattr(owner, '_service_trace_slot', 0)
                     owner._service_trace_slot = (slot + 1) % SLOTS
                     if trace is not None:

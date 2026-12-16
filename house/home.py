@@ -22,7 +22,7 @@ import time
 import uuid
 
 from . import building, daughter_policy, home_work, inbox, mailbox, mailbox_jobs, project_work, providers, staffing, work_metrics
-from . import run_transcripts, service_trace
+from . import coordinator_timing, run_transcripts, service_trace
 from .life import (CONTROLLER, NOTES, SLIM_DOOR_WITNESS, waiting_notes, PROBE_SECONDS, latest_run, lived, model_available, open_models, provider_available, requested,
                    quota_rest, return_eligible, unknown_rest, validate_candidate_wake, workload)
 from .record import Record
@@ -1868,6 +1868,7 @@ class Coordinator:
         self._service_trace_runtime_sha256, self._service_trace_runtime_binding = (
             service_trace.runtime_identity(self.runtime, watch_recovery.RUNTIME)
         )
+        self._coordinator_timing = coordinator_timing.Timing()
         if min(inactivity_seconds, poll_seconds) <= 0:
             raise ValueError("coordinator intervals must be positive")
         self.private = record.common / "house-home"
@@ -3456,8 +3457,23 @@ class Coordinator:
         self.record_sweep_worker = worker
         return True
 
-    @service_trace.traced("tick", batch=True)
     def tick(self, *, start: bool = True, poll: bool = True) -> dict:
+        result = self._tick(start=start, poll=poll)
+        try:
+            timing = self._coordinator_timing
+            due = timing.due()
+            if due is not None:
+                request, text = due
+                if request not in self.record.read_state()["receipts"]:
+                    self.record.append("say", CONTROLLER, {"text": text}, request)
+                timing.pending = None
+        except Exception:
+            # Timing is best effort. Keep a due payload for the next tick.
+            pass
+        return result
+
+    @service_trace.traced("tick", batch=True)
+    def _tick(self, *, start: bool, poll: bool) -> dict:
         daughter = getattr(self, "daughter", None)
         ended = service_trace.call(self, "reap", self.reap)
         service_trace.call(self, "help", self.resolve_completed_help)

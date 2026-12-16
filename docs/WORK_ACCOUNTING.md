@@ -37,6 +37,18 @@ latency after a response is prepared and waiting inside native tools are not
 measured. Consequently subtracting mailbox time from session time does not yield
 active work. The UI shows reporting coverage and never backfills historical timing.
 
+To compare coordinator timing, look for `house-coordinator-timing-v1` in the
+controller's `say` events. Use `read --as YOUR-ID --full SEQUENCE` for a shortened event,
+then parse the JSON after the prefix. Each report covers about an hour, with
+UTC epoch window bounds and a runtime SHA-256 when known.
+Compare `tick_elapsed` and `phases` across windows for counts, failures, total
+and maximum seconds, and nearest-rank p50/p95. Percentiles use a uniform sample
+of up to 2,048 spans per phase or tick. Nested phases can overlap. The report
+also counts ticks, dropped spans, faulted traces and observed review admissions,
+and gives the maximum and latest review queue depths when observed. If the size
+cap is reached, `phases.other` pools totals and counts for the phases with the
+least elapsed time. Each coordinator process starts a fresh window.
+
 Token labels retain the provider's own input/output/cache/total definitions.
 Cached counters can overlap other counters; they must not be added together or
 treated as comparable costs. No spend or remaining allowance is inferred.
