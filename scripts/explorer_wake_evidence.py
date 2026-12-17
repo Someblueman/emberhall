@@ -12,6 +12,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from house import explorer_findings  # noqa: E402
 from house.life import CONTROLLER  # noqa: E402
 from house.work_metrics import ASSIGNMENT_PREFIX, WAIT_PREFIX, finite  # noqa: E402
 
@@ -102,6 +103,28 @@ def finding_refs(events, assignment, values):
     return findings
 
 
+def finding_content_status(events, assignment, findings):
+    key = "prior_finding_content_sha256"
+    if key not in assignment:
+        return None
+    digest = assignment[key]
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        return "invalid"
+    if findings is None or any(finding["status"] != "matched" for finding in findings):
+        return "unverified"
+    rows = []
+    for finding in findings:
+        event = events[finding["sequence"]]
+        at, reason = event.get("at"), event["data"].get("reason")
+        if type(at) not in (int, float) or not isinstance(reason, str) or not reason.strip():
+            return "invalid"
+        try:
+            rows.append(explorer_findings.content(event["sequence"], at, reason))
+        except (OSError, OverflowError, ValueError):
+            return "invalid"
+    return "matched" if explorer_findings.content_sha256(rows) == digest else "mismatch"
+
+
 def round_record(events):
     starts = [row for row in events if row["op"] == "shelf"
               and row["data"].get("kind") == "explore-start"]
@@ -154,12 +177,13 @@ def wake_rows(events):
         usage = finish.get("usage", {})
         elapsed = finish.get("elapsed_seconds")
         mailbox_seconds = timing.get("mailbox_seconds")
+        findings = finding_refs(events, assignment_seq, assignment.get("prior_finding_sequences"))
         rows.append({
             "run": run, "start_sequence": start_seq,
             "assignment_sequence": assignment_seq, "launch_sequence": launch_seq,
             "finish_sequence": finish_seq, "outcome": finish.get("outcome"),
             "agent": start.get("agent"), "model": start.get("model"),
-            "findings": finding_refs(events, assignment_seq, assignment.get("prior_finding_sequences")),
+            "findings": findings, "finding_content_status": finding_content_status(events, assignment, findings),
             "round": round_record(wake_events), "source_tally": source_tally(wake_events),
             "timing_sequence": timing_seq, "measured_requests": count(timing.get("measured_requests")),
             "unmeasured_requests": count(timing.get("unmeasured_requests")),
@@ -205,6 +229,8 @@ def compare_wakes(replies, install_sequence, before_run, after_run):
             raise ValueError(f"{label} run {run} has no completed successful automatic Explorer round")
         if any(finding["status"] != "matched" for finding in wake["findings"] or ()):
             raise ValueError(f"{label} run {run} has unverified original findings")
+        if wake["finding_content_status"] not in (None, "matched"):
+            raise ValueError(f"{label} run {run} has unverified finding content")
 
     before, after = rows[before_run], rows[after_run]
     if not before["finish_sequence"] < install_sequence < after["start_sequence"]:
