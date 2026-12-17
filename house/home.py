@@ -6,6 +6,7 @@ from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import errno
 import fcntl
 import hashlib
 import json
@@ -1875,6 +1876,7 @@ def deep_prompt(state: dict, assigned: dict, *, slim: bool = False) -> str:
 
 PUBLISH_CHECK_SECONDS = 5
 HOUSEKEEPING_SECONDS = 600
+REVIEW_COPY_STORAGE_RETRY_SECONDS = 300
 ACTION_POLL_SECONDS = 2
 LIGHT_MAILBOX_INTERVAL = 2
 
@@ -1928,6 +1930,7 @@ class Coordinator:
         self.next_poll = 0.0
         self.next_publish_check = 0.0
         self.next_housekeeping = 0.0
+        self._review_copy_retry_at: dict[str, float] = {}
         self.record_sweep_worker: Thread | None = None
         self.next_action_poll = 0.0
         self.next_light_mailbox = 0.0
@@ -2054,15 +2057,19 @@ class Coordinator:
         """Attempt at most one newly eligible recovery per housekeeping pass."""
         for failure in sorted(self.private.glob("*/preservation-error.json")):
             folder = failure.parent
+            run = folder.name
             saved = folder / "preservation.json"
             refusal = folder / "contribution-recovery-refused.json"
             if (not saved.is_file() or os.path.lexists(folder / "contribution.json")
                     or os.path.lexists(folder / "integration.json")):
+                self._review_copy_retry_at.pop(run, None)
                 continue
+            if time.monotonic() < self._review_copy_retry_at.get(run, 0):
+                continue
+            self._review_copy_retry_at.pop(run, None)
             evidence_id = hashlib.sha256(saved.read_bytes()).hexdigest()
             if refusal.exists() and json.loads(refusal.read_text()).get("evidence") == evidence_id:
                 continue
-            run = folder.name
             with ((folder / "decision.lock").open("a+b") as decision,
                   (self.private / "integration.lock").open("a+b") as integration):
                 try:
@@ -2080,6 +2087,10 @@ class Coordinator:
                         wide_reports=providers.routes_changed(state),
                         private_review_notes=providers.review_loop_changed(state) and item["mode"] == "review")
                 except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+                    if isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT):
+                        # Recording a refusal may also fail when storage is full.
+                        self._review_copy_retry_at[run] = time.monotonic() + REVIEW_COPY_STORAGE_RETRY_SECONDS
+                        return
                     reason = str(error)[:350] if isinstance(error, ValueError) else type(error).__name__
                     write_private(refusal, {"evidence": evidence_id, "reason": reason})
                 return

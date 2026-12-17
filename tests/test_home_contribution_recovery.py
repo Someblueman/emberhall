@@ -1,4 +1,5 @@
 """Recovery from the controller's saved-rescue and failed-save records."""
+import errno
 import hashlib
 import json
 from time import monotonic
@@ -6,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from house import home_work
-from house.home import Coordinator, write_private
+from house.home import Coordinator, REVIEW_COPY_STORAGE_RETRY_SECONDS, write_private
 from house.integrate import inspect_contribution, source
 from tests.support import HouseCase
 
@@ -21,6 +22,7 @@ class MissingReviewCopyTests(HouseCase):
             "-c", "commit.gpgsign=false", "commit", "-m", "Base")
         self.base = git(self.repo, "rev-parse", "HEAD")
         self.private = self.record.common / "house-home"
+        self.coordinator = SimpleNamespace(private=self.private, record=self.record, _review_copy_retry_at={})
         self.run = "stopped"
         self.folder = self.private / self.run
         self.folder.mkdir(parents=True)
@@ -57,10 +59,9 @@ class MissingReviewCopyTests(HouseCase):
                 inspect_contribution(self.record, self.run, "reviewer")
             baseline = monotonic() - start
             start = monotonic()
-            coordinator = SimpleNamespace(private=self.private, record=self.record)
             with (patch.object(self.record, "read", return_value=(self.state, self.events, "")),
                   patch.object(home_work.time, "time", return_value=123_456)):
-                Coordinator.recover_missing_review_copy(coordinator)
+                Coordinator.recover_missing_review_copy(self.coordinator)
             report = inspect_contribution(self.record, self.run, "reviewer")
             elapsed = monotonic() - start
             with self.assertRaisesRegex(ValueError, "different, awake"):
@@ -92,14 +93,44 @@ class MissingReviewCopyTests(HouseCase):
 
     def test_housekeeping_records_refusal_once_for_saved_evidence(self):
         self.changed.write_text("different\n")
-        coordinator = SimpleNamespace(private=self.private, record=self.record)
         with patch.object(self.record, "read", return_value=(self.state, self.events, "")) as read:
-            Coordinator.recover_missing_review_copy(coordinator)
-            Coordinator.recover_missing_review_copy(coordinator)
+            Coordinator.recover_missing_review_copy(self.coordinator)
+            Coordinator.recover_missing_review_copy(self.coordinator)
         read.assert_called_once()
         refusal = json.loads((self.folder / "contribution-recovery-refused.json").read_text())
         self.assertIn("differs from the saved rescue", refusal["reason"])
         self.assertFalse(self.report.exists())
+
+    def test_housekeeping_retries_after_recovery_report_runs_out_of_space(self):
+        write = home_work.write_contribution
+
+        def storage_full(path, body):
+            if path == self.report:
+                raise OSError(errno.ENOSPC, "injected storage exhaustion")
+            write(path, body)
+
+        with (patch.object(self.record, "read", return_value=(self.state, self.events, "")) as read,
+              patch("house.home.time.monotonic", return_value=1000) as clock):
+            with patch.object(home_work, "write_contribution", side_effect=storage_full):
+                Coordinator.recover_missing_review_copy(self.coordinator)
+            commit = home_work.git(self.room, "rev-parse", "HEAD")
+            self.assertNotEqual(commit, self.base)
+            self.assertFalse(self.report.exists())
+            self.assertFalse((self.folder / "contribution-recovery-refused.json").exists())
+
+            clock.return_value += REVIEW_COPY_STORAGE_RETRY_SECONDS - 1
+            Coordinator.recover_missing_review_copy(self.coordinator)
+            read.assert_called_once()
+            self.assertFalse(self.report.exists())
+
+            clock.return_value += 1
+            Coordinator.recover_missing_review_copy(self.coordinator)
+            self.assertEqual(read.call_count, 2)
+
+        self.assertEqual(json.loads(self.report.read_text())["commit"], commit)
+        with patch.object(self.record, "read_state", return_value=self.state):
+            inspection = inspect_contribution(self.record, self.run, "reviewer")
+        self.assertEqual(inspection["status"], "inspection")
 
     def test_wrong_base(self):
         self.item["source_head"] = "0" * 40
