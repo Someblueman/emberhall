@@ -66,8 +66,8 @@ class EventFreeReceiptLookupTests(HouseCase):
         self.assertIsNone(empty_event)
 
     def test_read_receipt_uses_sealed_checkpoint_on_cold_start(self):
-        _setup_private_key(self.record.common)
         self.record.append("say", "alice", {"text": "Pre-checkpoint"}, "pre-req")
+        _setup_private_key(self.record.common)
         Record(self.repo).read_state()  # writes sealed checkpoint
         self.record.append("say", "alice", {"text": "Tail event"}, "tail-req")
         expected_state, expected_events, _ = Record(self.repo, checkpoint_dir=None).read()

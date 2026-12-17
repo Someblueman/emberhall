@@ -84,7 +84,8 @@ class RecordCheckpointActivationTests(unittest.TestCase):
         self.assertFalse((self.record.common / "house-home").exists())
 
         private = _setup_private_key(self.record.common)
-        self.record.append("say", "alice", {"text": "Key now present"})
+        writer = Record(self.repo, checkpoint_dir=None)
+        writer.append("say", "alice", {"text": "Key now present"})
         warm.read_state()
         self.assertTrue((private / record_checkpoint.CHECKPOINT_NAME).is_file())
 

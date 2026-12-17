@@ -83,6 +83,34 @@ class SealedJournalCheckpointTests(HouseCase):
             self.assertEqual(ckpt_rec.read_state(), expected)
         save.assert_not_called()
 
+    def test_recent_checkpoint_skips_save_until_the_interval_elapses(self):
+        first = Record(self.repo, checkpoint_dir=self.ckpt_dir)
+        first.read_state()
+        ckpt_path = self.ckpt_dir / record_checkpoint.CHECKPOINT_NAME
+        written = ckpt_path.lstat().st_mtime
+        interval = record_module.CHECKPOINT_SAVE_SECONDS
+
+        self.record.append("say", "alice", {"text": "Recent tail"})
+        expected_state, _, _ = self.fresh_full()
+        second = Record(self.repo, checkpoint_dir=self.ckpt_dir)
+        with (
+            patch("house.record.time.time", return_value=written + interval - 1),
+            patch.object(record_checkpoint, "save_checkpoint", wraps=record_checkpoint.save_checkpoint) as save,
+            patch("house.record.apply_event", wraps=record_module.apply_event) as applied,
+        ):
+            self.assertEqual(second.read_state(), expected_state)
+        save.assert_not_called()
+        self.assertEqual(applied.call_count, 1)
+
+        self.record.append("say", "alice", {"text": "Later tail"})
+        expected_state, _, _ = self.fresh_full()
+        with (
+            patch("house.record.time.time", return_value=written + interval),
+            patch.object(record_checkpoint, "save_checkpoint", wraps=record_checkpoint.save_checkpoint) as save,
+        ):
+            self.assertEqual(second.read_state(), expected_state)
+        save.assert_called_once()
+
     def test_cold_start_loads_checkpoint_and_replays_only_tail_commits(self):
         # First cold run builds and seals the checkpoint.
         first = Record(self.repo, checkpoint_dir=self.ckpt_dir)
@@ -97,7 +125,10 @@ class SealedJournalCheckpointTests(HouseCase):
 
         # Brand-new process/Record should load checkpoint and replay ONLY the 3 tail commits.
         second = Record(self.repo, checkpoint_dir=self.ckpt_dir)
-        with patch("house.record.apply_event", wraps=record_module.apply_event) as apply_mock:
+        with (
+            patch.object(record_module, "CHECKPOINT_SAVE_SECONDS", 0),
+            patch("house.record.apply_event", wraps=record_module.apply_event) as apply_mock,
+        ):
             state = second.read_state()
         self.assertEqual(apply_mock.call_count, 3)
         self.assertEqual(state, expected_state)
@@ -216,8 +247,13 @@ class SealedJournalCheckpointTests(HouseCase):
     def test_changed_reducer_source_digest_invalidates_checkpoint(self):
         Record(self.repo, checkpoint_dir=self.ckpt_dir).read_state()
         expected_state, expected_events, _ = self.fresh_full()
+        ckpt_path = self.ckpt_dir / record_checkpoint.CHECKPOINT_NAME
+        written = ckpt_path.lstat().st_mtime
 
-        with patch("house.record_checkpoint.reducer_source_sha256", return_value="b" * 64):
+        with (
+            patch("house.record.time.time", return_value=written + 1),
+            patch("house.record_checkpoint.reducer_source_sha256", return_value="b" * 64),
+        ):
             fresh = Record(self.repo, checkpoint_dir=self.ckpt_dir)
             with patch("house.record.apply_event", wraps=record_module.apply_event) as apply_mock:
                 state = fresh.read_state()
@@ -293,7 +329,8 @@ import house
 from house import record as record_module
 from house.record import Record
 rec = Record(sys.argv[2], checkpoint_dir=sys.argv[3])
-with patch("house.record.apply_event", wraps=record_module.apply_event) as apply_mock:
+with (patch.object(record_module, "CHECKPOINT_SAVE_SECONDS", 0),
+      patch("house.record.apply_event", wraps=record_module.apply_event) as apply_mock):
     state = rec.read_state()
 print(json.dumps({
     "house_file": house.__file__,

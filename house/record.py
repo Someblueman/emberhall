@@ -25,6 +25,7 @@ ANCHOR = "refs/house/foundation"
 ZERO = "0" * 40
 VERIFY_BATCH = 512
 DEFAULT_CHECKPOINT_SUBDIR = "house-home"
+CHECKPOINT_SAVE_SECONDS = 300
 _AUTO_CHECKPOINT = object()
 _COMMIT_ENV_KEYS = ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL",
                     "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL")
@@ -329,7 +330,7 @@ class Record:
         return self._verify_for_worker(verify, extension_only=False)
 
     def read_state(self) -> dict:
-        """Perform a verified event-free state read, copying only the state a caller uses."""
+        """Return an isolated copy of the verified journal state."""
         if self._uses_legacy_read_hook():
             state, _, _ = self._verified_read()
         else:
@@ -573,9 +574,21 @@ class Record:
         folder = self._active_checkpoint_dir()
         if folder is None or not commits:
             return
+        checkpoint = folder / record_checkpoint.CHECKPOINT_NAME
         try:
+            info = checkpoint.lstat()
+        except OSError:
+            info = None
+        try:
+            reducer_sha256 = None
+            if info is not None and time.time() - info.st_mtime < CHECKPOINT_SAVE_SECONDS:
+                saved_digest = record_checkpoint.read_checkpoint_reducer_sha256(checkpoint)
+                if saved_digest is not None:
+                    reducer_sha256 = record_checkpoint.reducer_source_sha256()
+                    if saved_digest == reducer_sha256:
+                        return
             record_checkpoint.save_checkpoint(
-                folder, anchor, commits[-1], len(commits), state
+                folder, anchor, commits[-1], len(commits), state, reducer_sha256=reducer_sha256
             )
         except (OSError, ValueError, TypeError, KeyError, RuntimeError, ImportError, zipfile.BadZipFile):
             # The checkpoint is optional. The verified Git state is still usable.
@@ -588,12 +601,12 @@ class Record:
                 and commits[:len(previous)] == previous)
 
     def _verified_state(self, *, extension_only: bool = False) -> tuple[dict, list[str], str]:
-        """Internal borrowed event-free state replay; public readers must copy before returning it.
+        """Internal borrowed state replay; public readers must copy before returning it.
 
-        Uses an in-memory state extension when available, otherwise loads a sealed
-        on-disk checkpoint (when checkpoint_dir is configured) and verifies only
-        tail commits. Any missing, tampered, unreadable, or code-changed checkpoint
-        falls back cleanly to full replay from refs/house/foundation.
+        Extends an in-memory replay, including its event list if retained. Otherwise
+        loads a sealed on-disk checkpoint when configured and verifies only tail
+        commits without retaining events. An unusable checkpoint falls back to
+        full replay from refs/house/foundation.
         """
         head, anchor, commits = self._load_chain()
         kept = getattr(self, "_replay", None)
@@ -614,9 +627,11 @@ class Record:
                 done, state = loaded
             else:
                 done, state = 0, None
-        state = self._replay_state_from(commits, done, state)
-        retained_events = kept_events if done == len(commits) else None
-        self._replay = {"commits": commits, "state": state, "events": retained_events}
+        if kept_events is None:
+            state = self._replay_state_from(commits, done, state)
+        else:
+            state, kept_events = self._replay_from(commits, done, state, kept_events)
+        self._replay = {"commits": commits, "state": state, "events": kept_events}
         if done < len(commits):
             self._maybe_save_checkpoint(anchor, commits, state)
         return state, commits, head
