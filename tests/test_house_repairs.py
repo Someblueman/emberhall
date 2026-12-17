@@ -1,5 +1,6 @@
 """The 26 November repairs on disposable journal projections and inert runs."""
 import copy
+import time
 import unittest
 from unittest.mock import patch
 
@@ -339,6 +340,133 @@ class RepairFocusTests(unittest.TestCase):
             self.assertNotIn("HOUSE REPAIRS", prompt)
             self.assertNotIn("HOUSE FOCUS", prompt)
         self.assertEqual({}, fixture.coordinator.focus_record())
+
+
+class ImproveBackoffTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture = test_home.HomeTests()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        self.coordinator = self.fixture.coordinator
+        self.record = self.fixture.record
+        self.now = time.monotonic()
+        clock = self.enterContext(patch.object(home, "time", wraps=time))
+        clock.monotonic.side_effect = lambda: self.now
+        self.enterContext(patch.object(shelf, "repairs_since", return_value=1))
+        self.enterContext(patch.object(shelf, "house_work_matters", return_value=True))
+        self.enterContext(patch.object(home, "group_stopped", return_value=True))
+
+    def start_one(self):
+        started = self.coordinator.tick(poll=False)["started"]
+        self.assertEqual(1, len(started))
+        return started[0]
+
+    def start_improve(self):
+        run = self.start_one()
+        self.assertEqual(run, self.coordinator.focus_record()["run"])
+        self.assertEqual("improve", self.coordinator.focus_record()["focus"])
+        return run
+
+    def finish(self, run):
+        self.coordinator.running[run].process.wait(timeout=15)
+        self.assertEqual([run], self.coordinator.reap())
+
+    def run_item(self, run):
+        return self.record.read_state()["life"]["runs"][run]
+
+    def assert_backing_off(self):
+        self.assertIsNone(self.coordinator.home_focus(self.record.read_state()))
+        self.assertEqual([], self.coordinator.tick(poll=False)["started"])
+
+    def back_off(self):
+        for _ in range(3):
+            run = self.start_improve()
+            self.finish(run)
+        self.assert_backing_off()
+        return run
+
+    def test_empty_improve_gap_doubles_and_caps_from_last_start(self):
+        for index in range(3):
+            started_at = self.now
+            run = self.start_improve()
+            if index == 0:
+                self.fixture.task()  # Another resident's action does not count.
+            self.now += 60
+            self.finish(run)
+        for gap in (300, 600, 1200, 1800, 1800):
+            with self.subTest(gap=gap):
+                self.now = started_at + gap - 1
+                self.assert_backing_off()
+                self.now += 1
+                started_at = self.now
+                run = self.start_improve()
+                self.now += 60
+                self.finish(run)
+
+    def test_action_by_improve_resident_resets_the_streak(self):
+        self.back_off()
+        self.now += 300
+        run = self.start_improve()
+        resident = self.run_item(run)["resident"]
+        self.record.append("arrive", resident, {"name": "Builder"})
+        self.record.append("task", resident, {"task": "next", "title": "Next", "description": "Bounded repair"})
+        self.finish(run)
+        self.finish(self.start_improve())
+
+    def test_ready_task_starts_and_resets_the_streak(self):
+        self.back_off()
+        self.record.append("task", "alice", {"task": "next", "title": "Next", "description": "Bounded repair",
+                                             "ready": True})
+        run = self.start_one()
+        self.assertTrue(self.run_item(run)["backlog"])
+        self.assertEqual(0, self.coordinator._empty_improve_runs)
+        self.finish(run)
+        self.assertEqual(0, self.coordinator._empty_improve_runs)
+
+    def test_review_starts_during_backoff(self):
+        source = self.back_off()
+        self.enterContext(patch("house.source_delivery.enabled", return_value=True))
+        self.enterContext(patch("house.source_delivery.queue_review"))
+        self.record.append("life", "alice", {"kind": "help", "request": "review", "reason": "Review the change",
+                                             "review_run": source})
+        run = self.start_one()
+        self.assertEqual("review", self.run_item(run)["help_request"])
+        self.assertEqual("review", self.run_item(run)["mode"])
+        self.finish(run)
+        self.assertEqual(3, self.coordinator._empty_improve_runs)
+
+    def test_help_starts_during_backoff_and_action_resets_the_streak(self):
+        self.back_off()
+        self.record.append("life", "alice", {"kind": "help", "request": "work", "reason": "Investigate the repair"})
+        run = self.start_one()
+        self.assertEqual("work", self.run_item(run)["help_request"])
+        resident = self.run_item(run)["resident"]
+        self.record.append("arrive", resident, {"name": "Helper"})
+        self.record.append("sleep", resident, {"through": 0, "note": "Investigation handed off"})
+        self.finish(run)
+        self.finish(self.start_improve())
+
+    def test_explorer_starts_during_backoff(self):
+        self.back_off()
+
+        def demand(state, at):
+            runs = state["life"]["runs"].values()
+            return None if any("explore_generation" in run for run in runs) else 0
+
+        self.enterContext(patch.object(shelf, "house_research", return_value=True))
+        self.enterContext(patch("house.life.explorer_demand", demand))
+        run = self.start_one()
+        self.assertEqual(0, self.run_item(run)["explore_generation"])
+        self.finish(run)
+        self.assert_backing_off()
+
+    def test_due_council_starts_during_backoff(self):
+        self.back_off()
+        with patch.object(providers, "council_turn_changed", return_value=True):
+            run = self.start_one()
+            self.assertEqual(run, self.coordinator.focus_record()["council"]["run"])
+        self.finish(run)
+        self.assert_backing_off()
 
 
 class HouseResearchTests(RepairJournalTests):
