@@ -582,10 +582,10 @@ class Record:
         try:
             reducer_sha256 = None
             if info is not None and time.time() - info.st_mtime < CHECKPOINT_SAVE_SECONDS:
-                saved_digest = record_checkpoint.read_checkpoint_reducer_sha256(checkpoint)
-                if saved_digest is not None:
+                header = record_checkpoint.read_checkpoint_header(checkpoint)
+                if header is not None and self._checkpoint_on_chain(header, anchor, commits):
                     reducer_sha256 = record_checkpoint.reducer_source_sha256()
-                    if saved_digest == reducer_sha256:
+                    if header["reducer_sha256"] == reducer_sha256:
                         return
             record_checkpoint.save_checkpoint(
                 folder, anchor, commits[-1], len(commits), state, reducer_sha256=reducer_sha256
@@ -593,6 +593,13 @@ class Record:
         except (OSError, ValueError, TypeError, KeyError, RuntimeError, ImportError, zipfile.BadZipFile):
             # The checkpoint is optional. The verified Git state is still usable.
             pass
+
+    @staticmethod
+    def _checkpoint_on_chain(header: dict, anchor: str, commits: list[str]) -> bool:
+        """Only a recent checkpoint of this journal's own first-parent history may defer a save."""
+        sequence = header.get("sequence")
+        return (header.get("anchor") == anchor and type(sequence) is int
+                and 0 < sequence <= len(commits) and commits[sequence - 1] == header.get("commit"))
 
     @staticmethod
     def _extends_replay(kept: dict, commits: list[str]) -> bool:
@@ -630,7 +637,8 @@ class Record:
         if kept_events is None:
             state = self._replay_state_from(commits, done, state)
         else:
-            state, kept_events = self._replay_from(commits, done, state, kept_events)
+            # Extend a copy: a reader still copying the previous list must not see it grow.
+            state, kept_events = self._replay_from(commits, done, state, list(kept_events))
         self._replay = {"commits": commits, "state": state, "events": kept_events}
         if done < len(commits):
             self._maybe_save_checkpoint(anchor, commits, state)

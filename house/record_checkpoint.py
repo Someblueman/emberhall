@@ -165,8 +165,8 @@ def read_key(checkpoint_dir: Path | str) -> bytes | None:
     return key if key is not None and len(key) == 32 else None
 
 
-def read_checkpoint_reducer_sha256(path: Path) -> str | None:
-    """Read the header digest for save throttling. Loading still authenticates the envelope."""
+def read_checkpoint_header(path: Path) -> dict | None:
+    """Read the header for save throttling. Loading still authenticates the envelope."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb", buffering=0) as stream:
@@ -186,8 +186,9 @@ def read_checkpoint_reducer_sha256(path: Path) -> str | None:
             return None
         if header.get("version") != FORMAT_VERSION or header.get("codec") != "json":
             return None
-        digest = header.get("reducer_sha256")
-        return digest if _is_hex(digest, 64) else None
+        if not _is_hex(header.get("reducer_sha256"), 64):
+            return None
+        return header
     except _FALLBACK_ERRORS:
         return None
 

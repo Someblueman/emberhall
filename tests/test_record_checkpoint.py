@@ -111,6 +111,23 @@ class SealedJournalCheckpointTests(HouseCase):
             self.assertEqual(second.read_state(), expected_state)
         save.assert_called_once()
 
+    def test_recent_checkpoint_off_this_history_does_not_defer_a_save(self):
+        Record(self.repo, checkpoint_dir=self.ckpt_dir).read_state()
+        ckpt_path = self.ckpt_dir / record_checkpoint.CHECKPOINT_NAME
+        written = ckpt_path.lstat().st_mtime
+        header = record_checkpoint.read_checkpoint_header(ckpt_path)
+        self.assertIsNotNone(header)
+        self.record.append("say", "alice", {"text": "Tail"})
+        expected_state, _, _ = self.fresh_full()
+        foreign = dict(header, commit="f" * 40)
+        with (
+            patch("house.record.time.time", return_value=written + 1),
+            patch.object(record_checkpoint, "read_checkpoint_header", return_value=foreign),
+            patch.object(record_checkpoint, "save_checkpoint", wraps=record_checkpoint.save_checkpoint) as save,
+        ):
+            self.assertEqual(Record(self.repo, checkpoint_dir=self.ckpt_dir).read_state(), expected_state)
+        save.assert_called_once()
+
     def test_cold_start_loads_checkpoint_and_replays_only_tail_commits(self):
         # First cold run builds and seals the checkpoint.
         first = Record(self.repo, checkpoint_dir=self.ckpt_dir)
@@ -439,6 +456,10 @@ print(json.dumps({
                 self.assertEqual(state, expected_state)
 
     def test_rewound_or_diverged_journal_falls_back_to_full_replay(self):
+        # Every read saves here, so the checkpoint really sits on the abandoned branch.
+        interval = patch.object(record_module, "CHECKPOINT_SAVE_SECONDS", 0)
+        interval.start()
+        self.addCleanup(interval.stop)
         before_state, before_events, before_head = self.fresh_full()
         self.record.append("say", "alice", {"text": "Later"}, request="req-later")
         Record(self.repo, checkpoint_dir=self.ckpt_dir).read_state()
