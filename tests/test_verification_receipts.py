@@ -77,6 +77,18 @@ class VerificationReceiptTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("candidate_tree", why)
 
+    def test_stale_base_falls_back_to_full_check(self):
+        receipt = self.sealed()
+        ok, why = verify(receipt, **self.kwargs(base="e" * 40))
+        self.assertFalse(ok)
+        self.assertIn("base", why)
+
+    def test_mismatched_contribution_falls_back_to_full_check(self):
+        receipt = self.sealed()
+        ok, why = verify(receipt, **self.kwargs(contribution="e" * 40))
+        self.assertFalse(ok)
+        self.assertIn("contribution", why)
+
     def test_command_mismatch_falls_back_to_full_check(self):
         receipt = self.sealed()
         changed = [list(COMMANDS[0]), ["python3", "-c", "print(1)"]]
