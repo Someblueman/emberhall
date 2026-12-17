@@ -177,6 +177,15 @@ for ordinary publication, continue that review and choose a different control.
 Capture both trusted results and wait for the review's recorded completion
 before comparing whole-review costs.
 
+The [combined receipt scan](../../scripts/verification_receipt_notice_scan.py)
+shows `pending_full_repeat_leads` with `--compare-costs`. Give it a window
+starting before the receipt-assisted review and ending at a recent journal
+sequence. Each lead names a passing full test in an observed unfinished
+assignment and points to the recorded receipt-assisted decisions with the
+same route, scope, ordered commands and assignment arrangement. Verify the
+assignment and contribution are still current before requesting a repeat.
+Count savings only after the control publishes and its review finishes.
+
 For a result with `verification.mode` set to `reuse`, compare the two original
 result objects with `python3 scripts/verification_receipt_pair.py full.json reuse.json`.
 The comparator checks the shared binding and reports test command counts and

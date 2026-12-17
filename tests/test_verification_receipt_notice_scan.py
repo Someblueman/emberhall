@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 from house.integrate import FULL_REPEAT_NOTE
 from scripts.verification_receipt_notice_scan import (
-    NOTICE_KIND, PREFIX, scan, scan_with_review_costs, window_events,
+    COMPARISON_KINDS, NOTICE_KIND, PREFIX, scan, scan_with_review_costs, window_events,
 )
 from scripts.verification_review_cohorts import compare as compare_cohorts
 from scripts.verification_review_cost import FILTERS, measure
@@ -131,6 +131,76 @@ class VerificationNoticeScanTests(unittest.TestCase):
         group, = comparison["groups"]
         self.assertEqual(group["receipt_reuse"]["finished"], 1)
         self.assertEqual(group["receipt_reuse"]["tokens"]["input_tokens"]["median"], 870)
+
+    def pending_control_window(self, *, repeat_note="full fallback"):
+        full = dict(self.full, run="pending",
+                    verification=dict(self.full["verification"], review_assignment="review-c"))
+        return self.publication_window(repeat_note=repeat_note) + [
+            review_event(12, "review-c", "run-start", mode="review", agent="codex", model="sol"),
+            checkout_notice(13, full, "5"),
+        ]
+
+    def test_combined_read_identifies_a_matching_pending_control_in_the_same_pages(self):
+        events = self.pending_control_window()
+        events.append(review_event(14, "review-c", "review-expired"))
+        fetch = Mock(return_value={"through": 14, "latest": 14, "kinds": list(COMPARISON_KINDS), "events": events})
+        report = scan_with_review_costs(window_events(0, 13, fetch, COMPARISON_KINDS),
+                                        after=0, through=13, report_after=11)
+        fetch.assert_called_once_with(0)
+        self.assertEqual(report["pending_full_repeat_leads"], [{
+            "run": "pending", "full_sequence": 13, "review_run": "review-c", "review_start_sequence": 12,
+            "route": "codex/sol", "test_scope": "house", "receipt_reuse_decision_sequences": [10],
+        }])
+        self.assertEqual(report["whole_review_comparison"]["groups"][0]["median_deltas_reuse_minus_full_repeat"], {})
+
+    def test_pending_control_requires_checkout_route_scope_and_ordered_commands(self):
+        plan = [["python3", "-m", "unittest", "tests.test_a"], ["python3", "-m", "unittest", "tests.test_b"]]
+        self.full["test_commands"] = self.reuse["test_commands"] = plan
+        for field, value in (("test_scope", "project"), ("test_commands", list(reversed(plan)))):
+            with self.subTest(field=field):
+                events = self.pending_control_window()
+                result = json.loads(events[-1]["data"]["text"].removeprefix(PREFIX))
+                events[-1] = checkout_notice(13, dict(result, **{field: value}), "5")
+                report = scan_with_review_costs(events, after=0, through=13, report_after=0)
+                self.assertEqual(report["pending_full_repeat_leads"], [])
+
+        for field in ("checkout", "route"):
+            with self.subTest(field=field):
+                events = self.pending_control_window()
+                if field == "checkout":
+                    del events[-1]["data"]["verification_test_checkout"]
+                else:
+                    events[-2]["data"]["model"] = "another"
+                report = scan_with_review_costs(events, after=0, through=13, report_after=0)
+                self.assertEqual(report["pending_full_repeat_leads"], [])
+
+    def test_pending_control_excludes_ended_reviews_and_cohorts_with_a_control(self):
+        closing_events = (
+            review_event(14, "review-c", "review-expired"),
+            review_event(14, "review-c", "run-finish", elapsed_seconds=10, usage={}),
+            review_event(14, "another-review", "review-decided", target="pending", outcome="approved"),
+            checkout_notice(14, dict(self.reuse, run="pending", status="integrated", test_commands=[["other"]]), "6"),
+        )
+        for closing in closing_events:
+            with self.subTest(closing=closing["op"], kind=closing["data"].get("kind")):
+                report = scan_with_review_costs(self.pending_control_window() + [closing],
+                                                after=0, through=14, report_after=0)
+                self.assertEqual(report["pending_full_repeat_leads"], [])
+
+        report = scan_with_review_costs(self.pending_control_window(repeat_note=FULL_REPEAT_NOTE),
+                                        after=0, through=13, report_after=0)
+        self.assertEqual(report["pending_full_repeat_leads"], [])
+
+    def test_pending_control_requires_the_full_test_and_publication_in_one_assignment(self):
+        events = [dict(event, sequence=event["sequence"] + 1) for event in self.pending_control_window()]
+        initial = dict(self.full, verification=dict(self.full["verification"], review_assignment="earlier"))
+        events[6] = checkout_notice(8, initial, "3")
+        events.insert(0, review_event(1, "earlier", "run-start", mode="review", agent="codex", model="sol"))
+        report = scan_with_review_costs(events, after=0, through=14, report_after=0)
+        reuse_group = next(group for group in report["whole_review_comparison"]["groups"]
+                           if group["receipt_reuse"]["finished"])
+        self.assertFalse(reuse_group["initial_full_in_publication_review"])
+        self.assertEqual(report["pending_full_repeat_leads"], [])
 
     def test_pair_requires_matching_binding_and_prior_full_review(self):
         mismatch = dict(self.reuse, test_commands=[["other"]])

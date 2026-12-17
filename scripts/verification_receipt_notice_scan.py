@@ -12,6 +12,7 @@ from scripts.verification_review_cost import CLIENT, FILTERS, review_runs
 
 NOTICE_KIND = "say:house-integration-v1"
 PREFIX = "house-integration-v1 "
+COMPARISON_KINDS = (NOTICE_KIND, *FILTERS, "life:review-expired")
 
 
 def read_page(resident, after, kinds=(NOTICE_KIND,)):
@@ -109,7 +110,7 @@ def scan(events, *, report_after=0, include_publication_pairs=False):
                             publication_pairs.append({"full": prior_event, "publication": event})
                         paired_publications.add((run, checkout))
                         break
-        if first_notice and mode != "reuse":
+        if first_notice and (mode != "reuse" or status == "integrated"):
             pending.pop(run, None)
         if not isinstance(digest, str):
             commands = result.get("test_commands")
@@ -163,14 +164,62 @@ def scan(events, *, report_after=0, include_publication_pairs=False):
     return report
 
 
+def pending_full_repeat_leads(pending, notices, runs, groups, *, expired, decided):
+    """Find pending tests that could supply a comparison within this review assignment."""
+    missing_controls = {
+        (group["route"], group["test_scope"], group["test_commands"]):
+        group["decision_sequences"]["receipt_reuse"]
+        for group in groups
+        if group["initial_full_in_publication_review"] and group["receipt_reuse"]["finished"]
+        and not group["full_repeat"]["finished"]
+    }
+    if not pending or not missing_controls:
+        return []
+
+    by_sequence = {event["sequence"]: event for event in notices}
+    by_run = {run["review_run"]: run for run in runs}
+    leads = []
+    for lead in pending:
+        contribution = lead["run"]
+        sequence = lead["full_sequence"]
+        if contribution in decided:
+            continue
+        try:
+            result = evidence_result(by_sequence[sequence])
+            proof, _ = passing_result(result, "pending full review", ("reviewed",))
+        except ValueError:
+            continue
+        assignment = proof.get("review_assignment")
+        if proof.get("mode") != "full" or not isinstance(assignment, str) or assignment in expired:
+            continue
+        review = by_run.get(assignment)
+        if (review is None or review["start"] >= sequence or review["finish"] is not None
+                or review["decision"] is not None):
+            continue
+        plan = tuple(tuple(command) for command in result["test_commands"])
+        receipt_decisions = missing_controls.get((review["route"], result["test_scope"], plan))
+        if receipt_decisions:
+            leads.append({**lead, "review_run": assignment, "review_start_sequence": review["start"],
+                          "route": review["route"], "test_scope": result["test_scope"],
+                          "receipt_reuse_decision_sequences": receipt_decisions})
+    return leads
+
+
 def scan_with_review_costs(events, *, after, through, report_after):
     """Use the same verified journal pages for test evidence and whole-review costs."""
     notices, cost_events = [], []
+    expired, decided = set(), set()
     for event in events:
         if event["op"] == "say":
             notices.append(event)
         elif event["actor"] == "watch-keeper":
-            cost_events.append(event)
+            data = event["data"]
+            if data["kind"] == "review-expired":
+                expired.add(data["run"])
+            else:
+                cost_events.append(event)
+                if data["kind"] == "review-decided":
+                    decided.add(data["target"])
     report = scan(notices, report_after=report_after, include_publication_pairs=True)
     pairs = report.pop("publication_pairs")
     runs = review_runs(cost_events, include_contribution=True)
@@ -180,6 +229,10 @@ def scan_with_review_costs(events, *, after, through, report_after):
         "after_exclusive": after, "through_inclusive": through, "verified_publication_pairs": len(pairs),
         **compare_cohorts(pairs, [costs]),
     }
+    report["pending_full_repeat_leads"] = pending_full_repeat_leads(
+        report["pending_review_leads"], notices, runs, report["whole_review_comparison"]["groups"],
+        expired=expired, decided=decided,
+    )
     return report
 
 
@@ -197,7 +250,7 @@ def main():
     if not 0 <= read_after <= args.after < args.through:
         parser.error("expected 0 <= context-after <= after < through")
     try:
-        kinds = (NOTICE_KIND, *FILTERS) if args.compare_costs else (NOTICE_KIND,)
+        kinds = COMPARISON_KINDS if args.compare_costs else (NOTICE_KIND,)
         events = window_events(read_after, args.through, lambda after: read_page(args.resident, after, kinds), kinds)
         if args.compare_costs:
             report = scan_with_review_costs(events, after=read_after, through=args.through, report_after=args.after)
