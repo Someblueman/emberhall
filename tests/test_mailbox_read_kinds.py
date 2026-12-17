@@ -4,7 +4,8 @@ import shlex
 import unittest
 from unittest.mock import Mock
 
-from house import mailbox
+from house import mailbox, work_metrics
+from house.life import CONTROLLER
 from tests.test_mailbox import MailboxCase
 
 
@@ -69,6 +70,24 @@ class ReadKindMailboxTests(MailboxCase):
         last = self.call(*read, "--after", str(first["through"]), *selector)
         self.assertEqual(last["events"], all_statements["events"][4:5])
         self.assertEqual(last["through"], all_statements["through"])
+        self.assertFalse(last["has_more"])
+
+    def test_controller_notice_selectors_exclude_resident_and_prefix_lookalikes(self):
+        self.arrive()
+        assignment = work_metrics.ASSIGNMENT_PREFIX
+        timing = work_metrics.WAIT_PREFIX
+        self.record.append("say", self.resident, {"text": assignment + "{}"})
+        self.record.append("say", CONTROLLER, {"text": assignment.rstrip() + "0 {}"})
+        self.record.append("say", CONTROLLER, {"text": assignment + "{}"})
+        self.record.append("say", CONTROLLER, {"text": timing + "{}"})
+
+        read = ["read", "--as", self.resident, "--raw", "--limit", "1",
+                "--kind", "say:" + assignment.rstrip(), "--kind", "say:" + timing.rstrip()]
+        first = self.call(*read, "--after", "0")
+        self.assertEqual([e["data"]["text"] for e in first["events"]], [assignment + "{}"])
+        self.assertTrue(first["has_more"])
+        last = self.call(*read, "--after", str(first["through"]))
+        self.assertEqual([e["data"]["text"] for e in last["events"]], [timing + "{}"])
         self.assertFalse(last["has_more"])
 
 

@@ -323,10 +323,15 @@ def _read_events_from(record: Record, resident: str, start: int, end: int) -> li
 
 def read_by_kind(record: Record, args) -> dict:
     """Select events from verified pages while tracking all sequences scanned."""
+    from .life import CONTROLLER
+    from .work_metrics import ASSIGNMENT_PREFIX, WAIT_PREFIX
+
     limit = 50 if args.limit is None else args.limit
     kinds = set(args.kinds)
     integration_notices = f"say:{INTEGRATION_NOTICE_KIND}" in kinds
     integration_prefix = INTEGRATION_NOTICE_KIND + " "
+    controller_prefixes = tuple(prefix for prefix in (ASSIGNMENT_PREFIX, WAIT_PREFIX)
+                                if f"say:{prefix.rstrip()}" in kinds)
     page, head = record.read_page(args.actor, after=args.after, limit=limit)
     after = page["through"] - len(page["events"])
     latest = page["latest"]
@@ -340,7 +345,9 @@ def read_by_kind(record: Record, args) -> dict:
             data = event["data"]
             if (op in kinds or f"{op}:{data.get('kind')}" in kinds
                     or (integration_notices and op == "say"
-                        and data["text"].startswith(integration_prefix))):
+                        and data["text"].startswith(integration_prefix))
+                    or (controller_prefixes and op == "say" and event["actor"] == CONTROLLER
+                        and data["text"].startswith(controller_prefixes))):
                 events.append(event)
                 if len(events) == limit:
                     break
@@ -980,6 +987,9 @@ def client_main(workspace: Path, resident: str, argv: list[str]) -> int:
                 print("Regular mailbox reads use compact lines. Use --raw for a complete page.")
                 print("Use repeatable --kind OP[:KIND] to select matching events (any selector).")
                 print(f"Use --kind say:{INTEGRATION_NOTICE_KIND} for integration notices.")
+                from .work_metrics import ASSIGNMENT_PREFIX, WAIT_PREFIX
+
+                print(f"Use --kind say:{ASSIGNMENT_PREFIX.rstrip()} or --kind say:{WAIT_PREFIX.rstrip()} for controller observations.")
                 print(f"Filtered pages scan up to {READ_SCAN_LIMIT} events and return up to --limit matches.")
                 print("Continue from through, even after an empty page. --kind excludes --tail and --full.")
             if argv[0] in ACTIONS:
