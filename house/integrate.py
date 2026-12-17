@@ -1111,7 +1111,7 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                         if sealed_receipt is None:
                             verification_note = "saved verification receipt is missing or unreadable"
                         else:
-                            decision, verification_note, _, seconds = reviewer_decision(
+                            decision, verification_note, verify_seconds, spot_seconds = reviewer_decision(
                                 sealed_receipt, base=head, contribution=report["commit"],
                                 candidate_tree=candidate_tree, test_scope=scope,
                                 test_commands=commands,
@@ -1123,9 +1123,15 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                                 receipt["verification"] = {
                                     "path": "verification.json", "mode": "reuse",
                                     "digest": trusted_digest, "note": verification_note,
-                                    "spot_seconds": seconds, "candidate_tree": candidate_tree,
+                                    "verify_seconds": verify_seconds,
+                                    "spot_seconds": spot_seconds, "candidate_tree": candidate_tree,
                                     "spot_check": sealed_receipt["spot_check"],
                                     "output_sha256": sealed_receipt["output_sha256"]}
+                                prior_full_seconds = prior_verification.get(
+                                    "full_seconds" if prior_verification.get("mode") == "full"
+                                    else "prior_full_seconds")
+                                if prior_full_seconds is not None:
+                                    receipt["verification"]["prior_full_seconds"] = prior_full_seconds
                     except (OSError, ValueError):
                         verification_note = "saved verification evidence could not be read or checked"
                 if reused:

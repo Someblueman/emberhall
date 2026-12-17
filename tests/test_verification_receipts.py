@@ -324,28 +324,35 @@ class IntegrationVerificationTests(unittest.TestCase):
             self.assertEqual(reused["verification"]["digest"], verification["digest"])
             self.assertEqual(reused["verification"]["output_sha256"], verification["output_sha256"])
             self.assertEqual(reused["verification"]["spot_check"], COMMANDS[-1])
+            self.assertGreaterEqual(reused["verification"]["verify_seconds"], 0.0)
             self.assertGreaterEqual(reused["verification"]["spot_seconds"], 0.0)
+            self.assertEqual(reused["verification"]["prior_full_seconds"], 3.0)
             self.assertNotIn("full_seconds", reused["verification"])
             self.assertEqual(calls, [*COMMANDS, COMMANDS[-1]])
+            reused_again = integrate(fixture.record, "one", "bob")
+            self.assertEqual(reused_again["verification"]["mode"], "reuse")
+            self.assertEqual(reused_again["verification"]["prior_full_seconds"], 3.0)
+            self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], COMMANDS[-1]])
             (fixture.private / "one" / "verification.output").write_bytes(b"changed")
             fallback = integrate(fixture.record, "one", "bob", verification_trial=True)
             self.assertEqual(fallback["status"], "reviewed")
             self.assertEqual(fallback["verification"]["mode"], "full")
             self.assertEqual(fallback["verification"]["note"], "output mismatch: run the full checks")
             self.assertEqual(fallback["verification"]["full_seconds"], 4.0)
-            self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], *COMMANDS])
+            self.assertNotIn("prior_full_seconds", fallback["verification"])
+            self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], COMMANDS[-1], *COMMANDS])
             (fixture.private / "one" / RECEIPT_FILENAME).unlink()
             missing = integrate(fixture.record, "one", "bob")
             self.assertEqual(missing["status"], "reviewed")
             self.assertEqual(missing["verification"]["mode"], "full")
             self.assertEqual(missing["verification"]["note"], "saved verification receipt is missing or unreadable")
             self.assertEqual(missing["verification"]["full_seconds"], 5.0)
-            self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], *COMMANDS, *COMMANDS])
+            self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], COMMANDS[-1], *COMMANDS, *COMMANDS])
             with patch.dict(os.environ, {TRIAL_ENV: "0"}):
                 repeated = integrate(fixture.record, "one", "bob", publish=True)
             self.assertEqual(repeated["status"], "integrated")
             self.assertEqual(repeated["verification"]["mode"], "reuse")
-            self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], *COMMANDS, *COMMANDS, COMMANDS[-1]])
+            self.assertEqual(calls, [*COMMANDS, COMMANDS[-1], COMMANDS[-1], *COMMANDS, *COMMANDS, COMMANDS[-1]])
 
         prefix = "house-integration-v1 "
         events = fixture.record.read()[1]
@@ -354,9 +361,9 @@ class IntegrationVerificationTests(unittest.TestCase):
                    and event["data"]["text"].startswith(prefix)]
         observed = [notice for notice in notices if notice["run"] == "one"]
         self.assertEqual([notice.get("verification") for notice in observed],
-                         [original["verification"], reused["verification"],
+                         [original["verification"], reused["verification"], reused_again["verification"],
                           fallback["verification"], missing["verification"], repeated["verification"]])
-        self.assertEqual([notice["test_commands"] for notice in observed], [COMMANDS] * 5)
+        self.assertEqual([notice["test_commands"] for notice in observed], [COMMANDS] * 6)
         self.assertFalse(list(fixture.private.rglob("verification.key")))
 
 
