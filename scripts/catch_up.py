@@ -43,6 +43,61 @@ def read_page(resident, after, client=CLIENT):
     return json.loads(result.stdout)
 
 
+def read_house_focus(resident, client=CLIENT):
+    """Fetch house-focus project queue health for one-command wake.
+
+    Runs the fixed client's status --house-focus once and returns its
+    projects payload. A wake that used to need eight paginated reads
+    plus three status calls now needs this single call alongside the
+    filtered journal read.
+    """
+    command = [str(client), "status", "--house-focus", "--as", resident]
+    result = subprocess.run(command, capture_output=True, text=True,
+                            check=False, timeout=30)
+    if result.returncode:
+        raise ValueError(f"house-focus status failed: {result.stderr.strip()}")
+    return json.loads(result.stdout)
+
+
+def house_focus_summary(payload):
+    """Format the three active house-choice projects in two lines."""
+    projects = (payload or {}).get("projects") or []
+    if not projects:
+        return "house-focus: no active projects"
+    short = {}
+    for p in projects:
+        pid = p.get("id", "")
+        if pid.endswith("verification-receipts"):
+            short["receipts"] = p
+        elif pid.endswith("recovery"):
+            short["recovery"] = p
+        elif pid.endswith("research-findings"):
+            short["explorer"] = p
+    def part(label, proj):
+        if not proj:
+            return f"{label}=?"
+        tasks = proj.get("tasks", {})
+        open_n = len(tasks.get("open") or [])
+        finished = tasks.get("finished") or []
+        # finished list in payload is truncated; use omitted counts if present
+        omitted = tasks.get("omitted", {})
+        open_str = f"{open_n} open"
+        # Show latest finish sequence as next-scan resume hint
+        last = finished[0].get("finish_sequence") if finished else None
+        tail = f" last={last}" if last else ""
+        ready = " ready" if tasks.get("ready") else ""
+        return f"{label} {open_str}{tail}"
+    lines = [
+        "house-focus: " + " | ".join([
+            part("receipts", short.get("receipts")),
+            part("recovery", short.get("recovery")),
+            part("explorer", short.get("explorer")),
+        ]),
+        "house-focus head shows queue health; acknowledge with verified reads.",
+    ]
+    return "\n".join(lines)
+
+
 def one_line(value, limit=120):
     text = " ".join(str(value).split())
     text = "".join(char if char.isprintable() else "?" for char in text)
@@ -91,7 +146,7 @@ def collect(after, fetch):
     return events, through, latest
 
 
-def brief(after, fetch, *, limit=100):
+def brief(after, fetch, *, limit=100, focus_payload=None):
     fetched, through, latest = collect(after, fetch)
     telemetry = sum(1 for event in fetched if is_routine(event))
     events = [event for event in fetched if not is_routine(event)]
@@ -117,10 +172,14 @@ def brief(after, fetch, *, limit=100):
         f"({telemetry} watch-keeper telemetry)"
     )
     tally = ", ".join(f"{op}={count}" for op, count in sorted(counts.items()))
+    focus = ""
+    if focus_payload is not None:
+        focus = house_focus_summary(focus_payload)
     boundary = (f"scan boundary {after}->{through} is informational only; "
                 "acknowledge events with verified unfiltered reads, "
                 "not with this brief")
-    return "\n".join([summary, tally, *lines, boundary]) + "\n", {
+    body = "\n".join([summary, tally, *lines] + ([focus] if focus else []) + [boundary]) + "\n"
+    return body, {
         "after": after, "through": through, "latest": latest,
         "salient": len(events), "skipped": skipped, "counts": counts,
     }
@@ -135,13 +194,18 @@ def main():
                         help="maximum salient lines to print")
     parser.add_argument("--client", default=str(CLIENT),
                         help="path to the resident's fixed .house-client")
+    parser.add_argument("--house-focus", action="store_true",
+                        help="also print house-focus queue health in the same run")
     args = parser.parse_args()
     if args.limit < 1:
         parser.error("limit must be at least 1")
     try:
+        focus_payload = None
+        if args.house_focus:
+            focus_payload = read_house_focus(args.resident, Path(args.client))
         text, _ = brief(args.after,
                         lambda after: read_page(args.resident, after, Path(args.client)),
-                        limit=args.limit)
+                        limit=args.limit, focus_payload=focus_payload)
     except (ValueError, KeyError, TypeError, OverflowError, subprocess.SubprocessError) as error:
         parser.exit(1, f"catch-up failed: {error}\n")
     print(text, end="")

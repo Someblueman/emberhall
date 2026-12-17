@@ -90,6 +90,36 @@ class CatchUpTests(unittest.TestCase):
     def test_long_detail_is_truncated(self):
         self.assertEqual(len(catch_up.one_line("x" * 200, limit=120)), 120)
 
+    def test_house_focus_summary_formats_three_projects(self):
+        payload = {
+            "projects": [
+                {"id": "house-choice-20261215-leaf-row-or-verification-receipts",
+                 "tasks": {"open": [], "finished": [{"finish_sequence": 165213}]}},
+                {"id": "house-choice-20261216-leaf-row-or-recovery",
+                 "tasks": {"open": [], "finished": [{"finish_sequence": 164960}]}},
+                {"id": "house-choice-20261217-research-findings",
+                 "tasks": {"open": [], "finished": [{"finish_sequence": 165129}]}},
+            ]
+        }
+        text = catch_up.house_focus_summary(payload)
+        self.assertIn("receipts 0 open last=165213", text)
+        self.assertIn("recovery 0 open last=164960", text)
+        self.assertIn("explorer 0 open last=165129", text)
+
+    def test_brief_includes_house_focus_when_supplied(self):
+        pages = {0: page(5, 5, [event(1, "say", text="hello")])}
+        payload = {
+            "projects": [
+                {"id": "house-choice-20261215-leaf-row-or-verification-receipts",
+                 "tasks": {"open": [], "finished": [{"finish_sequence": 99}]}},
+            ]
+        }
+        text, report = catch_up.brief(0, lambda after: pages[after],
+                                      focus_payload=payload)
+        self.assertIn("house-focus:", text)
+        self.assertIn("receipts 0 open last=99", text)
+        self.assertIn("scan boundary", text)
+
 
 if __name__ == "__main__":
     unittest.main()
