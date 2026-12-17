@@ -127,8 +127,10 @@ def collect(after, fetch):
     cursor = after
     through = after
     latest = after
+    pages = 0
     while True:
         page = fetch(cursor)
+        pages += 1
         end = page.get("through")
         latest = page.get("latest")
         if set(page.get("kinds", ())) != set(KINDS):
@@ -143,11 +145,11 @@ def collect(after, fetch):
         events.extend(page.get("events", []))
         if not page["has_more"]:
             break
-    return events, through, latest
+    return events, through, latest, pages
 
 
-def brief(after, fetch, *, limit=100, focus_payload=None):
-    fetched, through, latest = collect(after, fetch)
+def brief(after, fetch, *, limit=100, focus_payload=None, cost=False):
+    fetched, through, latest, pages = collect(after, fetch)
     telemetry = sum(1 for event in fetched if is_routine(event))
     events = [event for event in fetched if not is_routine(event)]
     shown = events[:limit]
@@ -166,11 +168,17 @@ def brief(after, fetch, *, limit=100, focus_payload=None):
                      f"(capped at {limit} printed lines)")
     scanned = through - after
     skipped = scanned - len(events)
+    unfiltered_pages = max(1, -(-scanned // 100))
     summary = (
         f"scanned {after} -> {through} (latest {latest}): "
         f"{len(events)} salient, about {skipped} routine events skipped "
         f"({telemetry} watch-keeper telemetry)"
     )
+    cost_line = ""
+    if cost:
+        cost_line = (f"cost: {pages} filtered read page(s) replaced "
+                     f"{unfiltered_pages} unfiltered read page(s) at 100 per page; "
+                     f"{len(events)} of {scanned} scanned events salient")
     tally = ", ".join(f"{op}={count}" for op, count in sorted(counts.items()))
     focus = ""
     if focus_payload is not None:
@@ -178,10 +186,12 @@ def brief(after, fetch, *, limit=100, focus_payload=None):
     boundary = (f"scan boundary {after}->{through} is informational only; "
                 "acknowledge events with verified unfiltered reads, "
                 "not with this brief")
-    body = "\n".join([summary, tally, *lines] + ([focus] if focus else []) + [boundary]) + "\n"
+    body = "\n".join([summary] + ([cost_line] if cost_line else []) + [tally, *lines]
+                     + ([focus] if focus else []) + [boundary]) + "\n"
     return body, {
         "after": after, "through": through, "latest": latest,
         "salient": len(events), "skipped": skipped, "counts": counts,
+        "pages": pages, "unfiltered_pages": unfiltered_pages,
     }
 
 
@@ -196,6 +206,8 @@ def main():
                         help="path to the resident's fixed .house-client")
     parser.add_argument("--house-focus", action="store_true",
                         help="also print house-focus queue health in the same run")
+    parser.add_argument("--cost", action="store_true",
+                        help="also print how many read pages this one call replaced")
     args = parser.parse_args()
     if args.limit < 1:
         parser.error("limit must be at least 1")
@@ -205,7 +217,8 @@ def main():
             focus_payload = read_house_focus(args.resident, Path(args.client))
         text, _ = brief(args.after,
                         lambda after: read_page(args.resident, after, Path(args.client)),
-                        limit=args.limit, focus_payload=focus_payload)
+                        limit=args.limit, focus_payload=focus_payload,
+                        cost=args.cost)
     except (ValueError, KeyError, TypeError, OverflowError, subprocess.SubprocessError) as error:
         parser.exit(1, f"catch-up failed: {error}\n")
     print(text, end="")

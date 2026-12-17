@@ -106,6 +106,31 @@ class CatchUpTests(unittest.TestCase):
         self.assertIn("recovery 0 open last=164960", text)
         self.assertIn("explorer 0 open last=165129", text)
 
+    def test_cost_line_reports_pages_replaced(self):
+        pages = {
+            0: page(50, 80, [event(10, "task", task="do-the-thing"),
+                             event(40, "say", text="hello")]),
+            50: page(80, 80, [event(70, "finish", task="done")]),
+        }
+        text, report = catch_up.brief(0, lambda after: pages[after], cost=True)
+        self.assertEqual(report["pages"], 2)
+        self.assertEqual(report["unfiltered_pages"], 1)
+        self.assertIn("cost: 2 filtered read page(s) replaced "
+                      "1 unfiltered read page(s) at 100 per page; "
+                      "3 of 80 scanned events salient", text)
+
+    def test_cost_line_counts_unfiltered_pages_at_hundred(self):
+        pages = {0: page(250, 250, [event(1, "say", text="hi")])}
+        text, report = catch_up.brief(0, lambda after: pages[after], cost=True)
+        self.assertEqual(report["unfiltered_pages"], 3)
+        self.assertIn("replaced 3 unfiltered read page(s)", text)
+
+    def test_cost_line_off_by_default(self):
+        pages = {0: page(5, 5, [event(1, "say", text="hello")])}
+        text, report = catch_up.brief(0, lambda after: pages[after])
+        self.assertNotIn("cost:", text)
+        self.assertEqual(report["pages"], 1)
+
     def test_brief_includes_house_focus_when_supplied(self):
         pages = {0: page(5, 5, [event(1, "say", text="hello")])}
         payload = {
