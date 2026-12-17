@@ -26,6 +26,18 @@ class IncrementalReplayTests(HouseCase):
         self.assertEqual(1, len(applied), "only Carol's arrival was replayed")
         self.assertEqual(self.fresh(), (state, events, head))
 
+    def test_state_read_extends_the_retained_event_list_for_the_next_full_read(self):
+        _, previous_events, _ = self.record.read()
+        other = Record(self.repo)
+        other.append("arrive", "carol", {"name": "Carol"})
+        expected = self.fresh()
+
+        with patch.object(self.record, "_read_verified_events_slice", side_effect=AssertionError("event slice")):
+            self.assertEqual(self.record.read_state(), expected[0])
+            self.assertEqual(self.record.read(), expected)
+
+        self.assertEqual(previous_events, expected[1][:-1])
+
     def test_what_a_caller_changes_never_reaches_the_next_read(self):
         state, events, _ = self.record.read()
         state["residents"].clear()

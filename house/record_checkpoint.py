@@ -29,7 +29,7 @@ FORMAT_VERSION = 1
 MAC_SIZE = 32
 PURPOSE = b"emberhall-record-checkpoint-v1"
 MAX_HEADER_BYTES = 8192
-MAX_CHECKPOINT_BYTES = 512 * 1024 * 1024
+MAX_CHECKPOINT_BYTES = 2 * 1024 * 1024 * 1024
 _HEX = frozenset("0123456789abcdef")
 _FALLBACK_ERRORS = (
     OSError,
@@ -126,6 +126,13 @@ def _atomic_write_private(path: Path, body: bytes, *, prefix: str = ".record-ckp
             temporary.unlink(missing_ok=True)
 
 
+def _is_private_file(info: os.stat_result, max_bytes: int) -> bool:
+    return (stat.S_ISREG(info.st_mode)
+            and not info.st_mode & 0o077
+            and info.st_uid == os.getuid()
+            and info.st_size <= max_bytes)
+
+
 def _read_private_file(path: Path, *, max_bytes: int) -> bytes | None:
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -134,10 +141,7 @@ def _read_private_file(path: Path, *, max_bytes: int) -> bytes | None:
     try:
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(stream.fileno())
-            if (not stat.S_ISREG(info.st_mode)
-                    or info.st_mode & 0o077
-                    or info.st_uid != os.getuid()
-                    or info.st_size > max_bytes):
+            if not _is_private_file(info, max_bytes):
                 return None
             chunks: list[bytes] = []
             total = 0
@@ -159,6 +163,34 @@ def read_key(checkpoint_dir: Path | str) -> bytes | None:
     """Read an existing 32-byte 0600 private HMAC key without mutating the directory."""
     key = _read_private_file(Path(checkpoint_dir) / KEY_NAME, max_bytes=32)
     return key if key is not None and len(key) == 32 else None
+
+
+def read_checkpoint_header(path: Path) -> dict | None:
+    """Read the header for save throttling. Loading still authenticates the envelope."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb", buffering=0) as stream:
+            info = os.fstat(stream.fileno())
+            if not _is_private_file(info, MAX_CHECKPOINT_BYTES):
+                return None
+            prefix_len = len(MAGIC) + 4
+            prefix = stream.read(prefix_len)
+            if len(prefix) != prefix_len or not prefix.startswith(MAGIC):
+                return None
+            header_len = struct.unpack(">I", prefix[len(MAGIC):])[0]
+            if (not 0 < header_len <= MAX_HEADER_BYTES
+                    or prefix_len + header_len + MAC_SIZE >= info.st_size):
+                return None
+            header = json.loads(stream.read(header_len).decode("utf-8"))
+        if not isinstance(header, dict):
+            return None
+        if header.get("version") != FORMAT_VERSION or header.get("codec") != "json":
+            return None
+        if not _is_hex(header.get("reducer_sha256"), 64):
+            return None
+        return header
+    except _FALLBACK_ERRORS:
+        return None
 
 
 def _compute_mac(key: bytes, header_bytes: bytes, payload_bytes: bytes) -> bytes:
