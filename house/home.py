@@ -433,7 +433,8 @@ COUNCIL_FOLLOWUP_SECONDS = 2 * 3600
 IMPROVE_BACKOFF_THRESHOLD = 3
 IMPROVE_BACKOFF_INITIAL_SECONDS = 5 * 60
 IMPROVE_BACKOFF_MAX_SECONDS = 30 * 60
-RUN_BOOKKEEPING_OPS = frozenset({"wake", "sleep", "say", "renew", "life"})
+# A resident's own life events are requests such as help, so they count as action.
+RUN_BOOKKEEPING_OPS = frozenset({"wake", "sleep", "say", "renew", "arrive"})
 
 
 def room_turn(state: dict) -> bool:
@@ -2183,7 +2184,9 @@ class Coordinator:
         self._improve_runs.discard(run)
         ordinary = (item["mode"] == "work" and "planning_project" not in item
                     and "explore_generation" not in item and not staffing.helper(item))
-        if not receipt["replayed"] and (improve or (ordinary and self._empty_improve_runs)):
+        # A failed or rate-limited run says nothing about whether there was work to do.
+        if (not receipt["replayed"] and result["outcome"] == "success"
+                and (improve or (ordinary and self._empty_improve_runs))):
             if any(event["actor"] == item["resident"] and event["op"] not in RUN_BOOKKEEPING_OPS
                    for event in run_events):
                 self._empty_improve_runs = 0
@@ -3786,9 +3789,7 @@ class Coordinator:
                     if planning_project:
                         request, backlog, explore = (None, {}), False, None
                         task_args["planning_project"] = planning_project
-                    elif focus or (not building and repairing and not pending and selected_task.get("helper") != "review"
-                                   and (not house_improve or not demand["uncovered_tasks"]
-                                        or demand["explore_generation"] is not None)):
+                    elif focus or (not building and repairing and not pending and selected_task.get("helper") != "review"):
                         request, backlog, explore = (None, {}), False, None
                         if repairing and not focus and shelf_model.house_research(state):
                             # House research: one Explorer round at a time, before another repair start.

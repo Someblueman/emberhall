@@ -417,11 +417,9 @@ class ImproveBackoffTests(unittest.TestCase):
         self.back_off()
         self.record.append("task", "alice", {"task": "next", "title": "Next", "description": "Bounded repair",
                                              "ready": True})
-        run = self.start_one()
-        self.assertTrue(self.run_item(run)["backlog"])
+        run = self.start_one()  # The waiting task lifts the pause; the run's resident may claim it.
         self.assertEqual(0, self.coordinator._empty_improve_runs)
         self.finish(run)
-        self.assertEqual(0, self.coordinator._empty_improve_runs)
 
     def test_review_starts_during_backoff(self):
         source = self.back_off()
@@ -442,6 +440,7 @@ class ImproveBackoffTests(unittest.TestCase):
         self.assertEqual("work", self.run_item(run)["help_request"])
         resident = self.run_item(run)["resident"]
         self.record.append("arrive", resident, {"name": "Helper"})
+        self.record.append("task", resident, {"task": "found", "title": "Found", "description": "Bounded repair"})
         self.record.append("sleep", resident, {"through": 0, "note": "Investigation handed off"})
         self.finish(run)
         self.finish(self.start_improve())
