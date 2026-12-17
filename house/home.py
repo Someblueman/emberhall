@@ -430,6 +430,11 @@ REPAIR_ROOM_FOCUS = ("improve", "improve", "improve", "improve", "improve", "roo
 COUNCIL_FOCUS = "council"
 COUNCIL_TURN_SECONDS = 24 * 3600
 COUNCIL_FOLLOWUP_SECONDS = 2 * 3600
+IMPROVE_BACKOFF_THRESHOLD = 3
+IMPROVE_BACKOFF_INITIAL_SECONDS = 5 * 60
+IMPROVE_BACKOFF_MAX_SECONDS = 30 * 60
+# A resident's own life events are requests such as help, so they count as action.
+RUN_BOOKKEEPING_OPS = frozenset({"wake", "sleep", "say", "renew", "arrive"})
 
 
 def room_turn(state: dict) -> bool:
@@ -1943,6 +1948,9 @@ class Coordinator:
         self.next_action_poll = 0.0
         self.next_light_mailbox = 0.0
         self.focus = None
+        self._improve_runs: set[str] = set()
+        self._empty_improve_runs = 0
+        self._last_improve_start = 0.0
         self.stopping = False
         self.restarting = False
 
@@ -2149,12 +2157,13 @@ class Coordinator:
         if result["outcome"] in {"quota", "failed"}:
             self.cooldown(item["agent"], run, result["outcome"], model=item["model"])
         service_trace.call(self, "help", self.resolve_completed_help)
+        run_events = events[item["started_sequence"]:]
         handed_off = (item["resident"] in state["residents"] and
             not state["residents"][item["resident"]]["awake"] and
             not any(task.get("owner") == item["resident"] and task["status"] == "claimed"
                     for task in state["tasks"].values()) and any(
             event["actor"] == item["resident"] and event["op"] == "sleep"
-            for event in events[item["started_sequence"]:]))
+            for event in run_events))
         if result["outcome"] == "success" and handed_off and item.get("help_request"):
             request = self.record.read_state()["life"]["requests"][item["help_request"]]
             from .source_delivery import review_result
@@ -2171,6 +2180,18 @@ class Coordinator:
         # installed journal schema for terminal run receipts.
         receipt = self.life("run-finish", run, **{
             key: value for key, value in result.items() if key != "incomplete_output"})
+        improve = run in self._improve_runs
+        self._improve_runs.discard(run)
+        ordinary = (item["mode"] == "work" and "planning_project" not in item
+                    and "explore_generation" not in item and not staffing.helper(item))
+        # A failed or rate-limited run says nothing about whether there was work to do.
+        if (not receipt["replayed"] and result["outcome"] == "success"
+                and (improve or (ordinary and self._empty_improve_runs))):
+            if any(event["actor"] == item["resident"] and event["op"] not in RUN_BOOKKEEPING_OPS
+                   for event in run_events):
+                self._empty_improve_runs = 0
+            elif improve:
+                self._empty_improve_runs += 1
         mailbox.release(self.record, run)
         return receipt
 
@@ -2689,6 +2710,7 @@ class Coordinator:
                 return None
         from . import shelf as shelf_model
         repairing = daughter is None and shelf_model.house_only(state)
+        house_improve = repairing and shelf_model.house_work_matters(state)
         if repairing and not shelf_model.house_research(state):
             explore_generation = None
         model = requested(state, kind, request.get("model", providers.default(state, kind))) if request.get("agent") == kind else providers.default(state, kind)
@@ -2793,7 +2815,6 @@ class Coordinator:
             return None
         run = uuid.uuid4().hex
         path = self.private / run
-        path.mkdir(mode=0o700)
         base = source_head(self.record)
         extra = {"help_request": help_id} if help_id else {}
         if review_source is not None and "lease_seconds" not in request:
@@ -2828,12 +2849,17 @@ class Coordinator:
         unbound = help_id is None and task_id is None and not backlog
         if repairing:
             self.focus = None
-            if ordinary:
+            if ordinary and house_improve and not unbound:
+                self.focus = "improve"
+            elif ordinary:
                 self.focus = self.home_focus(state, allow_council=unbound)
+                if house_improve and self.focus is None:
+                    return None
         elif self.focus == COUNCIL_FOCUS and not (ordinary and unbound):
             self.focus = None
         if planning_project is not None:
             mode = "work"
+        path.mkdir(mode=0o700)
         self.service_light_mailboxes()
         try:
             admission = self.life("run-start", run, resident=resident, agent=kind, model=model,
@@ -2874,6 +2900,9 @@ class Coordinator:
             if not clean:
                 raise
             return None
+        if house_improve and ordinary and unbound and self.focus == "improve":
+            self._improve_runs.add(run)
+            self._last_improve_start = time.monotonic()
         if review_readable is not None:
             service_trace.review_admission(self, admission, run, review_readable)
         child = None
@@ -3172,8 +3201,8 @@ class Coordinator:
     def home_focus(self, state: dict, idle: bool = False, *, allow_council: bool = True) -> str | None:
         """The house focus for the next ordinary run, or None while one is under way or recent.
 
-        Under the higher bar an empty project slot is expected. A run with nothing else selected then
-        works on the house, however recently another did.
+        Under the higher bar an empty project slot is expected. A run with nothing else selected
+        works on the house, with a pause after repeated empty improve runs during house time.
         """
         daughter = daughter_policy.profile(state)
         if daughter is not None:
@@ -3204,6 +3233,16 @@ class Coordinator:
                     return COUNCIL_FOCUS
         if repairing:
             if shelf_model.house_work_matters(state):
+                streak = getattr(self, "_empty_improve_runs", 0)
+                if streak >= IMPROVE_BACKOFF_THRESHOLD:
+                    gap = IMPROVE_BACKOFF_INITIAL_SECONDS
+                    for _ in range(streak - IMPROVE_BACKOFF_THRESHOLD):
+                        gap *= 2
+                        if gap >= IMPROVE_BACKOFF_MAX_SECONDS:
+                            gap = IMPROVE_BACKOFF_MAX_SECONDS
+                            break
+                    if time.monotonic() - self._last_improve_start < gap:
+                        return None
                 return "improve"
             count = last.get("count", 0)
             rotation = REPAIR_ROOM_FOCUS if room_turn(state) else REPAIR_FOCUS
@@ -3655,11 +3694,14 @@ class Coordinator:
                     demand = workload(state, at)
                     from . import shelf as shelf_model
                     repairing = daughter is None and shelf_model.house_only(state)
+                    house_improve = repairing and shelf_model.house_work_matters(state)
                     if daughter is not None or (repairing and not shelf_model.house_research(state)):
                         demand["explore_generation"] = None
                     from .source_delivery import integration_inflight
                     demand = review_demand(state, demand, self.private, integration_inflight(self.record, self.private),
                                            scan_deferred(self.record, state, at))
+                    if house_improve and demand["ready_tasks"]:
+                        self._empty_improve_runs = 0
                     if daughter is not None:
                         run = service_trace.call(self, "admission.start", self.start_daughter_turn, state, at, demand)
                         self.service_mailboxes()
@@ -3752,6 +3794,9 @@ class Coordinator:
                         if repairing and not focus and shelf_model.house_research(state):
                             # House research: one Explorer round at a time, before another repair start.
                             explore = demand["explore_generation"]
+                        if (house_improve and explore is None and self._empty_improve_runs >= IMPROVE_BACKOFF_THRESHOLD
+                                and self.home_focus(state, idle=True) is None):
+                            break
                     elif selected and "task" in selected:
                         request = (None, {})
                         backlog, explore = True, None
