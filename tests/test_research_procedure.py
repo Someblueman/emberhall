@@ -215,9 +215,12 @@ class ResearchProcedureTests(unittest.TestCase):
         rounds["expired"] = released | {"status": "expired", "closed_sequence": 16}
         rounds["unlinked"] = released
         projects = {"active-project": {"status": "active"}, "finished-project": {"status": "done"}}
-        text = home.explorer_prior_findings(make_state(rounds=rounds, projects=projects))
+        state = make_state(rounds=rounds, projects=projects)
+        text = home.explorer_prior_findings(state)
         self.assertLessEqual(len(text.encode("utf-8")), 2048)
-        self.assertEqual([15, 14, 13, 12], [
+        selected = [release["closed_sequence"] for release in home.explorer_recent_releases(state)]
+        self.assertEqual([15, 14, 13, 12], selected)
+        self.assertEqual(selected, [
             int(line.split("seq:")[1].split()[0]) for line in text.splitlines() if line.startswith("- ")
         ])
         self.assertIn("1970-01-01 seq:15 (active project active-project) — A recorded reason", text)

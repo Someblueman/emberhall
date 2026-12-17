@@ -1752,15 +1752,20 @@ def course_prompt(state: dict, assigned: dict, *, slim: bool = False, procedure:
     return text
 
 
-def explorer_prior_findings(state: dict) -> str:
-    """Show recent release reasons from the verified shelf projection."""
+def explorer_recent_releases(state: dict) -> list[dict]:
+    """Select the release records shared by the Explorer wake and assignment record."""
     shelf = state.get("shelf", {})
-    releases = sorted(
+    return sorted(
         (round_record for round_record in shelf.get("rounds", {}).values()
          if round_record.get("status") == "released" and round_record.get("note")
          and round_record.get("closed_sequence") and round_record.get("closed_at") is not None),
         key=lambda round_record: round_record["closed_sequence"], reverse=True,
-    )
+    )[:4]
+
+
+def explorer_prior_findings(state: dict) -> str:
+    """Show recent release reasons from the verified shelf projection."""
+    releases = explorer_recent_releases(state)
     if not releases:
         return ""
 
@@ -1769,8 +1774,8 @@ def explorer_prior_findings(state: dict) -> str:
         "Use read --full SEQUENCE through your fixed channel to open the original, "
         "and revisit a finding when evidence changes."
     ]
-    projects = shelf.get("projects", {})
-    for release in releases[:4]:
+    projects = state.get("shelf", {}).get("projects", {})
+    for release in releases:
         reason = " ".join(release["note"].split())
         encoded = reason.encode("utf-8")
         if len(encoded) > 280:
@@ -2860,6 +2865,10 @@ class Coordinator:
                 "requested_agent": request.get("agent"), "help_request": help_id,
                 "window": work_metrics.WINDOW, "prior_starts": work_metrics.counts(state, selected_lane, KINDS)
             }
+            if selected_lane == "explore" and not observation["helper"]:
+                observation["prior_finding_sequences"] = [
+                    release["closed_sequence"] for release in explorer_recent_releases(state)
+                ]
             if task_parity is not None and task_parity.applies_at_admission(self.record, state, admission["sequence"]):
                 observation.update(task=task_parity.task, task_generation=task_parity.generation,
                                    tied_families=task_parity.families)
