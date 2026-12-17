@@ -7,7 +7,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from house.integrate import integrate
 from house.resident_actions import execute
@@ -304,9 +305,16 @@ class IntegrationVerificationTests(unittest.TestCase):
                 self.assertEqual(decision["status"], "rejected")
             return subprocess.CompletedProcess(command, 0)
 
+        receipt_clock = SimpleNamespace(time=lambda: 1000.0, perf_counter=Mock(side_effect=[
+            10.0, 11.0, 11.0, 17.0,  # first reuse: verify, then spot
+            20.0, 22.0, 22.0, 29.0,  # repeated reuse
+            30.0, 33.0,              # mismatched output: verify only
+            50.0, 55.0, 55.0, 63.0,  # reuse on publication
+        ]))
         with (patch.dict(os.environ),
               patch("house.integrate.check_plan", return_value=("fixture", COMMANDS)),
               patch("house.integrate.perf_counter", side_effect=[7.0, 10.0, 20.0, 24.0, 30.0, 35.0]),
+              patch("house.verification_receipts.time", receipt_clock),
               patch("house.test_sandbox.run", side_effect=checks)):
             os.environ.pop(TRIAL_ENV, None)
             original = integrate(fixture.record, "one", "alice")
@@ -324,8 +332,6 @@ class IntegrationVerificationTests(unittest.TestCase):
             self.assertEqual(reused["verification"]["digest"], verification["digest"])
             self.assertEqual(reused["verification"]["output_sha256"], verification["output_sha256"])
             self.assertEqual(reused["verification"]["spot_check"], COMMANDS[-1])
-            self.assertGreaterEqual(reused["verification"]["verify_seconds"], 0.0)
-            self.assertGreaterEqual(reused["verification"]["spot_seconds"], 0.0)
             self.assertEqual(reused["verification"]["prior_full_seconds"], 3.0)
             self.assertNotIn("full_seconds", reused["verification"])
             self.assertEqual(calls, [*COMMANDS, COMMANDS[-1]])
@@ -364,6 +370,11 @@ class IntegrationVerificationTests(unittest.TestCase):
                          [original["verification"], reused["verification"], reused_again["verification"],
                           fallback["verification"], missing["verification"], repeated["verification"]])
         self.assertEqual([notice["test_commands"] for notice in observed], [COMMANDS] * 6)
+        self.assertEqual(
+            [(notice["verification"]["verify_seconds"], notice["verification"]["spot_seconds"])
+             for notice in observed if notice["verification"]["mode"] == "reuse"],
+            [(1.0, 6.0), (2.0, 7.0), (5.0, 8.0)],
+        )
         self.assertFalse(list(fixture.private.rglob("verification.key")))
 
 
