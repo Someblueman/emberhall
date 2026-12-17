@@ -391,6 +391,8 @@ def inspect_contribution(
     diff_start = 0 if diff_offset is None else diff_offset
     result = {"run": run, "base": report["base"], "contribution": report["commit"],
               "paths": paths, "status": "inspection", "limit_bytes": INSPECTION_LIMIT}
+    if "recovered_at" in report:
+        result["recovered_at"] = report["recovered_at"]
     if decided:
         result["outcome"] = outcome
     if preview:

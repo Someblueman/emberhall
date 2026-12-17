@@ -69,9 +69,20 @@ class MissingReviewCopyTests(HouseCase):
         self.assertEqual(report["paths"], ["source.txt"])
         saved = json.loads((self.folder / "contribution.json").read_text())
         self.assertEqual(saved["recovered_at"], 123_456)
+        self.assertEqual(report["recovered_at"], saved["recovered_at"])
         self.assertFalse(self.recover())
         self.assertTrue((self.folder / "preservation-error.json").exists())
         print(f"Missing-copy fixture: failed lookup {baseline:.3f}s, recovery and lookup {elapsed:.3f}s")
+
+    def test_ordinary_inspection_has_no_recovery_time(self):
+        self.recover()
+        path = self.folder / "contribution.json"
+        saved = json.loads(path.read_text())
+        del saved["recovered_at"]
+        write_private(path, saved)
+        with patch.object(self.record, "read_state", return_value=self.state):
+            report = inspect_contribution(self.record, self.run, "reviewer")
+        self.assertNotIn("recovered_at", report)
 
     def test_changed_bytes(self):
         self.changed.write_text("different\n")
