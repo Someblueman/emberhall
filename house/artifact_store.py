@@ -32,11 +32,8 @@ def slim_existing(state: dict) -> None:
     for task in state["tasks"].values():
         for path, value in task.get("artifacts", {}).items():
             task["artifacts"][path] = _metadata(value, task["finished_at"])
-    # Legacy lessons have no creation sequence in state. Resolve these on
-    # demand so applying the migration does not walk the journal again.
-    for lesson in state["lessons"].values():
-        for path, value in lesson.get("artifacts", {}).items():
-            lesson["artifacts"][path] = _metadata(value, None)
+    # Earlier lessons keep their inline bytes (about 38 MB on 17 December): state has
+    # no creation sequence for them, and finding one would mean scanning the journal.
 
 
 def _event_artifact(event: dict, op: str, key: str, item: str, path: str) -> dict:
@@ -74,16 +71,8 @@ def lesson_artifact(record, state: dict, lesson: str, path: str) -> dict:
     reference = state["lessons"][lesson]["artifacts"][path]
     if "base64" in reference:
         envelope = reference
-    elif "sequence" in reference:
+    else:
         event = record.read_event(reference["sequence"])
         envelope = _event_artifact(event, "learn", "lesson", lesson, path)
-    else:
-        migration = state["maintenance"]["migrations"][SCOPE]["sequence"]
-        for event in record.iter_verified_events(through=migration - 1):
-            if event["op"] == "learn" and event["data"].get("lesson") == lesson:
-                envelope = _event_artifact(event, "learn", "lesson", lesson, path)
-                break
-        else:
-            raise ValueError("lesson artifact source event is missing")
     _checked_bytes(envelope, reference)
     return envelope

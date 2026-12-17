@@ -99,7 +99,8 @@ class ArtifactStoreTests(HouseCase):
         sealed = Record(self.repo, checkpoint_dir=folder)
         with patch.object(sealed, "_read_verified_commit_stream", side_effect=AssertionError("journal replay")):
             self.assertEqual(sealed.read_state(), state)
-        self.assertNotIn('"base64"', json.dumps([state["tasks"], state["lessons"]]))
+        self.assertNotIn('"base64"', json.dumps(state["tasks"]))
+        self.assertNotIn('"base64"', json.dumps(state["lessons"]["new-lesson"]))
         for task, body, seq in (("legacy", LEGACY, self.legacy_finish), ("new", NEW, new_finish)):
             with self.subTest(task=task):
                 self.assertEqual(state["tasks"][task]["artifacts"][PATH], {
@@ -112,7 +113,8 @@ class ArtifactStoreTests(HouseCase):
                 page, _ = cold.read_page("alice", after=seq - 1, limit=1)
                 self.assertEqual(page["events"][0]["data"]["artifacts"][PATH], {"sha256": envelope(body)["sha256"]})
 
-        self.assertNotIn("sequence", state["lessons"]["old-lesson"]["artifacts"][PATH])
+        self.assertEqual(envelope(LEGACY), state["lessons"]["old-lesson"]["artifacts"][PATH],
+                         "an earlier lesson keeps its inline bytes")
         self.assertEqual(state["lessons"]["new-lesson"]["artifacts"][PATH]["sequence"], new_lesson)
         for lesson, body in (("old-lesson", LEGACY), ("new-lesson", NEW)):
             args = parser().parse_args(["--repo", str(self.repo), "lesson", lesson, "--as", "alice",
