@@ -3,7 +3,7 @@ import unittest
 
 from house.life import CONTROLLER
 from house.work_metrics import ASSIGNMENT_PREFIX, WAIT_PREFIX
-from scripts.explorer_wake_evidence import report
+from scripts.explorer_wake_evidence import compare_wakes, report
 
 
 def event(sequence, op, actor=CONTROLLER, **data):
@@ -25,6 +25,32 @@ def shelf(sequence, kind, round_id="round-a", actor="explorer", **data):
 def assignment(sequence=11, **data):
     return notice(sequence, ASSIGNMENT_PREFIX, lane="explore", helper=False,
                   reason="balanced", **data)
+
+
+def pair_events():
+    return [
+        shelf(5, "explore-release"),
+        shelf(7, "explore-release"),
+        life(10, "run-start", resident="explorer", agent="codex", model="sol"),
+        assignment(),
+        life(12, "run-launched"),
+        shelf(13, "explore-start"),
+        shelf(14, "explore-publish", ideas=[{}]),
+        notice(16, WAIT_PREFIX, measured_requests=7, unmeasured_requests=1, mailbox_seconds=6.5),
+        life(17, "run-finish", outcome="success", elapsed_seconds=55, usage={"input_tokens": 1000}),
+        event(20, "renovation-install"),
+        life(21, "run-start", "run-b", resident="explorer", agent="codex", model="sol"),
+        assignment(22, run="run-b", prior_finding_sequences=[7, 5]),
+        life(23, "run-launched", "run-b"),
+        shelf(24, "explore-start", "round-b"),
+        shelf(25, "explore-publish", "round-b", ideas=[{}]),
+        event(26, "sleep", "explorer", note="explorer-source-tally-v1 "
+              "opened=0 repeated=0 unclassifiable=0 searches=0 failed=0"),
+        notice(27, WAIT_PREFIX, "run-b", measured_requests=4, unmeasured_requests=0,
+               mailbox_seconds=4.0, journal_read_pickups=2, journal_read_result_bytes=100),
+        life(28, "run-finish", "run-b", outcome="success", elapsed_seconds=25,
+             usage={"input_tokens": 700}),
+    ]
 
 
 class ExplorerWakeEvidenceTests(unittest.TestCase):
@@ -113,3 +139,40 @@ class ExplorerWakeEvidenceTests(unittest.TestCase):
                   life(14, "run-finish")]
         (row,) = report([{"events": events}])
         self.assertIsNone(row["source_tally"])
+
+    def test_compares_completed_wakes_with_install_and_batched_originals(self):
+        first_release, second_release, *events = pair_events()
+        result = compare_wakes([{"events": events}, {"events": [second_release, first_release]}],
+                               20, "run-a", "run-b")
+        self.assertEqual(result["install_sequence"], 20)
+        self.assertEqual([item["sequence"] for item in result["after"]["findings"]], [7, 5])
+        metrics = result["metrics"]
+        self.assertEqual(metrics["mailbox_requests"], {"before": 8, "after": 4, "change": -4})
+        self.assertEqual(metrics["mailbox_seconds"], {"before": 6.5, "after": 4.0, "change": -2.5})
+        self.assertEqual(metrics["run_input_tokens"], {"before": 1000, "after": 700, "change": -300})
+        self.assertEqual(metrics["repeated_source_opens"], {"before": None, "after": 0, "change": None})
+        self.assertEqual(metrics["journal_read_pickups"], {"before": None, "after": 2, "change": None})
+        self.assertEqual(metrics["journal_read_tokens"], {"before": None, "after": None, "change": None})
+
+    def test_refuses_unverified_install_and_wake_on_wrong_side(self):
+        with self.assertRaisesRegex(ValueError, "missing controller installation record"):
+            compare_wakes([{"events": pair_events()}], 19, "run-a", "run-b")
+        with self.assertRaisesRegex(ValueError, "before run must finish before installation"):
+            compare_wakes([{"events": pair_events()}], 20, "run-b", "run-a")
+
+    def test_refuses_incomplete_or_unmatched_wakes(self):
+        cases = [
+            (7, None, "unverified original findings"),
+            (21, life(21, "run-start", "run-b", resident="explorer", agent="muse", model="sol"),
+             "same recorded agent and model"),
+            (22, assignment(22, run="run-b", prior_finding_sequences=[]), "no recorded original findings"),
+            (25, shelf(25, "explore-release", "round-b"), "same publishing or release outcome"),
+            (28, None, "no completed successful automatic Explorer round"),
+        ]
+        for sequence, replacement, error in cases:
+            with self.subTest(sequence=sequence):
+                events = [row for row in pair_events() if row["sequence"] != sequence]
+                if replacement is not None:
+                    events.append(replacement)
+                with self.assertRaisesRegex(ValueError, error):
+                    compare_wakes([{"events": events}], 20, "run-a", "run-b")

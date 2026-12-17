@@ -24,6 +24,11 @@ TALLY = re.compile(
     + r"\s+".join(fr"{key}=(?P<{key}>[0-9]{{1,9}}|unknown)" for key in TALLY_FIELDS)
     + r"(?=$|\s|[.,;)])"
 )
+PAIR_FIELDS = (
+    "measured_requests", "unmeasured_requests", "mailbox_seconds",
+    "journal_read_replies", "journal_read_pickups", "journal_read_result_bytes", "journal_read_tokens",
+    "run_elapsed_seconds", "run_input_tokens", "run_output_tokens",
+)
 
 
 def count(value):
@@ -130,8 +135,7 @@ def source_tally(events):
     return {"sequence": seq, **counts}
 
 
-def report(replies):
-    events = read_events(replies)
+def wake_rows(events):
     runs, residents = index_events(events)
     rows = []
     for run, records in runs.items():
@@ -149,14 +153,17 @@ def report(replies):
                        if bounded and launch_seq < event["sequence"] < finish_seq]
         usage = finish.get("usage", {})
         elapsed = finish.get("elapsed_seconds")
+        mailbox_seconds = timing.get("mailbox_seconds")
         rows.append({
-            "run": run, "assignment_sequence": assignment_seq, "launch_sequence": launch_seq,
+            "run": run, "start_sequence": start_seq,
+            "assignment_sequence": assignment_seq, "launch_sequence": launch_seq,
             "finish_sequence": finish_seq, "outcome": finish.get("outcome"),
             "agent": start.get("agent"), "model": start.get("model"),
             "findings": finding_refs(events, assignment_seq, assignment.get("prior_finding_sequences")),
             "round": round_record(wake_events), "source_tally": source_tally(wake_events),
             "timing_sequence": timing_seq, "measured_requests": count(timing.get("measured_requests")),
             "unmeasured_requests": count(timing.get("unmeasured_requests")),
+            "mailbox_seconds": mailbox_seconds if finite(mailbox_seconds) else None,
             "journal_read_replies": count(timing.get("journal_read_replies")),
             "journal_read_pickups": count(timing.get("journal_read_pickups")),
             "journal_read_result_bytes": count(timing.get("journal_read_result_bytes")),
@@ -168,13 +175,71 @@ def report(replies):
     return sorted(rows, key=lambda row: row["assignment_sequence"])
 
 
+def report(replies):
+    return wake_rows(read_events(replies))
+
+
+def pair_metrics(row):
+    measured, unmeasured = row["measured_requests"], row["unmeasured_requests"]
+    tally = row["source_tally"] or {}
+    return {
+        **{field: row[field] for field in PAIR_FIELDS},
+        "mailbox_requests": measured + unmeasured if None not in (measured, unmeasured) else None,
+        "source_opens": tally.get("opened"),
+        "repeated_source_opens": tally.get("repeated"),
+        "unclassifiable_source_opens": tally.get("unclassifiable"),
+        "published_ideas": row["round"]["published_ideas"],
+    }
+
+
+def compare_wakes(replies, install_sequence, before_run, after_run):
+    events = read_events(replies)
+    install = events.get(install_sequence)
+    if not install or install["op"] != "renovation-install" or install["actor"] != CONTROLLER:
+        raise ValueError(f"missing controller installation record at sequence {install_sequence}")
+
+    rows = {row["run"]: row for row in wake_rows(events)}
+    for label, run in (("before", before_run), ("after", after_run)):
+        wake = rows.get(run)
+        if wake is None or wake["outcome"] != "success" or not (wake["round"] or {}).get("close_sequence"):
+            raise ValueError(f"{label} run {run} has no completed successful automatic Explorer round")
+        if any(finding["status"] != "matched" for finding in wake["findings"] or ()):
+            raise ValueError(f"{label} run {run} has unverified original findings")
+
+    before, after = rows[before_run], rows[after_run]
+    if not before["finish_sequence"] < install_sequence < after["start_sequence"]:
+        raise ValueError("the before run must finish before installation and the after run must start after it")
+    if not after["findings"]:
+        raise ValueError(f"after run {after_run} has no recorded original findings to witness")
+    route = before["agent"], before["model"]
+    if not all(route) or route != (after["agent"], after["model"]):
+        raise ValueError("the two wakes need the same recorded agent and model")
+    if before["round"]["close_kind"] != after["round"]["close_kind"]:
+        raise ValueError("the two rounds need the same publishing or release outcome")
+
+    baseline, observed = pair_metrics(before), pair_metrics(after)
+    metrics = {}
+    for field, old in baseline.items():
+        new = observed[field]
+        metrics[field] = {"before": old, "after": new,
+                          "change": new - old if None not in (old, new) else None}
+    return {"install_sequence": install_sequence, "before": before, "after": after, "metrics": metrics}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reply", type=Path, nargs="+", help="saved raw pages or exact read replies")
-    parser.add_argument("--run", help="show only this complete controller run ID")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--run", help="show only this complete controller run ID")
+    selection.add_argument("--pair", nargs=2, metavar=("BEFORE_RUN", "AFTER_RUN"),
+                           help="compare two complete controller run IDs")
+    parser.add_argument("--install", type=int, metavar="SEQUENCE", help="installation event for --pair")
     args = parser.parse_args()
+    if (args.pair is None) != (args.install is None):
+        parser.error("--pair and --install are required together")
     try:
-        rows = report(json.loads(path.read_bytes()) for path in args.reply)
+        replies = (json.loads(path.read_bytes()) for path in args.reply)
+        rows = ([compare_wakes(replies, args.install, *args.pair)] if args.pair else report(replies))
     except (OSError, ValueError) as error:
         parser.exit(2, f"{error}\n")
     if args.run is not None:
