@@ -1,3 +1,4 @@
+import hashlib
 import json
 import unittest
 
@@ -146,6 +147,7 @@ class ExplorerWakeEvidenceTests(unittest.TestCase):
                                20, "run-a", "run-b")
         self.assertEqual(result["install_sequence"], 20)
         self.assertEqual([item["sequence"] for item in result["after"]["findings"]], [7, 5])
+        self.assertIsNone(result["after"]["finding_content_status"])
         metrics = result["metrics"]
         self.assertEqual(metrics["mailbox_requests"], {"before": 8, "after": 4, "change": -4})
         self.assertEqual(metrics["mailbox_seconds"], {"before": 6.5, "after": 4.0, "change": -2.5})
@@ -153,6 +155,37 @@ class ExplorerWakeEvidenceTests(unittest.TestCase):
         self.assertEqual(metrics["repeated_source_opens"], {"before": None, "after": 0, "change": None})
         self.assertEqual(metrics["journal_read_pickups"], {"before": None, "after": 2, "change": None})
         self.assertEqual(metrics["journal_read_tokens"], {"before": None, "after": None, "change": None})
+
+    def test_checks_displayed_finding_content_against_original_releases(self):
+        digest = hashlib.sha256(b'[[7,"1970-01-02","Later release"],[5,"1970-01-01","First release"]]').hexdigest()
+        originals = {
+            5: {**shelf(5, "explore-release", reason="First release"), "at": 86399},
+            7: {**shelf(7, "explore-release", reason="Later\n   release"), "at": 86400},
+            22: assignment(22, run="run-b", prior_finding_sequences=[7, 5], prior_finding_content_sha256=digest),
+        }
+        events = [originals.get(row["sequence"], row) for row in pair_events()]
+        result = compare_wakes([{"events": events}], 20, "run-a", "run-b")
+        self.assertEqual(result["after"]["finding_content_status"], "matched")
+
+        for changed_release in (
+            {**originals[7], "at": 86399},
+            {**originals[7], "data": {**originals[7]["data"], "reason": "Different release"}},
+        ):
+            with self.subTest(change=changed_release):
+                changed = [changed_release if row["sequence"] == 7 else row for row in events]
+                self.assertEqual(report([{"events": changed}])[1]["finding_content_status"], "mismatch")
+                with self.assertRaisesRegex(ValueError, "unverified finding content"):
+                    compare_wakes([{"events": changed}], 20, "run-a", "run-b")
+
+    def test_distinguishes_missing_original_content_from_a_recorded_empty_list(self):
+        empty = hashlib.sha256(b"[]").hexdigest()
+        events = [
+            assignment(prior_finding_sequences=[7], prior_finding_content_sha256=empty),
+            assignment(12, run="run-b", prior_finding_sequences=[], prior_finding_content_sha256=empty),
+            assignment(13, run="run-c", prior_finding_sequences=[], prior_finding_content_sha256=None),
+        ]
+        self.assertEqual([row["finding_content_status"] for row in report([{"events": events}])],
+                         ["unverified", "matched", "invalid"])
 
     def test_refuses_unverified_install_and_wake_on_wrong_side(self):
         with self.assertRaisesRegex(ValueError, "missing controller installation record"):

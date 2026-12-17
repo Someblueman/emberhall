@@ -5,6 +5,7 @@ and minimum. research_procedure renders what explore-start, explore-publish, exp
 choice-open already decide, so the wake and status --shelf agree with command outcomes.
 """
 import copy
+import hashlib
 import json
 from types import SimpleNamespace
 import unittest
@@ -228,6 +229,16 @@ class ResearchProcedureTests(unittest.TestCase):
         self.assertNotIn("finished-project", text)
         self.assertNotIn("private-token", text)
         self.assertTrue(text.splitlines()[-1].endswith("…"))
+        shown = []
+        for line in text.splitlines()[2:]:
+            heading, _, excerpt = line.partition(" — ")
+            _, day, sequence, *_ = heading.split()
+            shown.append([int(sequence.removeprefix("seq:")), day, excerpt])
+        encoded = json.dumps(shown, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self.assertEqual(home.explorer_finding_observation(state), {
+            "prior_finding_sequences": selected,
+            "prior_finding_content_sha256": hashlib.sha256(encoded).hexdigest(),
+        })
         self.assertEqual("", home.explorer_prior_findings(make_state(rounds={"expired": rounds["expired"]})))
 
 

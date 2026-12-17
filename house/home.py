@@ -5,7 +5,7 @@ import argparse
 from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 import errno
 import fcntl
 import hashlib
@@ -23,7 +23,7 @@ import time
 import uuid
 
 from . import building, daughter_policy, home_work, inbox, mailbox, mailbox_jobs, project_work, providers, staffing, work_metrics
-from . import coordinator_timing, run_transcripts, service_trace
+from . import coordinator_timing, explorer_findings, run_transcripts, service_trace
 from .life import (CONTROLLER, NOTES, SLIM_DOOR_WITNESS, waiting_notes, PROBE_SECONDS, latest_run, lived, model_available, open_models, provider_available, requested,
                    quota_rest, return_eligible, unknown_rest, validate_candidate_wake, workload)
 from .record import Record
@@ -1764,6 +1764,18 @@ def explorer_recent_releases(state: dict) -> list[dict]:
     )[:4]
 
 
+def explorer_finding_row(release: dict) -> tuple[int, str, str]:
+    return explorer_findings.content(release["closed_sequence"], release["closed_at"], release["note"])
+
+
+def explorer_finding_observation(state: dict) -> dict:
+    rows = [explorer_finding_row(release) for release in explorer_recent_releases(state)]
+    return {
+        "prior_finding_sequences": [sequence for sequence, _, _ in rows],
+        "prior_finding_content_sha256": explorer_findings.content_sha256(rows),
+    }
+
+
 def explorer_prior_findings(state: dict) -> str:
     """Show recent release reasons from the verified shelf projection."""
     releases = explorer_recent_releases(state)
@@ -1777,14 +1789,10 @@ def explorer_prior_findings(state: dict) -> str:
     ]
     projects = state.get("shelf", {}).get("projects", {})
     for release in releases:
-        reason = " ".join(release["note"].split())
-        encoded = reason.encode("utf-8")
-        if len(encoded) > 280:
-            reason = encoded[:277].decode("utf-8", errors="ignore").rstrip() + "…"
-        day = datetime.fromtimestamp(release["closed_at"], timezone.utc).date().isoformat()
+        sequence, day, reason = explorer_finding_row(release)
         project = release.get("covered_by")
         covering = f" (active project {project})" if projects.get(project, {}).get("status") == "active" else ""
-        lines.append(f"- {day} seq:{release['closed_sequence']}{covering} — {reason}")
+        lines.append(f"- {day} seq:{sequence}{covering} — {reason}")
     return "\n".join(lines) + "\n"
 
 
@@ -2886,9 +2894,7 @@ class Coordinator:
                 "window": work_metrics.WINDOW, "prior_starts": work_metrics.counts(state, selected_lane, KINDS)
             }
             if selected_lane == "explore" and not observation["helper"]:
-                observation["prior_finding_sequences"] = [
-                    release["closed_sequence"] for release in explorer_recent_releases(state)
-                ]
+                observation.update(explorer_finding_observation(state))
             if task_parity is not None and task_parity.applies_at_admission(self.record, state, admission["sequence"]):
                 observation.update(task=task_parity.task, task_generation=task_parity.generation,
                                    tied_families=task_parity.families)
