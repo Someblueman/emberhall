@@ -7,6 +7,7 @@ import math
 import re
 import unicodedata
 
+from . import artifact_store
 from .governance import ballot, canonical, digest, verify_signature
 
 
@@ -119,6 +120,8 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
         if op in {"owner-migrate", "owner-provider-release"}:
             from .maintenance import apply
             apply(state, event, prior_events=prior_events)
+            if op == "owner-migrate" and data["scope"] == artifact_store.SCOPE:
+                artifact_store.slim_existing(state)
         elif op in {"renovation-request", "renovation-install", "renovation-failed", "renovation-delivered"}:
             from .renovation import apply
             apply(state, event)
@@ -133,7 +136,7 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
             apply(state, event)
         elif op.startswith("council-"):
             from .council import apply
-            apply(state, event)
+            apply(state, event, prior_events=prior_events)
         elif op == "rename":
             require(state.get("maintenance", {}).get("resident_names") is True, "resident names are not enabled")
             require(set(data) == {"name"}, "rename accepts only your own name")
@@ -297,8 +300,7 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
                 artifacts = data.get("artifacts", {})
                 validate_artifacts(artifacts)
                 task.update(status="done", until=0, result=data["result"],
-                            artifacts={name: dict(value) for name, value in artifacts.items()},
-                            finished_at=seq)
+                            artifacts=artifact_store.project(state, artifacts, seq), finished_at=seq)
         elif op == "propose":
             proposal = string(data, "proposal", 100)
             require(proposal not in state["proposals"], "proposal already exists")
@@ -328,9 +330,9 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
             state["lessons"][lesson] = {"key": key, "claim": string(data, "claim"),
                 "evidence": evidence, "status": "observed", "reviews": [], "author": actor}
             if "artifacts" in data:
-                validate_artifacts(data["artifacts"])
-                state["lessons"][lesson]["artifacts"] = {
-                    name: dict(value) for name, value in data["artifacts"].items()}
+                artifacts = data["artifacts"]
+                validate_artifacts(artifacts)
+                state["lessons"][lesson]["artifacts"] = artifact_store.project(state, artifacts, seq)
             peers = [v for v in state["lessons"].values()
                      if v["key"] == key and v["status"] != "superseded"]
             if len(peers) > 1:

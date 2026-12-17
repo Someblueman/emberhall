@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 
+from .artifact_store import artifact_bytes
 from .council import fields, require, text
 from .governance import canonical, digest
 from .record import Record
@@ -143,7 +144,7 @@ def later_wake(state: dict, actor: str, run_id: str) -> tuple[dict, dict]:
     return policy, run
 
 
-def report_for(state: dict, actor: str, run_id: str, task_id: str) -> dict:
+def report_for(state: dict, actor: str, run_id: str, task_id: str, *, record=None, prior_events=None) -> dict:
     policy, run = later_wake(state, actor, run_id)
     task = state["tasks"].get(task_id)
     require(task is not None and task["status"] == "done" and task["owner"] == actor,
@@ -151,8 +152,7 @@ def report_for(state: dict, actor: str, run_id: str, task_id: str) -> dict:
     require(task["finished_at"] > run["launched_sequence"], "test task predates the wake")
     artifact = task["artifacts"].get(REPORT_NAME)
     require(artifact is not None, "missing immutable runtime test report")
-    body = base64.b64decode(artifact["base64"], validate=True)
-    require(hashlib.sha256(body).hexdigest() == artifact["sha256"], "runtime report hash mismatch")
+    body = artifact_bytes(record, state, task_id, REPORT_NAME, prior_events=prior_events)
     report = json.loads(body)
     require(body == canonical(report) + b"\n", "runtime report must be canonical JSON")
     fields(report, {"format", "house", "resident", "run", "proposal", "policy_revision",
@@ -188,11 +188,11 @@ def report_for(state: dict, actor: str, run_id: str, task_id: str) -> dict:
     return report
 
 
-def accept_tests(state: dict, event: dict) -> None:
+def accept_tests(state: dict, event: dict, *, prior_events=()) -> None:
     data = event["data"]
     fields(data, {"task", "run"})
     task_id, run_id = text(data, "task", 100), text(data, "run", 100)
-    report = report_for(state, event["actor"], run_id, task_id)
+    report = report_for(state, event["actor"], run_id, task_id, prior_events=prior_events)
     require(task_id not in state["wake_policy"]["tests"], "runtime test receipt already accepted")
     state["wake_policy"]["tests"][task_id] = {
         "actor": event["actor"], "run": run_id, "sequence": state["sequence"] + 1,
@@ -279,8 +279,8 @@ def test_runtime(record: Record, actor: str, run_id: str, task_id: str, token: s
 
 def refresh_gate(record: Record, actor: str, task_id: str, run_id: str,
                  source_repo: Path) -> dict:
-    state = record.read()[0]
-    report = report_for(state, actor, run_id, task_id)
+    state = record.read_state()
+    report = report_for(state, actor, run_id, task_id, record=record)
     receipt = state["wake_policy"]["tests"].get(task_id)
     require(receipt is not None and receipt["actor"] == actor and receipt["run"] == run_id,
             "runtime tests have no accepted council receipt")

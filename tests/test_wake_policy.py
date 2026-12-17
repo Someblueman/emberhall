@@ -12,8 +12,9 @@ import unittest
 from unittest.mock import patch
 import uuid
 
-from house import council, wake_policy as policy
+from house import artifact_store, council, wake_policy as policy
 from house.governance import canonical, digest
+from house.model import apply_event
 from house.record import Record
 from tests import test_council as fixtures
 from tests.support import HouseCase
@@ -71,9 +72,11 @@ class WakePolicyTests(unittest.TestCase):
         report.update(changes or {})
         h.event("task", {"task": "runtime-check", "title": "Test runtime", "description": "Fixture"}, "eve")
         h.event("claim", {"task": "runtime-check", "token": "test-token", "expect": 0, "seconds": 60}, "eve")
-        h.event("finish", {"task": "runtime-check", "token": "test-token", "result": "Fixture receipt",
+        data = {"task": "runtime-check", "token": "test-token", "result": "Fixture receipt",
             "artifacts": {policy.REPORT_NAME: artifact(canonical(report) + b"\n"),
-                          "runtime-test-output.txt": artifact(output)}}, "eve")
+                          "runtime-test-output.txt": artifact(output)}}
+        h.event("finish", data, "eve")
+        return data
 
     def test_explicit_exact_authorization_preserves_prior_rules_and_limits(self):
         h = self.h
@@ -152,6 +155,18 @@ class WakePolicyTests(unittest.TestCase):
         self.h.sync([self.h.comment("REPEAL prompt-one")])
         with self.assertRaisesRegex(ValueError, "enacted"):
             policy.report_for(self.h.state, "eve", "later", "runtime-check")
+
+    def test_slim_runtime_report_is_verified_during_replay(self):
+        self.authorize(); self.enact(); self.start()
+        finish = self.completed_report()
+        state = self.h.state
+        artifact_store.slim_existing(state)
+        sequence = state["tasks"]["runtime-check"]["finished_at"]
+        prefix = [None] * (sequence - 1) + [{"op": "finish", "data": finish}]
+        event = {"op": "council-runtime-tested", "actor": "eve", "id": "tested", "at": self.h.now,
+                 "data": {"task": "runtime-check", "run": "later"}}
+        result = apply_event(state, event, prior_events=prefix)
+        self.assertEqual(result["wake_policy"]["tests"]["runtime-check"]["sequence"], sequence + 1)
 
 
 @unittest.skipIf(os.environ.get("EMBERHALL_CANDIDATE_SANDBOX") == "1",

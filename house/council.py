@@ -258,7 +258,7 @@ def synchronize(state: dict, event: dict) -> None:
                             "sequence": state["sequence"] + 1, "comment_count": len(comments)}
 
 
-def apply(state: dict, event: dict) -> None:
+def apply(state: dict, event: dict, *, prior_events=()) -> None:
     """Validate one council operation; discard the entire state on any exception."""
     op, data = event["op"], event["data"]
     require(op in OPS, "unknown council operation")
@@ -286,7 +286,7 @@ def apply(state: dict, event: dict) -> None:
         authorize(state, event)
     elif op == "council-runtime-tested":
         from .wake_policy import accept_tests
-        accept_tests(state, event)
+        accept_tests(state, event, prior_events=prior_events)
     elif op == "council-propose":
         fields(data, {"proposal", "mode", "title", "text", "reason", "base"})
         require_renovation_open(state, data["mode"])

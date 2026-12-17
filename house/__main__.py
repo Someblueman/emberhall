@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import hashlib
 import json
 import sys
@@ -737,19 +736,22 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         from .lesson_evidence import read
         if (args.artifact is None) != (args.output is None):
             raise ValueError("fetch requires both --artifact and --output")
-        return read(state, args.lesson, args.actor, args.artifact)
+        return read(state, args.lesson, args.actor, args.artifact, record=record)
     if command == "extract":
+        from .artifact_store import artifact_bytes
+
         state = record.read_state()
         task = state["tasks"][args.task]
         if task["status"] != "done":
             raise ValueError("task has no accepted artifacts")
         target = Path(args.directory)
         target.mkdir()  # Deliberately fails if anything already exists here.
-        for name, content in task["artifacts"].items():
+        for name in task["artifacts"]:
+            content = artifact_bytes(record, state, args.task, name)
             path = target / name
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("xb") as output:
-                output.write(base64.b64decode(content["base64"], validate=True))
+                output.write(content)
         return {"directory": str(target), "files": sorted(task["artifacts"])}
     if command == "adopt":
         state = record.read_state()

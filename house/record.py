@@ -356,6 +356,36 @@ class Record:
             return copy.deepcopy(state), sequence, copy.deepcopy(event)
         return copy.deepcopy(state), None, None
 
+    def read_event(self, sequence: int) -> dict:
+        """Return an isolated, unredacted event at a 1-based verified sequence."""
+        if self._uses_legacy_read_hook():
+            _, events, _ = self._verified_read()
+            require(type(sequence) is int and 1 <= sequence <= len(events), "invalid event sequence")
+            return copy.deepcopy(events[sequence - 1])
+        _, commits, _ = self._verified_state()
+        require(type(sequence) is int and 1 <= sequence <= len(commits), "invalid event sequence")
+        events = self._replay.get("events") if self._replay else None
+        if events is not None:
+            return copy.deepcopy(events[sequence - 1])
+        return self._read_verified_events_slice(commits, sequence - 1, sequence)[0]
+
+    def iter_verified_events(self, *, through: int):
+        """Iterate an isolated verified prefix in small batches without redacting it."""
+        if self._uses_legacy_read_hook():
+            _, events, _ = self._verified_read()
+            require(type(through) is int and 0 <= through <= len(events), "invalid event sequence")
+        else:
+            _, commits, _ = self._verified_state()
+            require(type(through) is int and 0 <= through <= len(commits), "invalid event sequence")
+            events = self._replay.get("events") if self._replay else None
+        if events is not None:
+            for index in range(through):
+                yield copy.deepcopy(events[index])
+        else:
+            # A legacy lesson search needs no more than this window of event blobs.
+            for start in range(0, through, 32):
+                yield from self._read_verified_events_slice(commits, start, min(start + 32, through))
+
     def read_page(self, resident: str, *, after: int | None = None,
                   limit: int = 50, tail: bool = False) -> tuple[dict, str]:
         """Verify normally without loading all events, then return an isolated redacted page.
