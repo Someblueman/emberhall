@@ -6,10 +6,11 @@ import hashlib
 import os
 from pathlib import Path
 
+from .artifact_store import lesson_artifact
 from .model import require, validate_artifacts
 
 
-def read(state: dict, lesson: str, resident: str, name: str | None = None) -> dict:
+def read(state: dict, lesson: str, resident: str, name: str | None = None, *, record=None) -> dict:
     require(resident in state["residents"], "unknown resident")
     item = state["lessons"][lesson]
     result = {"lesson": lesson, **{key: item[key] for key in
@@ -21,7 +22,7 @@ def read(state: dict, lesson: str, resident: str, name: str | None = None) -> di
                            for path, value in artifacts.items()}
     if name is not None:
         require(name in artifacts, "lesson has no evidence file with that name")
-        result["artifact"] = {"name": name, **artifacts[name]}
+        result["artifact"] = {"name": name, **lesson_artifact(record, state, lesson, name)}
     return result
 
 

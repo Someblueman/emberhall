@@ -77,7 +77,8 @@ def exercise(archive, expected):
         case.assertEqual([event["id"] for event in events if event["op"] == "finish"],
                          [recovered["request"]])
         artifact = task["artifacts"]["source.txt"]
-        case.assertEqual(base64.b64decode(artifact["base64"]), BODY)
+        finish_artifact = events[task["finished_at"] - 1]["data"]["artifacts"]["source.txt"]
+        case.assertEqual(base64.b64decode(finish_artifact["base64"], validate=True), BODY)
         case.assertEqual(artifact["sha256"], hashlib.sha256(BODY).hexdigest())
         case.assertEqual((case.repo / "source.txt").read_bytes(), b"base\n")
         print(f"archive: {archive} SHA-256 {actual}")

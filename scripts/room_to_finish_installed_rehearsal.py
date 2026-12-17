@@ -181,8 +181,10 @@ def exercise(archive, archive_sha256):
             state, events, _ = record.read()
             task = state["tasks"][TASK]
             artifact = task["artifacts"][ARTIFACT]
+            finish_artifact = events[task["finished_at"] - 1]["data"]["artifacts"][ARTIFACT]
             check(task["status"] == "done" and artifact["sha256"] == digest(BODY)
-                  and base64.b64decode(artifact["base64"]) == BODY, "accepted artifact changed")
+                  and base64.b64decode(finish_artifact["base64"], validate=True) == BODY,
+                  "accepted artifact changed")
             check(retry["sequence"] == first["sequence"] and sum(
                 event["op"] == "finish" and event["data"]["task"] == TASK for event in events
             ) == 1, "retry did not recover exactly one finish")
