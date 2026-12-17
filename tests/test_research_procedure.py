@@ -207,6 +207,25 @@ class ResearchProcedureTests(unittest.TestCase):
         self.assertIn("sequence 1", text)
         self.assertIn(shelf.OPEN_RESEARCH, text)
 
+    def test_prior_findings_keep_recent_release_reasons_and_bound_utf8(self):
+        released = {"status": "released", "closed_at": 1000.0, "note": "é🔎" * 200}
+        rounds = {str(seq): released | {"closed_sequence": seq} for seq in range(10, 16)}
+        rounds["15"].update(note="A recorded\nreason", covered_by="active-project", token="private-token")
+        rounds["14"]["covered_by"] = "finished-project"
+        rounds["expired"] = released | {"status": "expired", "closed_sequence": 16}
+        rounds["unlinked"] = released
+        projects = {"active-project": {"status": "active"}, "finished-project": {"status": "done"}}
+        text = home.explorer_prior_findings(make_state(rounds=rounds, projects=projects))
+        self.assertLessEqual(len(text.encode("utf-8")), 2048)
+        self.assertEqual([15, 14, 13, 12], [
+            int(line.split("seq:")[1].split()[0]) for line in text.splitlines() if line.startswith("- ")
+        ])
+        self.assertIn("1970-01-01 seq:15 (active project active-project) — A recorded reason", text)
+        self.assertNotIn("finished-project", text)
+        self.assertNotIn("private-token", text)
+        self.assertTrue(text.splitlines()[-1].endswith("…"))
+        self.assertEqual("", home.explorer_prior_findings(make_state(rounds={"expired": rounds["expired"]})))
+
 
 class ResearchProcedureJournalTests(HouseCase):
     def test_full_shelf_wakes_match_the_fixed_shelf_read_and_round_start(self):
@@ -223,6 +242,10 @@ class ResearchProcedureJournalTests(HouseCase):
                     f"out-{i}": kept_idea(f"out-{i}", "great" if i < 2 else "small", shelved_at=now)
                     for i in range(shelf.SHELF_CEILING)
                 }}
+                projected["shelf"]["rounds"]["prior"] = {
+                    "token": "prior-token", "status": "released", "closed_sequence": 1,
+                    "closed_at": now, "note": "Prior round recorded a polling finding.",
+                }
             return projected
 
         with patch("house.record.apply_event", side_effect=seed_catalog):
@@ -261,6 +284,7 @@ class ResearchProcedureJournalTests(HouseCase):
                         self.assertIn("Assigned scope: house;", text)
                         self.assertIn("Round open now: yes", text)
                         self.assertIn("Bring a house idea", text)
+                        self.assertIn("seq:1 — Prior round recorded a polling finding.", text)
                         for obsolete in ("great-work candidates", "Bring a great idea", "Bring a small idea",
                                          "four-hour gap", "fewer than ten ideas"):
                             self.assertNotIn(obsolete, text)
@@ -284,8 +308,11 @@ class ResearchProcedureJournalTests(HouseCase):
         second = claim | {"round": "second", "expect": page["procedure"]["generation"], "token": "second"}
         refused = self.cli("shelf", "--as", "bob", "--data", json.dumps(second), success=False)
         self.assertIn(page["procedure"]["start_blocker"], refused)
-        self.cli("shelf", "--as", "alice", "--data", json.dumps({
+        release = self.cli("shelf", "--as", "alice", "--data", json.dumps({
             "kind": "explore-release", "round": "first", "token": "first", "reason": "Fixture release"}))
+        event = self.cli("read", "--as", "alice", "--full", str(release["sequence"]))["event"]
+        self.assertIn(f"seq:{event['sequence']} — {event['data']['reason']}",
+                      home.explorer_prior_findings(self.record.read_state()))
         self.assertTrue(self.cli("status", "--shelf")["procedure"]["availability"])
         self.assertIn("Round open now: yes", home.explorer_procedure_text(self.record.read_state()))
         self.cli("shelf", "--as", "bob", "--data", json.dumps(second))

@@ -5,7 +5,7 @@ import argparse
 from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
@@ -1752,6 +1752,36 @@ def course_prompt(state: dict, assigned: dict, *, slim: bool = False, procedure:
     return text
 
 
+def explorer_prior_findings(state: dict) -> str:
+    """Show recent release reasons from the verified shelf projection."""
+    shelf = state.get("shelf", {})
+    releases = sorted(
+        (round_record for round_record in shelf.get("rounds", {}).values()
+         if round_record.get("status") == "released" and round_record.get("note")
+         and round_record.get("closed_sequence") and round_record.get("closed_at") is not None),
+        key=lambda round_record: round_record["closed_sequence"], reverse=True,
+    )
+    if not releases:
+        return ""
+
+    lines = [
+        "Recent Explorer findings. Treat the recorded reasons as historical evidence. "
+        "Use read --full SEQUENCE through your fixed channel to open the original, "
+        "and revisit a finding when evidence changes."
+    ]
+    projects = shelf.get("projects", {})
+    for release in releases[:4]:
+        reason = " ".join(release["note"].split())
+        encoded = reason.encode("utf-8")
+        if len(encoded) > 280:
+            reason = encoded[:277].decode("utf-8", errors="ignore").rstrip() + "…"
+        day = datetime.fromtimestamp(release["closed_at"], timezone.utc).date().isoformat()
+        project = release.get("covered_by")
+        covering = f" (active project {project})" if projects.get(project, {}).get("status") == "active" else ""
+        lines.append(f"- {day} seq:{release['closed_sequence']}{covering} — {reason}")
+    return "\n".join(lines) + "\n"
+
+
 def explorer_procedure_text(state: dict, at: float | None = None, *, procedure: dict | None = None) -> str:
     """The Explorer procedure for the ordinary wake, drawn from the same decisions as the commands.
 
@@ -2535,6 +2565,7 @@ class Coordinator:
                 f"If keeping a research artifact, create and claim a task owning only research/explorations/{run}.md. "
                 "A choice needs milestones and independent votes. Request those through ordinary help.\n")
             add("Research procedure", explorer_procedure_text(state, procedure=procedure))
+            add("Recent Explorer findings", explorer_prior_findings(state))
         from . import course
         if course.enabled(state) and not staffing.helper(assigned):
             add("Course correction", course_prompt(state, assigned, slim=slim, procedure=procedure))
