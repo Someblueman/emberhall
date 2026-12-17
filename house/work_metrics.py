@@ -60,7 +60,7 @@ def is_rejection(argv) -> bool:
                for arg in argv[1:])
 
 
-def waiting(private, run: str, start: float, end: float) -> dict:
+def waiting(private, run: str, start: float, end: float, *, explorer: bool = False) -> dict:
     """Count completed, timestamped receipts from the live mailbox or its verified archive.
 
     Alongside the whole-run counters, a bounded aggregate times explicit
@@ -75,6 +75,8 @@ def waiting(private, run: str, start: float, end: float) -> dict:
     intervals, voluntary, rejection_intervals = [], [], []
     measured = unknown = 0
     rejection_ok = rejection_failed = rejection_unfinished = rejection_unmeasured = 0
+    journal_reads = 0
+    journal_result_bytes = 0
     try:
         with mailbox.directory(private, run, "mailbox") as directory:
             for name in os.listdir(directory):
@@ -107,6 +109,17 @@ def waiting(private, run: str, start: float, end: float) -> dict:
                             voluntary.append(interval)
                         if rejection:
                             rejection_intervals.append(interval)
+                        if explorer and isinstance(argv, list) and argv[:1] in (
+                            ["read"], ["digest"], ["status"],
+                        ):
+                            reply = item["response"]
+                            if isinstance(reply, dict) and reply.get("ok") is True:
+                                size = reply.get("result_bytes") if reply.get("omitted_read_body") is True else None
+                                if "result" in reply:
+                                    size = len(json.dumps(reply["result"]).encode())
+                                if type(size) is int and 0 <= size <= mailbox.MAX_RESPONSE:
+                                    journal_reads += 1
+                                    journal_result_bytes += size
                     if rejection:
                         response = item.get("response")
                         if isinstance(response, dict) and response.get("ok") is True:
@@ -127,20 +140,23 @@ def waiting(private, run: str, start: float, end: float) -> dict:
         if archive_dir is not None:
             from . import mailbox_archive
             return mailbox_archive.waiting_from_archive(archive_dir, run, start, end)
+    reading = {"journal_read_replies": journal_reads, "journal_read_result_bytes": journal_result_bytes}
     return {"run": run, "mailbox_seconds": seconds(intervals),
             "voluntary_seconds": seconds(voluntary), "measured_requests": measured,
             "unmeasured_requests": unknown, "rejection_seconds": seconds(rejection_intervals),
             "rejection_successful_requests": rejection_ok,
             "rejection_failed_requests": rejection_failed,
             "rejection_unfinished_requests": rejection_unfinished,
-            "rejection_unmeasured_requests": rejection_unmeasured}
+            "rejection_unmeasured_requests": rejection_unmeasured,
+            **(reading if explorer and not read_archive else {})}
 
 
 def observe_wait(record, private, run: str, item: dict, elapsed: float) -> None:
     request = f"home-{run}-mailbox-time"
     if request in record.read_state()["receipts"]:
         return
-    observation = waiting(private, run, item["started_at"], item["started_at"] + elapsed)
+    observation = waiting(private, run, item["started_at"], item["started_at"] + elapsed,
+                          explorer="explore_generation" in item)
     record.append("say", CONTROLLER, {"text": WAIT_PREFIX + json.dumps(observation, sort_keys=True)}, request)
 
 
