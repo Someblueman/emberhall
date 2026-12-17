@@ -334,7 +334,11 @@ def pending_contributions(private: Path, *, requests: dict | None = None,
             commit, paths = item["commit"], item["paths"]
             if skip_unreadable and (not isinstance(paths, list) or not all(isinstance(p, str) for p in paths)):
                 continue
-            result.append({"run": run, "commit": commit, "paths": paths})
+            candidate = {"run": run, "commit": commit, "paths": paths}
+            recovered_at = item.get("recovered_at")
+            if type(recovered_at) in (int, float) and 0 < recovered_at < float("inf"):
+                candidate["recovered_at"] = recovered_at
+            result.append(candidate)
         except (OSError, ValueError, AttributeError, KeyError):
             if not skip_unreadable:
                 raise

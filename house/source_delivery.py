@@ -698,6 +698,8 @@ def queue_review(record, private: Path) -> None:
         if key.startswith(REVIEW_RETRY_PREFIX) and key != "source-review-" + run:
             sequence = key[len(REVIEW_RETRY_PREFIX):]
             reason = f"Fresh review following journal sequence {sequence}. " + reason
+        if "recovered_at" in candidate:
+            reason = f"Recovered review copy published at Unix time {candidate['recovered_at']}. " + reason
         try:
             record.append("life", CONTROLLER, {"kind": "help", "request": key,
                 "review_run": run, "reason": reason, "lease_seconds": DEFAULT_REVIEW_LEASE_SECONDS}, key)

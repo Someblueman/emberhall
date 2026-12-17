@@ -106,6 +106,25 @@ class HousekeepingTests(unittest.TestCase):
         with patch.object(source_delivery.time, "time", return_value=NOW):
             source_delivery.queue_review(self.record, self.private)
 
+    def test_queue_identifies_recovered_copy_in_existing_review_request(self):
+        self.migrations.update({maintenance.DELIVERY_SCOPE: {}, providers.ROUTES: {}, providers.REVIEW_QUEUE: {}})
+        _, path, _ = self.pending("recovered", retained=True)
+        report = json.loads(path.read_text())
+        report["recovered_at"] = NOW - 0.5
+        path.write_text(json.dumps(report))
+        self.runs["recovered"].update(ended_at=NOW - 80 * 3600, ended_sequence=1)
+        self.pending("ordinary", retained=True)
+        self.runs["ordinary"]["ended_sequence"] = 2
+
+        self.queue_reviews()
+        ordinary = self.requests.pop("source-review-ordinary")
+        self.queue_reviews()
+
+        self.assertTrue(ordinary["reason"].startswith("Independently review stopped contribution"))
+        self.assertTrue(self.requests["source-review-recovered"]["reason"].startswith(
+            f"Recovered review copy published at Unix time {NOW - 0.5}. "))
+        self.assertEqual({}, self.notices)
+
     def test_stale_review_releases_a_legacy_room_after_migration(self):
         self.migrations.update({maintenance.DELIVERY_SCOPE: {}, providers.ROUTES: {}})
         rooms = {}
