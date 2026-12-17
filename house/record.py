@@ -636,7 +636,7 @@ class Record:
                 done, state = 0, None
         if kept_events is None:
             state = self._replay_state_from(commits, done, state)
-        else:
+        elif done < len(commits):
             # Extend a copy: a reader still copying the previous list must not see it grow.
             state, kept_events = self._replay_from(commits, done, state, list(kept_events))
         self._replay = {"commits": commits, "state": state, "events": kept_events}
