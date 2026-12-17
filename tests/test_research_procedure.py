@@ -276,7 +276,8 @@ class ResearchProcedureJournalTests(HouseCase):
             }
             state["tasks"][home.SLIM_DOOR_WITNESS] = {"title": "Witness", "description": "Read the wake."}
             stub = SimpleNamespace(record=SimpleNamespace(read=lambda: (state, events, head), read_state=lambda: state),
-                                   running={}, private=self.root, focus=None)
+                                   running={}, private=self.root, focus=None,
+                                   gallery_offer=lambda state, run: "")
             with patch("house.home.active_prompt", return_value=""):
                 for slim in (False, True):
                     with self.subTest(slim=slim):
@@ -288,9 +289,15 @@ class ResearchProcedureJournalTests(HouseCase):
                         self.assertIn("Round open now: yes", text)
                         self.assertIn("Bring a house idea", text)
                         self.assertIn("seq:1 — Prior round recorded a polling finding.", text)
+                        self.assertIn("explorer-source-tally-v1 opened=N repeated=N "
+                                      "unclassifiable=N searches=N failed=N", text)
                         for obsolete in ("great-work candidates", "Bring a great idea", "Bring a small idea",
                                          "four-hour gap", "fewer than ten ideas"):
                             self.assertNotIn(obsolete, text)
+                del assigned["explore_generation"]
+                text = home.Coordinator.prompt(stub, state, "research-wake", "alice",
+                                               self.root, self.root / ".house-client", None)
+                self.assertNotIn("explorer-source-tally-v1", text)
 
             command("shelf", "--as", "alice", "--data", json.dumps({
                 "kind": "explore-start", "round": "full-outward", "expect": procedure["generation"],

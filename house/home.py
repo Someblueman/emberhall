@@ -2571,6 +2571,15 @@ class Coordinator:
                 "A choice needs milestones and independent votes. Request those through ordinary help.\n")
             add("Research procedure", explorer_procedure_text(state, procedure=procedure))
             add("Recent Explorer findings", explorer_prior_findings(state))
+            add("Explorer source tally",
+                "Across this wake, count each successful source open, including reopens. "
+                "Count it as repeated if you can identify the same page from a prior finding "
+                "or an earlier successful open in this wake. If page identity is unavailable, "
+                "count the open as unclassifiable. Count search calls and failed opens separately. "
+                "Use page identifiers only in your working context. In your sleep note include only "
+                "the aggregate counts as explorer-source-tally-v1 opened=N repeated=N "
+                "unclassifiable=N searches=N failed=N. Use unknown for any count you could not track. "
+                "Keep URLs, queries and page titles out of the tally.\n")
         from . import course
         if course.enabled(state) and not staffing.helper(assigned):
             add("Course correction", course_prompt(state, assigned, slim=slim, procedure=procedure))
