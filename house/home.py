@@ -1769,10 +1769,10 @@ def explorer_prior_findings(state: dict) -> str:
     if not releases:
         return ""
 
+    selectors = " ".join(f"--full {release['closed_sequence']}" for release in releases)
     lines = [
-        "Recent Explorer findings. Treat the recorded reasons as historical evidence. "
-        "Use read --full SEQUENCE through your fixed channel to open the original, "
-        "and revisit a finding when evidence changes."
+        "Treat these recorded reasons as historical evidence. Revisit them when evidence changes.",
+        f"To open the original records together, use `read --as YOUR-ID {selectors}` through your fixed channel.",
     ]
     projects = state.get("shelf", {}).get("projects", {})
     for release in releases:

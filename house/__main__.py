@@ -17,6 +17,7 @@ from .record import REF
 
 MAX_COVERED_WINDOW = 1000
 MAX_COVERED_SPAN = 2000
+MAX_EXACT_EVENTS = 4
 
 
 def parser() -> argparse.ArgumentParser:
@@ -206,8 +207,8 @@ def parser() -> argparse.ArgumentParser:
             mode = read.add_mutually_exclusive_group()
             mode.add_argument("--slim", action="store_true",
                               help="server-side skim: short lines per event, exact sequences and cursor")
-            mode.add_argument("--full", type=int, metavar="SEQ",
-                              help="print exactly one full event by sequence")
+            mode.add_argument("--full", type=int, action="append", metavar="SEQ",
+                              help=f"print a full event by sequence; repeat for up to {MAX_EXACT_EVENTS} events")
         else:
             read.add_argument("--brief", action="store_true",
                               help="group one short line per event, with failure references and a continuation")
@@ -288,6 +289,32 @@ def _read_page_and_state(
         state, state_head = state_snapshot(record)
         if state_head == head:
             return page, state, head
+    raise ValueError("journal head kept moving; retry the read")
+
+
+def _read_exact_events(record: Record, resident: str, sequences: list[int]) -> dict:
+    """Return only requested events, redacted as usual and verified at one head."""
+    if len(sequences) > MAX_EXACT_EVENTS:
+        raise ValueError(f"read accepts at most {MAX_EXACT_EVENTS} --full sequences")
+    if len(set(sequences)) != len(sequences):
+        raise ValueError("read --full sequences must be distinct")
+    # For one event, let read_page preserve its existing invalid-cursor error.
+    if len(sequences) > 1 and any(sequence <= 0 for sequence in sequences):
+        raise ValueError("invalid full-event sequence")
+
+    for _ in range(8):
+        pages = [record.read_page(resident, after=sequence - 1, limit=1) for sequence in sequences]
+        head = pages[0][1]
+        if any(page_head != head for _, page_head in pages):
+            continue
+        events = []
+        for (page, _), sequence in zip(pages, sequences):
+            if len(page["events"]) != 1 or page["events"][0]["sequence"] != sequence:
+                raise ValueError("invalid full-event sequence")
+            events.append(page["events"][0])
+        if len(events) == 1:
+            return {"sequence": sequences[0], "event": events[0], "journal_head": head}
+        return {"events": events, "journal_head": head}
     raise ValueError("journal head kept moving; retry the read")
 
 
@@ -434,10 +461,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                 raise ValueError("--full excludes --tail")
             if args.after is not None or args.limit is not None:
                 raise ValueError("--full excludes --after and --limit")
-            page, head = record.read_page(args.actor, after=args.full - 1, limit=1)
-            if len(page["events"]) != 1 or page["events"][0].get("sequence") != args.full:
-                raise ValueError("invalid full-event sequence")
-            return {"sequence": args.full, "event": page["events"][0], "journal_head": head}
+            return _read_exact_events(record, args.actor, args.full)
         if args.limit is None:
             limit = 100 if (command == "read" and getattr(args, "slim", False)) else 50
         else:

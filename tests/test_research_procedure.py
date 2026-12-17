@@ -220,6 +220,7 @@ class ResearchProcedureTests(unittest.TestCase):
         self.assertLessEqual(len(text.encode("utf-8")), 2048)
         selected = [release["closed_sequence"] for release in home.explorer_recent_releases(state)]
         self.assertEqual([15, 14, 13, 12], selected)
+        self.assertIn("read --as YOUR-ID --full 15 --full 14 --full 13 --full 12", text)
         self.assertEqual(selected, [
             int(line.split("seq:")[1].split()[0]) for line in text.splitlines() if line.startswith("- ")
         ])

@@ -7,6 +7,7 @@ from house.__main__ import parser, run
 from house.custodian import read_page as endpoint_page
 from house.digest import build_digest
 from house.record import ANCHOR, REF, Record
+from tests import test_mailbox
 from tests.support import HouseCase
 from tests.test_lesson_artifacts import envelope
 
@@ -45,6 +46,13 @@ class PageProjectionTests(HouseCase):
         self.assertEqual(digest['source'], dict(journal_head=head, after=2))
         self.assertEqual(self.dispatch('read', '--as', 'alice', '--limit', '1'), expected)
         self.assertEqual(self.record.read()[0]['residents']['alice']['cursor'], 2)
+
+    def test_exact_read_rejects_duplicates_and_more_than_four_sequences(self):
+        for sequences, message in [(('1', '1'), 'must be distinct'),
+                                   (('1', '2', '3', '4', '5'), 'at most 4'),
+                                   (('1', '0'), 'invalid full-event sequence')]:
+            with self.subTest(sequences=sequences), self.assertRaisesRegex(ValueError, message):
+                self.dispatch('read', '--as', 'alice', *(f'--full={sequence}' for sequence in sequences))
 
     def test_returned_nested_data_and_lists_never_mutate_borrowed_replay(self):
         self.record.append('learn', 'alice', dict(lesson='proof', key='proof', claim='Checkable',
@@ -157,3 +165,30 @@ class PageProjectionTests(HouseCase):
         self.record.git('update-ref', ANCHOR, self.record.ref(REF))
         with self.assertRaisesRegex(ValueError, 'foundation anchor mismatch'):
             self.record.read_page('alice', after=-1)
+
+
+class ExactReadMailboxTests(test_mailbox.MailboxCase):
+    def test_four_nonconsecutive_events_take_one_exchange(self):
+        self.arrive()
+        proof = self.record.append('learn', self.resident, dict(lesson='proof', key='proof', claim='Checkable',
+            evidence='Fixture', artifacts={'proof.txt': envelope(b'private payload')}))['sequence']
+        sequences = [proof]
+        for index in range(3):
+            self.record.append('say', self.resident, {'text': 'Unrelated event'})
+            sequences.append(self.record.append('say', self.resident, {'text': f'Finding {index}'})['sequence'])
+        sequences.reverse()
+
+        command = ('read', '--as', self.resident)
+        state = self.record.read_state()
+        before = set(self.responses.glob('*.json'))
+        individual = [self.call(*command, '--full', str(sequence)) for sequence in sequences]
+        after_individual = set(self.responses.glob('*.json'))
+        self.assertEqual(len(after_individual - before), 4)
+
+        combined = self.call(*command, *(f'--full={sequence}' for sequence in sequences))
+        self.assertEqual(len(set(self.responses.glob('*.json')) - after_individual), 1)
+        self.assertEqual(combined, {'events': [reply['event'] for reply in individual],
+                                    'journal_head': self.record.ref(REF)})
+        self.assertEqual([event['sequence'] for event in combined['events']], sequences)
+        self.assertEqual(set(combined['events'][-1]['data']['artifacts']['proof.txt']), {'sha256'})
+        self.assertEqual(self.record.read_state(), state)
