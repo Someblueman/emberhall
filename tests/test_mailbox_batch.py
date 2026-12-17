@@ -4,7 +4,7 @@ import json
 import time
 from unittest.mock import patch
 
-from house import mailbox, mailbox_jobs
+from house import mailbox, mailbox_jobs, work_metrics
 from scripts.mailbox_single_trip_baseline import Trial
 from tests.test_mailbox import MailboxCase
 
@@ -39,6 +39,33 @@ class MailboxBatchTests(MailboxCase):
         before = self.record.read()[2]
         self.assertEqual(self.collect(self.batch()), result)
         self.assertEqual(self.record.read()[2], before)
+
+    def test_explorer_read_pickups_group_batch_slots_and_preserve_legacy_counts(self):
+        read = ["read", "--as", self.resident, "--limit", "5", "--slim"]
+        digest = ["digest", "--as", self.resident, "--limit", "5", "--brief"]
+        calls = [{"label": "123abc-read", "argv": read}, {"label": "123abc-digest", "argv": digest}]
+        started = time.time()
+        batch = self.collect(self.batch(calls))
+        self.assertEqual(self.collect(self.batch(calls)), batch)
+        direct = self.call(*read)
+        finished = time.time()
+
+        observed = work_metrics.waiting(self.private, self.run, started, finished, explorer=True)
+        self.assertEqual(3, observed["journal_read_replies"])
+        self.assertEqual(2, observed["journal_read_pickups"])
+        bodies = [direct, *(slot["response"]["result"] for slot in batch["slots"])]
+        self.assertEqual(sum(len(json.dumps(body).encode()) for body in bodies),
+                         observed["journal_read_result_bytes"])
+
+        key = mailbox.alias_id(calls[0]["label"])
+        path = self.private / self.run / "mailbox" / f"{key}.json"
+        saved = json.loads(path.read_text())
+        del saved["read_batch"]
+        path.write_text(json.dumps(saved))
+        legacy = work_metrics.waiting(self.private, self.run, started, finished, explorer=True)
+        self.assertNotIn("journal_read_pickups", legacy)
+        self.assertEqual(legacy, {key: value for key, value in observed.items()
+                                  if key != "journal_read_pickups"})
 
     def test_returning_resident_can_wake_and_read_in_one_exchange(self):
         cursor = self.trial.cursor

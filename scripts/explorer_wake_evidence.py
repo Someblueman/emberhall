@@ -158,6 +158,7 @@ def report(replies):
             "timing_sequence": timing_seq, "measured_requests": count(timing.get("measured_requests")),
             "unmeasured_requests": count(timing.get("unmeasured_requests")),
             "journal_read_replies": count(timing.get("journal_read_replies")),
+            "journal_read_pickups": count(timing.get("journal_read_pickups")),
             "journal_read_result_bytes": count(timing.get("journal_read_result_bytes")),
             "journal_read_tokens": None,
             "run_elapsed_seconds": elapsed if finite(elapsed) else None,

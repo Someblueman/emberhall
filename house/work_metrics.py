@@ -71,12 +71,18 @@ def waiting(private, run: str, start: float, end: float, *, explorer: bool = Fal
     answered), and unmeasurable ones (answered without usable timestamps, or
     answered with an unreadable target flag). No reason, target, raw
     argument or reply text is returned.
+
+    Explorer read pickups group successful timed read receipts by their
+    originating request. A batch can prepare several replies in one pickup.
+    The grouping is omitted when a counted reply lacks origin metadata.
     """
     intervals, voluntary, rejection_intervals = [], [], []
     measured = unknown = 0
     rejection_ok = rejection_failed = rejection_unfinished = rejection_unmeasured = 0
     journal_reads = 0
     journal_result_bytes = 0
+    journal_pickups = set()
+    pickup_provenance_complete = True
     try:
         with mailbox.directory(private, run, "mailbox") as directory:
             for name in os.listdir(directory):
@@ -109,9 +115,8 @@ def waiting(private, run: str, start: float, end: float, *, explorer: bool = Fal
                             voluntary.append(interval)
                         if rejection:
                             rejection_intervals.append(interval)
-                        if explorer and isinstance(argv, list) and argv[:1] in (
-                            ["read"], ["digest"], ["status"],
-                        ):
+                        if (explorer and isinstance(argv, list) and argv
+                                and isinstance(argv[0], str) and argv[0] in mailbox.LIGHT_COMMANDS):
                             reply = item["response"]
                             if isinstance(reply, dict) and reply.get("ok") is True:
                                 size = reply.get("result_bytes") if reply.get("omitted_read_body") is True else None
@@ -120,6 +125,13 @@ def waiting(private, run: str, start: float, end: float, *, explorer: bool = Fal
                                 if type(size) is int and 0 <= size <= mailbox.MAX_RESPONSE:
                                     journal_reads += 1
                                     journal_result_bytes += size
+                                    batch_id = item.get("read_batch", "")
+                                    if batch_id is None:
+                                        journal_pickups.add(("direct", name))
+                                    elif isinstance(batch_id, str) and mailbox.ID.fullmatch(batch_id):
+                                        journal_pickups.add(("batch", batch_id))
+                                    else:
+                                        pickup_provenance_complete = False
                     if rejection:
                         response = item.get("response")
                         if isinstance(response, dict) and response.get("ok") is True:
@@ -141,6 +153,8 @@ def waiting(private, run: str, start: float, end: float, *, explorer: bool = Fal
             from . import mailbox_archive
             return mailbox_archive.waiting_from_archive(archive_dir, run, start, end)
     reading = {"journal_read_replies": journal_reads, "journal_read_result_bytes": journal_result_bytes}
+    if pickup_provenance_complete:
+        reading["journal_read_pickups"] = len(journal_pickups)
     return {"run": run, "mailbox_seconds": seconds(intervals),
             "voluntary_seconds": seconds(voluntary), "measured_requests": measured,
             "unmeasured_requests": unknown, "rejection_seconds": seconds(rejection_intervals),

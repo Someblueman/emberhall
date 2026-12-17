@@ -38,7 +38,7 @@ class ExplorerWakeEvidenceTests(unittest.TestCase):
             event(15, "sleep", "explorer", note="Handoff. explorer-source-tally-v1 "
                   "opened=3 repeated=0 unclassifiable=1 searches=unknown failed=0."),
             notice(16, WAIT_PREFIX, measured_requests=8, unmeasured_requests=1,
-                   journal_read_replies=3, journal_read_result_bytes=1900),
+                   journal_read_replies=3, journal_read_pickups=2, journal_read_result_bytes=1900),
             life(17, "run-finish", outcome="success", elapsed_seconds=42.5,
                  usage={"input_tokens": 500, "output_tokens": 17}),
         ]
@@ -53,6 +53,7 @@ class ExplorerWakeEvidenceTests(unittest.TestCase):
                                               "unclassifiable": 1, "searches": None, "failed": 0})
         self.assertEqual((row["timing_sequence"], row["measured_requests"],
                           row["journal_read_replies"], row["journal_read_result_bytes"]), (16, 8, 3, 1900))
+        self.assertEqual(row["journal_read_pickups"], 2)
         self.assertEqual(row["run_input_tokens"], 500)
         self.assertEqual(row["run_output_tokens"], 17)
         self.assertEqual(row["run_elapsed_seconds"], 42.5)
@@ -81,6 +82,15 @@ class ExplorerWakeEvidenceTests(unittest.TestCase):
         for key in ("timing_sequence", "measured_requests", "journal_read_replies", "source_tally"):
             self.assertIsNone(row[key])
         self.assertIsNone(row["round"]["close_sequence"])
+
+    def test_distinguishes_missing_pickup_provenance_from_measured_zero(self):
+        older, newer = report([{"events": [
+            assignment(), notice(12, WAIT_PREFIX, journal_read_replies=3),
+            notice(13, ASSIGNMENT_PREFIX, run="run-b", lane="explore", helper=False, reason="balanced"),
+            notice(14, WAIT_PREFIX, run="run-b", journal_read_replies=0, journal_read_pickups=0),
+        ]}])
+        self.assertIsNone(older["journal_read_pickups"])
+        self.assertEqual(newer["journal_read_pickups"], 0)
 
     def test_distinguishes_absent_findings_from_an_empty_list(self):
         events = [assignment(), notice(22, ASSIGNMENT_PREFIX, run="run-b", lane="explore",

@@ -477,7 +477,7 @@ def _provisional_inspection(response: dict) -> bool:
 
 def process(record: Record, workspace: Path, resident: str, run: str, key: str,
             request: dict, receipts: int, *, queued_at: float | None = None,
-            in_batch: bool = False) -> dict | None:
+            batch_id: str | None = None) -> dict | None:
     if (not isinstance(request, dict) or set(request) != {"version", "id", "argv"} or
             type(request["version"]) is not int or request["version"] != 1 or request["id"] != key):
         raise ValueError("invalid mailbox request schema")
@@ -490,6 +490,8 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
             raise ValueError("mailbox request id reused with different content")
     except FileNotFoundError:
         saved = {"sha256": signature, "request": request, "first_seen": time.time()}
+        if args.command in LIGHT_COMMANDS:
+            saved["read_batch"] = batch_id
         if queued_at is not None:
             saved["queued_at"] = min(saved["first_seen"], queued_at)
         if args.command == "wait":
@@ -510,7 +512,7 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
         from . import mailbox_jobs
         # Batch receipt slots can depend on a write in the same pass. Keep
         # them ordered and use the verified single-event reader inline.
-        journal_job = (not in_batch and getattr(record, "_mailbox_runtime", None) is not None
+        journal_job = (batch_id is None and getattr(record, "_mailbox_runtime", None) is not None
                        and args.command in getattr(mailbox_jobs, "JOURNAL_READ_JOBS", ()))
         answer = {"ok": True}
         if args.command in ACTIONS or journal_job:
@@ -686,7 +688,7 @@ def batch_request(record: Record, private: Path, workspace: Path, resident: str,
                 operation = {"version": 1, "id": slot_id, "argv": call["argv"]}
                 try:
                     result = process(record, workspace, resident, run, slot_id, operation,
-                                     receipts, queued_at=queued_at, in_batch=True)
+                                     receipts, queued_at=queued_at, batch_id=key)
                 except ValueError as error:
                     result = {"id": slot_id, "ok": False, "error": str(error)[:300]}
                 if result is None:
