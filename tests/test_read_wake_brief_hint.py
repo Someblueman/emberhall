@@ -1,0 +1,56 @@
+"""Follow the suggested command through a disposable fixed client."""
+import shlex
+import time
+
+from house import work_metrics
+from tests.test_mailbox import MailboxCase
+
+
+class WakeBriefHintTests(MailboxCase):
+    def test_hint_is_runnable_and_fresh_across_wakes(self):
+        self.arrive()
+        cursor = self.record.read()[0]["sequence"]
+        actor = ["--as", self.resident]
+        read = ["read", *actor, "--slim"]
+        self.assertNotIn("wake_brief", self.call(*read))
+        self.call("sleep", *actor, "--through", str(cursor), "--note", "Fixture sleep.")
+        for _ in range(100):
+            self.record.append("say", "watch-keeper", {"text": "Fixture backlog."})
+        self.call("wake", *actor, "--request", "first-wake")
+        discovery = self.call(*read)
+        hint = shlex.split(discovery["wake_brief"])
+        self.assertEqual(hint[0], "./.house-client")
+        self.assertEqual(hint[2:], [*actor, "--after", str(cursor)])
+        self.assertIsNotNone(discovery["next"])
+        wrong_actor = [*hint[1:3], "another-resident", *hint[4:]]
+        error = self.collect(self.start(*wrong_actor), success=False)
+        self.assertIn("assigned actor", error)
+
+        def exchanges(action, expected):
+            started = time.time()
+            before = len(list(self.responses.glob("*.json")))
+            result = action()
+            self.assertEqual(len(list(self.responses.glob("*.json"))) - before, expected)
+            metrics = work_metrics.waiting(
+                self.private, self.run, started, time.time(), explorer=True)
+            self.assertEqual(metrics["journal_read_pickups"], expected)
+            return result
+
+        def baseline():
+            return (self.call("status", "--wake-backlog", str(cursor), *actor),
+                    self.call(*read, "--after", str(cursor)))
+
+        brief, page = exchanges(baseline, 2)
+        answer = exchanges(lambda: self.call(*hint[1:]), 1)
+        self.assertEqual(answer["brief"], brief)
+        self.assertEqual(answer["first_page"], page)
+        self.assertEqual(answer["next_page"], discovery["next"])
+        self.assertEqual(answer["unread"], brief["head_sequence"] - cursor)
+        self.assertTrue(any(section["title"].startswith("Ready")
+                            for section in brief["sections"]))
+
+        self.call("sleep", *actor, "--through", str(cursor), "--note", "Same cursor.")
+        self.call("wake", *actor, "--request", "second-wake")
+        fresh = self.call(*hint[1:])
+        self.assertEqual(fresh["unread"], answer["unread"] + 2)
+        self.assertEqual(self.call(*read)["source"]["after"], cursor)

@@ -1029,15 +1029,16 @@ def merge_wake_brief(resident: str, cursor: int, brief: dict, page: dict) -> dic
 def wake_brief(workspace: Path, resident: str, argv: list[str]) -> dict:
     command = ArgumentParser(prog=".house-client wake-brief")
     command.add_argument("--as", dest="actor", required=True)
-    command.add_argument("--request", required=True, help="stable batch alias")
+    command.add_argument("--request", default=None, help="optional stable batch alias")
     command.add_argument("--after", dest="after", required=True, type=int,
                          help="your saved sleep cursor (journal sequence)")
     args = command.parse_args(argv[1:])
-    if args.actor != resident or not BATCH_LABEL.fullmatch(args.request):
+    if args.actor != resident or (args.request is not None and not BATCH_LABEL.fullmatch(args.request)):
         raise ValueError("wake-brief requires the assigned actor and a lowercase request alias")
     if args.after < 0:
         raise ValueError("wake-brief cursor must be a non-negative journal sequence")
-    request = {"version": 2, "id": fingerprint(["batch", args.request]),
+    alias = args.request if args.request is not None else uuid.uuid4().hex
+    request = {"version": 2, "id": fingerprint(["batch", alias]),
                "calls": wake_brief_calls(resident, args.after)}
     batch_calls(request, workspace, workspace, resident)
     reply = exchange(workspace, request, fingerprint(request), 120, raw=True)

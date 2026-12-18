@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shlex
 import sys
 import time
 from collections import Counter
@@ -490,10 +491,14 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             through = page["through"]
             cursor = page["through"] - len(page["events"])
             next_page = f"read --as {args.actor} --after {through} --limit {limit} --slim"
-            return slim_lines(page) | {
+            result = slim_lines(page) | {
                 "source": {"journal_head": head, "after": cursor},
                 "next": next_page if page["has_more"] else None,
             }
+            if args.after is None and not args.tail and page["latest"] - cursor >= 100:
+                actor = shlex.quote(args.actor)
+                result["wake_brief"] = f"./.house-client wake-brief --as {actor} --after {cursor}"
+            return result
         return page
     if command == "handoff":
         from .handoff import pocket
