@@ -1,0 +1,267 @@
+{
+  "after": {
+    "ambiguous": [],
+    "cross_install": [],
+    "incomplete": [],
+    "matched": [
+      {
+        "run": "a0000000000000000000000000000000",
+        "seconds": 0.3241444169834722,
+        "usage": {}
+      },
+      {
+        "run": "a0000000000000000000000000000001",
+        "seconds": 0.46371733301202767,
+        "usage": {}
+      },
+      {
+        "run": "a0000000000000000000000000000002",
+        "seconds": 0.42085087500163354,
+        "usage": {}
+      }
+    ],
+    "total_seconds": 1.2087126249971334
+  },
+  "checkpoint": {
+    "before": {
+      "ambiguous": [],
+      "cross_install": [],
+      "incomplete": [],
+      "matched": [
+        {
+          "run": "b0000000000000000000000000000000",
+          "seconds": 0.35722283300128765,
+          "usage": {}
+        },
+        {
+          "run": "b0000000000000000000000000000001",
+          "seconds": 0.4813671250012703,
+          "usage": {}
+        },
+        {
+          "run": "b0000000000000000000000000000002",
+          "seconds": 0.4492795410042163,
+          "usage": {}
+        }
+      ],
+      "total_seconds": 1.2878694990067743
+    },
+    "before_sha256": "711fe7b2c70a9de8d7e4458487ba43a9b5b69b3525756216eefaac956a584322",
+    "journal": "143fb4de92b65d1514bca8353e10c8c914f1cc11404d933899cf5be149f32b8a",
+    "plan": {
+      "before": {
+        "after": 13,
+        "archive_sha256": "724eb4881ede55a8744ec23a498ba0c383c7067e7b76670a8957be33c98fffa4",
+        "install_sequence": 0,
+        "through": 25
+      },
+      "join": "controller start and finish by run, with trusted serving archive",
+      "metric": "seconds for one successful fixed-client read per traffic run",
+      "route": [
+        "work",
+        "codex",
+        "gpt-6.1-sol"
+      ]
+    },
+    "version": 1
+  },
+  "comparison": {
+    "manual": {
+      "active_seconds": 11.995176332973642,
+      "calls": [
+        {
+          "after": 0,
+          "rows": 1,
+          "seconds": 0.3640648750006221
+        },
+        {
+          "after": 13,
+          "rows": 3,
+          "seconds": 0.2841668749751989
+        },
+        {
+          "after": 16,
+          "rows": 3,
+          "seconds": 0.2614404580090195
+        },
+        {
+          "after": 19,
+          "rows": 3,
+          "seconds": 0.3361197500198614
+        },
+        {
+          "after": 22,
+          "rows": 3,
+          "seconds": 0.23739133297931403
+        },
+        {
+          "after": 0,
+          "rows": 1,
+          "seconds": 0.346536458004266
+        },
+        {
+          "after": 13,
+          "rows": 3,
+          "seconds": 0.19761191701400094
+        },
+        {
+          "after": 16,
+          "rows": 3,
+          "seconds": 0.1918709160236176
+        },
+        {
+          "after": 19,
+          "rows": 3,
+          "seconds": 0.24379966699052602
+        },
+        {
+          "after": 22,
+          "rows": 3,
+          "seconds": 0.21916516701458022
+        },
+        {
+          "after": 29,
+          "rows": 1,
+          "seconds": 0.22696345899021253
+        },
+        {
+          "after": 30,
+          "rows": 3,
+          "seconds": 0.19104466700810008
+        },
+        {
+          "after": 33,
+          "rows": 3,
+          "seconds": 0.18061675000353716
+        },
+        {
+          "after": 36,
+          "rows": 3,
+          "seconds": 0.21554954099701717
+        },
+        {
+          "after": 39,
+          "rows": 3,
+          "seconds": 0.19639133400050923
+        }
+      ],
+      "handoffs": 1,
+      "resident_tokens": null
+    },
+    "resumed": {
+      "active_seconds": 11.416436457977397,
+      "calls": [
+        {
+          "after": 0,
+          "rows": 1,
+          "seconds": 0.3640648750006221
+        },
+        {
+          "after": 13,
+          "rows": 3,
+          "seconds": 0.2841668749751989
+        },
+        {
+          "after": 16,
+          "rows": 3,
+          "seconds": 0.2614404580090195
+        },
+        {
+          "after": 19,
+          "rows": 3,
+          "seconds": 0.3361197500198614
+        },
+        {
+          "after": 22,
+          "rows": 3,
+          "seconds": 0.23739133297931403
+        },
+        {
+          "after": 0,
+          "rows": 1,
+          "seconds": 0.36324816598789766
+        },
+        {
+          "after": 0,
+          "rows": 1,
+          "seconds": 0.18648858298547566
+        },
+        {
+          "after": 29,
+          "rows": 1,
+          "seconds": 0.2422448750003241
+        },
+        {
+          "after": 30,
+          "rows": 3,
+          "seconds": 0.1946062500064727
+        },
+        {
+          "after": 33,
+          "rows": 3,
+          "seconds": 0.25882995800930075
+        },
+        {
+          "after": 36,
+          "rows": 3,
+          "seconds": 0.20585116700385697
+        },
+        {
+          "after": 39,
+          "rows": 3,
+          "seconds": 0.18710949999513105
+        }
+      ],
+      "handoffs": 1,
+      "resident_tokens": null
+    }
+  },
+  "plan": {
+    "after": {
+      "after": 30,
+      "archive_sha256": "f9f562d8df5b8e3857128f79d9e2a442bda465d0054f6af4ef3c8ee343b53022",
+      "install_sequence": 30,
+      "through": 42
+    },
+    "before": {
+      "after": 13,
+      "archive_sha256": "724eb4881ede55a8744ec23a498ba0c383c7067e7b76670a8957be33c98fffa4",
+      "install_sequence": 0,
+      "through": 25
+    },
+    "join": "controller start and finish by run, with trusted serving archive",
+    "metric": "seconds for one successful fixed-client read per traffic run",
+    "route": [
+      "work",
+      "codex",
+      "gpt-6.1-sol"
+    ]
+  },
+  "scope": "disposable staged coordinator install",
+  "witnesses": {
+    "a0000000000000000000000000000000": {
+      "archive_sha256": "f9f562d8df5b8e3857128f79d9e2a442bda465d0054f6af4ef3c8ee343b53022",
+      "source_head": "886dc17454cb6e49e266ae20c9b99ad2c7f1b4fc"
+    },
+    "a0000000000000000000000000000001": {
+      "archive_sha256": "f9f562d8df5b8e3857128f79d9e2a442bda465d0054f6af4ef3c8ee343b53022",
+      "source_head": "886dc17454cb6e49e266ae20c9b99ad2c7f1b4fc"
+    },
+    "a0000000000000000000000000000002": {
+      "archive_sha256": "f9f562d8df5b8e3857128f79d9e2a442bda465d0054f6af4ef3c8ee343b53022",
+      "source_head": "886dc17454cb6e49e266ae20c9b99ad2c7f1b4fc"
+    },
+    "b0000000000000000000000000000000": {
+      "archive_sha256": "724eb4881ede55a8744ec23a498ba0c383c7067e7b76670a8957be33c98fffa4",
+      "source_head": "8decc70062b27b86218bb8d8b1f91afb2953c183"
+    },
+    "b0000000000000000000000000000001": {
+      "archive_sha256": "724eb4881ede55a8744ec23a498ba0c383c7067e7b76670a8957be33c98fffa4",
+      "source_head": "8decc70062b27b86218bb8d8b1f91afb2953c183"
+    },
+    "b0000000000000000000000000000002": {
+      "archive_sha256": "724eb4881ede55a8744ec23a498ba0c383c7067e7b76670a8957be33c98fffa4",
+      "source_head": "8decc70062b27b86218bb8d8b1f91afb2953c183"
+    }
+  }
+}
