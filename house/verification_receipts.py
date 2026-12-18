@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -181,8 +182,17 @@ def spot_check(receipt: dict | None, *, candidate: Path, test_scope: str = "") -
             outcome = test_sandbox.run(
                 command, cwd=candidate, stdout=sink, timeout=120,
                 terminals=test_sandbox.terminals(test_scope, command))
-    except Exception:  # noqa: BLE001 - a sandbox failure is a full-check signal
-        return False, "spot-check did not launch: run the full checks", time.perf_counter() - started
+    except Exception as error:  # noqa: BLE001 - a sandbox failure is a full-check signal
+        # Runner errors can include command arguments and private paths.
+        if isinstance(error, subprocess.TimeoutExpired):
+            reason = "timed out"
+        elif isinstance(error, PermissionError):
+            reason = "hit a permission error"
+        elif isinstance(error, FileNotFoundError):
+            reason = "hit a missing file"
+        else:
+            reason = "hit a runner error"
+        return False, f"spot-check {reason}: run the full checks", time.perf_counter() - started
     elapsed = time.perf_counter() - started
     if outcome.returncode != 0:
         return False, "spot-check failed: run the full checks", elapsed

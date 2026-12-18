@@ -173,6 +173,21 @@ class VerificationReceiptTests(unittest.TestCase):
         self.assertEqual(decision, "full-check")
         self.assertIn("spot-check", why)
 
+    def test_spot_check_runner_errors_explain_full_check(self):
+        receipt = self.sealed()
+        cases = (
+            (subprocess.TimeoutExpired(["private argument"], 120), "timed out"),
+            (PermissionError("private path"), "hit a permission error"),
+            (FileNotFoundError("private path"), "hit a missing file"),
+            (RuntimeError("private detail"), "hit a runner error"),
+        )
+        for error, reason in cases:
+            with self.subTest(reason=reason), patch("house.test_sandbox.run", side_effect=error):
+                decision, why, _, _ = reviewer_decision(
+                    receipt, candidate=Path("."), **self.kwargs())
+                self.assertEqual(decision, "full-check")
+                self.assertEqual(why, f"spot-check {reason}: run the full checks")
+
     def test_mismatch_forces_full_check_without_spot_check(self):
         receipt = self.sealed()
         with patch("house.test_sandbox.run") as run:
