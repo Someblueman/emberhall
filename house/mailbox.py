@@ -120,8 +120,24 @@ def read_json(fd: int, name: str, limit: int):
         os.close(handle)
 
 
+def response_bytes(response: dict) -> bytes:
+    from .shelf_status import inventory_json_bytes, is_inventory_result
+
+    if is_inventory_result(response.get("result")):
+        return inventory_json_bytes(response, sort_keys=True, allow_nan=False)
+    return json.dumps(response, sort_keys=True, allow_nan=False).encode()
+
+
+def render_result(result) -> str:
+    from .shelf_status import inventory_json_bytes, is_inventory_result
+
+    if is_inventory_result(result):
+        return inventory_json_bytes(result, indent=2).decode("utf-8")
+    return json.dumps(result, indent=2)
+
+
 def write_json(fd: int, name: str, value: dict, limit: int):
-    raw = json.dumps(value, sort_keys=True, allow_nan=False).encode()
+    raw = response_bytes(value)
     if len(raw) > limit:
         raise ValueError("mailbox message exceeds its size limit")
     temporary = ".tmp-" + uuid.uuid4().hex
@@ -709,7 +725,7 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
         else:
             answer["result"] = dispatch(args, record=record)
         response = {"id": key, "sha256": signature, **answer}
-        full_size = len(json.dumps(response).encode())
+        full_size = len(response_bytes(response))
         if full_size > MAX_RESPONSE and args.command == "status" and _bare_status(args):
             from .status_snapshot import snapshot_summary
             from .__main__ import briefing
@@ -717,7 +733,7 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
             answer["result"] = snapshot_summary(
                 page_head, lambda at: briefing(page_state, observed_at=at))
             response = {"id": key, "sha256": signature, **answer}
-            full_size = len(json.dumps(response).encode())
+            full_size = len(response_bytes(response))
         if full_size > MAX_RESPONSE:
             raise ValueError("response exceeds mailbox bound; request a smaller read")
         retained_response = thin_response(args.command, response, full_size)
@@ -1162,12 +1178,16 @@ def client_main(workspace: Path, resident: str, argv: list[str]) -> int:
         if args.command == "lesson" and args.output is not None:
             from .lesson_evidence import save
             result = save(result, workspace, args.output)
+        from .shelf_status import inventory_json_bytes, is_inventory_result
+
         if args.command == "handoff":
             from .handoff import render
 
             print(render(result))
+        elif is_inventory_result(result):
+            sys.stdout.buffer.write(inventory_json_bytes(result, indent=2) + b"\n")
         else:
-            print(json.dumps(result, indent=2))
+            print(render_result(result))
         return 0
     except ERRORS as error:
         print("house mailbox: " + str(error)[:1500], file=sys.stderr)
