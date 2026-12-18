@@ -332,6 +332,37 @@ class MainTests(unittest.TestCase):
                              "--mode", "full"]), 2)
 
 
+class GapDigestWakeBriefTests(test_mailbox.MailboxCase):
+    def test_full_gap_digest_in_one_wake_brief(self):
+        self.arrive()
+        cursor = self.record.read_state()["sequence"]
+        self.call("sleep", "--as", self.resident, "--through", str(cursor),
+                  "--note", "Away for the backlog.")
+        for number in range(540):
+            self.record.append("say", "watch-keeper",
+                               {"text": f"house-mailbox-time-v1: entry {number}"})
+        self.record.append("say", "alice", {"text": "Back at the hearth."})
+        self.call("wake", "--as", self.resident, "--request", "digest-wake")
+        head = self.record.read_state()["sequence"]
+
+        result = self.call("wake-brief", "--as", self.resident, "--after", str(cursor))
+        digest = result["brief"]["gap_digest"]
+        size = len(json.dumps(digest, indent=2).encode("utf-8"))
+        print("Wake-brief digest bytes for a 541-event gap:", size)
+        self.assertEqual((digest["from"], digest["to"], digest["head"]), (cursor + 1, head, head))
+        self.assertTrue(digest["complete"])
+        self.assertEqual(digest["total"], head - cursor)
+        self.assertLessEqual(size, 8192)
+        self.assertEqual(sum(entry["count"] for entry in digest["counts"]), digest["total"])
+        self.assertIn("Back at the hearth.", {item["text"] for item in digest["significant"]})
+        # The older page path still stands for anything beyond the digest.
+        self.assertEqual(result["next_page"],
+                         f"read --as {self.resident} --after {cursor} --limit 50 --slim")
+        forward = self.call("read", "--as", self.resident, "--after", str(cursor), "--limit", "200",
+                            "--slim")
+        self.assertTrue(forward["lines"][0].startswith(f"{cursor + 1} | "))
+
+
 class FinishedRunWakeBriefTests(test_mailbox.MailboxCase):
     def exercise_decision(self, outcome):
         self.enterContext(patch("house.life.return_eligible", return_value=True))

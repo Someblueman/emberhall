@@ -8,6 +8,90 @@ from .personal_queue import personal_queue
 
 MAX_BYTES = 4096
 MAX_ROWS = 4
+GAP_MAX_EVENTS = 1000
+GAP_DIGEST_BYTES = 8 * 1024
+# The watch-keeper's own bookkeeping lines: system says about the mailbox
+# and run lifecycle. Everything else in the gap is worth a row.
+_SYSTEM = "watch-keeper"
+_LIFE_BACKGROUND = {"run-start", "run-launched", "run-finish", "budget"}
+
+
+def _short(text: str, limit: int = 80) -> str:
+    preview = " ".join(str(text).split())
+    preview = "".join(char if char.isprintable() else "?" for char in preview)
+    return preview[: limit - 1] + "…" if len(preview) > limit else preview
+
+
+def _background(op: str, actor: str, data: dict) -> bool:
+    """Watch-keeper bookkeeping that needs no row in the digest."""
+    if actor != _SYSTEM:
+        return False
+    if op == "say":
+        return str((data or {}).get("text", "")).startswith(("house-", "outcome="))
+    if op == "life":
+        return str((data or {}).get("kind", "")) in _LIFE_BACKGROUND
+    return False
+
+
+def _label(op: str, data: dict) -> str:
+    data = data or {}
+    parts = []
+    if data.get("kind"):
+        parts.append(f"kind={data['kind']}")
+    if op in {"task", "claim", "finish", "release"} and data.get("task"):
+        parts.append(f"task={data['task']}")
+    text = data.get("text") or data.get("reason") or data.get("note") or ""
+    if text:
+        parts.append(str(text))
+    elif data.get("title"):
+        parts.append(str(data["title"]))
+    return _short(" ".join(parts), 96) or op
+
+
+def gap_digest(events: list, cursor: int, head_sequence: int) -> dict:
+    """Summarise every journal event after ``cursor`` up to ``head_sequence``.
+
+    The digest covers the whole gap, capped at GAP_MAX_EVENTS events: counts
+    reconcile with the covered total, and significant events keep their
+    sequence anchors. Housekeeping lines stay in the counts only.
+    """
+    events = [event for event in events if cursor < event["sequence"] <= head_sequence]
+    events.sort(key=lambda event: event["sequence"])
+    counts: dict[tuple, dict] = {}
+    significant = []
+    for event in events:
+        op, actor, sequence = event["op"], event["actor"], event["sequence"]
+        key = (op, actor)
+        entry = counts.setdefault(key, {"op": op, "actor": actor, "count": 0,
+                                        "first": sequence, "last": sequence})
+        entry["count"] += 1
+        entry["last"] = sequence
+        if not _background(op, actor, event.get("data")):
+            significant.append({"sequence": sequence, "op": op, "actor": actor,
+                                "text": _label(op, event.get("data"))})
+    covered = events[-1]["sequence"] if events else cursor
+    digest = {"from": cursor + 1, "to": covered, "total": covered - cursor,
+              "head": head_sequence, "complete": covered >= head_sequence,
+              "omitted": 0,
+              "counts": sorted(counts.values(), key=lambda item: -item["last"]),
+              "significant": significant}
+    while len(json.dumps(digest, indent=2).encode("utf-8")) > GAP_DIGEST_BYTES and significant:
+        significant.pop(0)
+        digest["omitted"] += 1
+    if len(json.dumps(digest, indent=2).encode("utf-8")) > GAP_DIGEST_BYTES:
+        # Pathological actor fan-out: counts by operation alone still account
+        # for every covered event, just without the speaker.
+        by_operation: dict[str, dict] = {}
+        for event in events:
+            entry = by_operation.setdefault(event["op"], {"op": event["op"], "count": 0,
+                                                          "first": event["sequence"],
+                                                          "last": event["sequence"]})
+            entry["count"] += 1
+            entry["last"] = event["sequence"]
+        digest["counts"] = sorted(by_operation.values(), key=lambda item: -item["last"])
+        if len(json.dumps(digest, indent=2).encode("utf-8")) > GAP_DIGEST_BYTES:
+            raise ValueError("gap digest exceeds its byte budget")
+    return digest
 
 
 def row(key: str, label: str, sequence: int | None = None) -> dict:
