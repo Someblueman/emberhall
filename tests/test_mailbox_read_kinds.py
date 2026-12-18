@@ -1,6 +1,7 @@
 """Filtered catch-up through the fixed resident client and verified reader."""
 from pathlib import Path
 import shlex
+import json
 import unittest
 from unittest.mock import Mock
 
@@ -10,6 +11,35 @@ from tests.test_mailbox import MailboxCase
 
 
 class ReadKindMailboxTests(MailboxCase):
+    def test_large_unfiltered_page_matches_50_event_pages(self):
+        self.arrive()
+        start = self.record.read_state()["sequence"]
+        for index in range(401):
+            self.record.append("say", self.resident, {"text": f"Gap entry {index}"})
+
+        read = ["read", "--as", self.resident]
+        small = [self.call(*read, "--after", str(start + offset), "--limit", "50")
+                 for offset in range(0, 400, 50)]
+        large = self.call(*read, "--after", str(start), "--limit", "400")
+        self.assertEqual(large["lines"], [line for page in small for line in page["lines"]])
+        self.assertEqual([int(line.split(" | ")[0]) for line in large["lines"]],
+                         list(range(start + 1, start + 401)))
+        self.assertEqual(large["cursor"]["through"], start + 400)
+        self.assertTrue(large["cursor"]["has_more"])
+        remaining = self.call(*shlex.split(large["next"]))
+        self.assertEqual(remaining["cursor"]["first_sequence"], start + 401)
+        self.assertFalse(remaining["cursor"]["has_more"])
+
+        resumed = self.cli(*read, "--after", str(start + 25), "--limit", "500")
+        self.assertEqual([event["sequence"] for event in resumed["events"]],
+                         list(range(start + 26, start + 402)))
+        self.assertEqual(self.record.read_state()["residents"][self.resident]["cursor"], 0)
+        self.assertIn("between 1 and 500", self.cli(*read, "--limit", "501", success=False))
+        sizes = [len((json.dumps(page, sort_keys=True, indent=2) + "\n").encode())
+                 for page in small + [large]]
+        print(f"400 events: eight pages {sum(sizes[:8])} bytes, "
+              f"first four pages {sum(sizes[:4])} bytes, one page {sizes[8]} bytes")
+
     def test_matching_pages_preserve_raw_events_and_compact_continuation(self):
         self.arrive()
         self.record.append("say", self.resident, {"text": "First useful line"})

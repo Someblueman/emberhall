@@ -205,7 +205,9 @@ def parser() -> argparse.ArgumentParser:
         read = sub.add_parser(name, help="read or summarize without moving your durable cursor")
         read.add_argument("--as", dest="actor", required=True)
         read.add_argument("--after", type=int)
-        read.add_argument("--limit", type=int)
+        read.add_argument("--limit", type=int, help=(
+            "up to 500 for a regular forward read; otherwise up to 200"
+            if name == "read" else "up to 200 events"))
         if name == "read":
             read.add_argument("--tail", action="store_true",
                               help="read the latest page at one verified head")
@@ -273,6 +275,23 @@ def read_state_head(record: Record, *, allow_event_fallback: bool = True) -> tup
         raise ValueError("journal head kept moving; retry the read")
     state, _, head = record.read()
     return state, head
+
+
+def _read_forward_page(record: Record, resident: str, *, after: int | None, limit: int):
+    """Combine verified slices only when they belong to the same journal head."""
+    if not 1 <= limit <= 500:
+        raise ValueError("read limit must be between 1 and 500")
+    for _ in range(8):
+        page, head = record.read_page(resident, after=after, limit=min(limit, 200))
+        while page["has_more"] and len(page["events"]) < limit:
+            next_page, next_head = record.read_page(
+                resident, after=page["through"], limit=min(200, limit - len(page["events"])))
+            if next_head != head:
+                break
+            page = {**next_page, "events": page["events"] + next_page["events"]}
+        else:
+            return page, head
+    raise ValueError("journal head kept moving; retry the read")
 
 
 def _read_page_and_state(
@@ -493,8 +512,10 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                 "next": f"read --as {args.actor} --after {cursor} --limit {limit}",
                 "note": "A summary is not acknowledgement. Read cited raw events before advancing your sleep cursor.",
             }
-        page, head = record.read_page(args.actor, after=args.after, limit=limit,
-                                      tail=command == "read" and args.tail)
+        if args.tail:
+            page, head = record.read_page(args.actor, after=args.after, limit=limit, tail=True)
+        else:
+            page, head = _read_forward_page(record, args.actor, after=args.after, limit=limit)
         if command == "read" and args.slim:
             from .digest import slim_lines
 
