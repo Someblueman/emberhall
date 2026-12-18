@@ -3,12 +3,10 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 import hashlib
-import heapq
 import json
 from pathlib import Path
 import re
 import shutil
-import statistics
 import time
 
 from .shelf import active_projects, shelf_ids
@@ -34,16 +32,11 @@ REVIEW_OVERDUE_SECONDS = 24 * 60 * 60
 
 
 def session_cost(state: dict) -> tuple[int | float | None, int]:
-    """Median total tokens over the newest finished sessions with recorded totals."""
-    from .pulse import SESSION_WINDOW
+    """Median reported total and coverage within the recent finish window."""
+    from .pulse import recent_session_inputs
 
-    runs = state.get("life", {}).get("runs", {}).values()
-    reporting = (run for run in runs if run["status"] == "completed"
-                 and "total_tokens" in run.get("usage", {}))
-    recent = heapq.nlargest(SESSION_WINDOW, reporting, key=lambda run: run["ended_sequence"])
-    if not recent:
-        return None, 0
-    return statistics.median(run["usage"]["total_tokens"] for run in recent), len(recent)
+    usage = recent_session_inputs(state)
+    return usage["median_total_tokens"], usage["total_reported_sessions"]
 
 
 def _waiting_reviews(state: dict) -> list[dict] | None:
@@ -300,7 +293,8 @@ def review_clock_measures(state: dict) -> dict:
     }
 
 
-def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict:
+def health_snapshot(state: dict, head: str, resident: str, volume: Path, *,
+                    session_usage: dict | None = None) -> dict:
     if resident not in state["residents"]:
         raise ValueError("status --morning-round requires --as with a known resident")
 
@@ -315,8 +309,7 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
         free = None
     tasks = state["tasks"].values()
     shelf = state.get("shelf")
-    inputs = recent_session_inputs(state)
-    median_total, runs_sampled = session_cost(state)
+    inputs = recent_session_inputs(state) if session_usage is None else session_usage
     reviews, oldest_review_wait = review_wait(state, observed)
     overdue_review_count = overdue_reviews(state, observed)
     expired_review_count = expired_reviews(state)
@@ -326,7 +319,6 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
     review_install = state.get("maintenance", {}).get("review_install")
     return {
         "observed_at": observed,
-        "journal_head": head,
         "sequence": state["sequence"],
         "last_event_at": state["at"],
         "free_bytes": free,
@@ -340,8 +332,10 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path) -> dict
         "session_median": inputs["median_input_tokens"],
         "session_runs": inputs["reported_sessions"],
         "session_finished": inputs["finished_sessions"],
-        "median_session_tokens": median_total,
-        "runs_sampled": runs_sampled,
+        "median_session_tokens": inputs["median_total_tokens"],
+        "runs_sampled": inputs["total_reported_sessions"],
+        "session_bounds": ([inputs["first_finish_sequence"], inputs["last_finish_sequence"]]
+                           if inputs["finished_sessions"] else None),
         "install_queued": 1 if isinstance(review_install, dict) and review_install else 0,
         "waiting_reviews": reviews,
         "oldest_review_wait": oldest_review_wait,
@@ -449,7 +443,11 @@ def report(snapshot: dict | None, mailbox: str, *, checked_at: float | None = No
         if "median_session_tokens" in snapshot:
             total = display_count(snapshot["median_session_tokens"])
             sampled = display_count(count(snapshot.get("runs_sampled")))
-            work += f" Median total {total} tokens over {sampled} reporting sessions."
+            denominator = f" of {finished}" if "session_bounds" in snapshot and finished is not None else ""
+            work += f" Median total {total} tokens over {sampled}{denominator} reporting sessions."
+        bounds = snapshot.get("session_bounds")
+        if isinstance(bounds, list) and len(bounds) == 2 and all(count(n) is not None for n in bounds):
+            work += f" Finish sequences {bounds[0]}–{bounds[1]}."
         age = f", oldest {display_count(oldest)} seconds, overdue {display_count(overdue)}" if reviews else ""
         work += f" Install queue {display_count(queued)}. Reviews waiting {display_count(reviews)}{age}."
         expired_review_count = count(snapshot.get("expired_reviews"))

@@ -133,7 +133,7 @@ class MorningRoundTests(unittest.TestCase):
         lines, _ = report(snapshot, "One probe.")
         self.assertIn("Expired review assignments 3.", lines[3])
 
-    def test_pulse_shares_the_input_window_and_keeps_total_usage_separate(self):
+    def test_pulse_shares_finish_window_for_input_and_total_usage(self):
         state = snapshot_fixture()
         del state["tasks"]["expired"]
         runs = {str(n): {"status": "completed", "ended_sequence": n, "usage": {"total_tokens": n * 10}}
@@ -159,7 +159,7 @@ class MorningRoundTests(unittest.TestCase):
                          ("median_input_tokens", "reported_sessions", "finished_sessions")))
         self.assertEqual((12.5, 2, 20), tuple(result[field] for field in
                          ("session_median", "session_runs", "session_finished")))
-        self.assertEqual((125, 20), (result["median_session_tokens"], result["runs_sampled"]))
+        self.assertEqual((130, 19), (result["median_session_tokens"], result["runs_sampled"]))
         self.assertEqual((None, 0, 20), tuple(without_inputs[field] for field in
                          ("session_median", "session_runs", "session_finished")))
         for snapshot, median, reported in ((result, "12.5", 2), (without_inputs, "unknown", 0)):
@@ -168,7 +168,12 @@ class MorningRoundTests(unittest.TestCase):
                 self.assertFalse(attention)
                 self.assertIn(f"Recent session median input {median} tokens "
                               f"({reported} of 20 finished sessions reporting).", lines[3])
-                self.assertIn("Median total 125 tokens over 20 reporting sessions.", lines[3])
+                self.assertIn("Median total 130 tokens over 19 of 20 reporting sessions.", lines[3])
+                self.assertIn("Finish sequences 4–23.", lines[3])
+                legacy = {**snapshot, "median_session_tokens": 125, "runs_sampled": 20}
+                del legacy["session_bounds"]
+                legacy_lines, _ = report(legacy, "One probe.")
+                self.assertIn("Median total 125 tokens over 20 reporting sessions.", legacy_lines[3])
                 self.assertIn("Ready tasks 1.", lines[3])
                 self.assertIn("Install queue 1. Reviews waiting 1, oldest 200 seconds, overdue 0.", lines[3])
                 self.assertLessEqual(len((json.dumps(snapshot, indent=2) + "\n").encode()), MAX_REPLY_BYTES)
@@ -639,7 +644,7 @@ class MorningRoundMailboxTests(MailboxCase):
         size = len((json.dumps(response, indent=2) + "\n").encode())
         record, mailbox, disk, work = output.splitlines()
         self.assertIn(f'Last event {before["sequence"]}', record)
-        self.assertRegex(mailbox, rf"Mailbox took \d+\.\d\d s on one probe\. The client printed {size} reply bytes\.")
+        self.assertRegex(mailbox, rf"Mailbox took \d+\.\d\d s on one probe\. The client printed {size:,} reply bytes\.")
         self.assertIn("16.0 GiB free", disk)
         self.assertIn("would last less than a week", disk)
         self.assertIn("Ready tasks 0. Expired claims 0.", work)

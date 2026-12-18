@@ -56,13 +56,14 @@ class PulseTests(unittest.TestCase):
     def test_window_is_based_on_finish_order_and_keeps_unreported_sessions_in_coverage(self):
         runs = {f"run-{n}": finished(n, n) for n in reversed(range(1, 23))}
         runs["run-22"]["usage"] = {"output_tokens": 400}
-        runs["run-21"]["usage"] = {"input_tokens": 0, "cached_input_tokens": 999}
+        runs["run-21"]["usage"] = {"input_tokens": 0, "cached_input_tokens": 999, "total_tokens": 0}
         runs["active"] = {"status": "active"}
         report = recent_session_inputs({"life": {"runs": runs}})
         self.assertEqual(20, report["finished_sessions"])
         self.assertEqual(19, report["reported_sessions"])
         self.assertEqual((3, 22), (report["first_finish_sequence"], report["last_finish_sequence"]))
         self.assertEqual(11, report["median_input_tokens"])
+        self.assertEqual((0, 1), (report["median_total_tokens"], report["total_reported_sessions"]))
 
     def test_disk_error_and_missing_usage_stay_unknown(self):
         self.state["life"]["runs"]["newest"]["usage"] = {}
@@ -75,7 +76,7 @@ class PulseTests(unittest.TestCase):
 
     def test_house_before_any_sessions_has_no_median_or_finish_range(self):
         report = recent_session_inputs({})
-        for field in ("median_input_tokens", "first_finish_sequence", "last_finish_sequence"):
+        for field in ("median_input_tokens", "median_total_tokens", "first_finish_sequence", "last_finish_sequence"):
             self.assertIsNone(report[field])
         self.assertEqual(0, report["finished_sessions"])
 
