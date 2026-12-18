@@ -76,6 +76,7 @@ BATCH_COMMANDS = frozenset({"wake", "read", "digest", "receipt", "claim", "renew
                             "status"})
 BATCH_LABEL = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
 MAX_BATCH_CALLS = 16
+WAKE_PREVIEW_BYTES = 8 * 1024
 
 
 class _MailboxEntryChanged(ValueError):
@@ -1025,34 +1026,58 @@ def exchange(workspace: Path, request: dict, signature: str, timeout: float, *, 
 
 
 def wake_brief_calls(resident: str, cursor: int, *, tail: bool = False) -> list:
-    """Pair the backlog brief with a forward or latest journal page."""
-    page_options = ["--tail", "--limit", "40"] if tail else ["--after", str(cursor)]
+    """Pair the backlog brief with a bounded tail from the verified reader."""
     return [
         {"label": "brief", "argv": ["status", "--wake-backlog", str(cursor), "--as", resident]},
-        {"label": "page", "argv": ["read", "--slim", *page_options, "--as", resident]},
+        {"label": "page", "argv": [
+            "read", "--slim", "--tail", "--limit", "40" if tail else "100", "--as", resident,
+        ]},
     ]
 
 
+def wake_head_preview(page: dict, cursor: int, key: str) -> dict:
+    """Keep a contiguous suffix of unread lines within the printed JSON budget."""
+    through = page["cursor"]["through"]
+    unread_count = max(0, through - cursor)
+    lines = page["lines"][-unread_count:] if unread_count else []
+    while True:
+        count = len(lines)
+        after = through - count
+        preview = page | {
+            "cursor": page["cursor"] | {
+                "event_count": count,
+                "first_sequence": after + 1 if count else None,
+                "last_sequence": through if count else None,
+            },
+            "source": page["source"] | {"after": after},
+            "lines": lines,
+        }
+        # A single-key wrapper uses the same indentation and escaping as client_main.
+        if len(json.dumps({key: preview}, indent=2).encode("utf-8")) <= WAKE_PREVIEW_BYTES:
+            return preview
+        if not lines:
+            raise ValueError("wake preview metadata exceeds its byte budget")
+        lines = lines[1:]
+
+
 def merge_wake_brief(resident: str, cursor: int, brief: dict, page: dict, *, tail: bool = False) -> dict:
-    """Combine both slots and point to the right start for forward reading."""
+    """Combine the queue and head preview without advancing the saved cursor."""
+    key = "latest_page" if tail else "first_page"
+    preview = wake_head_preview(page, cursor, key)
+    read_from_cursor = f"read --as {resident} --after {cursor} --limit 50 --slim"
     summary = {
         "after": cursor,
         "head_sequence": brief["head_sequence"],
         "unread": brief["gap"],
         "brief": brief,
+        key: preview,
+        "note": ("The page previews the newest unread events. Reading does not move your saved "
+                 "cursor. For any older unread events, read forward from the saved cursor."),
     }
     if tail:
-        return summary | {
-            "latest_page": page,
-            "read_from_saved_cursor": f"read --as {resident} --after {cursor} --limit 50 --slim",
-            "note": "The latest page is a preview. Reading does not move your saved cursor.",
-        }
+        return summary | {"read_from_saved_cursor": read_from_cursor}
     return summary | {
-        "next_page": page.get("next"),
-        "first_page": page,
-        "note": ("One exchange returned the unread count, the next page pointer and the "
-                 "queue. Page on with read --after <through> --limit 50 --slim; "
-                 "read --full SEQ gives one exact event."),
+        "next_page": read_from_cursor if preview["source"]["after"] > cursor else None,
     }
 
 
@@ -1062,7 +1087,7 @@ def wake_brief(workspace: Path, resident: str, argv: list[str]) -> dict:
     command.add_argument("--request", default=None, help="optional stable batch alias")
     command.add_argument("--after", dest="after", required=True, type=int,
                          help="your saved sleep cursor (journal sequence)")
-    command.add_argument("--tail", action="store_true", help="include the latest 40 journal events")
+    command.add_argument("--tail", action="store_true", help="use the latest_page format with up to 40 unread events")
     args = command.parse_args(argv[1:])
     if args.actor != resident or (args.request is not None and not BATCH_LABEL.fullmatch(args.request)):
         raise ValueError("wake-brief requires the assigned actor and a lowercase request alias")

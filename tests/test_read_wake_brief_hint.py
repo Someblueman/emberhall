@@ -1,8 +1,9 @@
 """Follow the suggested command through a disposable fixed client."""
+import json
 import shlex
 import time
 
-from house import work_metrics
+from house import mailbox, work_metrics
 from tests.test_mailbox import MailboxCase
 
 
@@ -38,13 +39,14 @@ class WakeBriefHintTests(MailboxCase):
 
         def baseline():
             return (self.call("status", "--wake-backlog", str(cursor), *actor),
-                    self.call(*read, "--after", str(cursor)))
+                    self.call(*read, "--tail", "--limit", "100"))
 
         brief, page = exchanges(baseline, 2)
         answer = exchanges(lambda: self.call(*hint[1:]), 1)
         self.assertEqual(answer["brief"], brief)
         self.assertEqual(answer["first_page"], page)
-        self.assertEqual(answer["next_page"], discovery["next"])
+        self.assertEqual(answer["first_page"]["source"]["after"], brief["head_sequence"] - 100)
+        self.assertEqual(answer["next_page"], f"read --as {self.resident} --after {cursor} --limit 50 --slim")
         self.assertEqual(answer["unread"], brief["head_sequence"] - cursor)
         self.assertTrue(any(section["title"].startswith("Ready")
                             for section in brief["sections"]))
@@ -54,3 +56,35 @@ class WakeBriefHintTests(MailboxCase):
         fresh = self.call(*hint[1:])
         self.assertEqual(fresh["unread"], answer["unread"] + 2)
         self.assertEqual(self.call(*read)["source"]["after"], cursor)
+
+    def test_495_event_preview_respects_encoded_budget_and_resumes_from_saved_cursor(self):
+        cursor = self.arrive()["sequence"]
+        actor = ["--as", self.resident]
+        self.call("sleep", *actor, "--through", str(cursor), "--note", "Fixture sleep.")
+        for number in range(493):
+            self.record.append("say", "watch-keeper", {"text": f"Entry {number} " + "🦉" * 200})
+        self.call("wake", *actor, "--request", "large-gap-wake")
+
+        forward = self.call("read", "--slim", "--after", str(cursor), *actor)
+        head = self.call("read", "--slim", "--tail", "--limit", "100", *actor)
+        answer = self.call("wake-brief", "--after", str(cursor), *actor)
+        preview = answer["first_page"]
+
+        def encoded_size(page):
+            return len(json.dumps({"first_page": page}, indent=2).encode("utf-8"))
+
+        self.assertEqual(answer["unread"], 495)
+        self.assertGreater(encoded_size(forward), mailbox.WAKE_PREVIEW_BYTES)
+        self.assertGreater(encoded_size(head), mailbox.WAKE_PREVIEW_BYTES)
+        self.assertLessEqual(encoded_size(preview), mailbox.WAKE_PREVIEW_BYTES)
+        self.assertGreater(len(preview["lines"]), 1)
+        self.assertLess(len(preview["lines"]), len(head["lines"]))
+        self.assertEqual(preview["lines"], head["lines"][-len(preview["lines"]):])
+        self.assertEqual(preview["cursor"]["through"], cursor + 495)
+        self.assertEqual(preview["source"]["after"] + 1, preview["cursor"]["first_sequence"])
+        self.assertEqual(preview["cursor"]["event_count"], len(preview["lines"]))
+        self.assertEqual(answer["next_page"], f"read --as {self.resident} --after {cursor} --limit 50 --slim")
+        resumed = self.call(*shlex.split(answer["next_page"]))
+        self.assertEqual(resumed["lines"], forward["lines"][:50])
+        self.assertEqual(resumed["source"]["after"], cursor)
+        self.assertEqual(self.record.read()[0]["residents"][self.resident]["cursor"], cursor)
