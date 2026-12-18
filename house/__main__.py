@@ -66,6 +66,9 @@ def parser() -> argparse.ArgumentParser:
     status.add_argument("--now", nargs="?", const="all", metavar="SECTION",
                         help="show current work for --as (choices, projects, ready, checks, help). "
                              "Use --offset with a named section")
+    status.add_argument("--counts", action="store_true",
+                        help="with --now or --house-focus, print only the waiting-work counts "
+                             "(ready/checks/choices/help), without project rows")
     status.add_argument("--idea", help="read one idea and its current brief revision")
     idea_view = status.add_mutually_exclusive_group()
     idea_view.add_argument("--slim", dest="idea_view", action="store_const", const="slim",
@@ -348,7 +351,7 @@ def validate_status_options(args: argparse.Namespace) -> None:
         raise ValueError("status --review-clock-audit requires --review-clock")
     if args.review_clock is not None:
         if (args.tasks or args.queue or args.shelf or args.morning_round or args.house_focus
-                or args.help_inbox
+                or args.help_inbox or args.counts
                 or any(value is not None for value in (
                     args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
                     args.idea_view, args.finished_task, args.wake_backlog, args.now,
@@ -359,7 +362,7 @@ def validate_status_options(args: argparse.Namespace) -> None:
             raise ValueError("status --review-clock requires a nonnegative starting sequence and --as")
     if args.covered_research is not None:
         if (args.tasks or args.queue or args.shelf or args.morning_round or args.house_focus
-                or args.help_inbox
+                or args.help_inbox or args.counts
                 or any(value is not None for value in (
                     args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
                     args.idea_view, args.finished_task, args.wake_backlog, args.now,
@@ -384,6 +387,11 @@ def validate_status_options(args: argparse.Namespace) -> None:
     if (args.idea_view == "slim" and not args.house_focus
             and args.idea is None and args.now is None and not args.tasks):
         raise ValueError("status --slim requires --idea or --tasks")
+    if args.counts:
+        if args.now is None and not args.house_focus:
+            raise ValueError("status --counts requires --now or --house-focus")
+        if args.idea_view == "raw":
+            raise ValueError("status --counts cannot be combined with --raw")
     if args.house_focus:
         if (args.tasks or args.queue or args.shelf or args.morning_round or args.help_inbox
                 or args.idea_view not in (None, "slim")
@@ -394,7 +402,7 @@ def validate_status_options(args: argparse.Namespace) -> None:
                     getattr(args, "task", None),
                     args.limit, args.offset, args.after, args.scale, args.standing,
                     args.review_clock, args.covered_research))):
-            raise ValueError("status --house-focus accepts only --as and --slim")
+            raise ValueError("status --house-focus accepts only --as, --slim and --counts")
         if not hasattr(args, "actor"):
             raise ValueError("status --house-focus requires --as with a known resident")
     if args.now is not None:
@@ -406,7 +414,7 @@ def validate_status_options(args: argparse.Namespace) -> None:
                     args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
                     args.finished_task, args.wake_backlog, getattr(args, "task", None), args.limit,
                     args.after, args.scale, args.standing))):
-            raise ValueError("status --now accepts only its section, --as and section --offset")
+            raise ValueError("status --now accepts only its section, --as, --counts and section --offset")
         if not hasattr(args, "actor"):
             raise ValueError("status --now requires --as with a known resident")
     elif getattr(args, "task", None) is not None:
@@ -564,7 +572,8 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         if args.now is not None:
             from .small_status import small_status
             state, head = read_state_head(record, allow_event_fallback=False)
-            return small_status(state, head, args.actor, section=args.now, offset=args.offset)
+            return small_status(state, head, args.actor, section=args.now, offset=args.offset,
+                                counts=args.counts)
         if args.help_inbox:
             if (args.tasks or args.queue or args.shelf or args.morning_round or args.house_focus
                     or any(value is not None for value in (
@@ -609,7 +618,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             if args.actor not in state["residents"]:
                 raise ValueError("status --house-focus requires a known resident")
             return house_focus(state, head, args.actor, record=record,
-                                slim=args.idea_view == "slim")
+                                slim=args.idea_view == "slim", counts=args.counts)
         if args.finished_task is not None:
             from .already_done import finished_task_search
             state, head = read_state_head(record, allow_event_fallback=False)
