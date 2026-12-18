@@ -1,7 +1,6 @@
 """Wake backlog projection, fixed-channel dispatch, and readable script."""
 import json
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 import unittest
@@ -9,7 +8,7 @@ from unittest.mock import Mock
 
 from house.__main__ import run
 from house.mailbox import parse
-from house.wake_backlog import MAX_BYTES, wake_backlog
+from house.wake_backlog import GAP_DIGEST_BYTES, MAX_BYTES, gap_digest, wake_backlog
 from scripts.wake_backlog import format_brief
 from tests.support import HouseCase, SOURCE
 
@@ -101,6 +100,46 @@ class WakeBacklogProjectionTests(unittest.TestCase):
         record.read.assert_not_called()
 
 
+def gap_events():
+    events = [{"sequence": 11, "op": "say", "actor": "alice", "data": {"text": "Back home."}},
+              {"sequence": 12, "op": "life", "actor": "watch-keeper",
+               "data": {"kind": "run-start", "run": "fixture"}},
+              {"sequence": 13, "op": "say", "actor": "watch-keeper",
+               "data": {"text": "house-mailbox-time-v1: thing"}},
+              {"sequence": 14, "op": "finish", "actor": "alice", "data": {"task": "work"}},
+              {"sequence": 15, "op": "life", "actor": "watch-keeper",
+               "data": {"kind": "help", "reason": "Review the fixture contribution"}}]
+    return events
+
+
+class GapDigestTests(unittest.TestCase):
+    def test_counts_reconcile_and_background_stays_in_counts_only(self):
+        digest = gap_digest(gap_events(), 10, 15)
+        self.assertEqual((digest["from"], digest["to"], digest["total"], digest["head"]),
+                         (11, 15, 5, 15))
+        self.assertTrue(digest["complete"])
+        self.assertEqual(sum(entry["count"] for entry in digest["counts"]), 5)
+        self.assertEqual([item["sequence"] for item in digest["significant"]], [11, 14, 15])
+        self.assertIn("Back home.", digest["significant"][0]["text"])
+
+    def test_empty_gap_and_bound_truncation(self):
+        empty = gap_digest([], 10, 10)
+        self.assertEqual((empty["total"], empty["complete"], empty["counts"]), (0, True, []))
+        events = [{"sequence": 101 + index, "op": "say", "actor": f"resident-{index}",
+                   "data": {"text": f"entry {index}"}} for index in range(1000)]
+        digest = gap_digest(events, 100, 5200)
+        self.assertFalse(digest["complete"])
+        self.assertEqual(digest["total"], 1000)
+        self.assertEqual(sum(entry["count"] for entry in digest["counts"]), 1000)
+
+    def test_digest_stays_within_byte_budget(self):
+        events = [{"sequence": 101 + index, "op": "say", "actor": f"resident-{index}",
+                   "data": {"text": "word " * 60}} for index in range(1000)]
+        digest = gap_digest(events, 100, 1100)
+        self.assertLessEqual(len(json.dumps(digest, indent=2).encode("utf-8")), GAP_DIGEST_BYTES)
+        self.assertGreater(digest["omitted"], 0)
+
+
 class WakeBacklogCliTests(HouseCase):
     def test_readable_command_and_raw_anchor_in_disposable_journal(self):
         self.task()
@@ -109,18 +148,30 @@ class WakeBacklogCliTests(HouseCase):
         finish = self.cli("finish", "work", "--as", "alice", "--token", "fixture",
                           "--result", "Checked the work.", "--artifact", "result.txt")
         anchor = finish["sequence"]
+        page = self.cli("read", "--as", "bob", "--after", str(anchor - 1), "--limit", "1")
+        event = page["events"][0]
+        self.assertEqual((anchor, "finish", "work"), (event["sequence"], event["op"], event["data"]["task"]))
 
+        state = self.record.read_state()
+        brief = wake_backlog(state, "a" * 40, "bob", 1)
+        events = [{"sequence": index + 1, **event}
+                  for index, event in enumerate(self.record.read()[1])]
+        digest = gap_digest(events, 1, brief["head_sequence"])
+        brief["gap_digest"] = digest
+        payload = json.dumps({"brief": brief, "first_page": {}, "next_page": None})
         client = self.root / "fixture-client"
-        command = shlex.join([sys.executable, "-m", "house", "--repo", str(self.repo)])
-        client.write_text(f'#!/bin/sh\nexec {command} "$@"\n', encoding="utf-8")
+        client.write_text("#!/usr/bin/env python3\n"
+                          "import sys\n"
+                          f"sys.stdout.write({payload!r})\n", encoding="utf-8")
         client.chmod(0o700)
         before = self.record.read_state()
         result = subprocess.run([sys.executable, "scripts/wake_backlog.py", "--client", str(client),
                                  "--as", "bob", "--after", "1"], cwd=SOURCE, check=True, capture_output=True)
-        self.assertIn(f"work [event {anchor}]", result.stdout.decode("utf-8"))
-        page = self.cli("read", "--as", "bob", "--after", str(anchor - 1), "--limit", "1")
-        event = page["events"][0]
-        self.assertEqual((anchor, "finish", "work"), (event["sequence"], event["op"], event["data"]["task"]))
+        out = result.stdout.decode("utf-8")
+        self.assertIn(f"work [event {anchor}]", out)
+        self.assertIn("Gap digest |", out)
+        self.assertIn("finish by alice", out)
+        self.assertLessEqual(len(out.encode("utf-8")), 4096 + GAP_DIGEST_BYTES)
         self.assertEqual(self.record.read_state(), before)
 
     def test_invalid_cursor_unknown_resident_and_mixed_options(self):

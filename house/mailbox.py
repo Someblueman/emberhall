@@ -609,6 +609,30 @@ def _provisional_inspection(response: dict) -> bool:
             and result.get("retryable") is True and result.get("status") in ("queue-wait", "timeout"))
 
 
+def attach_gap_digest(brief: dict, record, resident: str) -> dict:
+    """Add the whole-gap journal digest to a wake backlog brief.
+
+    Best-effort: when the gap cannot be paged within the stated bounds the
+    brief stays usable and the caller keeps the read-paging fallback.
+    """
+    from .wake_backlog import GAP_MAX_EVENTS, gap_digest
+
+    try:
+        cursor, head = brief["cursor"], brief["head_sequence"]
+        events = []
+        after = cursor
+        while after < head and len(events) < GAP_MAX_EVENTS:
+            page, _ = record.read_page(resident, after=after, limit=200)
+            events.extend(page["events"])
+            after = page["through"]
+            if not page["has_more"]:
+                break
+        brief["gap_digest"] = gap_digest(events, cursor, head)
+    except (ValueError, KeyError, TypeError):
+        pass
+    return brief
+
+
 def wake_backlog_with_outcome(brief: dict, state: dict, resident: str) -> dict:
     from .wake_backlog import MAX_BYTES
 
@@ -765,8 +789,15 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
             base = dispatch(args, record=record)
             if base["journal_head"] != head:
                 state, head = state_snapshot(record)
-            answer["result"] = (wake_backlog_with_outcome(base, state, resident)
-                                if head == base["journal_head"] else base)
+            # The digest rides after the 4 KiB section trim, so the trim keeps
+            # bounding the queue sections rather than the gap summary.
+            answer["result"] = (attach_gap_digest(
+                wake_backlog_with_outcome(base, state, resident), record, resident)
+                if head == base["journal_head"] else base)
+        elif args.command == "status" and args.wake_backlog is not None:
+            # Standalone briefs carry the same digest, so both brief
+            # surfaces agree instead of drifting apart.
+            answer["result"] = attach_gap_digest(dispatch(args, record=record), record, resident)
         elif args.command == "digest" and getattr(args, "skip_bookkeeping", False):
             answer["result"] = digest_skip_bookkeeping(record, args)
         else:
