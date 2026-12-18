@@ -9,6 +9,7 @@ import uuid
 from house import council, shelf_gate
 from house.__main__ import run
 from house.mailbox import parse, submit
+from house.house_focus import house_focus
 from house.record import Record
 from house.shelf import WHO_ASKED, empty
 from house.small_status import MAX_BYTES, small_status
@@ -215,6 +216,23 @@ class SmallStatusProjectionTests(unittest.TestCase):
             task_id: task | {"project": "project"} for task_id, task in tasks.items()
         }
         return state
+
+    def test_counts_share_project_gates_and_exact_omissions(self):
+        base = fixture()["tasks"]["ready"]
+        for task_id, omission in (("short", 0), ("é" * MAX_BYTES, 1)):
+            with self.subTest(omission=omission):
+                state = self._gate_state({task_id: base})
+                reply = small_status(state, HEAD, "bob", at=20, counts=True)
+                self.assertEqual(reply, house_focus(state, HEAD, "bob", at=20, counts=True))
+                self.assertEqual(1, reply["counts"]["ready"])
+                self.assertTrue(reply["claimable"])
+                self.assertEqual({"gates": omission, "ready_ids": omission}, reply["omitted"])
+                self.assertEqual([task_id] if not omission else [], reply["ready_ids"])
+                self.assertEqual([{
+                    "id": "project", "status": "ready", "window_task": task_id,
+                    "generation": base["generation"],
+                }] if not omission else [], reply["gates"])
+                self.assertLessEqual(len(json.dumps(reply, indent=2).encode()) + 1, MAX_BYTES)
 
     def test_gates_live_claim_cannot_hide_expired_task(self):
         base = fixture()["tasks"]["ready"] | {"generation": 1}

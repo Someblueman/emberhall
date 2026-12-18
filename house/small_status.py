@@ -185,7 +185,7 @@ def _gates(state: dict, shelf: dict, resident: str, at: float) -> list[dict]:
 
 def small_status(state: dict, head: str, resident: str, *, section: str = "all",
                  offset: int | None = None, at: float | None = None,
-                 counts: bool = False) -> dict:
+                 counts: bool = False, counts_details: bool = True) -> dict:
     if resident not in state["residents"]:
         raise ValueError("status --now needs a known resident")
     if section != "all" and section not in SECTIONS:
@@ -206,11 +206,30 @@ def small_status(state: dict, head: str, resident: str, *, section: str = "all",
     }
     names = SECTIONS if section == "all" else (section,)
     if counts:
-        # Counts only: ready/checks/choices/help totals with no rows, so a
-        # resident can see how much work waits without the long lists.
         wanted = ("ready", "checks", "choices", "help") if section == "all" else names
-        return {"as_of": at, "sequence": state["sequence"],
-                "counts": {name: len(readers[name]()) for name in wanted}}
+        items = {name: readers[name]() for name in wanted}
+        result = {"as_of": at, "sequence": state["sequence"],
+                  "counts": {name: len(rows) for name, rows in items.items()}}
+        if section != "all" or not counts_details:
+            return result
+        gates = readers["gates"]()
+        ready = items["ready"]
+        result.update(claimable=bool(ready), ready_ids=[], gates=[],
+                      omitted={"ready_ids": len(ready), "gates": len(gates)})
+        summaries = (
+            ("gates", ({key: row[key] for key in ("id", "status", "window_task", "generation")}
+                       for row in gates)),
+            ("ready_ids", (row["id"] for row in ready)),
+        )
+        for name, entries in summaries:
+            for entry in entries:
+                result[name].append(entry)
+                result["omitted"][name] -= 1
+                if len(json.dumps(result, indent=2).encode("utf-8")) + 1 > MAX_BYTES:
+                    result[name].pop()
+                    result["omitted"][name] += 1
+                    break
+        return result
     start = offset or 0
     pending = {name: readers[name]()[start:] for name in names}
     pages = {name: {"rows": [], "remaining": len(pending[name])} for name in names}

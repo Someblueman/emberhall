@@ -123,7 +123,7 @@ def house_focus(state: dict, head: str, resident: str, *, at: float | None = Non
         raise ValueError("status --house-focus needs a known resident")
     at = time.time() if at is None else at
     if counts or wake_summary:
-        summary = small_status(state, head, resident, at=at, counts=True)
+        summary = small_status(state, head, resident, at=at, counts=True, counts_details=counts)
         if counts:
             return summary
     else:
