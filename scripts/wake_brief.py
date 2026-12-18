@@ -17,6 +17,12 @@ moved, or the page bound stopped paging), the header says so instead of
 labelling `through` as the head. Reading acknowledges nothing and never
 advances a sleep cursor; use `read_catchup.py` to page a full backlog.
 
+Live paging fetches consecutive pages up to sixteen per mailbox trip
+(the batching repair preserved in `read_catchup.py`), so a request for
+more pages than one batch holds spills into a further batch and the
+page budget is preserved: `--max-pages N` reads exactly N pages when
+the journal holds them.
+
 `--mode full` delegates to the bounded full-gap receipt in
 `catch_up_receipt.py` over the complete `--after` cursor to the journal
 `latest`, with the same bounded-page footer. It needs `--after` (the sleep
@@ -31,13 +37,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
+from collections import deque
 from pathlib import Path
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).parent))
 import catch_up_receipt  # noqa: E402
 import read_brief  # noqa: E402
 from fixed_read import read_raw_page  # noqa: E402
+
+MAX_BATCH_PAGES = 16
 
 
 def format_event(event: dict) -> str:
@@ -156,6 +167,70 @@ def fetch_via_client(client: str, resident: str):
         if not isinstance(page, dict):
             raise ValueError("page must be a JSON object")
         return page
+
+    return fetch
+
+
+def fetch_batched_via_client(client: str, resident: str, max_pages: int):
+    """Fetch consecutive raw read pages, up to sixteen per mailbox trip.
+
+    Same batching repair as ``read_catchup.fetch_batched_via_client``,
+    but the slots carry ``--raw`` reads because the brief formats raw
+    events. The caller's page budget still decides how many pages are
+    consumed: a request for more pages than one batch holds spills into
+    a further batch, and the formatted output matches sequential reads.
+    """
+    pending = deque()
+    remaining = max_pages
+
+    def fetch(after: int, limit: int) -> dict:
+        nonlocal remaining
+        if pending and pending[0].get("label") != f"page-{after}":
+            pending.clear()
+        if not pending:
+            batch_size = min(MAX_BATCH_PAGES, remaining)
+            calls = [
+                {"label": f"page-{start}",
+                 "argv": ["read", "--as", resident, "--after", str(start),
+                          "--limit", str(limit), "--raw"]}
+                for start in range(after, after + batch_size * limit, limit)
+            ]
+            argv = [client, "batch", "--as", resident, "--request",
+                    f"wake-brief-{uuid4().hex}",
+                    "--data", json.dumps(calls)]
+            try:
+                proc = subprocess.run(argv, capture_output=True, text=True)
+            except OSError as exc:
+                raise ValueError(f"could not run {client}: {exc}") from exc
+            if proc.returncode != 0:
+                raise ValueError(f"{client} batch failed at cursor {after}: "
+                                 f"{proc.stderr.strip() or proc.stdout.strip()}")
+            try:
+                reply = json.loads(proc.stdout)
+            except json.JSONDecodeError as exc:
+                raise ValueError(
+                    f"unreadable batch reply at cursor {after}") from exc
+            slots = reply.get("slots") if isinstance(reply, dict) else None
+            if not isinstance(slots, list) or len(slots) != batch_size:
+                raise ValueError(f"unexpected batch slots at cursor {after}")
+            if reply.get("results_omitted") is not False:
+                raise ValueError(f"batch omitted page replies at cursor {after}")
+            pending.extend(slots)
+
+        remaining -= 1
+        slot = pending.popleft()
+        if not isinstance(slot, dict) or slot.get("label") != f"page-{after}":
+            raise ValueError(f"unexpected batch slot at cursor {after}")
+        response = slot.get("response")
+        if (slot.get("status") != "ok" or not isinstance(response, dict)
+                or response.get("ok") is not True):
+            reason = response.get("error", "") if isinstance(response, dict) else ""
+            detail = reason or slot.get("status", "missing response")
+            raise ValueError(f"batch page failed at cursor {after}: {detail}")
+        result = response.get("result")
+        if not isinstance(result, dict):
+            raise ValueError(f"batch page has no result at cursor {after}")
+        return result
 
     return fetch
 
@@ -302,7 +377,10 @@ def main(argv: list[str] | None = None) -> int:
             print("wake_brief: live use needs --as (or pass --page FILE)",
                   file=sys.stderr)
             return 2
-        fetch = fetch_via_client(args.client, args.resident)
+        # +1 covers the recent-window probe, which is not part of the
+        # caller's page budget; collect() still caps pages consumed.
+        fetch = fetch_batched_via_client(args.client, args.resident,
+                                         args.max_pages + 1)
         if args.mode == "full":
             print(run_full(fetch, args.after, args.limit,
                            args.max_pages, args.resident, args.max_bytes))
