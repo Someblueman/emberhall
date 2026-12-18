@@ -536,7 +536,7 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                 "source": {"journal_head": head, "after": cursor},
                 "next": next_page if page["has_more"] else None,
             }
-            if args.after is None and not args.tail and page["latest"] - cursor >= 100:
+            if not args.tail and page["latest"] - cursor >= 100:
                 actor = shlex.quote(args.actor)
                 result["wake_brief"] = f"./.house-client wake-brief --as {actor} --after {cursor}"
             return result

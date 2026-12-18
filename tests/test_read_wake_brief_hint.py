@@ -8,6 +8,20 @@ from tests.test_mailbox import MailboxCase
 
 
 class WakeBriefHintTests(MailboxCase):
+    def test_hint_shows_on_forward_read_with_large_gap(self):
+        self.arrive()
+        cursor = self.record.read()[0]["sequence"]
+        actor = ["--as", self.resident]
+        self.call("sleep", *actor, "--through", str(cursor), "--note", "Fixture sleep.")
+        for _ in range(100):
+            self.record.append("say", "watch-keeper", {"text": "Fixture backlog."})
+        self.call("wake", *actor, "--request", "forward-wake")
+        discovery = self.call("read", *actor, "--slim", "--after", str(cursor))
+        hint = shlex.split(discovery["wake_brief"])
+        self.assertEqual(hint[0], "./.house-client")
+        self.assertEqual(hint[2:], [*actor, "--after", str(cursor)])
+        self.assertIsNotNone(discovery["next"])
+
     def test_hint_is_runnable_and_fresh_across_wakes(self):
         self.arrive()
         cursor = self.record.read()[0]["sequence"]
