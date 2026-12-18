@@ -18,6 +18,7 @@ import subprocess
 import stat
 import sys
 import tempfile
+import unicodedata
 import uuid
 from time import perf_counter
 
@@ -992,14 +993,13 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
         workspace, report = source(record, run, actor, admitted=job,
             allow_absent_workspace=accepted.get("status") in {"integrated", "rejected", "conflict", "tests-failed"})
         head = git(record.root, "rev-parse", "HEAD")
-        if accepted.get("status") == "prepared" and prepared_is_stale(record, accepted, head):
+        if (reject is not None and accepted.get("status") == "prepared"
+                and prepared_is_stale(record, accepted, head)):
             if review_decision_recorded(state, accepted, "approved"):
                 # Until a fresh review can take over, keep the prepared
                 # receipt visible to the ordinary source-review queue.
                 require_review_before_deadline(state, run, actor)
-            # Shared source moved after this candidate was tested, so it can
-            # never fast-forward. Keep the old receipt for the record and
-            # prepare (or reject) afresh against the current source.
+            # Keep the old receipt when an explicit rejection supersedes it.
             path.replace(path.with_name("integration-stale-" + uuid.uuid4().hex + ".json"))
             accepted = {}
         if accepted.get("status") == "review-decision-pending":
@@ -1157,8 +1157,7 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                 test_exit = 124
             finally:
                 fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            if git(record.root, "rev-parse", "HEAD") != head:
-                raise ValueError("shared source changed during review; candidate retained")
+            source_moved = git(record.root, "rev-parse", "HEAD") != head
             if (path.read_bytes() if path.exists() else None) != prior_receipt:
                 raise ValueError("integration receipt changed during review; candidate retained")
             _, current_report = source(record, run, actor, admitted=job)
@@ -1169,6 +1168,8 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
             unchanged = actual_head == receipt["candidate_head"] and not dirty
             receipt.update(status="reviewed" if test_exit == 0 and unchanged else "tests-failed",
                            test_exit=test_exit)
+            if source_moved and (not publish or repeat_verification or receipt["status"] != "reviewed"):
+                raise ValueError("shared source changed during review; candidate retained")
             if timed_out:
                 receipt["timed_out"] = True
                 diagnostics = failure_diagnostics(log, test_exit)
@@ -1212,13 +1213,14 @@ def integrate(record: Record, run: str, actor: str, *, publish: bool = False,
                 # Attribute this test action separately from any publication decision.
                 receipt["verification"]["review_assignment"] = assignment
         if publish and receipt["status"] == "reviewed":
-            if "verification" in receipt:
+            if "verification" in receipt and not source_moved:
                 # Keep the coordinator's digest if the assignment ends here.
                 # A reviewed receipt can seed a retry but cannot authorize a merge.
                 persist_result(path, receipt)
             require_same_review(record.read_state(), run, actor, assignment)
             receipt["status"] = "prepared"
-            persist_result(path, receipt)
+            if not source_moved:
+                persist_result(path, receipt)
             return publish_prepared(record, run, actor, report, path, receipt, admitted=job,
                                     lock_fd=lock.fileno(), assignment=assignment)
         if receipt["status"] == "reviewed":
@@ -1241,6 +1243,88 @@ def prepared_is_stale(record: Record, receipt: dict, head: str) -> bool:
     return not included
 
 
+def combine_review(record: Record, run: str, actor: str, report: dict, path: Path,
+                   receipt: dict, original: Path, head: str, admitted: bool,
+                   lock_fd: int) -> tuple[dict, str | None]:
+    """Check one combination while holding the contribution's decision lock."""
+    from .source_delivery import require_review_before_deadline
+
+    reason = "shared source changed during review; candidate retained"
+    base, target = receipt["base"], receipt["candidate_head"]
+    if (receipt.get("verification", {}).get("note") == FULL_REPEAT_NOTE
+            or git(record.root, "status", "--porcelain", "--untracked-files=all")
+            or subprocess.run(["git", "merge-base", "--is-ancestor", base, head],
+                              cwd=record.root, capture_output=True).returncode):
+        raise ValueError(reason)
+    assignment = require_review_before_deadline(record.read_state(), run, actor)
+    try:
+        moved = set(changed_paths(record.root, base, head))
+        touched = set(changed_paths(original, report["base"], report["commit"]))
+        touched.update(changed_paths(original, base, target))
+    except UnicodeError as exc:
+        raise ValueError(reason + " (unreadable changed paths)") from exc
+    # Disabling rename detection includes both endpoints. Fold case and Unicode
+    # spelling conservatively for checkouts on case-insensitive filesystems.
+    def normalized(paths):
+        return {unicodedata.normalize("NFD", name.casefold()) for name in paths}
+
+    def parents(paths):
+        return {name[:i] for name in paths for i, char in enumerate(name) if char == "/"}
+
+    moved, touched = normalized(moved), normalized(touched)
+    if not moved:
+        raise ValueError(reason + " (no changed source paths)")
+    if moved & (touched | parents(touched)) or touched & parents(moved):
+        raise ValueError(reason + " (overlapping paths)")
+
+    candidate = _candidate_checkout(record.root, path.parent.parent, head)
+    git(candidate, "fetch", "--quiet", str(original), target)
+    merged = subprocess.run(["git", "-c", "commit.gpgsign=false",
+                             "-c", "user.name=Emberhall integrator", "-c", "user.email=house@local",
+                             "merge", "--no-edit", target], cwd=candidate, capture_output=True, text=True)
+    (candidate.parent / (candidate.name + ".merge.log")).write_text(merged.stdout + merged.stderr)
+    if merged.returncode:
+        raise ValueError(reason + " (combination merge failed)")
+    combined_head = git(candidate, "rev-parse", "HEAD")
+    delta = ["diff", "--no-ext-diff", "--no-textconv", "--raw", "--no-abbrev", "--no-renames", "-z"]
+    if git(candidate, *delta, base, target) != git(candidate, *delta, head, combined_head):
+        raise ValueError(reason + " (combination changed the reviewed delta)")
+    tree = git(candidate, "rev-parse", "HEAD^{tree}")
+    scope, commands = check_plan(candidate, head, combined_head)
+    prior = path.read_bytes() if path.exists() else None
+    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+    try:
+        with (candidate.parent / (candidate.name + ".tests.log")).open("w") as output:
+            output.write("Acceptance scope: " + scope + "\n")
+            for command in commands:
+                output.write(json.dumps(command) + "\n")
+                output.flush()
+                tested = test_sandbox.run(command, cwd=candidate, stdout=output, timeout=900,
+                                          terminals=test_sandbox.terminals(scope, command))
+                if tested.returncode:
+                    raise ValueError(reason + " (combined checks failed)")
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(reason + " (combined checks timed out)") from exc
+    finally:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+    if (git(record.root, "rev-parse", "HEAD") != head
+            or (path.read_bytes() if path.exists() else None) != prior
+            or git(candidate, "rev-parse", "HEAD") != combined_head
+            or git(candidate, "status", "--porcelain", "--untracked-files=all")):
+        raise ValueError(reason)
+    _, current_report = source(record, run, actor, admitted=admitted)
+    if current_report != report:
+        raise ValueError(reason + " (contribution changed)")
+    require_same_review(record.read_state(), run, actor, assignment)
+    combined = dict(run=run, actor=actor, base=head, contribution=report["commit"],
+                    candidate=candidate.name, candidate_head=combined_head, status="prepared",
+                    test_scope=scope, test_commands=commands, test_exit=0,
+                    combined_review={"original_base": base, "new_base": head, "checked_tree": tree})
+    persist_result(path.with_name("integration-stale-" + uuid.uuid4().hex + ".json"), receipt)
+    persist_result(path, combined)
+    return combined, assignment
+
+
 def publish_prepared(record: Record, run: str, actor: str, report: dict, path: Path,
                      receipt: dict, *, admitted: bool, lock_fd: int, assignment: str | None) -> dict:
     candidate_name = receipt.get("candidate", "")
@@ -1254,6 +1338,11 @@ def publish_prepared(record: Record, run: str, actor: str, report: dict, path: P
     if (git(candidate, "rev-parse", "HEAD") != target
             or git(candidate, "status", "--porcelain", "--untracked-files=all")):
         raise ValueError("prepared candidate changed; preserve it")
+    combined = receipt.get("combined_review")
+    if combined is not None and (
+            combined.get("new_base") != base
+            or git(candidate, "rev-parse", "HEAD^{tree}") != combined.get("checked_tree")):
+        raise ValueError("combined review tree changed; candidate retained")
     if subprocess.run(["git", "merge-base", "--is-ancestor", report["commit"], target],
                       cwd=candidate, capture_output=True).returncode:
         raise ValueError("prepared candidate lacks contribution; preserve it")
@@ -1261,6 +1350,11 @@ def publish_prepared(record: Record, run: str, actor: str, report: dict, path: P
     already = subprocess.run(["git", "merge-base", "--is-ancestor", target, head],
                              cwd=record.root, capture_output=True).returncode == 0
     if not already:
+        if head != base and "combined_review" not in receipt:
+            receipt, assignment = combine_review(record, run, actor, report, path, receipt,
+                                                 candidate, head, admitted, lock_fd)
+            return publish_prepared(record, run, actor, report, path, receipt, admitted=admitted,
+                                    lock_fd=lock_fd, assignment=assignment)
         if head != base or git(record.root, "status", "--porcelain", "--untracked-files=all"):
             raise ValueError("shared source changed during review; candidate retained")
         git(record.root, "fetch", "--quiet", str(candidate), target)
