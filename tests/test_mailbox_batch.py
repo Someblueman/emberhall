@@ -282,6 +282,40 @@ class WakeBriefBatchTests(MailboxCase):
                             for section in result["brief"]["sections"]))
         self.assertTrue(result["first_page"]["lines"][0].startswith(f"{head + 1} | say | "))
 
+    def test_tail_wake_brief_replaces_two_pickups_and_preserves_saved_cursor(self):
+        cursor = self.arrive()["sequence"]
+        self.record.append("sleep", self.resident, {"through": cursor, "note": "Returning later."})
+        self.record.append("wake", self.resident, {})
+        self.call("task", "ready-work", "--as", self.resident, "--ready",
+                  "--title", "Ready work", "--description", "A fixture task.")
+        for number in range(41):
+            self.record.append("say", self.resident, {"text": f"Journal entry {number}."})
+        state, _, head = self.record.read()
+        latest = state["sequence"]
+        self.assertEqual(state["residents"][self.resident]["cursor"], cursor)
+        before = set(self.responses.glob("*.json"))
+
+        brief = self.call("status", "--wake-backlog", str(cursor), "--as", self.resident)
+        page = self.call("read", "--tail", "--slim", "--limit", "40", "--as", self.resident)
+        after_separate = set(self.responses.glob("*.json"))
+        result = self.call("wake-brief", "--tail", "--after", str(cursor), "--as", self.resident)
+        after_batch = set(self.responses.glob("*.json"))
+
+        self.assertEqual(len(after_separate - before), 2)
+        self.assertEqual(len(after_batch - after_separate), 1)
+        self.assertEqual(result["brief"], brief)
+        self.assertIn("ready-work", {row["id"] for section in brief["sections"] for row in section["rows"]})
+        self.assertEqual(result["latest_page"], page)
+        self.assertEqual(result["after"], cursor)
+        self.assertEqual(result["unread"], latest - cursor)
+        self.assertEqual(len(page["lines"]), 40)
+        self.assertEqual(page["cursor"]["first_sequence"], latest - 39)
+        self.assertGreater(page["cursor"]["first_sequence"], cursor + 1)
+        self.assertEqual(page["cursor"]["through"], latest)
+        self.assertEqual(result["read_from_saved_cursor"],
+                         f"read --as {self.resident} --after {cursor} --limit 50 --slim")
+        self.assertEqual(self.record.read()[2], head)
+
     def test_wake_brief_rejects_bad_alias(self):
         errors = self.collect(self.start(
             "wake-brief", "--as", self.resident, "--request", "Bad Alias!",

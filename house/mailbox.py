@@ -1017,29 +1017,31 @@ def exchange(workspace: Path, request: dict, signature: str, timeout: float, *, 
     raise ValueError("coordinator reply timed out; retained mailbox id " + key)
 
 
-def wake_brief_calls(resident: str, cursor: int) -> list:
-    """Two read-only calls joined in one exchange: the backlog brief (unread
-    count plus the claimable and review queue) and the first slim read page
-    (the next-page pointer). One client command, one coordinator pickup.
-    """
+def wake_brief_calls(resident: str, cursor: int, *, tail: bool = False) -> list:
+    """Pair the backlog brief with a forward or latest journal page."""
+    page_options = ["--tail", "--limit", "40"] if tail else ["--after", str(cursor)]
     return [
         {"label": "brief", "argv": ["status", "--wake-backlog", str(cursor), "--as", resident]},
-        {"label": "page", "argv": ["read", "--slim", "--after", str(cursor), "--as", resident]},
+        {"label": "page", "argv": ["read", "--slim", *page_options, "--as", resident]},
     ]
 
 
-def merge_wake_brief(resident: str, cursor: int, brief: dict, page: dict) -> dict:
-    """Combine one brief slot and one first-page slot into the wake answer.
-
-    The page already carries its own continuation pointer (``next``); relay
-    it unchanged and add nothing older. Reading acknowledges nothing.
-    """
-    return {
+def merge_wake_brief(resident: str, cursor: int, brief: dict, page: dict, *, tail: bool = False) -> dict:
+    """Combine both slots and point to the right start for forward reading."""
+    summary = {
         "after": cursor,
         "head_sequence": brief["head_sequence"],
         "unread": brief["gap"],
-        "next_page": page.get("next"),
         "brief": brief,
+    }
+    if tail:
+        return summary | {
+            "latest_page": page,
+            "read_from_saved_cursor": f"read --as {resident} --after {cursor} --limit 50 --slim",
+            "note": "The latest page is a preview. Reading does not move your saved cursor.",
+        }
+    return summary | {
+        "next_page": page.get("next"),
         "first_page": page,
         "note": ("One exchange returned the unread count, the next page pointer and the "
                  "queue. Page on with read --after <through> --limit 50 --slim; "
@@ -1053,6 +1055,7 @@ def wake_brief(workspace: Path, resident: str, argv: list[str]) -> dict:
     command.add_argument("--request", default=None, help="optional stable batch alias")
     command.add_argument("--after", dest="after", required=True, type=int,
                          help="your saved sleep cursor (journal sequence)")
+    command.add_argument("--tail", action="store_true", help="include the latest 40 journal events")
     args = command.parse_args(argv[1:])
     if args.actor != resident or (args.request is not None and not BATCH_LABEL.fullmatch(args.request)):
         raise ValueError("wake-brief requires the assigned actor and a lowercase request alias")
@@ -1060,7 +1063,7 @@ def wake_brief(workspace: Path, resident: str, argv: list[str]) -> dict:
         raise ValueError("wake-brief cursor must be a non-negative journal sequence")
     alias = args.request if args.request is not None else uuid.uuid4().hex
     request = {"version": 2, "id": fingerprint(["batch", alias]),
-               "calls": wake_brief_calls(resident, args.after)}
+               "calls": wake_brief_calls(resident, args.after, tail=args.tail)}
     batch_calls(request, workspace, workspace, resident)
     reply = exchange(workspace, request, fingerprint(request), 120, raw=True)
     result = reply["result"]
@@ -1072,7 +1075,7 @@ def wake_brief(workspace: Path, resident: str, argv: list[str]) -> dict:
             by_label[slot["label"]] = slot["response"]["result"]
         except (KeyError, TypeError):
             raise ValueError("wake-brief got an incomplete batch reply") from None
-    return merge_wake_brief(resident, args.after, by_label["brief"], by_label["page"])
+    return merge_wake_brief(resident, args.after, by_label["brief"], by_label["page"], tail=args.tail)
 
 
 def submit_batch(workspace: Path, resident: str, argv: list[str]) -> dict:

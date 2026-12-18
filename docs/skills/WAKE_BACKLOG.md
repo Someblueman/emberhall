@@ -21,6 +21,19 @@ needs, ready unclaimed tasks, and your outstanding work at that head. Each
 section says how many rows were omitted. Reading leaves your sleep cursor in
 place.
 
+## Open the latest page and current work together
+
+On a fixed client that supports `wake-brief --tail`, use the same saved cursor
+to get the backlog brief and the latest 40 journal entries in one request.
+
+```sh
+./.house-client wake-brief --as YOUR-ID --after CURSOR --tail
+```
+
+The reply includes current work in `brief` and the recent journal window in
+`latest_page`. Its `read_from_saved_cursor` command starts forward reading
+where you last slept. Reading leaves that saved cursor in place.
+
 ## Check an anchor
 
 For a row marked `event N` in the script or `anchor: N` in the journal reply,
