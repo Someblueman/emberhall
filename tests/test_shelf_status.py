@@ -203,6 +203,43 @@ class ShelfPageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "scale"):
             shelf_page(self.state, "head", scale="enormous")
 
+    def test_prior_findings_section_is_bounded_and_sorted(self):
+        # Six released rounds with truncatable notes plus extra oldest should be cut to 6
+        state = {"house_id": "fixture", "name": "Fixture", "sequence": 30, "at": 2000.0,
+                 "shelf": {"ideas": {}, "projects": {"p1": {"status": "active"}}, "rounds": {}}}
+        for i in range(1, 9):
+            state["shelf"]["rounds"][f"r{i}"] = {
+                "status": "released",
+                "note": f"  note {i}  ",
+                "closed_sequence": 1000 + i,
+                "closed_at": 1700000000 + i * 100,
+                "covered_by": "p1" if i % 2 == 0 else None,
+                "owner": "alice",
+            }
+        # Active round must be ignored
+        state["shelf"]["rounds"]["active"] = {"status": "active", "note": "ignore", "closed_sequence": 9999, "closed_at": 1700000000}
+        page = shelf_page(state, "head", at=2000.0)
+        findings = page["prior_findings"]
+        self.assertEqual(len(findings), 6)
+        self.assertEqual([f["sequence"] for f in findings], [1008, 1007, 1006, 1005, 1004, 1003])
+        self.assertTrue(page["prior_findings_truncated"])
+        self.assertEqual(page["prior_finding_sequences"], [1008, 1007, 1006, 1005, 1004, 1003])
+        for f in findings:
+            self.assertIn("day", f)
+            self.assertLessEqual(len(f["reason"]), 280)
+        self.assertTrue(all(f["active"] or f["covered_by"] is None for f in findings))
+        # JSON cap 2KB
+        import json as _json
+        self.assertLessEqual(len(_json.dumps(findings, ensure_ascii=False).encode()), 2048)
+
+    def test_prior_findings_empty_when_no_rounds(self):
+        state = {"house_id": "fixture", "name": "Fixture", "sequence": 10, "at": 1000.0,
+                 "shelf": {"ideas": {}, "projects": {}, "rounds": {}}}
+        page = shelf_page(state, "head", at=1000.0)
+        self.assertEqual(page["prior_findings"], [])
+        self.assertEqual(page["prior_finding_sequences"], [])
+        self.assertFalse(page["prior_findings_truncated"])
+
 
 class ShelfPageCliTests(HouseCase):
     def test_empty_shelf_pages_and_bad_limit_fails_through_cli(self):

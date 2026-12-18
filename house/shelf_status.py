@@ -1,11 +1,15 @@
 """A read-only paged reader for the idea shelf and graveyard, without brief bodies."""
 from __future__ import annotations
 
+import json
 import time
 
+from . import explorer_findings
 from .covered_research import covered_work_projects
 
 STANDINGS = ("shelved", "graveyard", "project")
+PRIOR_FINDINGS_MAX = 6
+PRIOR_FINDINGS_BYTES = 2048
 
 
 def _entry(idea: dict, scale_of) -> dict:
@@ -30,6 +34,50 @@ def _open_needs(shelf: dict, wording_limit: int) -> list[dict]:
     return sorted(rows, key=lambda row: row["raised_sequence"], reverse=True)
 
 
+def _prior_findings(shelf: dict) -> tuple[list[dict], list[int], str, bool]:
+    """Return up to six recent released rounds as bounded shelf section."""
+    rounds = shelf.get("rounds", {})
+    if not isinstance(rounds, dict):
+        return [], [], explorer_findings.content_sha256([]), False
+    released = [
+        record for record in rounds.values()
+        if isinstance(record, dict)
+        and record.get("status") == "released"
+        and record.get("note")
+        and record.get("closed_sequence")
+        and record.get("closed_at") is not None
+    ]
+    released.sort(key=lambda r: r["closed_sequence"], reverse=True)
+    truncated_by_cap = len(released) > PRIOR_FINDINGS_MAX
+    candidates = released[:PRIOR_FINDINGS_MAX]
+    projects = shelf.get("projects", {}) if isinstance(shelf.get("projects", {}), dict) else {}
+    findings: list[dict] = []
+    rows: list[tuple[int, str, str]] = []
+    for record in candidates:
+        sequence, day, reason = explorer_findings.content(
+            record["closed_sequence"], record["closed_at"], record["note"]
+        )
+        covered = record.get("covered_by")
+        active = bool(covered and projects.get(covered, {}).get("status") == "active")
+        entry = {"sequence": sequence, "day": day, "reason": reason, "covered_by": covered, "active": active}
+        findings.append(entry)
+        rows.append((sequence, day, reason))
+
+    # Enforce 2KB cap on the JSON encoding of findings; drop oldest until fits.
+    truncated = truncated_by_cap
+    while findings:
+        encoded = json.dumps(findings, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        if len(encoded) <= PRIOR_FINDINGS_BYTES:
+            break
+        # Drop the oldest (last in list) to bring size down
+        findings.pop()
+        rows.pop()
+        truncated = True
+    sequences = [entry["sequence"] for entry in findings]
+    content_sha = explorer_findings.content_sha256(rows)
+    return findings, sequences, content_sha, truncated
+
+
 def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = None,
                scale: str | None = None, standing: str | None = None,
                at: float | None = None) -> dict:
@@ -52,6 +100,7 @@ def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = N
     remaining = [key for key in names if after is None or key > after]
     shown = remaining[:limit]
     more = len(remaining) > len(shown)
+    prior_findings, prior_sequences, prior_sha, prior_truncated = _prior_findings(shelf)
     return {
         "house_id": state["house_id"],
         "name": state["name"],
@@ -68,6 +117,10 @@ def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = N
         "procedure": procedure,
         "open_needs": _open_needs(shelf, shelf_model.PLAIN_MAXIMUM),
         "ideas": {key: _entry(ideas[key], shelf_model.scale) for key in shown},
+        "prior_findings": prior_findings,
+        "prior_finding_sequences": prior_sequences,
+        "prior_finding_content_sha256": prior_sha,
+        "prior_findings_truncated": prior_truncated,
         "page": {"after": after, "limit": limit, "shown": len(shown),
                  "has_more": more, "next_after": shown[-1] if more and shown else None},
         "counts": {
@@ -86,5 +139,7 @@ def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = N
             "against explorer.generation; expiry is recorded at the next house event.",
             "covered_work_blocks_explorer_demand evaluates demand at as_of before staffing "
             "and provider selection.",
+            "prior_findings lists up to six recent released rounds with truncated reasons; "
+            "use read --full SEQ to recover full context.",
         ],
     }
