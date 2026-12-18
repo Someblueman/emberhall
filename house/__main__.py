@@ -72,7 +72,8 @@ def parser() -> argparse.ArgumentParser:
     status.add_argument("--idea", help="read one idea and its current brief revision")
     idea_view = status.add_mutually_exclusive_group()
     idea_view.add_argument("--slim", dest="idea_view", action="store_const", const="slim",
-                           help="with --idea or --tasks, print short excerpts instead of full text")
+                           help="with --idea or --tasks, print short excerpts instead of full text; "
+                           "with --shelf --scale house, print the bounded house idea inventory")
     idea_view.add_argument("--raw", dest="idea_view", action="store_const", const="raw",
                            help="with --idea, print the complete stored idea")
     status.add_argument("--as", dest="actor", default=argparse.SUPPRESS,
@@ -384,9 +385,14 @@ def validate_status_options(args: argparse.Namespace) -> None:
     if (args.idea_view == "raw" and not args.house_focus
             and args.idea is None and args.now is None):
         raise ValueError("status --raw requires --idea")
-    if (args.idea_view == "slim" and not args.house_focus
+    if (args.idea_view == "slim" and not args.house_focus and not args.shelf
             and args.idea is None and args.now is None and not args.tasks):
         raise ValueError("status --slim requires --idea or --tasks")
+    if args.idea_view == "slim" and args.shelf:
+        if args.scale != "house":
+            raise ValueError("status --shelf --slim lists house ideas and requires --scale house")
+        if args.limit is not None:
+            raise ValueError("status --shelf --slim caps output by bytes and rejects --limit")
     if args.counts:
         if args.now is None and not args.house_focus:
             raise ValueError("status --counts requires --now or --house-focus")
@@ -674,6 +680,9 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         if args.shelf:
             if args.tasks or args.house_focus or args.offset is not None:
                 raise ValueError("status --shelf cannot be combined with --tasks or --offset")
+            if args.idea_view == "slim":
+                from .shelf_status import shelf_inventory
+                return shelf_inventory(state, head, after=args.after, standing=args.standing)
             from .shelf_status import shelf_page
             return shelf_page(state, head, limit=10 if args.limit is None else args.limit,
                               after=args.after, scale=args.scale, standing=args.standing)
@@ -867,7 +876,12 @@ def main() -> int:
 
             print(render(output))
         elif output is not None:
-            print(json.dumps(output, indent=2, sort_keys=True))
+            from .shelf_status import inventory_json_bytes, is_inventory_result
+
+            if is_inventory_result(output):
+                sys.stdout.buffer.write(inventory_json_bytes(output, indent=2, sort_keys=True) + b"\n")
+            else:
+                print(json.dumps(output, indent=2, sort_keys=True))
         return 0
     except (ValueError, KeyError, OSError, TypeError) as error:
         print(f"house: {error}", file=sys.stderr)

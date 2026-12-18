@@ -1,6 +1,7 @@
 """A read-only paged reader for the idea shelf and graveyard, without brief bodies."""
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 
@@ -10,6 +11,10 @@ from .covered_research import covered_work_projects
 STANDINGS = ("shelved", "graveyard", "project")
 PRIOR_FINDINGS_MAX = 6
 PRIOR_FINDINGS_BYTES = 2048
+INVENTORY_SCALE = "house"
+INVENTORY_BYTES = 24 * 1024
+INVENTORY_FRAMING_RESERVE = 1024
+INVENTORY_LIMIT = INVENTORY_BYTES - INVENTORY_FRAMING_RESERVE
 
 
 def _entry(idea: dict, scale_of) -> dict:
@@ -21,6 +26,135 @@ def _entry(idea: dict, scale_of) -> dict:
     brief = idea.get("brief")
     entry["brief_revision"] = brief.get("sequence") if isinstance(brief, dict) else None
     return entry
+
+
+def _inventory_rows(state: dict, standing: str | None) -> list[list]:
+    """All house-scale idea rows in deterministic ID order, without brief bodies.
+
+    Each row is [id, title, standing, brief_revision] in that field order.
+    """
+    from . import shelf as shelf_model
+    if INVENTORY_SCALE not in shelf_model.scales(state):
+        raise ValueError(f"unknown scale: {INVENTORY_SCALE}")
+    ideas = state.get("shelf", {}).get("ideas", {})
+    rows = []
+    for key in sorted(ideas):
+        idea = ideas[key]
+        if shelf_model.scale(idea) != INVENTORY_SCALE:
+            continue
+        if standing is not None and idea.get("status") != standing:
+            continue
+        brief = idea.get("brief")
+        rows.append([key, idea.get("title"), idea.get("status"),
+                     brief.get("sequence") if isinstance(brief, dict) else None])
+    return rows
+
+
+def inventory_json_bytes(value, **options) -> bytes:
+    # Stored journal strings can contain lone surrogates. Escape those code
+    # points while keeping ordinary Unicode compact in the UTF-8 reply.
+    return json.dumps(value, ensure_ascii=False, **options).encode("utf-8", "backslashreplace")
+
+
+def _inventory_digest(rows: list[list], standing: str | None) -> str:
+    payload = inventory_json_bytes(
+        {"scale": INVENTORY_SCALE, "standing": standing, "rows": rows},
+        separators=(",", ":"), sort_keys=True,
+    )
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _inventory_result(state: dict, head: str, rows: list[list], total: int,
+                      by_standing: dict, digest: str, continuation: str | None,
+                      has_more: bool, at: float) -> dict:
+    return {
+        "house_id": state["house_id"],
+        "source": {"journal_head": head, "sequence": state["sequence"], "as_of": at},
+        "scope": "Compact house idea inventory; each row is [id, title, standing, "
+                 "brief_revision] in ID order.",
+        "rows": rows,
+        "counts": {"matching": total, "by_standing": by_standing},
+        "row_digest": digest,
+        "continuation": continuation,
+        "page": {"shown": len(rows), "has_more": has_more},
+        "limitations": [
+            "Read-only projection: nothing is acknowledged or changed.",
+            "The continuation binds rows and filter, not the journal head; unrelated "
+            "movement is allowed. A changed row or filter restarts without --after.",
+            "Brief bodies omitted; open one idea with status --idea ID.",
+        ],
+    }
+
+
+def is_inventory_result(result) -> bool:
+    return isinstance(result, dict) and {"row_digest", "rows", "continuation"} <= result.keys()
+
+
+def _inventory_size(result: dict) -> int:
+    return len(inventory_json_bytes(result, indent=2)) + 1
+
+
+def shelf_inventory(state: dict, head: str, *, after: str | None = None,
+                    standing: str | None = None,
+                    at: float | None = None) -> dict:
+    """One bounded verified list of house idea rows, capped at 24 KiB read output.
+
+    Paging is digest-bound rather than head-bound: an unrelated journal event
+    between pages is fine, but any change to the matching rows or the filter
+    requires an explicit restart. Serialized output is capped so the framed
+    reply stays within 24 KiB; overflow returns a continuation for the rest.
+    """
+    if at is None:
+        at = time.time()
+    if standing is not None and standing not in STANDINGS:
+        raise ValueError(f"standing must be one of {', '.join(STANDINGS)}")
+    ideas = state.get("shelf", {}).get("ideas", {})
+    by_standing = {which: sum(idea.get("status") == which for idea in ideas.values())
+                   for which in STANDINGS}
+    rows = _inventory_rows(state, standing)
+    digest = _inventory_digest(rows, standing)
+    start = 0
+    if after is not None:
+        seen, _, key = after.partition(":")
+        if len(seen) != 64 or any(char not in "0123456789abcdef" for char in seen.lower()) or not key:
+            raise ValueError("malformed shelf inventory continuation; restart without --after")
+        if seen.lower() != digest:
+            raise ValueError("shelf inventory changed since the previous page; "
+                             "restart without --after")
+        if key not in [row[0] for row in rows]:
+            raise ValueError("malformed shelf inventory continuation; restart without --after")
+        start = next(index for index, row in enumerate(rows) if row[0] == key) + 1
+    remaining = rows[start:]
+    full = _inventory_result(state, head, remaining, len(rows), by_standing,
+                             digest, None, False, at)
+    if _inventory_size(full) <= INVENTORY_LIMIT:
+        return full
+    # Budget in the same UTF-8 JSON encoding as the CLI and mailbox client.
+    # Keep the framing reserve for the mailbox envelope and trailing newline.
+    empty = _inventory_result(state, head, [], len(rows), by_standing, digest, None, True, at)
+    if _inventory_size(empty) > INVENTORY_LIMIT:
+        raise ValueError("shelf inventory header exceeds the output budget")
+    # Binary search the maximal prefix whose serialization fits. Size grows
+    # monotonically with rows, so the first fit from the top is the answer.
+    low, high = 0, len(remaining) - 1
+    while low < high:
+        mid = (low + high + 1) // 2
+        prefix = remaining[:mid]
+        probe_continuation = f"{digest}:{prefix[-1][0]}"
+        probe = _inventory_result(state, head, prefix, len(rows), by_standing,
+                                  digest, probe_continuation, True, at)
+        if _inventory_size(probe) <= INVENTORY_LIMIT:
+            low = mid
+        else:
+            high = mid - 1
+    if low == 0:
+        raise ValueError("shelf inventory row exceeds the output budget")
+    shown = low
+    chosen = remaining[:shown]
+    has_more = start + shown < len(rows)
+    continuation = f"{digest}:{chosen[-1][0]}" if has_more and chosen else None
+    return _inventory_result(state, head, chosen, len(rows), by_standing, digest,
+                             continuation, has_more, at)
 
 
 def _open_needs(shelf: dict, wording_limit: int) -> list[dict]:
