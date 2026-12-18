@@ -329,42 +329,49 @@ def brief_payload(gap, cursor=121391):
             "rows": [], "omitted": 0}], "note": "test"}
 
 
-def page_payload(after, through, latest, lines):
-    return {"cursor": {"through": through, "latest": latest,
-            "has_more": through < latest},
-            "lines": lines,
-            "next": (f"read --as mailbox-resident --after {through} --limit 50 --slim"
-                     if through < latest else None),
-            "note": "test"}
+def page_payload(after, through):
+    return {
+        "cursor": {
+            "through": through, "latest": through, "has_more": False, "gaps": [],
+            "event_count": through - after, "first_sequence": after + 1,
+            "last_sequence": through,
+        },
+        "source": {"after": after, "journal_head": "head"},
+        "lines": [f"{seq} | say | mailbox-resident | hi" for seq in range(after + 1, through + 1)],
+        "next": None,
+        "note": "test",
+    }
 
 
 class MergeWakeBriefTests(MailboxCase):
-    def test_empty_catch_up(self):
-        result = mailbox.merge_wake_brief(
-            self.resident, 121391, brief_payload(0), page_payload(121391, 121391, 121391, []))
-        self.assertEqual(result["unread"], 0)
-        self.assertIsNone(result["next_page"])
-        self.assertEqual(result["head_sequence"], 121391)
-
-    def test_single_page_catch_up(self):
-        page = page_payload(121391, 121421, 121421, ["121392 | say | mailbox-resident | hi"])
-        result = mailbox.merge_wake_brief(self.resident, 121391, brief_payload(30), page)
-        self.assertEqual(result["unread"], 30)
-        self.assertIsNone(result["next_page"])  # first page reached head
-        self.assertEqual(result["first_page"]["cursor"]["through"], 121421)
-
-    def test_multi_page_catch_up(self):
-        page = page_payload(121391, 121441, 121511, ["121392 | say | mailbox-resident | hi"])
-        result = mailbox.merge_wake_brief(self.resident, 121391, brief_payload(120), page)
-        self.assertEqual(result["unread"], 120)
-        self.assertEqual(result["next_page"],
-                         "read --as mailbox-resident --after 121441 --limit 50 --slim")
+    def test_short_gap_excludes_every_already_read_event(self):
+        for gap in (0, 1, 30):
+            for tail in (False, True):
+                with self.subTest(gap=gap, tail=tail):
+                    cursor = 121391
+                    head = cursor + gap
+                    page = page_payload(head - (40 if tail else 100), head)
+                    result = mailbox.merge_wake_brief(
+                        self.resident, cursor, brief_payload(gap), page, tail=tail)
+                    preview = result["latest_page" if tail else "first_page"]
+                    self.assertEqual(result["unread"], gap)
+                    self.assertEqual(result["head_sequence"], head)
+                    self.assertEqual(preview["source"]["after"], cursor)
+                    self.assertEqual(preview["cursor"]["through"], head)
+                    self.assertEqual(preview["cursor"]["event_count"], gap)
+                    self.assertEqual(preview["cursor"]["first_sequence"], cursor + 1 if gap else None)
+                    self.assertEqual(preview["cursor"]["last_sequence"], head if gap else None)
+                    self.assertEqual(preview["lines"], page["lines"][-gap:] if gap else [])
+                    if not tail:
+                        self.assertIsNone(result["next_page"])
 
     def test_wake_brief_calls_shape(self):
         calls = mailbox.wake_brief_calls(self.resident, 121391)
         self.assertEqual([call["label"] for call in calls], ["brief", "page"])
         self.assertEqual(calls[0]["argv"],
                          ["status", "--wake-backlog", "121391", "--as", self.resident])
+        self.assertEqual(calls[1]["argv"],
+                         ["read", "--slim", "--tail", "--limit", "100", "--as", self.resident])
         self.assertIn("status", mailbox.BATCH_COMMANDS)
 
 
