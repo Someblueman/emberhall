@@ -37,11 +37,11 @@ def spinning_projects(state: dict) -> set[str]:
         key = task.get("project")
         if key in stages and task["status"] == "done":
             stages_done = stages[key]
-            if not stages_done or task["finished_at"] > stages_done[-1]["sequence"]:
+            if not stages_done or task.get("finished_at", 0) > stages_done[-1]["sequence"]:
                 finishes.setdefault(key, []).append(task)
     spinning = set()
     for key, tasks in finishes.items():
-        latest = sorted(tasks, key=lambda task: task["finished_at"])[-SPINNING_FINISHES:]
+        latest = sorted(tasks, key=lambda task: task.get("finished_at", 0))[-SPINNING_FINISHES:]
         if len(latest) == SPINNING_FINISHES and all(
                 (paths := task.get("artifacts")) and not changes_source(paths) for task in latest):
             spinning.add(key)
@@ -139,7 +139,7 @@ def _historical_progress(state: dict, events, projects: dict, *, source_only: bo
                     progress[key] = max(progress[key], event["at"])
                     if source_only:
                         projects[key]["last_work_sequence"] = sequence
-        if source_only and op in {"task", "ready", "finish"}:
+        if source_only and op in {"task", "ready", "finish", "withdraw"}:
             project = projects.get(task_projects.get(data["task"]))
             if project:
                 project["last_work_sequence"] = sequence
@@ -159,7 +159,8 @@ def seed_progress(state: dict, events) -> None:
     for key, at in progress.items():
         if source_only:
             # Older receipts carry no source-change signal: every active project gets a fresh window from here.
-            at = max(at, state["at"])
+            _reset_progress(projects[key], max(at, state["at"]))
+            continue
         projects[key]["last_progress_at"] = at
 
 
@@ -172,7 +173,7 @@ def track_progress(state: dict, event: dict, sequence: int) -> None:
     """Keep project progress in state so vote validation needs only the current clock."""
     op, data, at = event["op"], event["data"], event["at"]
     source_only = staged_milestones(state)
-    if source_only and op in {"task", "ready", "finish"}:
+    if source_only and op in {"task", "ready", "finish", "withdraw"}:
         key = state["tasks"][data["task"]].get("project")
         project = state.get("shelf", {}).get("projects", {}).get(key)
         if project and project["status"] == "active":
@@ -323,10 +324,14 @@ def review_turn_exhausted(state: dict) -> bool:
     return False
 
 
-def association(state: dict, data: dict, at: float) -> str:
+def association(state: dict, data: dict, at: float, actor: str | None = None) -> str:
     require(enabled(state), "project work runtime not enabled")
     project = string(data, "project", 100)
     require(active_project(state, project, at) is not None, "unknown or inactive project")
+    if actor is not None and project in spinning_projects(state):
+        owner = state["shelf"]["projects"][project]["owner"]
+        require(actor == owner, "this project's last finishes were evidence only: only its owner opens new pieces "
+                                "(stage the trial, close, raise a need or drop)")
     return project
 
 

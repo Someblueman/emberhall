@@ -452,6 +452,25 @@ class ImproveBackoffTests(unittest.TestCase):
             self.coordinator.running[run].process.wait(timeout=15)
         self.assertCountEqual(started, self.coordinator.reap())
 
+    def test_staged_backoff_with_only_ready_ballot_does_not_attempt_an_unbound_start(self):
+        self.staged_backoff()
+        self.back_off()
+        self.record.append("task", "alice", {"task": "ballot", "title": "Vote", "description": "Compare ideas",
+                                             "ready": True})
+        state = self.record.read_state()
+        state["shelf"] = shelf.empty()
+        state["shelf"]["choices"]["choice"] = {"status": "open", "votes": {}, "candidates": []}
+        state["tasks"]["ballot"]["ballot_choice"] = "choice"
+        self.coordinator._ready_improve_tasks.add("ballot")
+        demand = home.workload(state, state["at"])
+        self.assertEqual(["ballot"], demand["uncovered_task_ids"])
+        self.assertGreater(demand["wanted_starts"], 0)
+        with patch.object(self.record, "read_state", return_value=state), \
+                patch.object(self.coordinator, "start", return_value=None) as start:
+            self.assert_backing_off()
+        start.assert_not_called()
+        self.assertEqual(home.IMPROVE_BACKOFF_THRESHOLD, self.coordinator._empty_improve_runs)
+
     def test_closing_only_wakes_count_without_a_house_focus_and_respect_backoff(self):
         previous = self.start_improve()
         resident = self.run_item(previous)["resident"]

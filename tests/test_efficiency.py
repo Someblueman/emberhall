@@ -212,6 +212,85 @@ class EfficiencyTests(HouseCase):
             self.assertNotIn("drop_votes", project)
             self.assertNotIn("later", project_work.drop_vote_projects(state, at + 1, "bob"))
 
+    def test_spinning_project_only_owner_can_create_or_reattach_after_migration(self):
+        self.upgrade(maintenance.KEEP_MOVING_SCOPE)
+        for number in range(4):
+            task = f"evidence-{number}"
+            self.task(task, "later")
+            self.finish(task, "alice", f"evidence/{task}.md")
+
+        self.task("legacy-created", "later")
+        self.task("legacy-reattached", "earlier")
+        self.record.append("ready", "alice", {"task": "legacy-reattached", "expect": 0, "ready": True,
+                                              "project": "later"})
+        self.task("new-reattached", "earlier")
+        before = self.record.read_state()
+        for task in ("legacy-created", "legacy-reattached"):
+            self.assertEqual("later", before["tasks"][task]["project"])
+
+        self.upgrade(project_work.STAGED_MILESTONES)
+        self.assertEqual({"later"}, project_work.spinning_projects(self.record.read_state()))
+        creation = ("task", {"task": "new-created", "title": "Staged trial", "description": "Run the trial",
+                             "ready": True, "project": "later"})
+        reattachment = ("ready", {"task": "new-reattached", "expect": 0, "ready": True, "project": "later"})
+        self.record.append("wake", OWNER, {})
+        for op, data in (creation, reattachment):
+            with self.subTest(op=op):
+                self.rejected(op, "alice", data, "only its owner opens new pieces")
+                self.record.append(op, OWNER, data)
+                self.assertEqual("later", self.record.read_state()["tasks"][data["task"]]["project"])
+
+    def test_withdrawing_last_open_task_lets_the_recent_owner_close(self):
+        for scope in (maintenance.KEEP_MOVING_SCOPE, providers.HOUSEKEEPING):
+            self.upgrade(scope)
+        self.task("proof", "later")
+        self.finish("proof", "alice", "house/example.py")
+        self.task("last-open", "later")
+        self.task("old-withdrawal", "earlier")
+        self.start("owner-saw-open", resident=OWNER)
+        self.end("owner-saw-open")
+        prior = self.record.append("withdraw", "alice", {"task": "old-withdrawal", "expect": 0,
+                                                         "reason": "No longer needed"})
+        self.assertNotIn("last_work_sequence", self.record.read_state()["shelf"]["projects"]["earlier"])
+
+        self.upgrade(project_work.STAGED_MILESTONES)
+        state = self.record.read_state()
+        projects = state["shelf"]["projects"]
+        self.assertEqual(prior["sequence"], projects["earlier"]["last_work_sequence"])
+        run = state["life"]["runs"]["owner-saw-open"]
+        self.assertLess(projects["later"]["last_work_sequence"], run["started_sequence"])
+        self.assertNotIn("later", home.closing_projects(state))
+        self.assertIsNone(home.closing_owner(state, "codex", state["at"]))
+
+        withdrawn = self.record.append("withdraw", "alice", {"task": "last-open", "expect": 0,
+                                                              "reason": "Ready to stage the trial"})
+        state = Record(self.record.root).read_state()
+        self.assertEqual(withdrawn["sequence"], state["shelf"]["projects"]["later"]["last_work_sequence"])
+        self.assertLess(state["at"] - run["started_at"], home.CLOSING_OWNER_RETRY_SECONDS)
+        self.assertIn("later", home.closing_projects(state))
+        self.assertEqual(OWNER, home.closing_owner(state, "codex", state["at"]))
+
+    def test_staged_migration_clears_existing_drop_votes(self):
+        self.upgrade(maintenance.KEEP_MOVING_SCOPE)
+        self.upgrade(providers.COUNCIL_STALLS)
+        at = self.started + 72 * HOUR
+        with patch("house.record.time.time", return_value=at):
+            self.drop_vote("bob")
+            self.drop_vote("carol")
+            state = self.record.read_state()
+            self.assertEqual({"bob", "carol"}, set(state["shelf"]["projects"]["later"]["drop_votes"]))
+            self.upgrade(project_work.STAGED_MILESTONES)
+            project = Record(self.record.root).read_state()["shelf"]["projects"]["later"]
+            self.assertEqual(at, project["last_progress_at"])
+            self.assertNotIn("drop_votes", project)
+            self.reject_drop_vote("dana", "72 hours")
+
+        with patch("house.record.time.time", return_value=at + 72 * HOUR):
+            self.drop_vote("bob")
+        project = self.record.read_state()["shelf"]["projects"]["later"]
+        self.assertEqual("active", project["status"])
+        self.assertEqual({"bob"}, set(project["drop_votes"]))
+
     def test_council_tidy_replays_and_closes_only_earlier_pending_proposals(self):
         base = {"reason": "Fixture", "base": self.record.read_state()["rule_revision"]}
         self.record.append("council-propose", "alice", base | {"proposal": "rename-rule", "mode": "rule",

@@ -538,7 +538,7 @@ def closing_projects(state: dict) -> dict[str, dict]:
             done = task["status"] == "done"
             if staged and done:
                 completed = projects.get(key, {}).get("completed")
-                if completed and task["finished_at"] <= completed[-1]["sequence"]:
+                if completed and task.get("finished_at", 0) <= completed[-1]["sequence"]:
                     continue
             finished.setdefault(key, []).append(done)
     spinning = project_work.spinning_projects(state) if staged else set()
@@ -3900,7 +3900,9 @@ class Coordinator:
                         if (house_improve and explore is None and self._empty_improve_runs >= IMPROVE_BACKOFF_THRESHOLD
                                 and self.home_focus(state, idle=True) is None):
                             # Ready work still waiting keeps starts going, as before the streak counted it.
-                            if not staged or not demand["uncovered_task_ids"]:
+                            # Ballots keep their own eligible-voter routing, so only other ready work counts.
+                            if not staged or not any("ballot_choice" not in state["tasks"][key]
+                                                     for key in demand["uncovered_task_ids"]):
                                 break
                             backlog = True
                     elif selected and "task" in selected:
