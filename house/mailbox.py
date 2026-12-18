@@ -593,6 +593,46 @@ def _provisional_inspection(response: dict) -> bool:
             and result.get("retryable") is True and result.get("status") in ("queue-wait", "timeout"))
 
 
+def wake_backlog_with_outcome(brief: dict, state: dict, resident: str) -> dict:
+    from .wake_backlog import MAX_BYTES
+
+    cursor = brief["cursor"]
+    runs = state.get("life", {}).get("runs", {})
+    latest = max(
+        (key for key, run in runs.items()
+         if run["resident"] == resident and run.get("ended_sequence", 0) > cursor),
+        key=lambda key: runs[key]["ended_sequence"], default=None,
+    )
+    if latest is None:
+        return brief
+
+    decision = max(
+        (review for run in runs.values() if (review := run.get("review"))
+         and review.get("target") == latest and "decided_at" in review),
+        key=lambda review: review["decided_at"], default={},
+    )
+    outcome = decision.get("outcome")
+    if outcome not in {"approved", "rejected"}:
+        return brief
+
+    row = {"id": latest, "label": outcome, "anchor": runs[latest]["ended_sequence"]}
+    if outcome == "rejected":
+        # Historical repair tasks link their source through the opening sentence.
+        repairs = [key for key, task in state["tasks"].items()
+                   if task["description"].startswith(f"Repair rejected run {latest}.")]
+        if len(repairs) == 1:
+            row["repair_task"] = repairs[0]
+    sections = brief["sections"]
+    sections.insert(0, {"title": "Your latest finished run", "rows": [row], "omitted": 0})
+    while len(json.dumps(brief, indent=2).encode("utf-8")) + 1 > MAX_BYTES:
+        # Undo the last round-robin insertion, preserving the outcome itself.
+        section = max((item for item in sections[1:] if item["rows"]),
+                      key=lambda item: (len(item["rows"]), sections.index(item)))
+        section["rows"].pop()
+        section["omitted"] += 1
+    return brief
+
+
 def process(record: Record, workspace: Path, resident: str, run: str, key: str,
             request: dict, receipts: int, *, queued_at: float | None = None,
             batch_id: str | None = None) -> dict | None:
@@ -704,6 +744,13 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
             answer["result"] = read_by_kind(record, args)
         elif args.command == "read" and getattr(args, "skip_bookkeeping", False):
             answer["result"] = read_skip_bookkeeping(record, args)
+        elif args.command == "status" and args.wake_backlog is not None and batch_id is not None:
+            # Dispatch retains the normal option and fail-closed reader checks.
+            base = dispatch(args, record=record)
+            if base["journal_head"] != head:
+                state, head = state_snapshot(record)
+            answer["result"] = (wake_backlog_with_outcome(base, state, resident)
+                                if head == base["journal_head"] else base)
         elif args.command == "digest" and getattr(args, "skip_bookkeeping", False):
             answer["result"] = digest_skip_bookkeeping(record, args)
         else:
