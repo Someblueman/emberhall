@@ -238,6 +238,23 @@ def lookup_receipt(private: Path, run: str, request: str) -> dict:
     return item
 
 
+def _argument_hint(text: str) -> str:
+    """Usage and error lines from argparse output, bounded, for a mistyped command.
+
+    The legacy first line of the caller stays unchanged; callers match on it to
+    retry against older clients. Only the flag names the resident typed are
+    echoed, never the source roots the parser was given.
+    """
+    usage = error = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if usage is None and stripped.startswith("usage:"):
+            usage = stripped[:240]
+        if error is None and ": error:" in stripped:
+            error = stripped[:240]
+    return "\n".join(line for line in (usage, error) if line)
+
+
 def parse(argv: list[str], repo: Path, workspace: Path, resident: str):
     if (not isinstance(argv, list) or not 1 <= len(argv) <= 128 or
             not all(isinstance(arg, str) and len(arg) <= 100_000 for arg in argv) or argv[0] not in ALLOWED):
@@ -250,7 +267,8 @@ def parse(argv: list[str], repo: Path, workspace: Path, resident: str):
     skip_bookkeeping = argv[0] in {"read", "digest"} and "--skip-bookkeeping" in argv
     if skip_bookkeeping:
         parser_argv = [arg for arg in parser_argv if arg != "--skip-bookkeeping"]
-    with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+    stderr = io.StringIO()
+    with redirect_stderr(stderr), redirect_stdout(io.StringIO()):
         try:
             if argv[0] in ACTIONS:
                 from .resident_actions import parse as action_parse
@@ -261,7 +279,10 @@ def parse(argv: list[str], repo: Path, workspace: Path, resident: str):
                 selection, parser_argv = options.parse_known_args(parser_argv)
             args = parser().parse_args(["--repo", str(repo), "--artifacts-from", str(workspace), *parser_argv])
         except SystemExit:
-            raise ValueError("invalid resident command arguments") from None
+            hint = _argument_hint(stderr.getvalue())
+            raise ValueError(
+                "invalid resident command arguments\n" + hint if hint
+                else "invalid resident command arguments") from None
     if args.repo != str(repo) or args.artifacts_from != str(workspace):
         raise ValueError("fixed source roots cannot be overridden")
     if hasattr(args, "actor") and args.actor != resident:
