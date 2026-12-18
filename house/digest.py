@@ -31,6 +31,12 @@ LESSON_OPS = {"learn", "review"}
 TASK_OPS = {"task", "ready", "withdraw", "claim", "release", "finish"}
 TELEMETRY_RE = re.compile(r"^(house-[a-z0-9-]+-v\d+) (.+)$")
 TELEMETRY_HIGHLIGHT = frozenset({"house-integration-v1", "house-source-delivery-v1"})
+# Bookkeeping filter: pure watch-keeper run chatter. Only skipped when the
+# event carries no error signal, so failures stay visible in filtered views.
+BOOKKEEPING_LIFE_KINDS = frozenset({"run-start", "run-launched", "run-finish"})
+BOOKKEEPING_TELEMETRY = frozenset(
+    {"house-assignment-v1", "house-home-result-v1", "house-mailbox-time-v1"}
+)
 SUMMARY_KEYS = (
     "task",
     "project",
@@ -235,6 +241,31 @@ def _has_error_signal(ev: dict[str, Any], telemetry: tuple[str, dict[str, Any]] 
     return any(kw in text_blob for kw in ERROR_KEYWORDS)
 
 
+def is_bookkeeping_event(ev: dict[str, Any]) -> bool:
+    """True for pure watch-keeper run chatter that a filtered catch-up may skip.
+
+    Covers watch-keeper life run-start/run-launched/run-finish and
+    watch-keeper say telemetry house-assignment-v1, house-home-result-v1 and
+    house-mailbox-time-v1. Events with any error signal are never skipped,
+    so failed runs stay visible.
+    """
+    actor = ev.get("actor")
+    if actor != "watch-keeper":
+        return False
+    op = ev.get("op")
+    data = ev.get("data") or {}
+    is_chatter = False
+    if op == "life" and data.get("kind") in BOOKKEEPING_LIFE_KINDS:
+        is_chatter = True
+    elif op == "say":
+        telemetry = _parse_telemetry(ev)
+        if telemetry is not None and telemetry[0] in BOOKKEEPING_TELEMETRY:
+            is_chatter = True
+    if not is_chatter:
+        return False
+    return not _has_error_signal(ev, telemetry=_parse_telemetry(ev))
+
+
 def _summarize_event(ev: dict[str, Any], telemetry: tuple[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     data = ev.get("data") or {}
     summary: dict[str, Any] = {
@@ -275,6 +306,7 @@ def build_digest(
     *,
     wake_snapshot: dict[str, Any] | None = None,
     brief: bool = False,
+    skip_bookkeeping: bool = False,
 ) -> dict[str, Any]:
     """Build a structured offline digest from one or more journal/read JSON payloads.
 
@@ -285,8 +317,33 @@ def build_digest(
     With ``brief=True`` the reply stays compact: one short line per event in
     ``groups``, possible failures by sequence in ``flagged_sequences``, and no
     wake sections. The standard reply keeps its existing fields.
+
+    With ``skip_bookkeeping=True`` pure watch-keeper run chatter (see
+    :func:`is_bookkeeping_event`) is omitted from every section while order,
+    gaps, cursors and failures stay as in the unfiltered digest. The cursor
+    gains ``skipped`` and ``filtered`` fields.
     """
     events, cursor = _extract_events_and_meta(payloads)
+    total = len(events)
+    if skip_bookkeeping:
+        kept = [ev for ev in events if not is_bookkeeping_event(ev)]
+        skipped = total - len(kept)
+        # Keep original through/latest/has_more/gaps and only recompute
+        # kept positions so filtered-out sequences never become false gaps.
+        if kept:
+            cursor = dict(cursor)
+            cursor["event_count"] = len(kept)
+            cursor["first_sequence"] = kept[0]["sequence"]
+            cursor["last_sequence"] = kept[-1]["sequence"]
+        else:
+            cursor = dict(cursor)
+            cursor["event_count"] = 0
+            cursor["first_sequence"] = None
+            cursor["last_sequence"] = None
+        cursor["skipped"] = skipped
+        cursor["filtered"] = True
+        cursor["original_event_count"] = total
+        events = kept
 
     statements: list[dict[str, Any]] = []
     telemetry_items: list[dict[str, Any]] = []
@@ -518,14 +575,32 @@ def _brief_item(item: dict[str, Any]) -> str:
     return " | ".join(parts)
 
 
-def slim_lines(payload: Any) -> dict[str, Any]:
+def slim_lines(payload: Any, *, skip_bookkeeping: bool = False) -> dict[str, Any]:
     """One short line per event for a single read page, preserving every sequence.
 
     Reuses :func:`_summarize_event` so the detail text matches the digest
     formatter; returns exact cursor fields so a reader can page onward
     without the raw payload. Never acknowledges events.
+
+    With ``skip_bookkeeping=True`` pure watch-keeper run chatter is omitted
+    from the lines while the cursor keeps the original through/latest/gaps.
     """
     events, cursor = _extract_events_and_meta([payload])
+    if skip_bookkeeping:
+        total = len(events)
+        events = [ev for ev in events if not is_bookkeeping_event(ev)]
+        cursor = dict(cursor)
+        if events:
+            cursor["event_count"] = len(events)
+            cursor["first_sequence"] = events[0]["sequence"]
+            cursor["last_sequence"] = events[-1]["sequence"]
+        else:
+            cursor["event_count"] = 0
+            cursor["first_sequence"] = None
+            cursor["last_sequence"] = None
+        cursor["skipped"] = total - len(events)
+        cursor["filtered"] = True
+        cursor["original_event_count"] = total
     lines: list[str] = []
     for ev in events:
         summary = _summarize_event(ev, telemetry=_parse_telemetry(ev))

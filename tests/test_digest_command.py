@@ -397,6 +397,174 @@ class DigestMailboxTests(MailboxCase):
         self.assertEqual(self.record.read(), before)
 
 
+class DigestBookkeepingTests(HouseCase):
+    def _chatter_page(self):
+        # Synthetic offline page: no run admission needed, exercises the predicate directly.
+        return {'events': [
+            {'sequence': 1, 'op': 'life', 'actor': 'watch-keeper', 'data': {'kind': 'run-start', 'run': 'r1'}},
+            {'sequence': 2, 'op': 'say', 'actor': 'watch-keeper', 'data': {'text': 'house-assignment-v1 {"run": "r1"}'}},
+            {'sequence': 3, 'op': 'say', 'actor': 'alice', 'data': {'text': 'Useful work note.'}},
+            {'sequence': 4, 'op': 'life', 'actor': 'watch-keeper', 'data': {'kind': 'run-launched', 'run': 'r1'}},
+            {'sequence': 5, 'op': 'say', 'actor': 'watch-keeper', 'data': {'text': 'house-home-result-v1 {"run": "r1", "outcome": "success", "exit_code": 0}'}},
+            {'sequence': 6, 'op': 'say', 'actor': 'watch-keeper', 'data': {'text': 'house-mailbox-time-v1 {"run": "r1"}'}},
+            {'sequence': 7, 'op': 'life', 'actor': 'watch-keeper', 'data': {'kind': 'run-finish', 'run': 'r1', 'outcome': 'success', 'exit_code': 0}},
+            {'sequence': 8, 'op': 'say', 'actor': 'bob', 'data': {'text': 'Another useful line.'}},
+        ], 'through': 8, 'latest': 8, 'has_more': False}
+
+    def test_predicate_skips_only_watch_keeper_chatter(self):
+        from house.digest import is_bookkeeping_event
+        page = self._chatter_page()
+        events = page['events']
+        self.assertTrue(is_bookkeeping_event(events[0]))   # life run-start
+        self.assertTrue(is_bookkeeping_event(events[1]))   # assignment
+        self.assertFalse(is_bookkeeping_event(events[2]))  # resident say
+        self.assertTrue(is_bookkeeping_event(events[3]))   # life run-launched
+        self.assertTrue(is_bookkeeping_event(events[4]))   # home-result success
+        self.assertTrue(is_bookkeeping_event(events[5]))   # mailbox-time
+        self.assertTrue(is_bookkeeping_event(events[6]))   # life run-finish success
+        self.assertFalse(is_bookkeeping_event(events[7]))  # resident say
+
+    def test_filtered_digest_preserves_order_and_gap_detection(self):
+        page = self._chatter_page()
+        full = build_digest([page])
+        filt = build_digest([page], skip_bookkeeping=True)
+        # Order preserved: kept sequences are ascending subsequence of full order.
+        full_seqs = [e['sequence'] for e in page['events']]
+        filt_brief = build_digest([page], skip_bookkeeping=True, brief=True)
+        filt_seqs = [int(line.split(' | ')[0])
+                     for group in filt_brief['groups'].values() for line in group]
+        # Re-derive via slim for direct sequence check.
+        slim_f = digest_module.slim_lines(page, skip_bookkeeping=True)
+        slim_seqs = [int(line.split(' | ')[0]) for line in slim_f['lines']]
+        self.assertEqual(slim_seqs, [e['sequence'] for e in page['events']
+                                     if e['sequence'] in slim_seqs])
+        self.assertEqual(slim_seqs, sorted(slim_seqs))
+        # Only alice/bob lines kept.
+        self.assertEqual(slim_seqs, [3, 8])
+        seqs = slim_seqs
+        self.assertEqual(len(seqs), 2)
+        self.assertEqual(filt['cursor']['skipped'], 6)
+        self.assertEqual(filt['cursor']['filtered'], True)
+        self.assertEqual(filt['cursor']['original_event_count'], len(full_seqs))
+        self.assertEqual(filt['cursor']['through'], full['cursor']['through'])
+        self.assertEqual(filt['cursor']['latest'], full['cursor']['latest'])
+        # No false gaps introduced by filtering a contiguous page.
+        self.assertEqual(full['cursor']['gaps'], [])
+        self.assertEqual(filt['cursor']['gaps'], [])
+        # Unfiltered unchanged.
+        self.assertEqual(full['cursor']['event_count'], 8)
+
+    def test_filtered_digest_keeps_true_gaps(self):
+        # Page with a genuine missing sequence plus bookkeeping in between.
+        page = {'events': [
+            {'sequence': 1, 'op': 'say', 'actor': 'alice', 'data': {'text': 'a'}},
+            {'sequence': 2, 'op': 'life', 'actor': 'watch-keeper', 'data': {'kind': 'run-start'}},
+            {'sequence': 5, 'op': 'say', 'actor': 'bob', 'data': {'text': 'b'}},
+        ], 'through': 5, 'latest': 5, 'has_more': False}
+        full = build_digest([page])
+        filt = build_digest([page], skip_bookkeeping=True)
+        self.assertEqual(full['cursor']['gaps'], [[2, 5]] if True else [])
+        # Original gaps are [[2,5]] only if sequences 2 and 5 are adjacent in event list;
+        # _extract computes gaps from consecutive events, so 2->5 is a gap. Filtering
+        # must not invent or erase it.
+        self.assertEqual(filt['cursor']['gaps'], full['cursor']['gaps'])
+        self.assertEqual(filt['cursor']['through'], 5)
+        slim = digest_module.slim_lines(page, skip_bookkeeping=True)
+        self.assertEqual([int(l.split(' | ')[0]) for l in slim['lines']], [1, 5])
+
+    def test_unfiltered_digest_unchanged_by_filter_flag(self):
+        page = self._chatter_page()
+        before = copy.deepcopy(page)
+        plain = build_digest([page])
+        plain2 = build_digest([page], skip_bookkeeping=False)
+        self.assertEqual(plain, plain2)
+        self.assertNotIn('skipped', plain['cursor'])
+        self.assertEqual(page, before)
+
+    def test_filtered_keeps_failed_runs_visible(self):
+        page = {'events': [
+            {'sequence': 1, 'op': 'life', 'actor': 'watch-keeper', 'data': {'kind': 'run-finish', 'run': 'r9', 'outcome': 'failed', 'exit_code': 1}},
+            {'sequence': 2, 'op': 'say', 'actor': 'watch-keeper', 'data': {'text': 'house-home-result-v1 {"run": "r9", "outcome": "failed", "exit_code": 1}'}},
+            {'sequence': 3, 'op': 'say', 'actor': 'alice', 'data': {'text': 'keep me'}},
+        ], 'through': 3, 'latest': 3, 'has_more': False}
+        from house.digest import is_bookkeeping_event
+        self.assertFalse(is_bookkeeping_event(page['events'][0]))
+        self.assertFalse(is_bookkeeping_event(page['events'][1]))
+        filt = build_digest([page], skip_bookkeeping=True)
+        self.assertEqual(filt['cursor']['skipped'], 0)
+        self.assertEqual(filt['cursor']['event_count'], 3)
+        self.assertEqual([item['sequence'] for item in filt['errors_and_failures']], [1, 2])
+
+    def test_slim_lines_unfiltered_unchanged(self):
+        page = self._chatter_page()
+        plain = digest_module.slim_lines(page)
+        plain2 = digest_module.slim_lines(page, skip_bookkeeping=False)
+        self.assertEqual(plain, plain2)
+        self.assertNotIn('skipped', plain['cursor'])
+
+
+class BookkeepingMailboxTests(MailboxCase):
+    def test_mailbox_read_and_digest_skip_bookkeeping(self):
+        self.arrive()
+        self.record.append('say', 'watch-keeper', {'text': 'house-assignment-v1 {"run": "r1"}'})
+        self.record.append('say', 'alice', {'text': 'Real work.'})
+        self.record.append('say', 'watch-keeper', {'text': 'house-mailbox-time-v1 {"run": "r1"}'})
+        self.record.append('say', 'watch-keeper', {'text': 'house-home-result-v1 {"run": "r1", "outcome": "success", "exit_code": 0}'})
+        before = self.record.read()
+        raw_plain = self.call('read', '--as', self.resident, '--after', '0', '--raw')
+        raw_filt = self.call('read', '--as', self.resident, '--after', '0', '--raw', '--skip-bookkeeping')
+        # Fixture has 2 life chatters + 3 say chatters = 5 skipped.
+        self.assertEqual(len(raw_plain['events']), len(before[1]))
+        self.assertEqual(raw_filt['skipped'], 5)
+        self.assertEqual(raw_filt['filtered'], True)
+        self.assertEqual(len(raw_filt['events']), len(raw_plain['events']) - 5)
+        self.assertEqual([e['sequence'] for e in raw_filt['events']],
+                         [e['sequence'] for e in raw_plain['events']
+                          if not digest_module.is_bookkeeping_event(e)])
+        self.assertEqual(raw_filt['through'], raw_plain['through'])
+        digest_plain = self.call('digest', '--as', self.resident, '--after', '0')
+        digest_filt = self.call('digest', '--as', self.resident, '--after', '0', '--skip-bookkeeping')
+        self.assertEqual(digest_plain['cursor']['event_count'], len(raw_plain['events']))
+        self.assertEqual(digest_filt['cursor']['event_count'], len(raw_plain['events']) - 5)
+        self.assertEqual(digest_filt['cursor']['skipped'], 5)
+        self.assertEqual(digest_filt['cursor']['through'], digest_plain['cursor']['through'])
+        # Slim pagination advances even when nothing is kept.
+        slim = self.call('read', '--as', self.resident, '--after', '0', '--limit', '50', '--slim', '--skip-bookkeeping')
+        self.assertEqual(len(slim['lines']), len(raw_plain['events']) - 5)
+        self.assertEqual(slim['cursor']['skipped'], 5)
+        self.assertEqual(self.record.read(), before)
+
+    def test_default_client_read_preserves_filter_and_slim_limit(self):
+        self.arrive()
+        after = self.record.read()[0]["sequence"]
+        self.record.append("say", "watch-keeper", {
+            "text": 'house-assignment-v1 {"run": "routine"}',
+        })
+        self.record.append("say", "watch-keeper", {
+            "text": 'house-home-result-v1 {"run": "failed", "outcome": "failed", "exit_code": 1}',
+        })
+        for _ in range(100):
+            self.record.append("say", "alice", {"text": "Work progress."})
+        options = ("read", "--as", self.resident, "--after", str(after))
+        plain = self.call(*options)
+        filtered = self.call(*options, "--skip-bookkeeping")
+        self.assertEqual(filtered["lines"], plain["lines"][1:] + [
+            self.call("read", "--as", self.resident, "--after", str(after + 100),
+                      "--limit", "1")["lines"][0],
+        ])
+        self.assertIn("failed", filtered["lines"][0])
+        self.assertEqual(filtered["cursor"]["skipped"], 1)
+        self.assertEqual(filtered["cursor"]["through"], after + 101)
+        following = self.call(*shlex.split(filtered["next"]))
+        self.assertEqual(following["cursor"]["through"], after + 102)
+        self.assertEqual(len(following["lines"]), 1)
+        self.assertIsNone(following["next"])
+
+    def test_mailbox_rejects_kind_with_skip_bookkeeping(self):
+        self.arrive()
+        self.collect(self.start('read', '--as', self.resident, '--after', '0', '--kind', 'say', '--skip-bookkeeping'), success=False)
+
+
 class DigestAuthorityTests(unittest.TestCase):
     def test_upgrade_pins_formatter_without_changing_policy_or_other_sources(self):
         fixture = test_owner_maintenance.OwnerMaintenanceTests()
