@@ -28,6 +28,7 @@ from .home_work import (
 from .record import Record
 from . import test_sandbox
 from .files import workspace_path
+from .project_work import SOURCE_CHANGE, changes_source, staged_milestones
 from .providers import install_after_review, review_queue_changed
 from .test_scope import SCOPED_CHECKS
 from .verification_receipts import OUTPUT_FILENAME, load_receipt, reviewer_decision, seal
@@ -52,7 +53,7 @@ _TEST_SUMMARY = re.compile(r"FAILED(?: \([a-z0-9=, ]+\))?|Ran [0-9]+ tests?(?: i
 _ANSI_SEQUENCE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 # The shared notice text excludes private candidate names, test output and recovery state.
 JOURNAL_EXCLUDED_FIELDS = frozenset({"candidate", "diagnostics", "review_install_pending",
-                                     "verification_test_checkout"})
+                                     "verification_test_checkout", SOURCE_CHANGE})
 
 
 def source(record: Record, run: str, actor: str, *, admitted: bool = False,
@@ -1352,12 +1353,20 @@ def persist_result(path: Path, receipt: dict):
 
 
 def save_result(record: Record, actor: str, path: Path, receipt: dict, request: str | None = None, *, check=None):
+    if receipt["status"] == "integrated" and SOURCE_CHANGE not in receipt:
+        state = record.read_state()
+        if staged_milestones(state) and request not in state["receipts"]:
+            target = receipt.get("canonical_commit", receipt.get("candidate_head"))
+            paths = changed_paths(record.root, receipt["base"], target)
+            receipt[SOURCE_CHANGE] = changes_source(paths)
     persist_result(path, receipt)
     notice = {"text": "house-integration-v1 " + json.dumps({
         k: v for k, v in receipt.items() if k not in JOURNAL_EXCLUDED_FIELDS}, sort_keys=True)}
     if "verification_test_checkout" in receipt:
         # Resident `say` commands only supply text. Keep worker evidence in event metadata.
         notice["verification_test_checkout"] = receipt["verification_test_checkout"]
+    if SOURCE_CHANGE in receipt:
+        notice[SOURCE_CHANGE] = receipt[SOURCE_CHANGE]
     if check is None:
         record.append("say", actor, notice, request)
     else:

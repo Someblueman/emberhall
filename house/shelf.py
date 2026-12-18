@@ -373,10 +373,20 @@ def active_explorer_round(state: dict, shelf: dict, at: float) -> dict | None:
     return None
 
 
+def _live_research_permit(state: dict, shelf: dict, at: float) -> dict | None:
+    from .project_work import staged_milestones
+
+    permit = shelf.get("research_permit")
+    if (permit and staged_milestones(state) and house_research(state) and flow_since(state) is not None
+            and permit["rounds"] > 0 and max(at, state["at"]) < permit["expires"]):
+        return permit
+    return None
+
+
 def research_open(state: dict, shelf: dict, at: float, selection_version: int) -> bool:
     """Whether the shelf calls for research, before checking who holds the lease."""
     if house_research(state):
-        return "house" in thin(state, shelf)
+        return _live_research_permit(state, shelf, at) is not None or "house" in thin(state, shelf)
     return (len(shelf_ids(shelf)) < 3 or (selection_version >= 3 and great_wanted(shelf))
             or (open_since(state) is not None and research_due(shelf, at, state))
             or (bool(thin(state, shelf)) and shelf_load(state, shelf) < SHELF_CEILING)
@@ -1115,6 +1125,14 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
                 "only the Steward can end the house-only period")
         require(house_only(state), "the house-only period has already ended")
         shelf["house_only_end"] = {"note": text(data, "note"), "at": at, "sequence": sequence, "actor": actor}
+    elif kind == "research-permit":
+        from .project_work import staged_milestones
+
+        require(staged_milestones(state), "unknown shelf action")
+        fields(data, {"rounds", "reason"})
+        require(actor == state.get("council", {}).get("authorized_by"), "only the Steward can permit research")
+        shelf["research_permit"] = {"rounds": integer(data, "rounds", 1, 2), "reason": text(data, "reason"),
+                                    "sequence": sequence, "expires": at + DAY}
     elif kind == "explore-start":
         fields(data, {"round", "expect", "token", "seconds"})
         key = identifier(data, "round")
@@ -1142,6 +1160,9 @@ def apply(state: dict, event: dict, *, selection_version: int = 1) -> None:
         if opened:
             shelf["rounds"][key]["started_at"] = at
             shelf["research_at"] = at
+        permit = _live_research_permit(state, shelf, at)
+        if permit is not None:
+            permit["rounds"] -= 1
     elif kind == "explore-publish":
         fields(data, {"round", "token", "ideas"})
         expedition = expedition_for(shelf, data, actor)

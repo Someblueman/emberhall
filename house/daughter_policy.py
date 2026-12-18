@@ -135,6 +135,6 @@ def apply(state: dict, event: dict, *, prior_events) -> None:
     state["maintenance"] = current
     if current["room_growth"]:
         building.initialize(state)
-    if maintenance.COUNCIL_STALLS in scopes:
+    if maintenance.COUNCIL_STALLS in scopes or maintenance.STAGED_MILESTONES in scopes:
         from .project_work import seed_progress
         seed_progress(state, prior_events)

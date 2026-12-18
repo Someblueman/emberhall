@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unittest
 
-from house import course, home, shelf
+from house import course, home, project_work, shelf
 
 
 def house_state(*, shown: bool) -> dict:
@@ -64,6 +64,26 @@ class DoneAndShownTests(unittest.TestCase):
                           "an author is never woken to review their own work")
         state["residents"]["tern"]["awake"] = True
         self.assertIsNone(home.closing_owner(state, "codex", 100.0), "an owner already awake is not woken twice")
+
+    def test_closing_owner_retries_after_three_hours_or_new_work(self):
+        state = house_state(shown=True)
+        run = state["life"]["runs"]["tern"]
+        run["started_at"] = 90.0
+        for task in state["tasks"].values():
+            if task["status"] == "done":
+                task["finished_at"] = run["started_sequence"] - 1
+        project = state["shelf"]["projects"]["house-day"]
+        project["last_work_sequence"] = run["started_sequence"] - 1
+        self.assertEqual("tern", home.closing_owner(state, "codex", 100.0))
+        state["maintenance"]["migrations"][project_work.STAGED_MILESTONES] = {"at": 100.0}
+        self.assertIsNone(home.closing_owner(state, "codex", 100.0))
+        state["sequence"] += 1
+        self.assertIsNone(home.closing_owner(state, "codex", 101.0))
+        retry = run["started_at"] + 3 * 3600
+        self.assertIsNone(home.closing_owner(state, "codex", retry - 1))
+        self.assertEqual("tern", home.closing_owner(state, "codex", retry))
+        project["last_work_sequence"] = run["started_sequence"] + 1
+        self.assertEqual("tern", home.closing_owner(state, "codex", 100.0))
 
     def test_the_owner_is_told_to_close_it_or_set_the_next_task(self):
         state = house_state(shown=True)

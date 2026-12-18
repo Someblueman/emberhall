@@ -144,7 +144,7 @@ RESEARCH = frozenset({"explore-start", "explore-publish", "explore-release"})
 ACTIONS = RESEARCH | {"choice-open", "choice-vote", "idea-return", "idea-brief", "idea-second", "project-brief", "project-second",
                       "need-raise", "need-withdraw", "need-answer",
                       "project-done", "project-drop", "project-extend-vote", "project-drop-vote",
-                      "project-vote", "idea-plain", "idea-drop", "house-only-end"}
+                      "project-vote", "idea-plain", "idea-drop", "house-only-end", "research-permit"}
 
 
 def enabled(state: dict) -> bool:
@@ -165,6 +165,8 @@ def apply(state: dict, event: dict) -> None:
     if data["kind"] == "project-drop-vote":
         require(council_stalls_changed(state), "unknown shelf action")
         require("trial" not in data, "drop votes require a real project")
+    if data["kind"] == "research-permit":
+        require("trial" not in data, "research permits require the real shelf")
     if data["kind"] == "house-only-end":
         shelf.apply(state, event)
         return

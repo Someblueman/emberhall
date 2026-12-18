@@ -4,7 +4,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from house import home, maintenance, project_work, providers, shelf
+from house import course, home, maintenance, project_work, providers, shelf
 from house.governance import canonical, digest
 from house.model import apply_event
 from tests import test_course_correction, test_helper_home, test_helper_staffing, test_home, test_shelf
@@ -378,6 +378,10 @@ class ImproveBackoffTests(unittest.TestCase):
         self.assertIsNone(self.coordinator.home_focus(self.record.read_state()))
         self.assertEqual([], self.coordinator.tick(poll=False)["started"])
 
+    def staged_backoff(self):
+        work = self.enterContext(patch("house.home.project_work", wraps=project_work))
+        work.staged_milestones.return_value = True
+
     def back_off(self):
         for _ in range(3):
             run = self.start_improve()
@@ -421,7 +425,64 @@ class ImproveBackoffTests(unittest.TestCase):
         self.assertEqual(0, self.coordinator._empty_improve_runs)
         self.finish(run)
 
+    def test_staged_backoff_keeps_ready_work_moving_without_repeated_resets(self):
+        self.staged_backoff()
+        self.back_off()
+        self.record.append("task", "alice", {"task": "next", "title": "Next", "description": "Bounded repair",
+                                             "ready": True})
+        self.finish(self.start_one())
+        self.coordinator._empty_improve_runs = 3
+        demand = home.review_demand
+
+        def reserved(*args):
+            return demand(*args) | {"ready_tasks": [], "uncovered_task_ids": [], "uncovered_tasks": 0}
+
+        with patch.object(home, "review_demand", side_effect=reserved):
+            self.assert_backing_off()
+        run = self.start_one()
+        self.assertTrue(self.run_item(run)["backlog"])
+        self.assertEqual(3, self.coordinator._empty_improve_runs)
+        self.finish(run)
+        self.record.append("task", "alice", {"task": "another", "title": "Another",
+                                             "description": "Another bounded repair", "ready": True})
+        started = self.coordinator.tick(poll=False)["started"]
+        self.assertTrue(started)
+        self.assertEqual(0, self.coordinator._empty_improve_runs)
+        for run in started:
+            self.coordinator.running[run].process.wait(timeout=15)
+        self.assertCountEqual(started, self.coordinator.reap())
+
+    def test_closing_only_wakes_count_without_a_house_focus_and_respect_backoff(self):
+        previous = self.start_improve()
+        resident = self.run_item(previous)["resident"]
+        self.finish(previous)
+        self.coordinator._empty_improve_runs = 0
+        self.enterContext(patch.object(shelf, "repairs_since", return_value=None))
+        self.enterContext(patch.object(course, "enabled", return_value=True))
+        self.enterContext(patch.object(course, "turns", return_value=True))
+        self.enterContext(patch.object(self.coordinator, "prompt", return_value="Synthetic closing wake"))
+        owner = self.enterContext(patch("house.home.closing_owner", return_value=resident))
+        work = self.enterContext(patch("house.home.project_work", wraps=project_work))
+        work.staged_milestones.return_value = False
+        run = self.coordinator.start("codex")
+        self.assertEqual(resident, self.run_item(run)["resident"])
+        self.finish(run)
+        self.assertEqual(0, self.coordinator._empty_improve_runs)
+        work.staged_milestones.return_value = True
+        for expected in range(1, 4):
+            run = self.coordinator.start("codex")
+            self.assertEqual(resident, self.run_item(run)["resident"])
+            self.finish(run)
+            self.assertEqual(expected, self.coordinator._empty_improve_runs)
+        owner.reset_mock()
+        with patch.object(course, "next_resident", return_value=None):
+            run = self.coordinator.start("codex")
+        owner.assert_not_called()
+        self.assertNotEqual(resident, self.run_item(run)["resident"])
+        self.finish(run)
+
     def test_review_starts_during_backoff(self):
+        self.staged_backoff()
         source = self.back_off()
         self.enterContext(patch("house.source_delivery.enabled", return_value=True))
         self.enterContext(patch("house.source_delivery.queue_review"))
@@ -434,6 +495,7 @@ class ImproveBackoffTests(unittest.TestCase):
         self.assertEqual(3, self.coordinator._empty_improve_runs)
 
     def test_help_starts_during_backoff_and_action_resets_the_streak(self):
+        self.staged_backoff()
         self.back_off()
         self.record.append("life", "alice", {"kind": "help", "request": "work", "reason": "Investigate the repair"})
         run = self.start_one()
@@ -446,6 +508,7 @@ class ImproveBackoffTests(unittest.TestCase):
         self.finish(self.start_improve())
 
     def test_explorer_starts_during_backoff(self):
+        self.staged_backoff()
         self.back_off()
 
         def demand(state, at):
@@ -460,6 +523,7 @@ class ImproveBackoffTests(unittest.TestCase):
         self.assert_backing_off()
 
     def test_due_council_starts_during_backoff(self):
+        self.staged_backoff()
         self.back_off()
         with patch.object(providers, "council_turn_changed", return_value=True):
             run = self.start_one()

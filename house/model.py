@@ -363,10 +363,10 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
     if "shelf" in state or "shelf_trials" in state:
         from .shelf_gate import advance
         advance(state, at, seq)
-    if op in {"claim", "finish", "say", "shelf"}:
+    if op in {"claim", "finish", "say", "shelf", "task", "ready"}:
+        from .project_work import staged_milestones, track_progress
         from .providers import council_stalls_changed
-        if council_stalls_changed(state):
-            from .project_work import track_progress
+        if staged_milestones(state) or (op not in {"task", "ready"} and council_stalls_changed(state)):
             track_progress(state, event, seq)
     state.update(sequence=seq, at=at)
     state["receipts"][event["id"]] = seq

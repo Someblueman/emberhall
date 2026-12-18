@@ -7,6 +7,7 @@ import subprocess
 import sys
 import unittest
 from unittest.mock import patch
+from house import project_work
 from house.home_work import contribution, git, room
 from house.integrate import integrate, save_result
 from house.home import pending_contributions
@@ -32,13 +33,15 @@ class IntegrationTests(HouseCase):
         self.private = self.record.common / "house-home"
         self.private.mkdir()
 
-    def candidate(self, run, text):
+    def candidate(self, run, text, *, path="document.txt"):
         self.record.append("life", "watch-keeper", {"kind": "run-start", "run": run,
             "resident": "author-" + run, "agent": "codex", "model": "gpt-6.1-sol",
             "source_head": self.base, "workspace": "residents/" + run, "policy_revision": "fixture", "mode": "work"})
         self.record.append("arrive", "author-" + run, {"name": "Author"})
         workspace = room(self.record, self.private, run, self.base)
-        (workspace / "document.txt").write_text(text)
+        output = workspace / path
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(text)
         (self.private / run).mkdir()
         contribution(workspace, self.base, self.private / run / "contribution.json", journal_artifacts={})
         self.record.append("life", "watch-keeper", {"kind": "run-finish", "run": run,
@@ -84,6 +87,26 @@ class IntegrationTests(HouseCase):
         (self.repo / "document.txt").write_text("uncommitted next task\n")
         self.assertEqual(integrate(self.record, "one", "bob"), accepted)
         self.assertEqual((self.repo / "document.txt").read_text(), "uncommitted next task\n")
+
+    def test_progress_receipt_records_the_integrated_tree_change_after_activation(self):
+        self.candidate("source", "An exploration result.\n", path="research/explorations/source.md")
+        with patch("house.integrate.staged_milestones", return_value=True):
+            result = integrate(self.record, "source", "alice", publish=True)
+            signal = project_work.SOURCE_CHANGE
+            self.assertIs(result[signal], True)
+            self.assertIs(self.record.read()[1][-1]["data"][signal], True)
+
+            self.base = git(self.repo, "rev-parse", "HEAD")
+            self.candidate("evidence", "A small trial result.\n", path="evidence/choice-001/selection.md")
+            result = integrate(self.record, "evidence", "alice", publish=True)
+            self.assertIs(result[signal], False)
+            self.assertIs(self.record.read()[1][-1]["data"][signal], False)
+
+        self.base = git(self.repo, "rev-parse", "HEAD")
+        self.candidate("legacy", "An earlier result.\n", path="research/explorations/legacy.md")
+        result = integrate(self.record, "legacy", "alice", publish=True)
+        self.assertNotIn(signal, result)
+        self.assertNotIn(signal, self.record.read()[1][-1]["data"])
 
     def stale_prepared(self, run):
         """A tested candidate whose publish lost the race with another change to shared source."""
