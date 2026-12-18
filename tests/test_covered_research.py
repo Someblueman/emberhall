@@ -610,7 +610,7 @@ class CoveredResearchReducerTests(unittest.TestCase):
                 self.assertEqual(demand, life.explorer_demand(state, at))
 
 
-def _seed_house_journal(now: float):
+def _seed_house_journal(now: float, *, empty_bench: bool = False):
     """Return an apply_event wrapper that seeds a realistic active house-project journal at foundation."""
     def seed(state, event, **kwargs):
         projected = body.apply_event(state, event, **kwargs)
@@ -665,6 +665,8 @@ def _seed_house_journal(now: float):
                     }
                 },
             }
+            if empty_bench:
+                del projected["shelf"]["ideas"]["kept-house-1"]
         return projected
     return seed
 
@@ -726,6 +728,61 @@ class CoveredResearchJournalAndCoordinatorTests(HouseCase):
                     "kind": "explore-start", "round": "r-vol", "expect": 1, "token": "t-vol", "seconds": 3600,
                 })
             self.assertEqual("r-vol", Record(self.repo).read_state()["shelf"]["explorer"])
+
+    def test_empty_bench_short_pause_trial(self):
+        now = Record(self.repo).read_state()["at"]
+        seed = _seed_house_journal(now, empty_bench=True)
+        candidate_lookup = covered_research.kept_house_candidates
+
+        def candidate_gate(state, shelf_state, at):
+            # Prototype the admission rule on this disposable journal only.
+            # The explicitly selected trial arm has a 900-second covered release.
+            release = covered_research.latest_covered_release(state)
+            if release and release["retry_at"] - release["released_at"] == 900:
+                return ["trial-pause"]
+            return candidate_lookup(state, shelf_state, at)
+
+        with patch("house.record.apply_event", side_effect=seed):
+            record = Record(self.repo)
+            with patch("house.record.time.time", return_value=now + 1):
+                record.append("life", "alice", {"kind": "identity", "agent": "codex", "model": "gpt-6.1-sol"})
+                record.append("shelf", "alice", {
+                    "kind": "explore-start", "round": "trial", "expect": 0,
+                    "token": "trial-start", "seconds": 3600,
+                })
+                record.append("shelf", "alice", {
+                    "kind": "explore-release", "round": "trial", "token": "trial-start",
+                    "reason": "Stage the recorded short release", "covered_by": "house-proj-1",
+                    "wait_seconds": 900,
+                })
+            restarted = Record(self.repo)
+            state, _, _ = restarted.read()
+            released = now + 1
+
+            def demand(at):
+                row = life.workload(state, released + at)
+                return row["explore_generation"], row["wanted_starts"]
+
+            baseline = [demand(offset) for offset in (33, 899, 900)]
+            with patch.object(covered_research, "kept_house_candidates", side_effect=candidate_gate):
+                candidate = [demand(offset) for offset in (33, 899, 900)]
+                self.assertIsNone(candidate[0][0])
+                self.assertIsNone(candidate[1][0])
+                self.assertEqual(baseline[2], candidate[2])
+                volunteer = copy.deepcopy(state)
+                apply_shelf(volunteer, {
+                    "kind": "explore-start", "round": "voluntary", "expect": 1,
+                    "token": "trial-voluntary", "seconds": 3600,
+                }, at=released + 33)
+                self.assertEqual("voluntary", volunteer["shelf"]["explorer"])
+                with patch("house.record.time.time", return_value=released + 60):
+                    restarted.append("shelf", "alice", need_payload("trial-need", "house-proj-1"))
+                changed = Record(self.repo).read_state()
+                self.assertEqual("need-changed",
+                                 covered_research.delay_status(changed, released + 60)["cleared_by"])
+                self.assertEqual(1, life.explorer_demand(changed, released + 60))
+            self.assertEqual([(1, 1)] * 3, baseline)
+            self.assertEqual([(None, 1), (None, 1), (1, 1)], candidate)
 
     def test_disposable_replay_comparison_baseline_vs_covered_work_release(self):
         """Compare current (ordinary release) vs proposed (covered_by release) on the cited 7m48s case."""
