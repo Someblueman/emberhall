@@ -49,6 +49,37 @@ def _clonefile(source: Path, target: Path) -> None:
         raise OSError(error, os.strerror(error), str(target))
 
 
+MAX_SEED_REFRESHES = 16
+
+
+def _can_refresh_seed(source: Path, seed: Path, old: str, base: str) -> bool:
+    counter = seed / ".git" / "house-seed-refreshes"
+    try:
+        refreshes = int(counter.read_text()) if counter.exists() else 0
+        if not 0 <= refreshes < MAX_SEED_REFRESHES:
+            return False
+        git(source, "merge-base", "--is-ancestor", base, "HEAD")
+        git(source, "merge-base", "--is-ancestor", old, base)
+    except (ValueError, subprocess.CalledProcessError):
+        return False
+    return True
+
+
+def _refresh_seed(source: Path, seed: Path, checkout: Path, base: str) -> None:
+    _clonefile(seed, checkout)
+    git(checkout, "-c", "gc.auto=0", "fetch", "--quiet", "--no-tags",
+        "--no-write-fetch-head", "--no-auto-maintenance", "--negotiation-tip=HEAD",
+        "--", str(source), base)
+    git(checkout, "checkout", "--quiet", "--detach", base)
+    if (git(checkout, "rev-parse", "HEAD") != base
+            or git(checkout, "branch", "--show-current")
+            or git(checkout, "status", "--porcelain")):
+        raise OSError("seed refresh did not produce the requested clean detached checkout")
+    counter = checkout / ".git" / "house-seed-refreshes"
+    refreshes = int(counter.read_text()) if counter.exists() else 0
+    counter.write_text(str(refreshes + 1))
+
+
 def _copy_room(source: Path, private: Path, target: Path, base: str) -> bool:
     from .mailbox import directory
 
@@ -66,14 +97,18 @@ def _copy_room(source: Path, private: Path, target: Path, base: str) -> bool:
                     copy = Path(staging) / "copy"
                     if seed.is_symlink():
                         return False
-                    if seed.is_dir() and git(seed, "rev-parse", "HEAD") == base:
+                    old = git(seed, "rev-parse", "HEAD") if seed.is_dir() else None
+                    if old == base:
                         _clonefile(seed, copy)
                     else:
                         # Publish the replacement only after it has produced
                         # a usable clone. Keep at most one reusable seed.
                         with tempfile.TemporaryDirectory(prefix=".seed-", dir=cache) as fresh:
                             checkout = Path(fresh) / "source"
-                            _clone_room(source, checkout, base)
+                            if old and _can_refresh_seed(source, seed, old, base):
+                                _refresh_seed(source, seed, checkout, base)
+                            else:
+                                _clone_room(source, checkout, base)
                             _clonefile(checkout, copy)
                             if seed.is_dir():
                                 shutil.rmtree(seed)

@@ -6,14 +6,19 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import struct
 import subprocess
 import sys
 import tempfile
+from statistics import median
+from time import perf_counter
 from types import SimpleNamespace
 
-from house.home_work import git, room
+from unittest.mock import patch
+
+from house.home_work import _clone_room, _refresh_seed, git, room
 
 MIB = 1024 * 1024
 SAMPLES = 3
@@ -135,19 +140,101 @@ def trial(root, control):
     }
 
 
+def changed_source_trial(root):
+    record, private, head = setup(root)
+    control_common = root / "control"
+    control_private = control_common / "house-home"
+    control_private.mkdir(parents=True)
+    control = SimpleNamespace(root=record.root, common=control_common, read_state=dict)
+    older_rooms = [room(record, private, "warmup", head),
+                   room(control, control_private, "warmup", head)]
+    for older in older_rooms:
+        (older / "private-edit").write_text("keep this edit")
+
+    def prepare(owner, store, name):
+        start = perf_counter()
+        result = room(owner, store, name, head)
+        elapsed = perf_counter() - start
+        if git(result, "rev-parse", "HEAD") != head or (result / "update").read_bytes() != update:
+            raise ValueError("room does not contain requested source")
+        room_private, _ = file_allocations(result)
+        shutil.rmtree(result)
+        return elapsed, room_private
+
+    def measure(owner, store, name):
+        elapsed, room_private = prepare(owner, store, name)
+        # Once the new room is removed, extents shared only within the new
+        # pair appear once in the seed. Old rooms stay open for this reading.
+        seed_private, _ = file_allocations(store / "room-seed/source")
+        return elapsed, room_private + seed_private
+
+    rows = {name: [] for name in ("rebuild", "refresh", "forced_fallback", "plain_fallback")}
+    for index in range(SAMPLES):
+        if index:
+            older_rooms.extend([room(record, private, f"old-{index}", head),
+                                room(control, control_private, f"old-{index}", head)])
+        update = bytes([index]) * 4096
+        (record.root / "update").write_bytes(update)
+        git(record.root, "add", "update")
+        git(record.root, "-c", "commit.gpgsign=false", "-c", "user.name=Copy trial",
+            "-c", "user.email=copy-trial@local", "commit", "--quiet", "-m", f"Update {index}")
+        head = git(record.root, "rev-parse", "HEAD")
+
+        def fail_refresh(*args):
+            _refresh_seed(*args)
+            raise OSError("injected failure after refresh")
+
+        with patch("house.home_work._refresh_seed", side_effect=fail_refresh) as refresh:
+            rows["forced_fallback"].append(prepare(record, private, "forced"))
+            refresh.assert_called_once()
+        plain = root / "plain"
+        start = perf_counter()
+        _clone_room(record.root, plain, head)
+        elapsed = perf_counter() - start
+        rows["plain_fallback"].append((elapsed, file_allocations(plain)[0]))
+        shutil.rmtree(plain)
+
+        with patch("house.home_work._refresh_seed", wraps=_refresh_seed) as refresh, patch(
+            "house.home_work._clone_room", side_effect=AssertionError("unexpected rebuild")
+        ):
+            rows["refresh"].append(measure(record, private, "refresh"))
+            refresh.assert_called_once()
+        with patch("house.home_work._can_refresh_seed", return_value=False), patch(
+            "house.home_work._clone_room", wraps=_clone_room
+        ) as rebuild:
+            rows["rebuild"].append(measure(control, control_private, "rebuild"))
+            rebuild.assert_called_once()
+    if any((older / "private-edit").read_text() != "keep this edit" for older in older_rooms[:2]):
+        raise ValueError("older room lost private edits")
+
+    report = {
+        path: {"samples": len(samples), "median_seconds": median(time for time, _ in samples),
+               "median_bytes": median(size for _, size in samples)}
+        for path, samples in rows.items()
+    }
+    refresh, rebuild = report["refresh"], report["rebuild"]
+    report["savings"] = 1 - refresh["median_bytes"] / rebuild["median_bytes"]
+    report["passes"] = (report["savings"] >= 0.70
+                        and refresh["median_seconds"] <= rebuild["median_seconds"])
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--parent", type=Path, default=Path(tempfile.gettempdir()),
                         help="existing directory on the APFS volume to sample")
     parser.add_argument("--control", action="store_true",
                         help="compare independent Git clones against themselves")
+    parser.add_argument("--changed-source", action="store_true",
+                        help="compare refresh and rebuild with older rooms retained")
     args = parser.parse_args()
     parent = args.parent.resolve()
     if (sys.platform != "darwin" or subprocess.run(
             ["df", "-T", "apfs", str(parent)], capture_output=True).returncode):
         parser.error("--parent must be on an APFS volume")
     with tempfile.TemporaryDirectory(prefix="house-cow-trial-", dir=parent) as folder:
-        report = trial(Path(folder), args.control)
+        report = (changed_source_trial(Path(folder)) if args.changed_source
+                  else trial(Path(folder), args.control))
     print(json.dumps(report, indent=2))
 
 
