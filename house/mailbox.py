@@ -733,11 +733,12 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
     return response
 
 
-def batch_calls(request: dict, repo: Path, workspace: Path, resident: str) -> list:
+def batch_calls(request: dict, repo: Path, workspace: Path, resident: str) -> list[tuple[dict, bool]]:
     calls = request["calls"]
     if not isinstance(calls, list) or not 1 <= len(calls) <= MAX_BATCH_CALLS:
         raise ValueError("batch requires one to sixteen calls")
     labels = set()
+    validated = []
     for call in calls:
         if not isinstance(call, dict) or set(call) != {"label", "argv"}:
             raise ValueError("invalid batch call")
@@ -753,10 +754,12 @@ def batch_calls(request: dict, repo: Path, workspace: Path, resident: str) -> li
                 raise ValueError(
                     "status --covered-research and status --since cannot ride a batch: "
                     "they read the full journal history; run them solo")
-        if args.command in MUTATIONS and args.request != label:
+        mutation = args.command in MUTATIONS
+        if mutation and args.request != label:
             raise ValueError("mutation request alias must match its batch label")
         labels.add(label)
-    return calls
+        validated.append((call, mutation))
+    return validated
 
 
 def batch_request(record: Record, private: Path, workspace: Path, resident: str,
@@ -796,8 +799,11 @@ def batch_request(record: Record, private: Path, workspace: Path, resident: str,
         else:
             if original != request:
                 raise ValueError("batch request id reused with different content")
-        for index, call in enumerate(calls):
-            slot_id = alias_id(call["label"])
+        for index, (call, mutation) in enumerate(calls):
+            label = call["label"]
+            # Writes share their standalone receipt. Read labels are local
+            # to a batch, so another batch can use the same label.
+            slot_id = alias_id(label) if mutation else fingerprint(["batch-read", key, label])
             slot = {"label": call["label"], "id": slot_id, "status": "unattempted"}
             slots.append(slot)
             if stopped:
@@ -815,6 +821,7 @@ def batch_request(record: Record, private: Path, workspace: Path, resident: str,
                 if result is None:
                     raise ValueError("eligible batch call unexpectedly deferred")
                 write_json(progress, name, result, MAX_RESPONSE)
+            slot["id"] = result["id"]
             stopped = not result["ok"]
             slot["status"] = "rejected" if stopped else "ok"
             if bodies is not None:

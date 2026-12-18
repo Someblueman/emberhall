@@ -40,6 +40,16 @@ class MailboxBatchTests(MailboxCase):
         self.assertEqual(self.collect(self.batch()), result)
         self.assertEqual(self.record.read()[2], before)
 
+    def test_equals_form_mutation_reuses_standalone_receipt(self):
+        label = "123abc-equals"
+        argv = ["say", "One journal entry.", "--as", self.resident, f"--request={label}"]
+        result = self.collect(self.batch([{"label": label, "argv": argv}]))
+        slot = result["slots"][0]
+        self.assertEqual(slot["id"], mailbox.alias_id(label))
+        before = self.record.read()[2]
+        self.assertEqual(self.call(*argv), slot["response"]["result"])
+        self.assertEqual(self.record.read()[2], before)
+
     def test_explorer_read_pickups_group_batch_slots_and_preserve_legacy_counts(self):
         read = ["read", "--as", self.resident, "--limit", "5", "--slim"]
         digest = ["digest", "--as", self.resident, "--limit", "5", "--brief"]
@@ -57,7 +67,7 @@ class MailboxBatchTests(MailboxCase):
         self.assertEqual(sum(len(json.dumps(body).encode()) for body in bodies),
                          observed["journal_read_result_bytes"])
 
-        key = mailbox.alias_id(calls[0]["label"])
+        key = batch["slots"][0]["id"]
         path = self.private / self.run / "mailbox" / f"{key}.json"
         saved = json.loads(path.read_text())
         del saved["read_batch"]
@@ -298,11 +308,15 @@ class WakeBriefBatchTests(MailboxCase):
         brief = self.call("status", "--wake-backlog", str(cursor), "--as", self.resident)
         page = self.call("read", "--tail", "--slim", "--limit", "40", "--as", self.resident)
         after_separate = set(self.responses.glob("*.json"))
+        plain = self.call("wake-brief", "--after", str(cursor), "--as", self.resident)
+        self.assertEqual(plain["first_page"]["cursor"]["first_sequence"], cursor + 1)
+        after_plain = set(self.responses.glob("*.json"))
         result = self.call("wake-brief", "--tail", "--after", str(cursor), "--as", self.resident)
         after_batch = set(self.responses.glob("*.json"))
 
         self.assertEqual(len(after_separate - before), 2)
-        self.assertEqual(len(after_batch - after_separate), 1)
+        self.assertEqual(len(after_plain - after_separate), 1)
+        self.assertEqual(len(after_batch - after_plain), 1)
         self.assertEqual(result["brief"], brief)
         self.assertIn("ready-work", {row["id"] for section in brief["sections"] for row in section["rows"]})
         self.assertEqual(result["latest_page"], page)
