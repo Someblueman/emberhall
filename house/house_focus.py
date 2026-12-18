@@ -6,6 +6,7 @@ It never mutates state, claims work or advances a cursor.
 """
 from __future__ import annotations
 
+import json
 import shlex
 import time
 from typing import TYPE_CHECKING
@@ -115,11 +116,40 @@ def _task_summary(state: dict, head: str, resident: str, at: float, *, slim: boo
 
 
 def house_focus(state: dict, head: str, resident: str, *, at: float | None = None,
-                record: Record | None = None, slim: bool = False, counts: bool = False) -> dict:
+                record: Record | None = None, slim: bool = False, counts: bool = False,
+                wake_summary: bool = False) -> dict:
     """Combine house-focus reads at one verified state and observation time."""
     if resident not in state["residents"]:
         raise ValueError("status --house-focus needs a known resident")
     at = time.time() if at is None else at
+    if counts or wake_summary:
+        summary = small_status(state, head, resident, at=at, counts=True)
+        if counts:
+            return summary
+    else:
+        small_sections = small_status(state, head, resident, at=at)["sections"]
+    queue = personal_queue(state, head, resident, limit=MAX_QUEUE_ROWS, at=at, record=record)
+    inbox = help_page(state, head, limit=MAX_QUEUE_ROWS, offset=0, at=at)
+
+    if wake_summary:
+        summary["journal_head"] = head
+        summary["queue"] = {
+            kind: {"available": info["available"], "total": info["total"]}
+            for kind, info in queue["categories"].items()
+        }
+        summary["help_inbox"] = inbox["items"]
+        summary["help_inbox_total"] = inbox["page"]["total"]
+        continuation = shlex.join(["status", "--help-inbox", "--as", resident, "--offset"])
+        while True:
+            shown = len(summary["help_inbox"])
+            if shown < summary["help_inbox_total"]:
+                summary["help_inbox_next"] = f"{continuation} {shown}"
+            if len(json.dumps(summary, indent=2).encode("utf-8")) + 1 <= 8192:
+                return summary
+            if not shown:
+                raise ValueError("wake summary metadata exceeds its byte budget")
+            summary["help_inbox"].pop()
+
     shelf = state.get("shelf", shelf_model.empty())
     ideas = shelf.get("ideas", {})
     projects_map = shelf.get("projects", {})
@@ -138,18 +168,6 @@ def house_focus(state: dict, head: str, resident: str, *, at: float | None = Non
         # projects rows already carry titles and milestones; keep the covered set.
         covered_projects = [row["covered_by"] for row in covered_projects]
     measures = covered_measures(state, at)
-    small = small_status(state, head, resident, section="all", at=at)
-    small_sections = small["sections"]
-    if counts:
-        # Counts only: ready/checks/choices/help totals with no project prose.
-        return {"as_of": at, "sequence": state["sequence"],
-                "counts": {
-                    name: len(small_sections[name]["rows"]) + small_sections[name]["remaining"]
-                    for name in ("ready", "checks", "choices", "help")
-                }}
-    queue = personal_queue(state, head, resident, limit=MAX_QUEUE_ROWS, at=at, record=record)
-    inbox = help_page(state, head, limit=MAX_QUEUE_ROWS, offset=0, at=at)
-
     needs: dict[str, str] = {}
     for key, need in sorted(shelf.get("needs", {}).items()):
         if isinstance(need, dict) and need.get("status") == "open":

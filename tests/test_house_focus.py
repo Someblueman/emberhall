@@ -1,6 +1,7 @@
 """Combined house-focus read: house projects, tasks, shelf and covered state."""
 import copy
 import json
+import shlex
 import unittest
 from unittest.mock import patch
 
@@ -138,6 +139,37 @@ class HouseFocusTests(unittest.TestCase):
 
 
 class HouseFocusCLITests(HouseCase):
+    def test_wake_summary_matches_separate_verified_reads(self):
+        self.record.append("task", "alice", {
+            "task": "house-work", "title": "House work",
+            "description": "Own one source file.", "ready": True,
+        })
+        self.record.append("life", "bob", {
+            "kind": "help", "request": "help-with-work",
+            "reason": "Please review this work.", "task": "house-work",
+        })
+        ready = self.cli("status", "--now", "ready", "--counts", "--as", "alice")
+        inbox = self.cli("status", "--help-inbox", "--limit", "5", "--as", "alice")
+        queue = self.cli("status", "--queue", "--as", "alice")
+        summary = self.cli("status", "--house-focus", "--wake-summary", "--as", "alice")
+
+        self.assertEqual(summary["counts"]["ready"], ready["counts"]["ready"])
+        self.assertEqual(summary["help_inbox_total"], inbox["page"]["total"])
+        self.assertEqual([item["id"] for item in summary["help_inbox"]],
+                         [item["id"] for item in inbox["items"]])
+        self.assertEqual(summary["queue"], {
+            kind: {"available": info["available"], "total": info["total"]}
+            for kind, info in queue["categories"].items()
+        })
+        self.assertEqual(summary["journal_head"], queue["source"]["journal_head"])
+        self.assertEqual(summary["journal_head"], inbox["source"]["journal_head"])
+        self.assertEqual(summary["sequence"], ready["sequence"])
+        def size(value):
+            return len(json.dumps(value, indent=2).encode()) + 1
+
+        self.assertLessEqual(size(summary), 8192)
+        self.assertLess(size(summary), sum(map(size, (ready, inbox, queue))))
+
     def test_cli_returns_combined_view(self):
         self.record.append("task", "alice",
                            {"task": "house-work", "title": "House work",
@@ -328,6 +360,49 @@ class CountsModeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             small_status(small_fixture(), "head", "bob", section="ready",
                          offset=1, at=20, counts=True)
+
+    def test_wake_summary_keeps_assigned_inbox_rows_within_byte_budget(self):
+        state = _state()
+        for number in range(8):
+            state["life"]["requests"][f"request-{number}"] = {
+                "status": "assigned", "resident": "bob", "target_resident": "alice",
+                "at": 1797269900.0, "reason": "🌊" * 160, "task": "open-1",
+            }
+        summary = house_focus(state, "head", "alice", at=1797270000.0, wake_summary=True)
+        rows = summary["help_inbox"]
+        self.assertEqual(summary["help_inbox_total"], 8)
+        self.assertGreater(len(rows), 0)
+        self.assertLess(len(rows), 5)
+        self.assertTrue(all(row["status"] == "assigned" for row in rows))
+        self.assertTrue(summary["help_inbox_next"].endswith(f"--offset {len(rows)}"))
+        self.assertLessEqual(len(json.dumps(summary, indent=2).encode()) + 1, 8192)
+
+    def test_wake_summary_budgets_continuation_for_long_unicode_caller(self):
+        from house.helper_inbox import help_page
+
+        state = _state()
+        resident = "🌊" * 100
+        state["residents"][resident] = state["residents"].pop("alice")
+        at = 1797270000.0
+        head = "a" * 40
+        for number in range(8):
+            state["life"]["requests"][f"request-{number}"] = {
+                "status": "pending", "resident": resident,
+                "at": at - 100, "reason": "🌊" * 22, "task": "open-1",
+            }
+        with patch("house.small_status._gates", side_effect=AssertionError("renders gates")):
+            summary = house_focus(state, head, resident, at=at, wake_summary=True)
+        encoded = json.dumps(summary, indent=2).encode() + b"\n"
+        self.assertLessEqual(len(encoded), 8192)
+        self.assertEqual(summary["help_inbox_total"], 8)
+        rows = summary["help_inbox"]
+        self.assertGreater(len(rows), 0)
+        command = shlex.split(summary["help_inbox_next"])
+        self.assertEqual(command, ["status", "--help-inbox", "--as", resident,
+                                   "--offset", str(len(rows))])
+        tail = help_page(state, head, limit=10, offset=int(command[-1]), at=at)
+        full = help_page(state, head, limit=10, offset=0, at=at)
+        self.assertEqual(rows + tail["items"], full["items"])
 
     def test_house_focus_counts_match_full_totals(self):
         state = _state()

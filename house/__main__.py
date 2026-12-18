@@ -63,6 +63,8 @@ def parser() -> argparse.ArgumentParser:
                         help="read a short house health snapshot for the resident named by --as")
     status.add_argument("--house-focus", action="store_true",
                         help="read house projects, shelf, covered state and your queue in one view for --as")
+    status.add_argument("--wake-summary", action="store_true",
+                        help="with --house-focus, show ready counts, help inbox and queue availability")
     status.add_argument("--now", nargs="?", const="all", metavar="SECTION",
                         help="show current work for --as (choices, projects, ready, checks, help). "
                              "Use --offset with a named section")
@@ -367,6 +369,8 @@ def _covered_span_ok(before: tuple[int, int], after: tuple[int, int]) -> None:
 
 def validate_status_options(args: argparse.Namespace) -> None:
     """Check status options that can be rejected without reading the journal."""
+    if args.wake_summary and (not args.house_focus or args.counts or args.idea_view is not None):
+        raise ValueError("status --wake-summary requires --house-focus and takes no --counts or view flags")
     if args.review_clock_audit and args.review_clock is None:
         raise ValueError("status --review-clock-audit requires --review-clock")
     if args.review_clock is not None:
@@ -427,7 +431,7 @@ def validate_status_options(args: argparse.Namespace) -> None:
                     getattr(args, "task", None),
                     args.limit, args.offset, args.after, args.scale, args.standing,
                     args.review_clock, args.covered_research))):
-            raise ValueError("status --house-focus accepts only --as, --slim and --counts")
+            raise ValueError("status --house-focus accepts only --as, --slim, --counts and --wake-summary")
         if not hasattr(args, "actor"):
             raise ValueError("status --house-focus requires --as with a known resident")
     if args.now is not None:
@@ -645,7 +649,8 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             if args.actor not in state["residents"]:
                 raise ValueError("status --house-focus requires a known resident")
             return house_focus(state, head, args.actor, record=record,
-                                slim=args.idea_view == "slim", counts=args.counts)
+                                slim=args.idea_view == "slim", counts=args.counts,
+                                wake_summary=args.wake_summary)
         if args.finished_task is not None:
             from .already_done import finished_task_search
             state, head = read_state_head(record, allow_event_fallback=False)
