@@ -36,7 +36,7 @@ def read_full_idea(actor: str, candidate: str) -> dict:
     try:
         reply = read_mailbox(actor, "status", "--idea", candidate, "--raw")
     except ValueError as error:
-        if str(error) != "house mailbox: invalid resident command arguments":
+        if not str(error).startswith("house mailbox: invalid resident command arguments"):
             raise
         # Source updates can reach rooms before the coordinator installs --raw.
         reply = read_mailbox(actor, "status", "--idea", candidate)

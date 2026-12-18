@@ -9,7 +9,9 @@ def read_raw_page(
 ) -> subprocess.CompletedProcess[str]:
     options = dict(capture_output=True, encoding="utf-8", cwd=cwd, timeout=timeout)
     reply = subprocess.run([*argv, "--raw"], **options)
-    if reply.returncode == 2 and reply.stderr.strip() in {
+    lines = reply.stderr.strip().splitlines() if reply.stderr else []
+    first_line = lines[0] if lines else ""
+    if reply.returncode == 2 and first_line in {
         "house mailbox: invalid resident command arguments",
         "house mailbox: ValueError: invalid resident command arguments",
     }:
