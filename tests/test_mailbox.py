@@ -152,6 +152,14 @@ class MailboxTests(MailboxCase):
         shelf = self.call(*command.replace("YOUR-ID", self.resident).split(), "--limit", "1")
         self.assertEqual(shelf["page"]["limit"], 1)
 
+    def test_rules_accepts_only_the_assigned_mailbox_identity(self):
+        before = self.record.read()[2]
+        assigned = self.call("rules", "--as", self.resident)
+        self.assertEqual(assigned, self.call("rules"))
+        error = self.collect(self.start("rules", "--as", "alice"), success=False)
+        self.assertIn("this mailbox belongs to another resident", error)
+        self.assertEqual(self.record.read()[2], before)
+
     def test_lost_reply_reuses_accepted_receipt_and_alias_remains_readable(self):
         arrival = self.arrive()
         argv = ["say", "--as", self.resident, "--request", "hello", "One event"]

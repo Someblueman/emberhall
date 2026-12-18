@@ -83,8 +83,10 @@ def parser() -> argparse.ArgumentParser:
     status.add_argument("--after", help="shelf page cursor: last idea ID already seen")
     status.add_argument("--scale", help="shelf filter: idea scale (great, small or house)")
     status.add_argument("--standing", help="shelf filter: shelved, graveyard or project")
-    for name in ("verify", "rules"):
-        sub.add_parser(name)
+    sub.add_parser("verify")
+    rules = sub.add_parser("rules")
+    rules.add_argument("--as", dest="actor", default=argparse.SUPPRESS,
+                       help="assigned resident when reading through a fixed journal channel")
     life = sub.add_parser("life", help="record a place, ambition, identity or help request")
     life.add_argument("--as", dest="actor", required=True)
     life.add_argument("--request")
