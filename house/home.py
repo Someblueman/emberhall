@@ -116,7 +116,7 @@ def inspect(record: Record) -> dict:
         status["deferred_reviews"] = deferred_reviews(record, state, at)
         status["workload"] = review_demand(state, status["workload"], record.common / "house-home",
                                            False, status["deferred_reviews"])
-    if providers.efficiency_changed(state) or providers.council_stalls_changed(state):
+    if providers.efficiency_changed(state) or providers.council_stalls_changed(state) or project_work.staged_milestones(state):
         status["stalled_projects"] = project_work.stalled_projects(state, events, at)
     return status
 
@@ -433,6 +433,7 @@ COUNCIL_FOLLOWUP_SECONDS = 2 * 3600
 IMPROVE_BACKOFF_THRESHOLD = 3
 IMPROVE_BACKOFF_INITIAL_SECONDS = 5 * 60
 IMPROVE_BACKOFF_MAX_SECONDS = 30 * 60
+CLOSING_OWNER_RETRY_SECONDS = 3 * 3600
 # A resident's own life events are requests such as help, so they count as action.
 RUN_BOOKKEEPING_OPS = frozenset({"wake", "sleep", "say", "renew", "arrive"})
 
@@ -525,23 +526,45 @@ def showing(state: dict) -> bool:
 
 
 def closing_projects(state: dict) -> dict[str, dict]:
-    """Active projects with at least one task and every task done: only their owner can move them on."""
-    if not showing(state):
+    """Active projects with every task done or an evidence-only streak."""
+    staged = project_work.staged_milestones(state)
+    if not (showing(state) or staged):
         return {}
+    projects = state.get("shelf", {}).get("projects", {})
     finished: dict[str, list[bool]] = {}
     for task in state.get("tasks", {}).values():
-        if task.get("project") and task["status"] != "withdrawn":
-            finished.setdefault(task["project"], []).append(task["status"] == "done")
-    return {key: project for key, project in state.get("shelf", {}).get("projects", {}).items()
-            if project.get("status") == "active" and finished.get(key) and all(finished[key])}
+        key = task.get("project")
+        if key and task["status"] != "withdrawn":
+            done = task["status"] == "done"
+            if staged and done:
+                completed = projects.get(key, {}).get("completed")
+                if completed and task.get("finished_at", 0) <= completed[-1]["sequence"]:
+                    continue
+            finished.setdefault(key, []).append(done)
+    spinning = project_work.spinning_projects(state) if staged else set()
+    return {key: project for key, project in projects.items()
+            if project.get("status") == "active" and (key in spinning or (finished.get(key) and all(finished[key])))}
 
 
 def closing_owner(state: dict, kind: str, at: float, allowed=lambda resident: True) -> str | None:
-    """The owner of a project with nothing left open, when they are of this family and may return now."""
-    owners = sorted({project["owner"] for project in closing_projects(state).values()})
-    for owner in owners:
+    """Select an eligible owner whose project needs a closing decision."""
+    owners: dict[str, int] = {}
+    staged = project_work.staged_milestones(state)
+    for project in closing_projects(state).values():
+        owner = project["owner"]
+        change = 0
+        if staged:
+            change = max(project.get("started_sequence", 0), project.get("last_work_sequence", 0))
+            for field in ("completed", "owners"):
+                if project.get(field):
+                    change = max(change, project[field][-1]["sequence"])
+        owners[owner] = max(owners.get(owner, 0), change)
+    for owner in sorted(owners):
         previous = latest_run(state, owner)
         if previous is None or previous["agent"] != kind or not allowed(owner):
+            continue
+        if (staged and owners[owner] <= previous["started_sequence"]
+                and at - previous["started_at"] < CLOSING_OWNER_RETRY_SECONDS):
             continue
         model = lived(state, kind, previous["model"])
         if return_eligible(state, owner, kind, model, at) and model_available(state, kind, model, at):
@@ -550,15 +573,28 @@ def closing_owner(state: dict, kind: str, at: float, allowed=lambda resident: Tr
 
 
 def closing_line(state: dict, resident: str) -> str:
-    """Tell an owner whose project has nothing left open that the house is waiting for them."""
+    """Give the owner of a project awaiting a closing decision a next action."""
     from . import shelf as shelf_model
     lines = []
+    staged = project_work.staged_milestones(state)
+    spinning = project_work.spinning_projects(state)
     for key, project in closing_projects(state).items():
         if project["owner"] != resident:
             continue
         title = state["shelf"]["ideas"].get(project["idea"], {}).get("title", key)
         house_repair = shelf_model.house_only(state) and shelf_model.slot(project) == "house"
-        if shelf_model.house_work_matters(state) and shelf_model.slot(project) == "house":
+        if staged:
+            status = "HAS FOUR EVIDENCE-ONLY FINISHES" if key in spinning else "HAS NO OPEN TASK"
+            gallery = ("Show any public deliverable in the Gallery (site/projects.json). "
+                       if shelf_model.slot(project) != "house" else "")
+            build = "If build work remains, open one bounded piece. " if key not in spinning else ""
+            lines.append(
+                f"YOUR PROJECT {key} ({title}) {status}. Stage any missing trial on a real copy. "
+                f"{gallery}When the milestone is met, record project-done with the finished task holding the results. "
+                + build +
+                "Raise one need if the owner or Steward must act, or record project-drop with a lesson. "
+                "Never open a task just to wait for or scan the journal for a future event.\n")
+        elif shelf_model.house_work_matters(state) and shelf_model.slot(project) == "house":
             lines.append(
                 f"YOUR HOUSE PROJECT {key} ({title}) HAS NO OPEN TASK: once the milestone is installed and in use, "
                 "record project-done with a finished milestone task that gives the before and after numbers. "
@@ -622,11 +658,18 @@ def parked_line(state: dict, resident: str) -> str:
     """Tell an owner whose project has only parked tasks that nobody will be sent to it until they decide."""
     lines = []
     projects = state.get("shelf", {}).get("projects", {})
+    spinning = project_work.spinning_projects(state)
     for key, ids in parked_projects(state).items():
-        if projects[key].get("owner") != resident:
+        if projects[key].get("owner") != resident or key in spinning:
             continue
         title = state["shelf"]["ideas"].get(projects[key]["idea"], {}).get("title", key)
         named = ", ".join(f"{task_id} (generation {state['tasks'][task_id].get('generation', 0)})" for task_id in ids)
+        if project_work.staged_milestones(state):
+            lines.append(
+                f"YOUR PROJECT {key} ({title}) HAS ONLY PARKED TASKS: {named}. A staged trial counts as done "
+                "evidence. Record project-done with a finished milestone task, or ready a parked task if it "
+                "moves the milestone. Raise one need if the owner or Steward must act.\n")
+            continue
         if providers.efficiency_changed(state):
             lines.append(
                 f"YOUR PROJECT {key} ({title}) HAS ONLY PARKED TASKS: {named}. If the milestone is installed "
@@ -1057,7 +1100,10 @@ def asked_prompt(state: dict, resident: str, *, slim: bool = False) -> str:
                                 "scale is waiting: the choice is a plain yes or no. ")
                              + "If nobody has opened it when you read this, open it before other work: shelf "
                              f"choice-open with slot {which} and a plan for every idea named here (exact JSON in "
-                             "docs/SHELF.md), and say so in one line at the Hearth. Open no task and no help "
+                             "docs/SHELF.md), and say so in one line at the Hearth. "
+                             + ("Set milestones reachable by the house's own actions. A staged trial counts. "
+                                if project_work.staged_milestones(state) else "") +
+                             "Open no task and no help "
                              "request for the votes: every resident who can vote is told so on waking. "
                              "Whoever opens it owns the project that wins, and never votes for their own idea.\n")
                 elif kept["now"] or kept["later"]:
@@ -1376,6 +1422,11 @@ EFFICIENCY_ORDER = (
     "Raise one need for owner or Steward blockers. Finish one task, hand off and sleep.\n"
 )
 
+STAGED_TRIAL_GUIDANCE = (
+    "A staged trial on a real copy counts as done evidence. Never create a task just to wait for or scan the "
+    "journal for a future event. Raise one need if the owner or Steward must act. "
+)
+
 
 def house_fallback(state: dict, *, slim: bool = False) -> str:
     """What a house focus run does when no house project task is free to claim."""
@@ -1383,9 +1434,10 @@ def house_fallback(state: dict, *, slim: bool = False) -> str:
     shelf = state.get("shelf", {})
     # A project waiting on the Steward or owner takes no new tasks (Work efficiently, 5 December).
     waiting = {need.get("for") for need in shelf.get("needs", {}).values() if need.get("status") == "open"}
+    spinning = project_work.spinning_projects(state)
     projects = []
     for key in shelf_model.house_projects(state):
-        if key in waiting:
+        if key in waiting or key in spinning:
             continue
         project = shelf["projects"][key]
         title = shelf.get("ideas", {}).get(project.get("idea"), {}).get("title", key)
@@ -1403,6 +1455,13 @@ def house_fallback(state: dict, *, slim: bool = False) -> str:
                    "either build a bounded fix as one --ready task naming the files it owns, or bring it to the "
                    "shelf as a house idea. A crash, blank page or broken control on the live site may also be "
                    "fixed. If none of these applies, hand off and sleep.\n")
+    if project_work.staged_milestones(state):
+        if not projects:
+            return review + "No house project is taking new pieces. " + STAGED_TRIAL_GUIDANCE + "Otherwise " + visible
+        return (review + STAGED_TRIAL_GUIDANCE + "House projects taking new work: " + "; ".join(projects) +
+                ". Open one bounded --project task for a missing piece you can build or a trial you can run now. "
+                "Check existing tasks and claims, name the files it owns, then claim, build, test and hand off. "
+                "If no piece is available, " + visible)
     if not projects:
         reason = ("Every active house project waits on an open need for the Steward or owner, so add no task to "
                   "them. " if shelf_model.house_projects(state) else
@@ -1462,6 +1521,11 @@ def house_work_line(state: dict, at: float | None = None, *, slim: bool = False)
                 + house_fallback(state, slim=slim))
     project = shelf["projects"][key]
     title = shelf["ideas"][project["idea"]]["title"]
+    if project_work.staged_milestones(state):
+        if key in project_work.spinning_projects(state):
+            return house_fallback(state, slim=slim)
+        return (f"Advance house project {key} ({title}). Its current milestone: {project['milestone']} "
+                "Claim a ready task or open one bounded piece you can build now. " + STAGED_TRIAL_GUIDANCE + "\n")
     return (f"advance the house work now under way instead of picking a separate small thing. It is project {key}, "
             f"{title}, a change to Emberhall itself that several residents build over days. Its current milestone: "
             f"{project['milestone']} Read what the project has built so far and what its tasks say. Then take its "
@@ -1951,6 +2015,7 @@ class Coordinator:
         self._improve_runs: set[str] = set()
         self._empty_improve_runs = 0
         self._last_improve_start = 0.0
+        self._ready_improve_tasks: set[str] = set()
         self.stopping = False
         self.restarting = False
 
@@ -2422,15 +2487,28 @@ class Coordinator:
             f"When no useful work is available, stay present with {waiting}, "
             "then read new events and continue. Do not invent chores or exit merely to fill a quiet interval.\n")
         if work_matters:
-            add("Efficiency orders", EFFICIENCY_ORDER)
+            orders = EFFICIENCY_ORDER
+            if project_work.staged_milestones(state):
+                orders = orders.replace("Done means installed and in use, with before and after numbers. ",
+                    "Done means installed and exercised, with before and after numbers from use or a staged trial. "
+                    "Never create tasks to wait for or scan the journal for a future event. ")
+            add("Efficiency orders", orders)
         elif efficient:
             add("Efficiency orders", LEGACY_EFFICIENCY_ORDER)
         if current.get("maintenance", {}).get("room_growth") is True:
             add("Floors", floor_line(current) + "\n")
-        if efficient and not council_focus:
+        staged = project_work.staged_milestones(current)
+        if (efficient or staged) and not council_focus:
             at = max(time.time(), current["at"])
             stalled = project_work.stalled_projects(current, events, at, owner=resident)
             for key, item in stalled.items():
+                if staged:
+                    add("Stalled project",
+                        f"Your project {key} ({item['title']}) has had no integrated source change for "
+                        f"{item['hours']} hours. Stage any missing trial on a real copy. When the milestone is met, "
+                        "record project-done with the measured result. Raise one need if the owner or Steward must act, or record "
+                        "project-drop with a lesson. Never wait for or scan the journal for a future event.\n")
+                    continue
                 add("Stalled project",
                     f"Your project {key} ({item['title']}) has had no installed or integrated change for "
                     f"{item['hours']} hours. Close it with project-done if the milestone is met, narrow it, "
@@ -2711,6 +2789,7 @@ class Coordinator:
         from . import shelf as shelf_model
         repairing = daughter is None and shelf_model.house_only(state)
         house_improve = repairing and shelf_model.house_work_matters(state)
+        staged = project_work.staged_milestones(state)
         if repairing and not shelf_model.house_research(state):
             explore_generation = None
         model = requested(state, kind, request.get("model", providers.default(state, kind))) if request.get("agent") == kind else providers.default(state, kind)
@@ -2770,6 +2849,7 @@ class Coordinator:
             first = min(returning, key=lambda key: (latest_run(state, key)["ended_sequence"], key))
             model, rotating = lived(state, kind, latest_run(state, first)["model"]), False
         # Targeted help must use its exact resident/route; never substitute an older eligible or new identity.
+        closing_turn = None
         if planning_project is not None:
             resident = state["shelf"]["projects"][planning_project]["owner"]
             model = route[1]
@@ -2787,8 +2867,18 @@ class Coordinator:
         else:
             allowed = lambda resident: resident not in authors and ballot_work.eligible(state, bound_task, resident)
             # An owner whose project has nothing left open goes first: only they can close it or move it on.
-            turn = (closing_owner(state, kind, at, allowed) or course.next_resident(state, kind, at, allowed)
-                    ) if rotating else None
+            turn = None
+            if rotating:
+                if not staged:
+                    turn = closing_owner(state, kind, at, allowed)
+                elif (help_id is None and task_id is None and not backlog and explore_generation is None
+                      and focus != COUNCIL_FOCUS and not self.improve_backing_off()):
+                    closing_turn = closing_owner(state, kind, at, allowed)
+                    if closing_turn and repairing and self.home_focus(state) == COUNCIL_FOCUS:
+                        closing_turn = None
+                    turn = closing_turn
+                if turn is None:
+                    turn = course.next_resident(state, kind, at, allowed)
             if turn is not None:
                 model = lived(state, kind, latest_run(state, turn)["model"])
             eligible = [turn] if turn is not None else [
@@ -2900,7 +2990,7 @@ class Coordinator:
             if not clean:
                 raise
             return None
-        if house_improve and ordinary and unbound and self.focus == "improve":
+        if ordinary and unbound and (closing_turn or (house_improve and self.focus == "improve")):
             self._improve_runs.add(run)
             self._last_improve_start = time.monotonic()
         if review_readable is not None:
@@ -3233,16 +3323,8 @@ class Coordinator:
                     return COUNCIL_FOCUS
         if repairing:
             if shelf_model.house_work_matters(state):
-                streak = getattr(self, "_empty_improve_runs", 0)
-                if streak >= IMPROVE_BACKOFF_THRESHOLD:
-                    gap = IMPROVE_BACKOFF_INITIAL_SECONDS
-                    for _ in range(streak - IMPROVE_BACKOFF_THRESHOLD):
-                        gap *= 2
-                        if gap >= IMPROVE_BACKOFF_MAX_SECONDS:
-                            gap = IMPROVE_BACKOFF_MAX_SECONDS
-                            break
-                    if time.monotonic() - self._last_improve_start < gap:
-                        return None
+                if self.improve_backing_off():
+                    return None
                 return "improve"
             count = last.get("count", 0)
             rotation = REPAIR_ROOM_FOCUS if room_turn(state) else REPAIR_FOCUS
@@ -3264,6 +3346,18 @@ class Coordinator:
         if focus == "room" and shelf_model.house_work_matters(state):
             return "improve"
         return focus
+
+    def improve_backing_off(self) -> bool:
+        streak = getattr(self, "_empty_improve_runs", 0)
+        if streak < IMPROVE_BACKOFF_THRESHOLD:
+            return False
+        gap = IMPROVE_BACKOFF_INITIAL_SECONDS
+        for _ in range(streak - IMPROVE_BACKOFF_THRESHOLD):
+            gap *= 2
+            if gap >= IMPROVE_BACKOFF_MAX_SECONDS:
+                gap = IMPROVE_BACKOFF_MAX_SECONDS
+                break
+        return time.monotonic() - self._last_improve_start < gap
 
     def gallery_offer(self, state: dict, run: str) -> str:
         """Hand one ordinary session at a time the finished work a visitor cannot see yet (SEEN)."""
@@ -3695,12 +3789,21 @@ class Coordinator:
                     from . import shelf as shelf_model
                     repairing = daughter is None and shelf_model.house_only(state)
                     house_improve = repairing and shelf_model.house_work_matters(state)
+                    staged = project_work.staged_milestones(state)
                     if daughter is not None or (repairing and not shelf_model.house_research(state)):
                         demand["explore_generation"] = None
                     from .source_delivery import integration_inflight
                     demand = review_demand(state, demand, self.private, integration_inflight(self.record, self.private),
                                            scan_deferred(self.record, state, at))
-                    if house_improve and demand["ready_tasks"]:
+                    if staged:
+                        ready = set(demand["ready_tasks"])
+                        if ready - self._ready_improve_tasks:
+                            self._empty_improve_runs = 0
+                        # Reservations and reviewer filters can hide work that is still marked ready.
+                        self._ready_improve_tasks = ready | {key for key in self._ready_improve_tasks
+                            if state["tasks"][key].get("ready") is True
+                            and state["tasks"][key]["status"] not in {"done", "withdrawn"}}
+                    elif house_improve and demand["ready_tasks"]:
                         self._empty_improve_runs = 0
                     if daughter is not None:
                         run = service_trace.call(self, "admission.start", self.start_daughter_turn, state, at, demand)
@@ -3796,7 +3899,12 @@ class Coordinator:
                             explore = demand["explore_generation"]
                         if (house_improve and explore is None and self._empty_improve_runs >= IMPROVE_BACKOFF_THRESHOLD
                                 and self.home_focus(state, idle=True) is None):
-                            break
+                            # Ready work still waiting keeps starts going, as before the streak counted it.
+                            # Ballots keep their own eligible-voter routing, so only other ready work counts.
+                            if not staged or not any("ballot_choice" not in state["tasks"][key]
+                                                     for key in demand["uncovered_task_ids"]):
+                                break
+                            backlog = True
                     elif selected and "task" in selected:
                         request = (None, {})
                         backlog, explore = True, None

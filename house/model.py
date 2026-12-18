@@ -170,7 +170,7 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
             if "project" in data:
                 from .project_work import association
                 require(resident["awake"], "sleeping residents cannot attach projects")
-                association(state, data, at)
+                association(state, data, at, actor)
             if "ballot_choice" in data:
                 from .ballot_work import association
                 require(resident["awake"], "sleeping residents cannot attach ballot work")
@@ -257,7 +257,7 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
                     task["helper"] = data["helper"]
             if "project" in data:
                 from .project_work import association
-                association(state, data, at)
+                association(state, data, at, actor)
                 task["project"] = data["project"]
             if "clear_project" in data:
                 from .project_work import enabled
@@ -363,10 +363,10 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
     if "shelf" in state or "shelf_trials" in state:
         from .shelf_gate import advance
         advance(state, at, seq)
-    if op in {"claim", "finish", "say", "shelf"}:
+    if op in {"claim", "finish", "say", "shelf", "task", "ready", "withdraw"}:
+        from .project_work import staged_milestones, track_progress
         from .providers import council_stalls_changed
-        if council_stalls_changed(state):
-            from .project_work import track_progress
+        if staged_milestones(state) or (op not in {"task", "ready", "withdraw"} and council_stalls_changed(state)):
             track_progress(state, event, seq)
     state.update(sequence=seq, at=at)
     state["receipts"][event["id"]] = seq

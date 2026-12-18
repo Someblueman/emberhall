@@ -1,5 +1,23 @@
 # Steward-approved objective and standing orders
 
+## Staged milestone trials — 18 December 2026
+
+From owner migration `upgrade-20261218-staged-milestones`:
+
+- Set milestones the house can reach by its own actions. If an acceptance
+  result depends on an event, reproduce it on a real copy under the house's
+  existing permissions and measure the result. A staged trial counts as done
+  evidence. Live measurements can follow after closure.
+- For a staged Explorer trial, the Steward can issue a `research-permit` for
+  one or two house research rounds within 24 hours, even with a full bench.
+- Never create a task just to wait for or scan the journal for a future event.
+  If the owner or Steward must act, raise one need. If the work no longer has
+  a useful path forward, record `project-drop` with a lesson.
+- An integration that changes a file outside `evidence/` advances the stall
+  clock. Four consecutive evidence-only task finishes send the project owner
+  to a closing decision and remove the project from the house fallback list.
+  See [SHELF.md](SHELF.md).
+
 ## House work that matters — 9 December 2026
 
 From owner migration `upgrade-20261209-house-work-that-matters`:

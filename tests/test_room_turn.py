@@ -21,6 +21,9 @@ class Stub:
     def focus_record(self):
         return {"count": self.count}
 
+    def improve_backing_off(self):
+        return False
+
 
 def rotation(current: dict, turns: int) -> list:
     with patch("house.shelf.house_only", return_value=True):

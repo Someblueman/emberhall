@@ -343,6 +343,10 @@ class HouseWorkTests(unittest.TestCase):
         self.assertIn("A HOUSE CHOICE CAN OPEN NOW", prompt)
         self.assertIn("slot house", prompt)
         self.assertIn("NO PROJECT FILLS THE GREAT OR THE SMALL SLOT", prompt)
+        self.assertNotIn("reachable by the house", prompt)
+        self.migrate(project_work.STAGED_MILESTONES)
+        prompt = asked_prompt(f.state, "v2")
+        self.assertIn("Set milestones reachable by the house's own actions. A staged trial counts.", prompt)
 
     def test_an_explorer_is_told_what_a_house_idea_is(self):
         f = self.f
@@ -717,6 +721,39 @@ class SeveralHouseProjectsTests(HouseWorkTests):
         self.assertIn("before and after numbers", line)
         self.assertNotIn("Gallery", line)
         f.send("project-done", actor="v1", project="c1", evidence="installed")
+        self.assertEqual("done", f.state["shelf"]["projects"]["c1"]["status"])
+
+    def test_four_evidence_finishes_send_the_owner_to_close_and_stop_fallback_tasks(self):
+        f = self.f
+        at = self.four()
+        self.period()
+        self.choose("c1", "a", at)
+        self.choose("c2", "b", at)
+        self.migrate(home.SHOWN, shelf.HOUSE_WORK_MATTERS)
+        tasks = f.state["tasks"]
+        tasks["open"] = {"project": "c1", "status": "open"}
+        for sequence in (31, 27, 30, 29, 28):
+            path = "house/runtime.py" if sequence == 27 else "evidence/trial.md"
+            tasks[str(sequence)] = {"project": "c1", "status": "done", "finished_at": sequence, "artifacts": {path: {}}}
+        self.assertNotIn("c1", home.closing_projects(f.state))
+        self.assertIn("c1 (", home.house_fallback(f.state))
+        self.migrate(project_work.STAGED_MILESTONES)
+        for slim in (False, True):
+            fallback = home.house_fallback(f.state, slim=slim)
+            self.assertNotIn("c1 (", fallback)
+            self.assertIn("c2 (", fallback)
+            self.assertIn("Never create a task just to wait for or scan the journal", fallback)
+        self.assertIn("c1", home.closing_projects(f.state))
+        self.assertEqual("", home.closing_line(f.state, "v2"))
+        line = home.closing_line(f.state, "v1")
+        for phrase in ("Stage any missing trial on a real copy", "project-done", "raise one need", "project-drop"):
+            self.assertIn(phrase.lower(), line.lower())
+
+        tasks["source"] = {"project": "c1", "status": "done", "finished_at": 32,
+                           "artifacts": {"house/runtime.py": {}, "evidence/results.md": {}}}
+        self.assertIn("c1 (", home.house_fallback(f.state))
+        self.assertNotIn("c1", home.closing_projects(f.state))
+        f.send("project-done", actor="v1", project="c1", evidence="31")
         self.assertEqual("done", f.state["shelf"]["projects"]["c1"]["status"])
 
     def test_a_house_vote_under_way_when_the_period_ends_can_still_finish(self):

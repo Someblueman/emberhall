@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from house import body, council, covered_research, home, life, mailbox, maintenance, shelf, shelf_gate
+from house import project_work
 from house.__main__ import run as run_cli
 from house.record import Record
 from house.shelf_status import shelf_page
@@ -175,6 +176,106 @@ def need_payload(need_id: str, target: str) -> dict:
         "tried": "Residents ran unit suites and disposable local repositories inside private sandboxes, which cannot observe host-level shared scheduling.",
         "plain": "Please set up one separate test folder on this machine so residents can check real handoffs safely.",
     }
+
+
+class ResearchPermitTests(unittest.TestCase):
+    def setUp(self):
+        self.state = build_state()
+        self.store = self.state["shelf"]
+        self.store["ideas"]["kept-house-2"] = copy.deepcopy(self.store["ideas"]["kept-house-1"])
+        self.migrations = self.state["maintenance"]["migrations"]
+        self.payload = {"kind": "research-permit", "rounds": 2, "reason": "Stage two Explorer wakes."}
+
+    def activate(self):
+        self.migrations[project_work.STAGED_MILESTONES] = {"at": self.state["at"]}
+
+    def grant(self, rounds=2):
+        return apply_shelf(self.state, self.payload | {"rounds": rounds}, actor="steward")
+
+    def start(self, key, *, actor="alice", at=None, seconds=3600):
+        return apply_shelf(self.state, {"kind": "explore-start", "round": key, "token": key,
+                                       "expect": self.store["generation"], "seconds": seconds}, actor=actor, at=at)
+
+    def test_permit_requires_active_scope_steward_and_valid_fields(self):
+        with self.assertRaisesRegex(ValueError, "unknown shelf action"):
+            self.grant()
+        self.activate()
+        with self.assertRaisesRegex(ValueError, "only the Steward"):
+            apply_shelf(self.state, self.payload)
+        for rounds in (0, 3, True, 1.0):
+            with self.subTest(rounds=rounds), self.assertRaisesRegex(ValueError, "invalid rounds"):
+                self.grant(rounds)
+        with self.assertRaisesRegex(ValueError, "empty reason"):
+            apply_shelf(self.state, self.payload | {"reason": " "}, actor="steward")
+        with self.assertRaisesRegex(ValueError, "real shelf"):
+            apply_shelf(self.state, self.payload | {"trial": "fixture"}, actor="steward")
+        self.assertNotIn("research_permit", self.store)
+
+    def test_full_bench_opens_for_two_sequential_accepted_starts(self):
+        self.activate()
+        self.migrations[shelf.DEEP_RUNS] = {"at": self.state["at"]}
+        self.assertIsNone(life.explorer_demand(self.state, self.state["at"]))
+        granted = self.grant()
+        self.assertEqual({"rounds": 2, "reason": self.payload["reason"], "sequence": granted,
+                          "expires": self.state["at"] + shelf.DAY}, self.store["research_permit"])
+        self.assertEqual(0, life.workload(self.state, self.state["at"])["explore_generation"])
+        reserved = copy.deepcopy(self.state)
+        life.apply(reserved, {"actor": life.CONTROLLER, "at": reserved["at"], "data": {
+            "kind": "run-start", "run": "trial-wake", "resident": "resident-trial", "agent": "codex",
+            "model": "gpt-6.1-sol", "source_head": "a" * 40, "workspace": "residents/trial-wake",
+            "policy_revision": "fixture", "mode": "work", "explore_generation": 0}})
+        self.assertEqual(2, reserved["shelf"]["research_permit"]["rounds"])
+        self.assertIsNone(life.explorer_demand(reserved, reserved["at"]))
+        with self.assertRaisesRegex(ValueError, "lease of at least 3600 seconds"):
+            self.start("short", seconds=3599)
+        self.assertEqual(2, self.store["research_permit"]["rounds"])
+
+        self.start("first")
+        self.assertEqual(1, self.store["research_permit"]["rounds"])
+        self.assertIsNone(life.explorer_demand(self.state, self.state["at"]))
+        with self.assertRaisesRegex(ValueError, "another Explorer is active"):
+            self.start("second", actor="bob")
+        with self.assertRaisesRegex(ValueError, "30 minutes minimum"):
+            apply_shelf(self.state, {"kind": "explore-publish", "round": "first", "token": "first",
+                                     "ideas": [house_idea("new")]})
+        self.assertEqual(1, self.store["research_permit"]["rounds"])
+        apply_shelf(self.state, {"kind": "explore-release", "round": "first", "token": "first",
+                                 "reason": "First trial wake recorded."})
+        self.assertEqual(1, life.explorer_demand(self.state, self.state["at"]))
+        start_and_release(self.state, round_id="second", actor="bob", covered_by=None)
+        self.assertEqual(0, self.store["research_permit"]["rounds"])
+        self.assertIsNone(life.explorer_demand(self.state, self.state["at"]))
+        with self.assertRaisesRegex(ValueError, "fewer than 2 kept house ideas"):
+            self.start("third")
+
+    def test_unused_permit_expires_at_24_hours(self):
+        self.activate()
+        self.grant(1)
+        expires = self.store["research_permit"]["expires"]
+        self.assertEqual(0, life.explorer_demand(self.state, expires - 1))
+        self.assertIsNone(life.explorer_demand(self.state, expires))
+        with self.assertRaisesRegex(ValueError, "fewer than 2 kept house ideas"):
+            self.start("expired", at=expires)
+        self.assertEqual(1, self.store["research_permit"]["rounds"])
+
+    def test_permit_preserves_covered_work_delay(self):
+        self.activate()
+        self.grant()
+        start_and_release(self.state)
+        self.grant(1)
+        at = self.state["at"]
+        retry = self.store["rounds"]["r-cov"]["closed_at"] + covered_research.DELAY_SECONDS
+        self.assertEqual(1, life.explorer_demand_without_covered_work_delay(self.state, at))
+        self.assertIsNone(life.explorer_demand(self.state, retry - 1))
+        self.assertEqual(1, life.explorer_demand(self.state, retry))
+
+    def test_outward_exploration_leaves_permit_unused(self):
+        self.activate()
+        self.grant(1)
+        apply_shelf(self.state, {"kind": "house-only-end", "note": "Resume outward research."}, actor="steward")
+        self.assertFalse(shelf.house_research(self.state))
+        self.start("outward")
+        self.assertEqual(1, self.store["research_permit"]["rounds"])
 
 
 class CoveredResearchReducerTests(unittest.TestCase):

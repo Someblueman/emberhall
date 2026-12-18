@@ -8,11 +8,44 @@ from . import shelf
 from .model import require, string
 
 SCOPE = "project-work-routing-20261114"
+STAGED_MILESTONES = "upgrade-20261218-staged-milestones"
 ADMISSION_SECONDS = 900
 PLANNING_RETRY_HOURS = (3, 6, 12, 24)
 STALL_HOURS = 48
 DROP_VOTE_HOURS = STALL_HOURS + 24
 INTEGRATION_NOTICE = "house-integration-v1 "
+SPINNING_FINISHES = 4
+SOURCE_CHANGE = "changes_outside_evidence"
+
+
+def staged_milestones(state: dict) -> bool:
+    return STAGED_MILESTONES in state.get("maintenance", {}).get("migrations", {})
+
+
+def changes_source(paths) -> bool:
+    return any(not path.startswith("evidence/") for path in paths)
+
+
+def spinning_projects(state: dict) -> set[str]:
+    """Find active milestones whose latest four finish artifacts were evidence only."""
+    if not staged_milestones(state):
+        return set()
+    stages = {key: project.get("completed", []) for key, project in
+              state.get("shelf", {}).get("projects", {}).items() if project["status"] == "active"}
+    finishes: dict[str, list[dict]] = {}
+    for task in state["tasks"].values():
+        key = task.get("project")
+        if key in stages and task["status"] == "done":
+            stages_done = stages[key]
+            if not stages_done or task.get("finished_at", 0) > stages_done[-1]["sequence"]:
+                finishes.setdefault(key, []).append(task)
+    spinning = set()
+    for key, tasks in finishes.items():
+        latest = sorted(tasks, key=lambda task: task.get("finished_at", 0))[-SPINNING_FINISHES:]
+        if len(latest) == SPINNING_FINISHES and all(
+                (paths := task.get("artifacts")) and not changes_source(paths) for task in latest):
+            spinning.add(key)
+    return spinning
 
 
 def _integrated_run(event: dict, runs: dict, sequence: int) -> str | None:
@@ -53,12 +86,15 @@ def _assigned_task(run: dict, requests: dict) -> str | None:
     return task
 
 
-def _integration_tasks(event: dict, sequence: int, life: dict, run_tasks: dict, integrated_runs: dict):
+def _integration_tasks(event: dict, sequence: int, life: dict, run_tasks: dict, integrated_runs: dict,
+                       *, source_only: bool = False):
     runs = life.get("runs", {})
     run = _integrated_run(event, runs, sequence)
     if run is None or run in integrated_runs:
         return ()
     integrated_runs[run] = sequence
+    if source_only and event["data"].get(SOURCE_CHANGE) is not True:
+        return ()
     assigned = _assigned_task(runs[run], life.get("requests", {}))
     worked = run_tasks.get(run, {})
     if assigned is None or assigned in worked:
@@ -66,7 +102,7 @@ def _integration_tasks(event: dict, sequence: int, life: dict, run_tasks: dict, 
     return (assigned, *worked)
 
 
-def _historical_progress(state: dict, events, projects: dict) -> tuple[dict, dict, dict]:
+def _historical_progress(state: dict, events, projects: dict, *, source_only: bool = False) -> tuple[dict, dict, dict]:
     """Read progress and first integration receipts using the links at each receipt."""
     progress = {}
     for key, project in projects.items():
@@ -79,7 +115,7 @@ def _historical_progress(state: dict, events, projects: dict) -> tuple[dict, dic
     run_tasks, integrated_runs = {}, {}
     life = state.get("life", {})
     runs = life.get("runs", {})
-    if not runs:
+    if not runs and not source_only:
         return progress, run_tasks, integrated_runs
     active, task_projects = {}, {}
     for sequence, event in enumerate(events, 1):
@@ -93,25 +129,38 @@ def _historical_progress(state: dict, events, projects: dict) -> tuple[dict, dic
                 task_projects[data["task"]] = data["project"]
             elif data.get("clear_project"):
                 task_projects.pop(data["task"], None)
-        elif op in {"claim", "finish"} and actor in active:
+        if op in {"claim", "finish"} and actor in active:
             run_tasks.setdefault(active[actor], {})[data["task"]] = True
         elif op == "say":
-            for task in _integration_tasks(event, sequence, life, run_tasks, integrated_runs):
+            for task in _integration_tasks(event, sequence, life, run_tasks, integrated_runs,
+                                           source_only=source_only):
                 key = task_projects.get(task)
                 if key in progress:
                     progress[key] = max(progress[key], event["at"])
+                    if source_only:
+                        projects[key]["last_work_sequence"] = sequence
+        if source_only and op in {"task", "ready", "finish", "withdraw"}:
+            project = projects.get(task_projects.get(data["task"]))
+            if project:
+                project["last_work_sequence"] = sequence
     return progress, run_tasks, integrated_runs
 
 
 def seed_progress(state: dict, events) -> None:
     """Recover clocks and integration bookkeeping from the verified migration prefix."""
     through = state["sequence"]
-    require(len(events) >= through, "council-stalls migration requires the verified journal prefix")
+    source_only = staged_milestones(state)
+    by = "staged-milestones" if source_only else "council-stalls"
+    require(len(events) >= through, f"{by} migration requires the verified journal prefix")
     projects = {key: project for key, project in state.get("shelf", {}).get("projects", {}).items()
                 if project["status"] == "active"}
     progress, state["project_run_tasks"], state["project_integrated_runs"] = _historical_progress(
-        state, events[:through], projects)
+        state, events[:through], projects, source_only=source_only)
     for key, at in progress.items():
+        if source_only:
+            # Older receipts carry no source-change signal: every active project gets a fresh window from here.
+            _reset_progress(projects[key], max(at, state["at"]))
+            continue
         projects[key]["last_progress_at"] = at
 
 
@@ -123,6 +172,12 @@ def _reset_progress(project: dict, at: float) -> None:
 def track_progress(state: dict, event: dict, sequence: int) -> None:
     """Keep project progress in state so vote validation needs only the current clock."""
     op, data, at = event["op"], event["data"], event["at"]
+    source_only = staged_milestones(state)
+    if source_only and op in {"task", "ready", "finish", "withdraw"}:
+        key = state["tasks"][data["task"]].get("project")
+        project = state.get("shelf", {}).get("projects", {}).get(key)
+        if project and project["status"] == "active":
+            project["last_work_sequence"] = sequence
     if op == "shelf" and "trial" not in data:
         projects = state["shelf"]["projects"]
         kind = data["kind"]
@@ -131,6 +186,7 @@ def track_progress(state: dict, event: dict, sequence: int) -> None:
             if project and project["status"] == "active" and project["started_sequence"] == sequence:
                 _reset_progress(project, at)
         elif kind == "project-done":
+            # A great work's next stage starts a fresh clock; a closed project no longer stalls.
             _reset_progress(projects[data["project"]], at)
         elif kind == "project-vote":
             project = projects[data["project"]]
@@ -144,12 +200,14 @@ def track_progress(state: dict, event: dict, sequence: int) -> None:
                 break
     elif op == "say":
         tasks = _integration_tasks(event, sequence, state.get("life", {}), state["project_run_tasks"],
-                                   state["project_integrated_runs"])
+                                   state["project_integrated_runs"], source_only=source_only)
         projects = state.get("shelf", {}).get("projects", {})
         for task in tasks:
             project = projects.get(state["tasks"].get(task, {}).get("project"))
             if project and project["status"] == "active":
                 _reset_progress(project, at)
+                if source_only:
+                    project["last_work_sequence"] = sequence
 
 
 def stalled_for(project: dict, at: float, hours: int) -> bool:
@@ -177,7 +235,7 @@ def stalled_projects(state: dict, events: list[dict], at: float, *, owner: str |
     """Find stalled projects from verified journal state and its ordered events."""
     from . import providers
     store = state.get("shelf", {})
-    if providers.council_stalls_changed(state):
+    if providers.council_stalls_changed(state) or staged_milestones(state):
         return {key: {"owner": project["owner"], "title": store["ideas"][project["idea"]]["title"],
                       "last_progress_at": project["last_progress_at"],
                       "hours": int((at - project["last_progress_at"]) // 3600)}
@@ -266,10 +324,14 @@ def review_turn_exhausted(state: dict) -> bool:
     return False
 
 
-def association(state: dict, data: dict, at: float) -> str:
+def association(state: dict, data: dict, at: float, actor: str | None = None) -> str:
     require(enabled(state), "project work runtime not enabled")
     project = string(data, "project", 100)
     require(active_project(state, project, at) is not None, "unknown or inactive project")
+    if actor is not None and project in spinning_projects(state):
+        owner = state["shelf"]["projects"][project]["owner"]
+        require(actor == owner, "this project's last finishes were evidence only: only its owner opens new pieces "
+                                "(stage the trial, close, raise a need or drop)")
     return project
 
 

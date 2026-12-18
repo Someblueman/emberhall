@@ -15,6 +15,7 @@ from types import MappingProxyType
 from . import council
 from .governance import canonical, digest
 from .model import require
+from .project_work import STAGED_MILESTONES, seed_progress, staged_milestones
 from .providers import COUNCIL_STALLS, install_after_review
 
 OPENCODE_APPROVAL = (
@@ -453,9 +454,11 @@ def apply(state: dict, event: dict, *, prior_events=()) -> None:
             current["resident_returns"] = True
         if scope == NAMING_SCOPE:
             current["resident_names"] = True
-        if scope == COUNCIL_STALLS:
-            from .project_work import seed_progress
+        if scope == STAGED_MILESTONES:
             seed_progress(state, prior_events)
+        if scope == COUNCIL_STALLS:
+            if not staged_milestones(state):
+                seed_progress(state, prior_events)
             for proposal in state["proposals"].values():
                 if proposal["status"] != "pending":
                     continue

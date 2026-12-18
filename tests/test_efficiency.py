@@ -75,10 +75,13 @@ class EfficiencyTests(HouseCase):
         self.record.append("finish", resident, {"task": name, "token": name, "result": "Complete",
                                                "artifacts": dict.fromkeys(paths, artifact)})
 
-    def notice(self, run, status, request=None):
+    def notice(self, run, status, request=None, *, source_change=None):
         receipt = {"run": run, "actor": "bob", "base": "a" * 40, "contribution": "b" * 40,
                    "status": status, "test_exit": 0}
-        self.record.append("say", "bob", {"text": "house-integration-v1 " + json.dumps(receipt)}, request)
+        data = {"text": "house-integration-v1 " + json.dumps(receipt)}
+        if source_change is not None:
+            data[project_work.SOURCE_CHANGE] = source_change
+        self.record.append("say", "bob", data, request)
 
     def test_order_and_owner_only_warning_are_gated(self):
         with patch("house.record.time.time", return_value=self.started + 48 * HOUR):
@@ -148,6 +151,145 @@ class EfficiencyTests(HouseCase):
             self.assertEqual(49, result["hours"])
             self.notice("measurement", "integrated")
             self.assertNotIn("later", home.inspect(self.record)["stalled_projects"])
+
+    def test_staged_migration_counts_only_attested_source_integrations(self):
+        for scope in (maintenance.KEEP_MOVING_SCOPE, providers.EFFICIENCY, providers.COUNCIL_STALLS,
+                      shelf.HOUSE_WORK_MATTERS):
+            self.upgrade(scope)
+        activated = self.started + 72 * HOUR
+        with patch("house.record.time.time", return_value=self.started + 47 * HOUR):
+            self.task("old-notes", "later")
+            author = self.start("old-scan")
+            self.record.append("arrive", author, {"name": "First builder"})
+            self.finish("old-notes", author, "evidence/old.md")
+            self.end("old-scan")
+            self.notice("old-scan", "integrated")
+            before = self.record.read_state()
+            self.assertEqual(self.started + 47 * HOUR, before["shelf"]["projects"]["later"]["last_progress_at"])
+            self.assertNotIn("last_work_sequence", before["shelf"]["projects"]["later"])
+            self.assertNotIn("later", project_work.stalled_projects(before, [], activated))
+        with patch("house.record.time.time", return_value=activated):
+            self.record.append("say", "alice", {"text": "Prepare a fresh stall window for the upgrade."})
+            self.upgrade(project_work.STAGED_MILESTONES)
+            state = Record(self.record.root).read_state()
+            project = state["shelf"]["projects"]["later"]
+            self.assertEqual(state["tasks"]["old-notes"]["finished_at"], project["last_work_sequence"])
+            self.assertEqual(activated, project["last_progress_at"])
+            self.assertNotIn("later", project_work.stalled_projects(state, [], activated))
+        at = activated + 72 * HOUR
+        with patch("house.record.time.time", return_value=at):
+            self.start("owner-trial", resident=OWNER)
+            prompt = self.prompt("owner-trial", OWNER)
+            self.assertIn("no integrated source change for 72 hours", prompt)
+            self.assertIn("Stage any missing trial on a real copy", prompt)
+            self.assertIn("before and after numbers from use or a staged trial", prompt)
+            self.assertNotIn("narrow it", prompt)
+            self.end("owner-trial")
+            self.task("new-notes", "later")
+            author = self.start("new-scan")
+            self.record.append("arrive", author, {"name": "Second builder"})
+            self.finish("new-notes", author, "house/existing.py", "evidence/trial.md")
+            self.end("new-scan")
+            self.notice("new-scan", "integrated", source_change=False)
+            self.notice("old-scan", "integrated", source_change=True)
+            state = Record(self.record.root).read_state()
+            self.assertEqual(activated, state["shelf"]["projects"]["later"]["last_progress_at"])
+            self.assertIn("later", project_work.drop_vote_projects(state, at, "bob"))
+            self.drop_vote("bob")
+        with patch("house.record.time.time", return_value=at + 1):
+            self.task("source", "later")
+            author = self.start("build")
+            self.record.append("arrive", author, {"name": "Third builder"})
+            self.finish("source", author, "evidence/result.md")
+            self.end("build")
+            self.notice("build", "reviewed", source_change=True)
+            self.assertIn("later", home.inspect(self.record)["stalled_projects"])
+            self.notice("build", "integrated", source_change=True)
+            state = Record(self.record.root).read_state()
+            project = state["shelf"]["projects"]["later"]
+            self.assertEqual(at + 1, project["last_progress_at"])
+            self.assertEqual(state["sequence"], project["last_work_sequence"])
+            self.assertNotIn("drop_votes", project)
+            self.assertNotIn("later", project_work.drop_vote_projects(state, at + 1, "bob"))
+
+    def test_spinning_project_only_owner_can_create_or_reattach_after_migration(self):
+        self.upgrade(maintenance.KEEP_MOVING_SCOPE)
+        for number in range(4):
+            task = f"evidence-{number}"
+            self.task(task, "later")
+            self.finish(task, "alice", f"evidence/{task}.md")
+
+        self.task("legacy-created", "later")
+        self.task("legacy-reattached", "earlier")
+        self.record.append("ready", "alice", {"task": "legacy-reattached", "expect": 0, "ready": True,
+                                              "project": "later"})
+        self.task("new-reattached", "earlier")
+        before = self.record.read_state()
+        for task in ("legacy-created", "legacy-reattached"):
+            self.assertEqual("later", before["tasks"][task]["project"])
+
+        self.upgrade(project_work.STAGED_MILESTONES)
+        self.assertEqual({"later"}, project_work.spinning_projects(self.record.read_state()))
+        creation = ("task", {"task": "new-created", "title": "Staged trial", "description": "Run the trial",
+                             "ready": True, "project": "later"})
+        reattachment = ("ready", {"task": "new-reattached", "expect": 0, "ready": True, "project": "later"})
+        self.record.append("wake", OWNER, {})
+        for op, data in (creation, reattachment):
+            with self.subTest(op=op):
+                self.rejected(op, "alice", data, "only its owner opens new pieces")
+                self.record.append(op, OWNER, data)
+                self.assertEqual("later", self.record.read_state()["tasks"][data["task"]]["project"])
+
+    def test_withdrawing_last_open_task_lets_the_recent_owner_close(self):
+        for scope in (maintenance.KEEP_MOVING_SCOPE, providers.HOUSEKEEPING):
+            self.upgrade(scope)
+        self.task("proof", "later")
+        self.finish("proof", "alice", "house/example.py")
+        self.task("last-open", "later")
+        self.task("old-withdrawal", "earlier")
+        self.start("owner-saw-open", resident=OWNER)
+        self.end("owner-saw-open")
+        prior = self.record.append("withdraw", "alice", {"task": "old-withdrawal", "expect": 0,
+                                                         "reason": "No longer needed"})
+        self.assertNotIn("last_work_sequence", self.record.read_state()["shelf"]["projects"]["earlier"])
+
+        self.upgrade(project_work.STAGED_MILESTONES)
+        state = self.record.read_state()
+        projects = state["shelf"]["projects"]
+        self.assertEqual(prior["sequence"], projects["earlier"]["last_work_sequence"])
+        run = state["life"]["runs"]["owner-saw-open"]
+        self.assertLess(projects["later"]["last_work_sequence"], run["started_sequence"])
+        self.assertNotIn("later", home.closing_projects(state))
+        self.assertIsNone(home.closing_owner(state, "codex", state["at"]))
+
+        withdrawn = self.record.append("withdraw", "alice", {"task": "last-open", "expect": 0,
+                                                              "reason": "Ready to stage the trial"})
+        state = Record(self.record.root).read_state()
+        self.assertEqual(withdrawn["sequence"], state["shelf"]["projects"]["later"]["last_work_sequence"])
+        self.assertLess(state["at"] - run["started_at"], home.CLOSING_OWNER_RETRY_SECONDS)
+        self.assertIn("later", home.closing_projects(state))
+        self.assertEqual(OWNER, home.closing_owner(state, "codex", state["at"]))
+
+    def test_staged_migration_clears_existing_drop_votes(self):
+        self.upgrade(maintenance.KEEP_MOVING_SCOPE)
+        self.upgrade(providers.COUNCIL_STALLS)
+        at = self.started + 72 * HOUR
+        with patch("house.record.time.time", return_value=at):
+            self.drop_vote("bob")
+            self.drop_vote("carol")
+            state = self.record.read_state()
+            self.assertEqual({"bob", "carol"}, set(state["shelf"]["projects"]["later"]["drop_votes"]))
+            self.upgrade(project_work.STAGED_MILESTONES)
+            project = Record(self.record.root).read_state()["shelf"]["projects"]["later"]
+            self.assertEqual(at, project["last_progress_at"])
+            self.assertNotIn("drop_votes", project)
+            self.reject_drop_vote("dana", "72 hours")
+
+        with patch("house.record.time.time", return_value=at + 72 * HOUR):
+            self.drop_vote("bob")
+        project = self.record.read_state()["shelf"]["projects"]["later"]
+        self.assertEqual("active", project["status"])
+        self.assertEqual({"bob"}, set(project["drop_votes"]))
 
     def test_council_tidy_replays_and_closes_only_earlier_pending_proposals(self):
         base = {"reason": "Fixture", "base": self.record.read_state()["rule_revision"]}

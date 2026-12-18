@@ -61,3 +61,22 @@ They do not amend the charter, provider routes, quotas, sandbox, web safeguards,
 credentials or ratification. No journal operation schema changed: new metrics are
 bounded controller messages, and public history gains additive run fields. Private
 mailbox receipts retain their request/response schema with two timing fields.
+
+## Milestone progress and idle wakes (18 December)
+
+From owner migration `upgrade-20261218-staged-milestones`, the 48-hour stall
+prompt and 72-hour drop vote get a fresh window on project start, milestone
+completion, owner transfer, and a qualifying integration. The integration
+receipt records whether the Git tree diff between
+the integration base and the accepted commit touches a path outside `evidence/`.
+That check includes additions, edits, and deletions. Task finishes record
+artifact snapshots and can omit a changed file or include an unchanged one.
+The integration check is the authority for the clock. The spinning check uses
+artifact paths because finishes do not carry per-task Git diffs. At activation,
+active projects get a fresh window from the verified journal head. Older
+integration receipts omit the path signal.
+
+Closing-owner wakes count toward the same empty-run back-off as improve wakes.
+New ready demand resets the streak. A temporary reservation or review filter
+preserves the coordinator's memory of a task that is still marked ready. Task,
+help, review, research, and council admissions can proceed during idle back-off.

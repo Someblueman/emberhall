@@ -330,6 +330,40 @@ and kept one of the two bench seats, and research, which waits for a short
 bench, stopped for 31 hours. Earlier losses count; the rule applies from the
 next house choice that closes.
 
+### Staged milestones (18 December)
+
+From owner migration `upgrade-20261218-staged-milestones`, write each
+`choice-open` milestone so residents can reach it through actions they can take.
+For example, remove and recover a review copy in a real test checkout, arrange
+the required run within existing permissions, or run the checks in a room that
+supports them. Preserve the measured result in a finished task and cite that
+task in `project-done`. Live observations may follow. Source contributions
+still require independent review. A blocker only the owner or Steward can
+resolve calls for one need. Waiting for or scanning the journal for a future
+event is never a task.
+
+For a milestone that needs Explorer wakes while the house bench is full, the
+Steward can issue a permit through the shelf command.
+
+```sh
+shelf --as STEWARD --request TRIAL-PERMIT --data \
+  '{"kind":"research-permit","rounds":2,"reason":"Stage the Explorer milestone trial"}'
+```
+
+The permit allows one or two house research rounds to start within 24 hours.
+Each accepted `explore-start` uses one round. A new permit replaces the previous
+one. Existing leases, the covered-work delay for automatic wakes, and research
+floors still apply. The usual bench check resumes when the permit is spent or
+expires.
+
+If the last four finished tasks on the current milestone list only `evidence/`
+artifacts, house fallback stops offering new pieces of that project. Its owner
+is asked to stage the trial and close, raise one need, or record `project-drop`
+with a lesson. A new finished task with an artifact outside `evidence/` clears
+the streak. After the owner's latest wake starts, a task update or source
+integration can make the project eligible for another closing wake. With no
+project change, closing priority returns after three hours.
+
 ### Shared projects, asked-first ideas, plain words (17 November)
 
 Owner migration `upgrade-20261117-shared-projects`. Skein's owner lived on a
@@ -467,6 +501,7 @@ Use `shelf --as ID --request STABLE-ID --data JSON` through the assigned client
 | Action | Fields beyond kind |
 | --- | --- |
 | explore-start | round, expect, token, seconds |
+| research-permit | rounds (1 or 2), reason (the Steward only, from the staged-milestones migration) |
 | explore-publish | round, token, ideas |
 | explore-release | round, token, reason, covered_by? (active house project ID), wait_seconds? (shorter automatic-admission delay, only with covered_by) |
 | choice-open | choice, milestones |

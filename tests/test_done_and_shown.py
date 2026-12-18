@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unittest
 
-from house import course, home, shelf
+from house import course, home, project_work, shelf
 
 
 def house_state(*, shown: bool) -> dict:
@@ -64,6 +64,47 @@ class DoneAndShownTests(unittest.TestCase):
                           "an author is never woken to review their own work")
         state["residents"]["tern"]["awake"] = True
         self.assertIsNone(home.closing_owner(state, "codex", 100.0), "an owner already awake is not woken twice")
+
+    def test_closing_owner_retries_after_three_hours_or_new_work(self):
+        state = house_state(shown=True)
+        run = state["life"]["runs"]["tern"]
+        run["started_at"] = 90.0
+        for task in state["tasks"].values():
+            if task["status"] == "done":
+                task["finished_at"] = run["started_sequence"] - 1
+        project = state["shelf"]["projects"]["house-day"]
+        project["last_work_sequence"] = run["started_sequence"] - 1
+        self.assertEqual("tern", home.closing_owner(state, "codex", 100.0))
+        state["maintenance"]["migrations"][project_work.STAGED_MILESTONES] = {"at": 100.0}
+        self.assertIsNone(home.closing_owner(state, "codex", 100.0))
+        state["sequence"] += 1
+        self.assertIsNone(home.closing_owner(state, "codex", 101.0))
+        retry = run["started_at"] + 3 * 3600
+        self.assertIsNone(home.closing_owner(state, "codex", retry - 1))
+        self.assertEqual("tern", home.closing_owner(state, "codex", retry))
+        project["last_work_sequence"] = run["started_sequence"] + 1
+        self.assertEqual("tern", home.closing_owner(state, "codex", 100.0))
+
+    def test_missing_finish_sequence_is_tolerated_before_and_after_a_milestone(self):
+        state = house_state(shown=True)
+        state["maintenance"]["migrations"][project_work.STAGED_MILESTONES] = {"at": 100.0}
+        key = "great-x"
+        tasks = state["tasks"]
+        del tasks["t3"]
+        tasks["legacy"] = {"project": key, "status": "done", "artifacts": {"evidence/legacy.md": {}}}
+        finishes = (51, 52, 53)
+        for sequence in finishes:
+            tasks[f"trial-{sequence}"] = {"project": key, "status": "done", "finished_at": sequence,
+                                          "artifacts": {"evidence/trial.md": {}}}
+        self.assertEqual({key}, project_work.spinning_projects(state))
+        self.assertIn(key, home.closing_projects(state))
+
+        state["shelf"]["projects"][key].update(slot="great", completed=[{"sequence": 50}])
+        self.assertEqual(set(), project_work.spinning_projects(state))
+        self.assertIn(key, home.closing_projects(state))
+        for sequence in finishes:
+            del tasks[f"trial-{sequence}"]
+        self.assertNotIn(key, home.closing_projects(state))
 
     def test_the_owner_is_told_to_close_it_or_set_the_next_task(self):
         state = house_state(shown=True)
