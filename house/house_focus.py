@@ -115,7 +115,7 @@ def _task_summary(state: dict, head: str, resident: str, at: float, *, slim: boo
 
 
 def house_focus(state: dict, head: str, resident: str, *, at: float | None = None,
-                record: Record | None = None, slim: bool = False) -> dict:
+                record: Record | None = None, slim: bool = False, counts: bool = False) -> dict:
     """Combine house-focus reads at one verified state and observation time."""
     if resident not in state["residents"]:
         raise ValueError("status --house-focus needs a known resident")
@@ -140,6 +140,13 @@ def house_focus(state: dict, head: str, resident: str, *, at: float | None = Non
     measures = covered_measures(state, at)
     small = small_status(state, head, resident, section="all", at=at)
     small_sections = small["sections"]
+    if counts:
+        # Counts only: ready/checks/choices/help totals with no project prose.
+        return {"as_of": at, "sequence": state["sequence"],
+                "counts": {
+                    name: len(small_sections[name]["rows"]) + small_sections[name]["remaining"]
+                    for name in ("ready", "checks", "choices", "help")
+                }}
     queue = personal_queue(state, head, resident, limit=MAX_QUEUE_ROWS, at=at, record=record)
     inbox = help_page(state, head, limit=MAX_QUEUE_ROWS, offset=0, at=at)
 

@@ -8,9 +8,11 @@ from house import life
 from house.__main__ import parser, run
 from house.house_focus import house_focus
 from house.home_work import contribution, git, room
+from house.small_status import small_status
 from house.source_delivery import PREREQUISITE_WAIT
 from tests.support import HouseCase
 from tests.test_project_work import start_data
+from tests.test_small_status import fixture as small_fixture
 
 
 def _state():
@@ -305,3 +307,83 @@ class SlimHouseFocusCLITests(HouseCase):
         args = parser().parse_args(["status", "--house-focus", "--raw", "--as", "alice"])
         with self.assertRaises(ValueError):
             run(args, record=self.record)
+
+
+class CountsModeTests(unittest.TestCase):
+    def test_small_now_counts_match_full_totals_without_rows(self):
+        state = small_fixture()
+        full = small_status(state, "head", "bob", at=20)
+        counts = small_status(state, "head", "bob", at=20, counts=True)
+        totals = {name: len(full["sections"][name]["rows"]) + full["sections"][name]["remaining"]
+                  for name in ("ready", "checks", "choices", "help")}
+        self.assertEqual(totals, counts["counts"])
+        self.assertNotIn("sections", counts)
+        self.assertNotIn("rows", json.dumps(counts))
+        self.assertLess(len(json.dumps(counts, indent=2).encode()),
+                        len(json.dumps(full, indent=2).encode()) // 4)
+        section = small_status(state, "head", "bob", section="ready", at=20, counts=True)
+        self.assertEqual({"ready": totals["ready"]}, section["counts"])
+
+    def test_small_now_counts_reject_offset(self):
+        with self.assertRaises(ValueError):
+            small_status(small_fixture(), "head", "bob", section="ready",
+                         offset=1, at=20, counts=True)
+
+    def test_house_focus_counts_match_full_totals(self):
+        state = _state()
+        full = house_focus(state, "head", "alice", at=1797270000.0)
+        counts = house_focus(state, "head", "alice", at=1797270000.0, counts=True)
+        self.assertEqual({
+            "ready": len(full["ready"]) + full["ready_remaining"],
+            "checks": len(full["checks"]) + full["checks_remaining"],
+            "choices": len(full["choices"]) + full["choices_remaining"],
+            "help": len(full["help"]) + full["help_remaining"],
+        }, counts["counts"])
+        self.assertNotIn("projects", counts)
+        self.assertLess(len(json.dumps(counts, indent=2).encode()),
+                        len(json.dumps(full, indent=2).encode()) // 10)
+        slim = house_focus(state, "head", "alice", at=1797270000.0, slim=True)
+        self.assertEqual(counts["counts"],
+                         house_focus(state, "head", "alice", at=1797270000.0,
+                                     slim=True, counts=True)["counts"])
+        self.assertLess(len(json.dumps(counts, indent=2).encode()),
+                        len(json.dumps(slim, indent=2).encode()) // 10)
+
+
+class CountsModeCLITests(HouseCase):
+    def test_cli_counts_for_both_views(self):
+        now_counts = self.cli("status", "--now", "--counts", "--as", "alice")
+        focus_counts = self.cli("status", "--house-focus", "--counts", "--as", "alice")
+        now_full = self.cli("status", "--now", "--as", "alice")
+        focus_full = self.cli("status", "--house-focus", "--as", "alice")
+        for counts, full_view, keys in (
+            (now_counts, now_full, ("ready", "checks", "choices", "help")),
+            (focus_counts, focus_full, ("ready", "checks", "choices", "help")),
+        ):
+            self.assertEqual(sorted(keys), sorted(counts["counts"]))
+            self.assertNotIn("rows", json.dumps(counts))
+            self.assertNotIn("projects", counts)
+            self.assertLess(len(json.dumps(counts, indent=2).encode()),
+                            len(json.dumps(full_view, indent=2).encode()) // 4)
+            for value in counts["counts"].values():
+                self.assertIsInstance(value, int)
+        ready_counts = self.cli("status", "--now", "ready", "--counts", "--as", "alice")
+        self.assertEqual(["ready"], sorted(ready_counts["counts"]))
+
+    def test_cli_counts_rejects_other_modes(self):
+        cases = [
+            (["status", "--counts", "--as", "alice"], "requires --now or --house-focus"),
+            (["status", "--counts", "--tasks", "--as", "alice"], "requires --now or --house-focus"),
+            (["status", "--counts", "--raw", "--house-focus", "--as", "alice"], "cannot be combined with --raw"),
+            (["status", "--now", "ready", "--counts", "--offset", "1", "--as", "alice"], "takes no --offset"),
+        ]
+        for argv, message in cases:
+            with self.subTest(argv=argv):
+                self.assertIn(message, self.cli(*argv, success=False))
+
+    def test_review_clock_without_counts_succeeds(self):
+        # Regression guard: boolean --counts default False must not be treated as supplied.
+        reply = self.cli("status", "--review-clock", "1", "--as", "alice")
+        self.assertIn("total", reply)
+        reply = self.cli("status", "--review-clock", "1", "--review-clock-audit", "--as", "alice")
+        self.assertIn("total", reply)

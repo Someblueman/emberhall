@@ -184,13 +184,16 @@ def _gates(state: dict, shelf: dict, resident: str, at: float) -> list[dict]:
 
 
 def small_status(state: dict, head: str, resident: str, *, section: str = "all",
-                 offset: int | None = None, at: float | None = None) -> dict:
+                 offset: int | None = None, at: float | None = None,
+                 counts: bool = False) -> dict:
     if resident not in state["residents"]:
         raise ValueError("status --now needs a known resident")
     if section != "all" and section not in SECTIONS:
         raise ValueError(f"status --now section must be one of {', '.join(SECTIONS)}")
     if offset is not None and (section == "all" or offset < 0):
         raise ValueError("status --now --offset needs a single section and a nonnegative offset")
+    if counts and offset is not None:
+        raise ValueError("status --now --counts takes no --offset")
     at = time.time() if at is None else at
     shelf = state.get("shelf", shelf_model.empty())
     readers = {
@@ -202,6 +205,12 @@ def small_status(state: dict, head: str, resident: str, *, section: str = "all",
         "gates": lambda: _gates(state, shelf, resident, at),
     }
     names = SECTIONS if section == "all" else (section,)
+    if counts:
+        # Counts only: ready/checks/choices/help totals with no rows, so a
+        # resident can see how much work waits without the long lists.
+        wanted = ("ready", "checks", "choices", "help") if section == "all" else names
+        return {"as_of": at, "sequence": state["sequence"],
+                "counts": {name: len(readers[name]()) for name in wanted}}
     start = offset or 0
     pending = {name: readers[name]()[start:] for name in names}
     pages = {name: {"rows": [], "remaining": len(pending[name])} for name in names}
