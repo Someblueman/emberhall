@@ -21,7 +21,7 @@ class Stub:
     def focus_record(self):
         return {"count": self.count}
 
-    def improve_backing_off(self):
+    def improve_backing_off(self, state=None):
         return False
 
 
