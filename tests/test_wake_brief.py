@@ -2,8 +2,14 @@ import json
 import subprocess
 import sys
 import unittest
+import uuid
 from pathlib import Path
 from unittest.mock import patch
+
+from house import mailbox
+from house.home_work import client, room
+from house.life import CONTROLLER
+from tests import test_mailbox
 
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -324,6 +330,91 @@ class MainTests(unittest.TestCase):
         self.assertEqual(
             wake_brief.main(["--as", "resident-abcdef1234567890",
                              "--mode", "full"]), 2)
+
+
+class FinishedRunWakeBriefTests(test_mailbox.MailboxCase):
+    def exercise_decision(self, outcome):
+        self.enterContext(patch("house.life.return_eligible", return_value=True))
+        self.enterContext(patch("house.source_delivery.enabled", return_value=True))
+        self.arrive()
+        cursor = self.record.read_state()["sequence"]
+        self.record.append("life", CONTROLLER, {
+            "kind": "run-finish", "run": self.run, "outcome": "success",
+            "exit_code": 0, "usage": {}, "elapsed_seconds": 1,
+        })
+        ended = self.record.read_state()["sequence"]
+        self.record.append("life", "alice", {
+            "kind": "help", "request": "review-request", "review_run": self.run,
+            "reason": "Review the fixture contribution",
+        })
+        self.record.append("life", CONTROLLER, {
+            "kind": "run-start", "run": "reviewer", "resident": "reviewer-resident",
+            "agent": "codex", "model": "gpt-6.1-sol", "source_head": self.base,
+            "workspace": "residents/reviewer", "policy_revision": "synthetic-test-policy",
+            "mode": "review", "help_request": "review-request", "review_lease_seconds": 7200,
+        })
+        self.record.append("life", CONTROLLER, {
+            "kind": "review-decided", "run": "reviewer", "reviewer": "reviewer-resident",
+            "target": self.run, "outcome": outcome,
+        })
+        decision = self.record.read_state()["sequence"]
+        if outcome == "rejected":
+            self.record.append("task", "alice", {
+                "task": "repair-fixture", "title": "Repair the fixture",
+                "description": f"Repair rejected run {self.run}. Fix the fixture.",
+            })
+            repair = self.record.read_state()["sequence"]
+        finished_run = self.run
+        self.run = uuid.uuid4().hex
+        self.record.append("life", CONTROLLER, {
+            "kind": "run-start", "run": self.run, "resident": self.resident,
+            "agent": "codex", "model": "gpt-6.1-sol", "source_head": self.base,
+            "workspace": "residents/" + self.run, "policy_revision": "synthetic-test-policy",
+            "mode": "work",
+        })
+        self.record.append("life", CONTROLLER, {"kind": "run-launched", "run": self.run, "pgid": 2})
+        self.workspace = room(self.record, self.private, self.run, self.base)
+        self.client = client(self.record, self.workspace, self.resident, self.runtime)
+        self.record.append("wake", self.resident, {})
+        for i in range(41):
+            self.record.append("say", "alice", {"text": f"Later fixture entry {i}"})
+
+        args = ("wake-brief", "--as", self.resident, "--after", str(cursor), "--tail")
+        with patch.object(mailbox, "wake_backlog_with_outcome", side_effect=lambda brief, *_: brief):
+            baseline = self.call(*args, "--request", "baseline")
+        candidate = self.call(*args, "--request", "candidate")
+        self.assertEqual(candidate["brief"]["journal_head"], baseline["brief"]["journal_head"])
+        self.assertEqual(candidate["latest_page"], baseline["latest_page"])
+        self.assertGreater(candidate["latest_page"]["source"]["after"], decision)
+        self.assertFalse(any(s["title"] == "Your latest finished run"
+                             for s in baseline["brief"]["sections"]))
+        row = candidate["brief"]["sections"][0]["rows"]
+        expected = {"id": finished_run, "label": outcome, "anchor": ended}
+        if outcome == "rejected":
+            expected["repair_task"] = "repair-fixture"
+        self.assertEqual(row, [expected])
+        after_end = self.call("wake-brief", "--as", self.resident, "--after", str(ended))
+        self.assertFalse(any(s["title"] == "Your latest finished run"
+                             for s in after_end["brief"]["sections"]))
+        if outcome == "rejected":
+            read_args = ("read", "--as", self.resident)
+            page = self.call(*read_args, "--after", str(cursor), "--limit", "50", "--slim")
+            full_review = self.call(*read_args, "--full", str(decision))
+            full_repair = self.call(*read_args, "--full", str(repair))
+            self.assertEqual(full_review["event"]["data"]["target"], finished_run)
+            self.assertEqual(full_repair["event"]["data"]["task"], expected["repair_task"])
+            self.assertEqual(page["source"]["journal_head"], candidate["brief"]["journal_head"])
+            def response_bytes(response):
+                return len(json.dumps(response, indent=2).encode("utf-8")) + 1
+            print("Rejected trial bytes, old brief / page / review / repair / new brief:",
+                  *(response_bytes(item) for item in
+                    (baseline, page, full_review, full_repair, candidate)))
+
+    def test_rejected_run_links_repair(self):
+        self.exercise_decision("rejected")
+
+    def test_approved_run(self):
+        self.exercise_decision("approved")
 
 
 if __name__ == "__main__":
