@@ -110,6 +110,104 @@ class LatestVsThroughTests(unittest.TestCase):
                       out.splitlines()[0])
 
 
+class BatchedFetchTests(unittest.TestCase):
+    def run_batched(self, latest, after=100, limit=2, max_pages=20):
+        batches = []
+
+        def reply(argv, **kwargs):
+            self.assertEqual(argv[:5], ["./.house-client", "batch",
+                                        "--as", "alice", "--request"])
+            self.assertEqual(argv[6], "--data")
+            calls = json.loads(argv[7])
+            batches.append(calls)
+            slots = []
+            for call in calls:
+                read = call["argv"]
+                self.assertEqual(read[-1], "--raw")
+                start, size = int(read[4]), int(read[6])
+                seqs = list(range(start + 1,
+                                  min(latest, start + size) + 1))
+                slots.append({
+                    "label": call["label"], "status": "ok",
+                    "response": {"ok": True,
+                                 "result": page(seqs[-1] if seqs else start,
+                                                latest,
+                                                [ev(s, text=f"event {s}")
+                                                 for s in seqs])}})
+            body = json.dumps({"slots": slots, "results_omitted": False})
+            return subprocess.CompletedProcess(argv, 0, body)
+
+        with patch.object(wake_brief.subprocess, "run", side_effect=reply):
+            fetch = wake_brief.fetch_batched_via_client(
+                "./.house-client", "alice", max_pages + 1)
+            out = wake_brief.run(fetch, after, 40, limit, max_pages)
+        return out, batches
+
+    def test_twenty_pages_return_all_twenty_and_match_sequential(self):
+        batched, batches = self.run_batched(140, limit=2, max_pages=20)
+        sequential = wake_brief.run(journal_fetch(140, []), 100,
+                                    40, 2, 20)
+        self.assertEqual(batched, sequential)
+        self.assertIn("showing 40 event(s) 101..140", batched.splitlines()[0])
+        self.assertNotIn("next: read", batched)
+        self.assertEqual([len(batch) for batch in batches], [16, 5])
+
+    def test_second_batch_continues_at_right_cursor(self):
+        _, batches = self.run_batched(134, limit=2, max_pages=17)
+        self.assertEqual([len(batch) for batch in batches], [16, 2])
+        self.assertEqual(batches[1][0]["label"], "page-132")
+
+    def test_probe_then_window_refetches_at_new_cursor(self):
+        batches = []
+        latest = 34663
+
+        def reply(argv, **kwargs):
+            calls = json.loads(argv[7])
+            batches.append(calls)
+            slots = []
+            for call in calls:
+                read = call["argv"]
+                start, size = int(read[4]), int(read[6])
+                seqs = list(range(start + 1,
+                                  min(latest, start + size) + 1))
+                slots.append({
+                    "label": call["label"], "status": "ok",
+                    "response": {"ok": True,
+                                 "result": page(seqs[-1] if seqs else start,
+                                                latest,
+                                                [ev(s, text=f"event {s}")
+                                                 for s in seqs])}})
+            body = json.dumps({"slots": slots, "results_omitted": False})
+            return subprocess.CompletedProcess(argv, 0, body)
+
+        with patch.object(wake_brief.subprocess, "run", side_effect=reply):
+            fetch = wake_brief.fetch_batched_via_client(
+                "./.house-client", "alice", 11)
+            out = wake_brief.run(fetch, None, 40, 20, 10)
+        self.assertIn("journal latest 34663", out.splitlines()[0])
+        self.assertIn("showing 40 event(s)", out.splitlines()[0])
+        self.assertEqual(batches[0][0]["label"], "page-0")
+        self.assertEqual(batches[-1][0]["label"], "page-34623")
+        self.assertEqual(len(batches), 2)
+
+    def test_failed_slot_surfaces_as_value_error(self):
+        def reply(argv, **kwargs):
+            calls = json.loads(argv[7])
+            slots = [{"label": call["label"], "status": "rejected",
+                      "response": {"ok": False, "error": "cannot read page"}}
+                     for call in calls]
+            body = json.dumps({"slots": slots, "results_omitted": False})
+            return subprocess.CompletedProcess(argv, 0, body)
+
+        with patch.object(wake_brief.subprocess, "run", side_effect=reply):
+            fetch = wake_brief.fetch_batched_via_client(
+                "./.house-client", "alice", 5)
+            with self.assertRaises(ValueError) as ctx:
+                fetch(100, 2)
+        self.assertIn("batch page failed at cursor 100", str(ctx.exception))
+        self.assertIn("cannot read page", str(ctx.exception))
+
+
 class ValidationTests(unittest.TestCase):
     def test_missing_latest_is_an_error_not_a_guess(self):
         bad = {"through": 2, "has_more": False,
