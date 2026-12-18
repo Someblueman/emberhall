@@ -247,6 +247,9 @@ def parse(argv: list[str], repo: Path, workspace: Path, resident: str):
         raise ValueError("mailbox command cannot override its root or request remote help")
     raw_read = argv[0] == "read" and "--raw" in argv
     parser_argv = [arg for arg in argv if arg != "--raw"] if raw_read else argv
+    skip_bookkeeping = argv[0] in {"read", "digest"} and "--skip-bookkeeping" in argv
+    if skip_bookkeeping:
+        parser_argv = [arg for arg in parser_argv if arg != "--skip-bookkeeping"]
     with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
         try:
             if argv[0] in ACTIONS:
@@ -265,12 +268,21 @@ def parse(argv: list[str], repo: Path, workspace: Path, resident: str):
         raise ValueError("this mailbox belongs to another resident")
     if raw_read and (args.slim or args.full is not None):
         raise ValueError("read --raw cannot be combined with --slim or --full")
+    if argv[0] in {"read", "digest"}:
+        args.skip_bookkeeping = skip_bookkeeping
     if args.command == "read":
         args.kinds = selection.kinds
         if not all(len(kind) <= 100 and READ_KIND.fullmatch(kind) for kind in args.kinds):
             raise ValueError("read --kind requires an operation or operation:kind")
         if args.kinds and (args.tail or args.full is not None):
             raise ValueError("read --kind cannot be combined with --tail or --full")
+        if args.skip_bookkeeping and args.kinds:
+            raise ValueError("read --skip-bookkeeping cannot be combined with --kind")
+        if args.skip_bookkeeping and (args.tail or args.full is not None):
+            raise ValueError("read --skip-bookkeeping cannot be combined with --tail or --full")
+    if args.command == "digest" and skip_bookkeeping:
+        # digest has no --kind/--tail/--full modes of its own; the flag only filters.
+        pass
     if args.command == "life":
         data = json.loads(args.data)
         if not isinstance(data, dict) or data.get("kind") not in {
@@ -369,6 +381,90 @@ def read_by_kind(record: Record, args) -> dict:
     next_page = f"read --as {args.actor} --after {through} --limit {limit} --slim {selection}"
     return compact | {"source": {"journal_head": head, "after": after}, "kinds": args.kinds,
                       "next": next_page if result["has_more"] else None}
+
+
+def read_skip_bookkeeping(record: Record, args) -> dict:
+    """Filtered catch-up that skips pure watch-keeper run chatter.
+
+    Scans at most READ_SCAN_LIMIT journal entries per call, keeps every
+    non-bookkeeping event in order (failures are never skipped), and advances
+    --after to through even on an empty page. The returned cursor keeps the
+    original through/latest while reporting skipped counts in slim mode.
+    """
+    from .digest import is_bookkeeping_event, slim_lines
+
+    limit = args.limit
+    if limit is None:
+        limit = 100 if args.slim else 50
+    page, head = record.read_page(args.actor, after=args.after, limit=limit)
+    after = page["through"] - len(page["events"])
+    latest = page["latest"]
+    scan_end = min(latest, after + READ_SCAN_LIMIT)
+    through = after
+    events = []
+    skipped = 0
+    while True:
+        for event in page["events"]:
+            through = event["sequence"]
+            if is_bookkeeping_event(event):
+                skipped += 1
+                continue
+            events.append(event)
+            if len(events) == limit:
+                break
+        if len(events) == limit or through == scan_end:
+            break
+        page, _ = record.read_page(args.actor, after=through, limit=min(200, scan_end - through))
+
+    result = {"through": through, "latest": latest, "has_more": through < latest, "events": events}
+    if not args.slim:
+        result["skipped"] = skipped
+        result["filtered"] = True
+        return result
+
+    compact = slim_lines({"events": events, "through": through, "latest": latest,
+                          "has_more": result["has_more"]})
+    compact["cursor"].update(gaps=[], has_more=result["has_more"],
+                             skipped=skipped, filtered=True,
+                             original_event_count=len(events) + skipped)
+    compact["note"] += " Advance --after to through even when no events match. A filtered page omits bookkeeping."
+    slim_flag = " --slim"
+    next_page = f"read --as {args.actor} --after {through} --limit {limit}{slim_flag} --skip-bookkeeping"
+    return compact | {"source": {"journal_head": head, "after": after},
+                      "next": next_page if result["has_more"] else None}
+
+
+def digest_skip_bookkeeping(record: Record, args) -> dict:
+    """Digest over one page with watch-keeper run chatter omitted."""
+    from .digest import build_digest, build_wake_snapshot
+
+    limit = 50 if args.limit is None else args.limit
+    # Mirror house.__main__._read_page_and_state single-head loop.
+    for _ in range(8):
+        page, head = record.read_page(args.actor, after=args.after, limit=limit)
+        cached = getattr(record, "_mailbox_state_snapshot", None)
+        if cached is not None and cached[1] == head:
+            state = cached[0]
+            break
+        state, state_head = state_snapshot(record)
+        if state_head == head:
+            break
+    else:
+        raise ValueError("journal head kept moving; retry the read")
+    cursor_pos = page["through"] - len(page["events"])
+    wake_snapshot = None if args.brief else build_wake_snapshot(state, args.actor)
+    summary = build_digest([page], wake_snapshot=wake_snapshot, brief=args.brief,
+                           skip_bookkeeping=True)
+    summary["source"] = {"journal_head": head, "after": cursor_pos}
+    if args.brief:
+        summary["next"] = (f"digest --as {args.actor} --after {page['through']} --limit {limit} --brief --skip-bookkeeping"
+                           if page["has_more"] else None)
+        summary["read_exact"] = f"read --as {args.actor} --full SEQUENCE"
+        return summary
+    return summary | {
+        "next": f"read --as {args.actor} --after {page['through']} --limit {limit} --skip-bookkeeping",
+        "note": "A summary is not acknowledgement. Read cited raw events before advancing your sleep cursor.",
+    }
 
 
 def release(record: Record, run: str) -> None:
@@ -584,6 +680,10 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
             answer["result"] = journal_receipt(record, run, args.request)
         elif args.command == "read" and args.kinds:
             answer["result"] = read_by_kind(record, args)
+        elif args.command == "read" and getattr(args, "skip_bookkeeping", False):
+            answer["result"] = read_skip_bookkeeping(record, args)
+        elif args.command == "digest" and getattr(args, "skip_bookkeeping", False):
+            answer["result"] = digest_skip_bookkeeping(record, args)
         else:
             answer["result"] = dispatch(args, record=record)
         response = {"id": key, "sha256": signature, **answer}
@@ -818,6 +918,8 @@ def submit(workspace: Path, resident: str, argv: list[str], *, timeout: float = 
             if args.tail:
                 argv.append("--tail")
             argv.extend(f"--kind={kind}" for kind in args.kinds)
+            if args.skip_bookkeeping:
+                argv.append("--skip-bookkeeping")
     alias = args.request if args.command in MUTATIONS else None
     key = alias_id(alias) if alias else hashlib.sha256(os.urandom(32)).hexdigest()
     request = {"version": 1, "id": key, "argv": argv}
