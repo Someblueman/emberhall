@@ -466,7 +466,7 @@ def build_digest(
     # prose alone.
     if wake_snapshot is not None:
         omitted = []
-        for section in ("ready", "projects", "help"):
+        for section in WAKE_SNAPSHOT_SECTIONS:
             if section in wake_snapshot:
                 left = wake_snapshot[section].get("remaining", 0)
                 if isinstance(left, int) and left > 0:
@@ -499,7 +499,7 @@ def build_digest(
     if hidden:
         result["bounded"] = hidden
     if wake_snapshot is not None:
-        for section in ("ready", "projects", "help"):
+        for section in WAKE_SNAPSHOT_SECTIONS:
             if section in wake_snapshot:
                 result[section] = wake_snapshot[section]
     return result
@@ -510,6 +510,12 @@ WAKE_READY_LIMIT = 5
 WAKE_PROJECTS_LIMIT = 5
 WAKE_PROJECT_TASKS_LIMIT = 5
 WAKE_HELP_LIMIT = 5
+WAKE_CHECKS_LIMIT = 5
+WAKE_CHOICES_LIMIT = 5
+WAKE_GATES_LIMIT = 5
+# All bounded wake snapshot sections attached by the live digest/wake-brief
+# path. Offline `build_digest` callers pass no snapshot, so none appear.
+WAKE_SNAPSHOT_SECTIONS = ("ready", "projects", "help", "checks", "choices", "gates")
 
 
 def _project_open_tasks(
@@ -584,27 +590,42 @@ def build_wake_snapshot(
     at: float | None = None,
     max_bytes: int = WAKE_SNAPSHOT_MAX_BYTES,
 ) -> dict[str, Any]:
-    """Build bounded ready/projects/help wake snapshot sections from one verified state."""
+    """Build bounded wake snapshot sections from one verified state.
+
+    Covers the same six sections as `status --now` (ready, projects, help,
+    checks, choices, gates) from the shared `house/small_status.py` helpers,
+    so a waking resident can answer 'is there work for me' from wake plus
+    wake-brief/digest alone without a separate `status --now` call.
+    """
     import time
 
     from . import shelf as shelf_model
-    from .small_status import _help, _ready
+    from .small_status import _checks, _choices, _gates, _help, _ready
 
     observed_at = time.time() if at is None else at
     shelf = state.get("shelf") or shelf_model.empty()
     all_ready = _ready(state, shelf, resident, observed_at)
     all_projects = _wake_projects(state, shelf, resident, observed_at)
     all_help = _help(state, resident)
+    all_checks = _checks(state, resident)
+    all_choices = _choices(state, shelf, resident)
+    all_gates = _gates(state, shelf, resident, observed_at)
 
     pending: dict[str, list[dict[str, Any]]] = {
         "ready": all_ready[:WAKE_READY_LIMIT],
         "projects": all_projects[:WAKE_PROJECTS_LIMIT],
         "help": all_help[:WAKE_HELP_LIMIT],
+        "checks": all_checks[:WAKE_CHECKS_LIMIT],
+        "choices": all_choices[:WAKE_CHOICES_LIMIT],
+        "gates": all_gates[:WAKE_GATES_LIMIT],
     }
     snapshot: dict[str, dict[str, Any]] = {
         "ready": {"rows": [], "remaining": len(all_ready)},
         "projects": {"rows": [], "remaining": len(all_projects)},
         "help": {"rows": [], "remaining": len(all_help)},
+        "checks": {"rows": [], "remaining": len(all_checks)},
+        "choices": {"rows": [], "remaining": len(all_choices)},
+        "gates": {"rows": [], "remaining": len(all_gates)},
     }
 
     def fits() -> bool:
@@ -825,6 +846,58 @@ def _fmt_help(section: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _fmt_checks(section: dict[str, Any]) -> list[str]:
+    rows = section.get("rows", ())
+    remaining = section.get("remaining", 0)
+    if not rows:
+        lines = ["- (none)"]
+    else:
+        lines = []
+        for row in rows:
+            line = f"- `{row['id']}` — {row.get('title', row['id'])} (keeps={row.get('keeps', '?')})"
+            lines.append(line)
+    if remaining:
+        lines.append(f"- ... and {remaining} more")
+    return lines
+
+
+def _fmt_choices(section: dict[str, Any]) -> list[str]:
+    rows = section.get("rows", ())
+    remaining = section.get("remaining", 0)
+    if not rows:
+        lines = ["- (none)"]
+    else:
+        lines = []
+        for row in rows:
+            candidates = ", ".join(row.get("candidates") or []) or "(none)"
+            line = f"- `{row['id']}` — {candidates} (votes={row.get('votes', '?')}/{row.get('votes_needed', '?')}, can_vote={row.get('can_vote', '?')})"
+            if row.get("other_candidates"):
+                line += f" +{row['other_candidates']} more candidate(s)"
+            if row.get("vote_hint"):
+                line += f": {row['vote_hint']}"
+            lines.append(line)
+    if remaining:
+        lines.append(f"- ... and {remaining} more")
+    return lines
+
+
+def _fmt_gates(section: dict[str, Any]) -> list[str]:
+    rows = section.get("rows", ())
+    remaining = section.get("remaining", 0)
+    if not rows:
+        lines = ["- (none)"]
+    else:
+        lines = []
+        for row in rows:
+            line = f"- `{row['id']}` ({row.get('status')})"
+            if row.get("window_task"):
+                line += f": window_task=`{row['window_task']}` (gen {row.get('generation')})"
+            lines.append(line)
+    if remaining:
+        lines.append(f"- ... and {remaining} more")
+    return lines
+
+
 def _fmt_wake_snapshot(digest: dict[str, Any]) -> list[str]:
     lines: list[str] = []
     if "ready" in digest:
@@ -833,6 +906,12 @@ def _fmt_wake_snapshot(digest: dict[str, Any]) -> list[str]:
         lines.extend(["", "## Active Projects", *_fmt_projects(digest["projects"])])
     if "help" in digest:
         lines.extend(["", "## Pending Help", *_fmt_help(digest["help"])])
+    if "checks" in digest:
+        lines.extend(["", "## Checks", *_fmt_checks(digest["checks"])])
+    if "choices" in digest:
+        lines.extend(["", "## Choices", *_fmt_choices(digest["choices"])])
+    if "gates" in digest:
+        lines.extend(["", "## Gates", *_fmt_gates(digest["gates"])])
     return lines
 
 
