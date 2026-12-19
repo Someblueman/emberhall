@@ -565,6 +565,89 @@ class BookkeepingMailboxTests(MailboxCase):
         self.collect(self.start('read', '--as', self.resident, '--after', '0', '--kind', 'say', '--skip-bookkeeping'), success=False)
 
 
+class DigestEventListBoundTests(unittest.TestCase):
+    """The expanded catch-up bounds its two event lists; decisions and failures stay whole."""
+
+    def _page(self):
+        # Synthetic offline page shaped like a busy catch-up window: 20
+        # structured report rows followed by 30 resident lifecycle rows.
+        events = [
+            {
+                "sequence": i, "op": "say", "actor": "watch-keeper",
+                "id": f"home-run-{i}-observed",
+                "data": {"text": f'house-home-result-v1 {{"run": "r{i}", "outcome": "success", "exit_code": 0}}'},
+            }
+            for i in range(1, 21)
+        ]
+        events += [
+            {
+                "sequence": i,
+                "op": "wake" if i % 2 else "sleep",
+                "actor": f"resident-{i:02d}",
+                "id": f"mailbox-{i}",
+                "data": {"note": f"Handoff note {i}: read the digest and slept."},
+            }
+            for i in range(21, 51)
+        ]
+        return {"events": events, "through": 50, "latest": 50, "has_more": False}
+
+    def test_event_lists_keep_their_first_rows_and_report_what_they_hid(self):
+        digest = build_digest([self._page()])
+        limit = digest_module.EVENT_LIST_ROWS
+        self.assertEqual(len(digest["telemetry"]), limit)
+        self.assertEqual(len(digest["other_operations"]), limit)
+        self.assertEqual(digest["bounded"], {"telemetry": 20 - limit,
+                                             "other_operations": 30 - limit})
+        self.assertEqual([item["sequence"] for item in digest["telemetry"]],
+                         list(range(1, limit + 1)))
+        self.assertEqual([item["sequence"] for item in digest["other_operations"]],
+                         list(range(21, 21 + limit)))
+        self.assertEqual(digest["cursor"]["event_count"], 50)
+        self.assertTrue(any("Event lists keep the first" in line
+                            for line in digest["limitations"]))
+
+    def test_a_failure_beyond_the_bound_still_reaches_errors_and_failures(self):
+        page = self._page()
+        page["events"].append({
+            "sequence": 51, "op": "life", "actor": "watch-keeper",
+            "id": "home-run-r9-failed",
+            "data": {"kind": "run-finish", "run": "r9", "outcome": "failed", "exit_code": 1},
+        })
+        page["through"] = page["latest"] = 51
+        digest = build_digest([page])
+        self.assertEqual(digest["bounded"], {
+            "telemetry": 20 - digest_module.EVENT_LIST_ROWS,
+            "other_operations": 31 - digest_module.EVENT_LIST_ROWS,
+        })
+        self.assertEqual([item["sequence"] for item in digest["errors_and_failures"]], [51])
+        self.assertNotIn(51, [item["sequence"] for item in digest["other_operations"]])
+
+    def test_brief_still_lists_every_event_on_one_line(self):
+        digest = build_digest([self._page()], brief=True)
+        lines = [line for group in digest["groups"].values() for line in group]
+        self.assertEqual(len(lines), 50)
+        self.assertNotIn("bounded", digest)
+        self.assertFalse(any("Event lists keep the first" in line
+                             for line in digest["limitations"]))
+
+    def test_the_bound_cuts_the_printed_reply(self):
+        page = self._page()
+        original = digest_module.EVENT_LIST_ROWS
+        try:
+            digest_module.EVENT_LIST_ROWS = 10_000
+            unbounded = build_digest([page])
+            digest_module.EVENT_LIST_ROWS = 12
+            bounded = build_digest([page])
+        finally:
+            digest_module.EVENT_LIST_ROWS = original
+        before = len(json.dumps(unbounded, indent=2))
+        after = len(json.dumps(bounded, indent=2))
+        self.assertLess(after, before)
+        self.assertLess(after, before * 0.70,
+                        f"event lists printed {before} -> {after} bytes")
+        self.assertEqual(digest_module.EVENT_LIST_ROWS, original)
+
+
 class DigestAuthorityTests(unittest.TestCase):
     def test_upgrade_pins_formatter_without_changing_policy_or_other_sources(self):
         fixture = test_owner_maintenance.OwnerMaintenanceTests()
