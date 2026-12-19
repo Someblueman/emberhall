@@ -252,7 +252,8 @@ def integration_inflight(record, private: Path) -> bool:
     from .mailbox_jobs import jobs
     return integration_busy(private) or ((private / "jobs").exists() and any(
         item["status"] in {"queued", "running"} and item["argv"]
-        and item["argv"][0] == "integrate" and "--inspect" not in item["argv"]
+        and item["argv"][0] == "integrate"
+        and not {"--inspect", "--finding"}.intersection(item["argv"])
         for item in jobs(record)))
 
 
@@ -680,7 +681,10 @@ def queue_review(record, private: Path) -> None:
             f"paths {named}. You are not its author. "
             f"First use integrate {run} --inspect via your fixed journal channel; "
             "use --inspect --path EXACT-CHANGED-PATH for bounded committed text. "
-            "Read the finished task artifacts and actual changed source before acceptance. "
+            "Check review_findings for advisory evidence from earlier reviewers. "
+            "Verify gaps, and make your own decision from the changed source and task evidence. "
+            f"If interrupted, save checked paths with integrate {run} --finding SUMMARY "
+            "--finding-for BASE:CONTRIBUTION --paths EXACT-CHANGED-PATH. "
             "Own no implementation paths for this review. Check correctness, task ownership, privacy, "
             "and relevant acceptance evidence. If acceptable and all changes are new Markdown task reports "
             f"in evidence/native-residents/, run integrate {run} --publish directly. The worker applies its "
