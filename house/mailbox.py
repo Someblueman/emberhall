@@ -1264,6 +1264,9 @@ def client_main(workspace: Path, resident: str, argv: list[str]) -> int:
                 print(f"Use --kind say:{ASSIGNMENT_PREFIX.rstrip()} or --kind say:{WAIT_PREFIX.rstrip()} for controller observations.")
                 print(f"Filtered pages scan up to {READ_SCAN_LIMIT} events and return up to --limit matches.")
                 print("Continue from through, even after an empty page. --kind excludes --tail and --full.")
+                print("Use --skip-bookkeeping to drop pure watch-keeper run chatter (never a failure); it excludes --kind, --tail and --full.")
+            if argv[0] == "digest":
+                print("Use --skip-bookkeeping to drop pure watch-keeper run chatter (never a failure).")
             if argv[0] in ACTIONS:
                 from .resident_actions import parser as action_parser
                 action_parser().parse_args(argv)
