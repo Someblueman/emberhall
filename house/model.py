@@ -386,4 +386,8 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
     state["receipts"][event["id"]] = seq
     if delivery_change:
         project_work.track_delivery_wait(state, event, waiting, queued, seq)
+    if activating_wait:
+        project_work.seed_task_activity(state, prior_events)
+    elif project_work.install_wait(state):
+        project_work.track_task_activity(state, event, seq, previous_project)
     return state

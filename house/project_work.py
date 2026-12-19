@@ -204,6 +204,32 @@ def house_piece_projects(state: dict, at: float | None = None) -> list[str]:
     return [key for key in shelf.house_projects(state) if key not in blocked]
 
 
+def task_wake_blockers(state: dict, at: float) -> tuple[set[str], set[str]]:
+    """Return projects blocked by recent unfinished tasks, and by leases or active runs."""
+    scoped = install_wait(state)
+    projects = state.get("shelf", {}).get("projects", {})
+    assigned, active = set(), set()
+    if scoped:
+        life = state.get("life", {})
+        requests = life.get("requests", {})
+        for run in life.get("runs", {}).values():
+            if run["status"] == "active":
+                assigned.update((run.get("task"), requests.get(run.get("help_request"), {}).get("task")))
+                active.add(run["resident"])
+    busy, protected = set(), set()
+    for task_id, task in state.get("tasks", {}).items():
+        key, status = task.get("project"), task["status"]
+        if not key or status == "withdrawn":
+            continue
+        if scoped and (task_id in assigned or (status == "claimed" and (
+                task["until"] > at or task.get("owner") in active))):
+            protected.add(key)
+        if status != "done" and (not scoped or at <
+                projects.get(key, {}).get("last_task_activity_at", at) + DELIVERY_WAIT_SECONDS):
+            busy.add(key)
+    return busy, protected
+
+
 def open_piece(state: dict, at: float) -> str | None:
     from .source_delivery import review_target
 
@@ -213,7 +239,8 @@ def open_piece(state: dict, at: float) -> str | None:
     tasks, life = state["tasks"], state.get("life", {})
     runs, requests = life.get("runs", {}), life.get("requests", {})
     waiting_for_delivery = install_wait(state)
-    busy = {task.get("project") for task in tasks.values() if task["status"] not in {"done", "withdrawn"}}
+    busy, protected = task_wake_blockers(state, at)
+    busy |= protected
     for run in runs.values():
         if run["status"] != "active":
             continue
@@ -313,15 +340,19 @@ def spinning_projects(state: dict) -> set[str]:
     return spinning
 
 
-def _integrated_run(event: dict, runs: dict, sequence: int) -> str | None:
-    """Recognize the journal notice emitted for a successful terminal receipt."""
+def _integration_notice_run(event: dict, runs: dict, sequence: int, *, review_activity: bool = False) -> str | None:
+    """Recognize journal notices emitted by the integration worker."""
     if event["op"] != "say" or not event["data"]["text"].startswith(INTEGRATION_NOTICE):
         return None
     try:
         receipt = json.loads(event["data"]["text"][len(INTEGRATION_NOTICE):])
     except (ValueError, RecursionError):
         return None
-    if not isinstance(receipt, dict) or receipt.get("status") != "integrated":
+    if not isinstance(receipt, dict):
+        return None
+    status = receipt.get("status")
+    if status != "integrated" and (not review_activity or status not in (
+            "reviewed", "rejected", "conflict", "tests-failed", "tests-timeout")):
         return None
     run_id = receipt.get("run")
     if not isinstance(run_id, str):
@@ -330,7 +361,7 @@ def _integrated_run(event: dict, runs: dict, sequence: int) -> str | None:
     if (not run or run["status"] != "completed" or run.get("ended_sequence", sequence) >= sequence
             or event["actor"] == run["resident"] or event["actor"] != receipt.get("actor")):
         return None
-    if type(receipt.get("test_exit")) is not int or receipt["test_exit"] != 0:
+    if status == "integrated" and (type(receipt.get("test_exit")) is not int or receipt["test_exit"] != 0):
         return None
     if not all(isinstance(receipt.get(key), str) and re.fullmatch(r"[0-9a-f]{40}", receipt[key])
                for key in ("base", "contribution")):
@@ -338,6 +369,10 @@ def _integrated_run(event: dict, runs: dict, sequence: int) -> str | None:
     # Ordinary integration appends a generated ID. Recovery uses a stable ID.
     # A scheduled resident quoting a receipt uses a run-prefixed mailbox ID.
     request = event["id"]
+    if review_activity and status == "rejected":
+        from .life import CONTROLLER
+        if event["actor"] == CONTROLLER and request in ("source-review-stale-" + run_id, "source-review-present-" + run_id):
+            return run_id
     if (request != "integrated-for-review-install:" + run_id and not
             re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", request)):
         return None
@@ -354,7 +389,7 @@ def _assigned_task(run: dict, requests: dict) -> str | None:
 def _integration_tasks(event: dict, sequence: int, life: dict, run_tasks: dict, integrated_runs: dict,
                        *, source_only: bool = False):
     runs = life.get("runs", {})
-    run = _integrated_run(event, runs, sequence)
+    run = _integration_notice_run(event, runs, sequence)
     if run is None or run in integrated_runs:
         return ()
     integrated_runs[run] = sequence
@@ -432,6 +467,82 @@ def seed_progress(state: dict, events) -> None:
 def _reset_progress(project: dict, at: float) -> None:
     project["last_progress_at"] = at
     project.pop("drop_votes", None)
+
+
+def _review_projects(state: dict, *items: dict) -> set[str]:
+    """Follow review tasks and their source runs to project task associations."""
+    tasks, life = state["tasks"], state.get("life", {})
+    linked = set()
+    for item in items:
+        task_id = item.get("task")
+        source = item.get("review_run") or item.get("review", {}).get("target") or tasks.get(task_id, {}).get("review_run")
+        if source is None:
+            continue
+        run = life["runs"][source]
+        linked.update((task_id, _assigned_task(run, life.get("requests", {}))))
+        linked.update(state.get("project_run_tasks", {}).get(source, {}))
+    return {tasks[key]["project"] for key in linked if "project" in tasks.get(key, {})}
+
+
+def _mark_task_activity(projects: dict, keys, at: float) -> None:
+    for key in keys:
+        if key in projects and projects[key]["status"] == "active":
+            project = projects[key]
+            project["last_task_activity_at"] = max(at, project.get("last_task_activity_at", at))
+
+
+def seed_task_activity(state: dict, events) -> None:
+    """Start the scoped clock from the recorded work, claims, and reviews."""
+    projects = state.get("shelf", {}).get("projects", {})
+    sequences = {key: project.get("last_work_sequence", project["started_sequence"])
+                 for key, project in projects.items() if project["status"] == "active"}
+    if not sequences:
+        return
+    for task in state["tasks"].values():
+        key = task.get("project")
+        if key in sequences:
+            sequences[key] = max(sequences[key], task.get("claim_sequence", 0))
+    for key, sequence in sequences.items():
+        _mark_task_activity(projects, (key,), events[sequence - 1]["at"])
+    life = state.get("life", {})
+    requests = life.get("requests", {})
+    for request in requests.values():
+        at = max(request["at"], request.get("resolved_at", 0), request.get("expired_at", 0))
+        _mark_task_activity(projects, _review_projects(state, request), at)
+    for run in life.get("runs", {}).values():
+        if run["mode"] == "review" or "review" in run:
+            review = run.get("review", {})
+            at = max(run["started_at"], run.get("ended_at", 0), review.get("decided_at", 0), review.get("expired_at", 0))
+            _mark_task_activity(projects, _review_projects(state, run, requests.get(run.get("help_request"), {})), at)
+
+
+def track_task_activity(state: dict, event: dict, sequence: int, previous_project: str | None) -> None:
+    op, data = event["op"], event["data"]
+    projects = state.get("shelf", {}).get("projects", {})
+    if not projects:
+        return
+    if op in {"task", "ready", "finish", "withdraw", "claim"}:
+        task = state["tasks"][data["task"]]
+        keys = {task.get("project"), previous_project} | _review_projects(state, task)
+    elif op == "life":
+        life, kind = state["life"], data["kind"]
+        if kind in {"help", "help-resolved"}:
+            keys = _review_projects(state, life["requests"][data["request"]])
+        elif kind in {"run-start", "run-finish", "review-decided", "review-expired", "review-finding"}:
+            run = life["runs"][data["reviewer_run"] if kind == "review-finding" else data["run"]]
+            request = life["requests"].get(run.get("help_request"), {})
+            keys = _review_projects(state, run, request, {"review_run": data.get("target")})
+        else:
+            return
+    elif op == "say":
+        source = _integration_notice_run(event, state.get("life", {}).get("runs", {}), sequence, review_activity=True)
+        if source is None:
+            return
+        keys = _review_projects(state, {"review_run": source})
+        keys.update(task.get("project") for task in state["tasks"].values() if task.get("review_run") == source)
+    else:
+        return
+    _mark_task_activity(projects, keys, event["at"])
 
 
 def track_progress(state: dict, event: dict, sequence: int) -> None:

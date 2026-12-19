@@ -534,12 +534,14 @@ def showing(state: dict) -> bool:
 
 
 def closing_projects(state: dict, at: float | None = None) -> dict[str, dict]:
-    """Active projects with every task done or an evidence-only streak."""
+    """Active projects with no blocking work or an evidence-only streak."""
     staged = project_work.staged_milestones(state)
     if not (showing(state) or staged):
         return {}
     projects = state.get("shelf", {}).get("projects", {})
-    finished: dict[str, list[bool]] = {}
+    at = state.get("at", 0) if at is None else at
+    busy, protected = project_work.task_wake_blockers(state, at)
+    with_tasks = set()
     for task in state.get("tasks", {}).values():
         key = task.get("project")
         if key and task["status"] != "withdrawn":
@@ -548,12 +550,12 @@ def closing_projects(state: dict, at: float | None = None) -> dict[str, dict]:
                 completed = projects.get(key, {}).get("completed")
                 if completed and task.get("finished_at", 0) <= completed[-1]["sequence"]:
                     continue
-            finished.setdefault(key, []).append(done)
+            with_tasks.add(key)
     spinning = project_work.spinning_projects(state) if staged else set()
     waiting = project_work.delivery_wait_projects(state, at) if project_work.install_wait(state) else set()
     return {key: project for key, project in projects.items()
-            if key not in waiting and project.get("status") == "active"
-            and (key in spinning or (finished.get(key) and all(finished[key])))}
+            if key not in waiting and key not in protected and project.get("status") == "active"
+            and (key in spinning or (key in with_tasks and key not in busy))}
 
 
 def closing_owner(state: dict, kind: str, at: float, allowed=lambda resident: True, *,
@@ -594,13 +596,16 @@ def closing_line(state: dict, resident: str, *, at: float | None = None) -> str:
     staged = project_work.staged_milestones(state)
     whole = project_work.whole_pieces(state)
     spinning = project_work.spinning_projects(state)
+    open_projects = ({task.get("project") for task in state["tasks"].values()
+                      if task["status"] not in {"done", "withdrawn"}} if project_work.install_wait(state) else set())
     for key, project in closing_projects(state, at).items():
         if project["owner"] != resident:
             continue
         title = state["shelf"]["ideas"].get(project["idea"], {}).get("title", key)
         house_repair = shelf_model.house_only(state) and shelf_model.slot(project) == "house"
         if staged or whole:
-            status = "HAS FOUR EVIDENCE-ONLY FINISHES" if key in spinning else "HAS NO OPEN TASK"
+            status = ("HAS FOUR EVIDENCE-ONLY FINISHES" if key in spinning else
+                      "HAS STALE OPEN TASKS" if key in open_projects else "HAS NO OPEN TASK")
             gallery = ("Show any public deliverable in the Gallery (site/projects.json). "
                        if shelf_model.slot(project) != "house" else "")
             build = "If build work remains, open one bounded piece. " if key not in spinning else ""
@@ -2202,32 +2207,6 @@ class Coordinator:
                 "reason": f"Bound task {task_id} was withdrawn after this help request and has no live lease."},
                 f"home-help-{key}-task-withdrawn")
         self.service_light_mailboxes()
-
-    def withdraw_rejected_project_reviews(self, state: dict) -> None:
-        """Close obsolete review tasks through the ordinary journal operation."""
-        from .source_delivery import review_result
-
-        if not (project_work.install_wait(state) and providers.housekeeping_changed(state)):
-            return
-        projects = state.get("shelf", {}).get("projects", {})
-        for key, task in state["tasks"].items():
-            if (task["status"] != "open" or "review_run" not in task
-                    or projects.get(task.get("project"), {}).get("status") != "active"):
-                continue
-            result = review_result(self.private, task["review_run"])
-            if not result or result["status"] != "rejected":
-                continue
-            try:
-                generation = task["generation"]
-                self.record.append("withdraw", CONTROLLER, {"task": key, "expect": generation,
-                                   "reason": "The source contribution has a terminal rejection receipt."},
-                                   f"home-rejected-review-{key}-{generation}")
-            except ValueError as error:
-                if str(error) not in {"only an open, unclaimed task can be withdrawn", "task generation changed",
-                                     "a resident was started for this task; withdraw it after that run ends",
-                                     "this task carries an open source review; the review must finish first",
-                                     "a room is being built under this task; close the room first"}:
-                    raise
 
     def recover_missing_review_copy(self) -> None:
         """Attempt at most one newly eligible recovery per housekeeping pass."""
@@ -4003,12 +3982,8 @@ class Coordinator:
             start = False    # residents already working carry on
         with service_trace.phase(self, "admission"):
             if start and not self.stopping:
-                if daughter is None:
-                    state = self.record.read_state()
-                    self.withdraw_rejected_project_reviews(state)
-                    remaining = staffing.capacity(state)["total_limit"]
-                else:
-                    remaining = daughter["concurrent_runs"]
+                remaining = (daughter["concurrent_runs"] if daughter is not None else
+                             staffing.capacity(self.record.read_state())["total_limit"])
                 skipped_reviews, skipped_helpers, tried_review_routes = set(), set(), {}
                 while remaining:
                     remaining -= 1

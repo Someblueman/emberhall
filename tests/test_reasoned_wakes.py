@@ -4,7 +4,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from house import home, life, mailbox, maintenance, project_work, providers, renovation, shelf, source_delivery, staffing, stay
+from house import home, integrate, life, mailbox, maintenance, project_work, providers, renovation, shelf, source_delivery, staffing, stay
 from house.files import workspace_path
 from house.home_work import git
 from house.model import apply_event
@@ -525,7 +525,7 @@ class ReasonedWakeTests(unittest.TestCase):
         self.assertEqual("resolved", state["life"]["requests"]["review-help"]["status"])
         self.assertEqual("measure", project_work.open_piece(state, state["at"]))
 
-    def test_terminal_rejection_retires_the_linked_review_task_for_both_wakes(self):
+    def test_inactive_terminal_review_tasks_stop_blocking_both_wakes_without_writes(self):
         self.offer_ideas()
         owner = self.stopped_resident("owner", agent="muse", model=providers.DEFAULTS["muse"])
         self.record.append("wake", owner, {})
@@ -533,23 +533,89 @@ class ReasonedWakeTests(unittest.TestCase):
         self.record.append("sleep", owner, {"through": self.record.read_state()["sequence"], "note": "Ready"})
         migrate(self.record, maintenance.HELPER_SCOPE)
         self.activate()
-        self.contribution("measure")
-        self.task("review", project="measure", ready=True, helper="review", review_run="source")
-        folder = self.coordinator.private / "source"
-        folder.mkdir()
-        (folder / "contribution.json").write_text(json.dumps({"commit": "b" * 40}))
-        source_delivery.close_review(self.record, self.coordinator.private, {"run": "source", "commit": "b" * 40},
-                                     "a" * 40, "Stale source")
-        self.assertEqual([], self.started())
-        self.assertEqual("open", self.record.read_state()["tasks"]["review"]["status"])
-
+        outcomes = ("rejected", "conflict", "tests-failed")
+        for outcome in outcomes:
+            self.stopped_resident(outcome)
+            self.task("review-" + outcome, project="measure", ready=True, helper="review", review_run=outcome)
+        before, prefix, _ = self.record.read()
+        cutoff = before["at"] + 6 * 3600
+        self.assertNotIn("last_task_activity_at", before["shelf"]["projects"]["measure"])
+        self.assertNotIn("measure", home.closing_projects(before, cutoff))
+        self.assertIsNone(project_work.open_piece(before, cutoff))
         self.upgrade(project_work.INSTALL_WAIT)
+        state, _, _, replayed = Record(self.record.root).read_with_replay_base(len(prefix))
+        self.assertEqual(before, replayed)
+        self.assertEqual(before["at"], state["shelf"]["projects"]["measure"]["last_task_activity_at"])
+
+        for index, outcome in enumerate(outcomes, 1):
+            reviewed_at = before["at"] + index * 600
+            with patch("house.record.time.time", return_value=reviewed_at):
+                folder = self.coordinator.private / outcome
+                folder.mkdir()
+                (folder / "contribution.json").write_text(json.dumps({"commit": "b" * 40}))
+                integrate.save_result(self.record, "alice", folder / "integration.json", {"run": outcome,
+                    "actor": "alice", "base": "a" * 40, "contribution": "b" * 40, "status": outcome})
+            state = Record(self.record.root).read_state()
+            self.assertEqual(reviewed_at, state["shelf"]["projects"]["measure"]["last_task_activity_at"])
+        cutoff = reviewed_at + 6 * 3600
+        self.assertNotIn("measure", home.closing_projects(state, cutoff - 1))
+        self.assertIsNone(project_work.open_piece(state, cutoff - 1))
+        self.assertIn("measure", home.closing_projects(state, cutoff))
+        self.assertEqual("measure", project_work.open_piece(state, cutoff))
+        self.assertEqual(state, self.record.read_state())
+
+        self.wall = cutoff
         run, = self.started()
         self.assertEqual("closing-owner", self.run_item(run)["wake_reason"])
+        prompt = (self.coordinator.private / run / "prompt.txt").read_text()
+        self.assertIn("HAS STALE OPEN TASKS", prompt)
         self.finish(run)
         state = Record(self.record.root).read_state()
-        self.assertEqual("withdrawn", state["tasks"]["review"]["status"])
-        self.assertEqual("measure", project_work.open_piece(state, state["at"]))
+        self.assertTrue(all(state["tasks"]["review-" + outcome]["status"] == "open" for outcome in outcomes))
+
+    def test_project_task_clock_tracks_claims_readiness_finishes_withdrawals_and_review(self):
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        migrate(self.record, maintenance.DELIVERY_SCOPE)
+        self.upgrade(project_work.INSTALL_WAIT)
+        self.contribution("measure")
+
+        def activity(op, **data):
+            at = self.record.read_state()["at"] + 60
+            with patch("house.record.time.time", return_value=at):
+                self.record.append(op, "alice", data)
+            project = self.record.read_state()["shelf"]["projects"]["measure"]
+            self.assertEqual(at, project["last_task_activity_at"], op)
+
+        activity("task", task="work", title="Work", description="Fixture", project="measure")
+        activity("ready", task="work", expect=0, ready=True)
+        activity("claim", task="work", expect=1, token="work", seconds=180)
+        proof = self.record.read_state()["tasks"]["source-proof"]
+        artifacts = self.record.read_event(proof["finished_at"])["data"]["artifacts"]
+        activity("finish", task="work", token="work", result="Fixture", artifacts=artifacts)
+        activity("task", task="obsolete", title="Obsolete", description="Fixture", project="measure")
+        activity("withdraw", task="obsolete", expect=0, reason="Fixture")
+        activity("life", kind="help", request="review", review_run="source", reason="Review fixture")
+
+    def test_live_lease_and_active_task_assignment_keep_an_inactive_project_busy(self):
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        self.activate()
+        self.upgrade(project_work.INSTALL_WAIT)
+        self.task("leased", project="measure")
+        claim = self.record.append("claim", "alice", {"task": "leased", "expect": 0, "token": "lease", "seconds": 7 * 3600})
+        self.task("assigned", project="measure", ready=True)
+        self.record.append("life", life.CONTROLLER, start_data("builder", task="assigned", task_generation=0, backlog=True))
+        state = self.record.read_state()
+        lease_end = self.record.read_event(claim["sequence"])["at"] + 7 * 3600
+        self.assertNotIn("measure", home.closing_projects(state, lease_end))
+        self.assertIsNone(project_work.open_piece(state, lease_end))
+        self.stop_fixture("builder")
+        state = Record(self.record.root).read_state()
+        self.assertNotIn("measure", home.closing_projects(state, lease_end - 1))
+        self.assertIsNone(project_work.open_piece(state, lease_end - 1))
+        self.assertIn("measure", home.closing_projects(state, lease_end))
+        self.assertEqual("measure", project_work.open_piece(state, lease_end))
 
     def test_withdrawing_standalone_review_resets_source_project_retries(self):
         self.offer_ideas()
