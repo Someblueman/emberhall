@@ -4158,6 +4158,8 @@ class Coordinator:
                 service_trace.call(self, "housekeeping", housekeeping.sweep, self.record, self.private,
                                    apply=True, limit=40, active_runtime=self.runtime,
                                    dispatch_records=self.start_record_sweep)
+                # The sweep has released its locks before recovery starts.
+                self.service_light_mailboxes(poll_workers=False)
                 service_trace.call(self, "contribution-recovery", self.recover_missing_review_copy)
             except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
                 write_private(self.private / "housekeeping-error.json",
