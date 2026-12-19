@@ -37,6 +37,8 @@ def house_piece_projects(state: dict) -> list[str]:
 
 
 def open_piece(state: dict, at: float) -> str | None:
+    from .source_delivery import review_target
+
     projects = house_piece_projects(state)
     if not projects:
         return None
@@ -47,10 +49,13 @@ def open_piece(state: dict, at: float) -> str | None:
         if run["status"] != "active":
             continue
         request = requests.get(run.get("help_request"), {})
-        task = run.get("task") or request.get("task") or runs.get(request.get("review_run"), {}).get("task")
+        task = run.get("task") or request.get("task")
         busy.update((tasks.get(task, {}).get("project"), run.get("planning_project"), run.get("wake_project")))
+        source = run.get("review", {}).get("target") or review_target(request, tasks) or review_target(run, tasks)
+        if source is not None:
+            busy.update(help_projects(state, {"review_run": source}, at, help_id=None))
     for key in projects:
-        if key in busy:
+        if key in busy or active_project(state, key, at) is None:
             continue
         attempt = state.get("open_piece_wakes", {}).get(key)
         if attempt is None or at - runs.get(attempt, {}).get("ended_at", 0) >= OPEN_PIECE_RETRY_SECONDS:
@@ -82,8 +87,11 @@ def track_reasoned_wakes(state: dict, event: dict, *, previous_project: str | No
         if (event["id"] != f"home-{run_id}-assignment" or not run or run["status"] != "active"
                 or reason not in ("open-piece", "closing-owner", "scout", "choice-vote", "choice-open", "council")):
             return
+        known_project = isinstance(project, str) and project in whole.get("projects", {})
+        if reason == "open-piece" and not known_project:
+            return
         run["wake_reason"] = reason
-        if isinstance(project, str) and project in whole.get("projects", {}):
+        if known_project:
             run["wake_project"] = project
             if reason == "open-piece":
                 state.setdefault("open_piece_wakes", {})[project] = run_id
@@ -106,10 +114,7 @@ def track_reasoned_wakes(state: dict, event: dict, *, previous_project: str | No
         if idea is not None:
             projects.update(key for key in attempts if whole["projects"][key].get("idea") == idea)
     for project in projects & attempts.keys():
-        run = runs[attempts[project]]
-        if (run["status"] == "completed" or whole["projects"][project]["status"] != "active"
-                or (op == "task" and event["actor"] == run["resident"])):
-            del attempts[project]
+        del attempts[project]  # The run still reserves its wake_project until it finishes.
 
 
 def changes_source(paths) -> bool:
@@ -460,7 +465,7 @@ def help_available(state: dict, request: dict, at: float, *, help_id: str) -> bo
     return available(state, request["task"], at, help_id=help_id)
 
 
-def help_projects(state: dict, request: dict, at: float, *, help_id: str) -> set[str]:
+def help_projects(state: dict, request: dict, at: float, *, help_id: str | None) -> set[str]:
     """Follow typed task/run receipts only; prose and source paths are not links."""
     tasks = state["tasks"]
     linked = set()

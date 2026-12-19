@@ -89,6 +89,8 @@ no longer affects admissions. During House Time with House Work That Matters,
 an empty ordinary place can stay empty. Tasks, help, reviews, Explorer rounds,
 and project planning use their declared demand first. Council turns, eligible
 voters, and choice opening can wake residents without waiting for a scout.
+An explicit helper request can use the named helper route even when fewer
+than two ordinary residents are active. The staffing caps still apply.
 
 An unassigned improve wake needs a closing decision, an open project piece, or
 a scout. A closing decision uses the owner's existing three-hour unchanged

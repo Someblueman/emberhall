@@ -335,7 +335,8 @@ names one active house project with no unfinished task or run assigned to it.
 A project waiting on an open need or spinning on evidence-only finishes takes
 no new pieces. If the resident returns without opening a task for that project,
 another `open-piece` wake waits for a task, finish, need, or shelf change for
-that project, or for two hours from the run's finish. The controller's assignment
+that project, or for two hours from the run's finish. A change during the wake
+clears the retry delay as soon as that wake ends. The controller's assignment
 observation and the journal preserve this retry across restarts. An owner can
 still wake for a closing decision on its own retry clock. Choice opening and
 eligible voters use the shelf guidance in their wake.

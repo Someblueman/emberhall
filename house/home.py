@@ -3018,7 +3018,9 @@ class Coordinator:
                 clean = True
             # A lost targeted admission race (concurrent assignment, now-active/awake/claimed
             # or cooling-down target, or forged payload) is a clean non-start with no room leak.
-            if ("target_resident" in request or planning_project is not None) and message in {"help already taken",
+            returning_for_vote = reasoned and ballot_work.enabled(state) and "ballot_choice" in bound_task
+            if ("target_resident" in request or planning_project is not None or returning_for_vote
+                    or (wake is not None and wake.resident is not None)) and message in {"help already taken",
                     "targeted admission resident mismatch", "targeted admission route mismatch",
                     "targeted resident is not eligible",
                     "run resident already exists and is not eligible to return",
@@ -3978,6 +3980,16 @@ class Coordinator:
                         continue
                     if limits["regular"] >= limits["regular_limit"]:
                         break
+                    from . import ballot_work
+                    if reasoned_house and ballot_work.enabled(state):
+                        tasks = state["tasks"]
+                        blocked = {key for key in demand["uncovered_task_ids"] if "ballot_choice" in tasks[key]
+                                   and choose_provider(state, at, ballot_task=tasks[key]) is None}
+                        if blocked:
+                            demand["ready_tasks"] = [key for key in demand["ready_tasks"] if key not in blocked]
+                            demand["uncovered_task_ids"] = [key for key in demand["uncovered_task_ids"]
+                                                            if key not in blocked]
+                            demand["uncovered_tasks"] = len(demand["uncovered_task_ids"])
                     pending = [(key, state["life"]["requests"][key]) for key in demand["pending_help"]
                                if not staffing.helper(state["life"]["requests"][key]) or
                                (not provider_available(state, "codex", at) and
@@ -4000,7 +4012,6 @@ class Coordinator:
                             wake = self.reasoned_wake(state, at, allow_improve=False)
                         if wake is None:
                             break
-                    from . import ballot_work
                     candidates = (demand["uncovered_task_ids"] if ballot_work.enabled(state) and
                                   any("ballot_choice" in state["tasks"][k] for k in demand["ready_tasks"])
                                   else demand["ready_tasks"])

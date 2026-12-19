@@ -117,6 +117,11 @@ def validate_help(state: dict, request: dict) -> None:
                 "helper help requires an eligible task or independent source review")
 
 
+def early_helper_help(state: dict) -> bool:
+    from . import project_work, shelf
+    return project_work.reasoned_wakes(state) and shelf.house_only(state) and shelf.house_work_matters(state)
+
+
 def validate_admission(state: dict, data: dict, at: float) -> None:
     """Called inside the journal writer before any reservation is published."""
     from . import project_work
@@ -134,7 +139,8 @@ def validate_admission(state: dict, data: dict, at: float) -> None:
                 "resident capacity reached" if enabled(state) else "three residents are already home")
         return
     require(enabled(state), "helper staffing requires activation migration")
-    require(c["regular"] >= 2 and c["helpers"] < c["helper_limit"] and c["total"] < c["total_limit"],
+    require((c["regular"] >= 2 or (helper(request) and early_helper_help(state)))
+            and c["helpers"] < c["helper_limit"] and c["total"] < c["total_limit"],
             "helper capacity changed")
     require("explore_generation" not in data, "helper cannot explore")
     if help_id is not None:
@@ -174,7 +180,8 @@ def select(state: dict, at: float, demand: dict, *, skip_unavailable: bool = Fal
     from . import ballot_work, project_work
     from .life import model_available, provider_available, return_eligible
     c = capacity(state)
-    if (not enabled(state) or c["regular"] < 2 or c["helpers"] >= c["helper_limit"]
+    explicit_only = c["regular"] < 2
+    if (not enabled(state) or (explicit_only and not early_helper_help(state)) or c["helpers"] >= c["helper_limit"]
             or c["total"] >= c["total_limit"] or not provider_available(state, "codex", at)
             or not codex_room(state)):
         return None
@@ -200,7 +207,12 @@ def select(state: dict, at: float, demand: dict, *, skip_unavailable: bool = Fal
         return models
 
     pending_demand = demand["pending_help"]
-    if skip_unavailable:
+    if explicit_only:
+        # A named helper can take its request without waiting for unrelated ordinary runs.
+        ready = candidates = []
+        pending = pending_demand = [key for key in pending if helper(requests[key])
+                                    and eligible_models(requests[key].get("task"), requests[key])]
+    elif skip_unavailable:
         # The caller has already limited demand to project work. Rank only tasks and requests
         # that a helper can actually take, without substituting a model for an explicit request.
         ready = [key for key in ready if eligible_models(key, {})]
