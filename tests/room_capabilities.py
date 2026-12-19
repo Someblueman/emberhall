@@ -9,7 +9,7 @@ def host_integration_limit():
     commands = (
         ("ps", "-axo", "pid=,pgid=,stat="),
         ("/usr/bin/sandbox-exec", "-p",
-         "(version 1)(allow default)(deny network*)", "/bin/true"),
+         "(version 1)(allow default)(deny network*)", "/usr/bin/true"),
     )
     reasons = []
     for command in commands:
