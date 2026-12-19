@@ -29,6 +29,8 @@ def parser():
             mode.add_argument("--inspect", action="store_true")
             mode.add_argument("--export-patch", action="store_true")
             mode.add_argument("--reject")
+            mode.add_argument("--finding", metavar="SUMMARY")
+            command.add_argument("--finding-for", metavar="BASE:CONTRIBUTION")
             command.add_argument("--verification-trial", action="store_true",
                                  help="seal or spot-check an exact verification receipt")
             command.add_argument("--repeat-verification", action="store_true",
@@ -81,6 +83,15 @@ def parse(argv: list[str], resident: str):
     args = parser().parse_args(argv)
     if args.actor != resident:
         raise ValueError("this action belongs to another resident")
+    if args.command == "integrate":
+        if args.finding is not None:
+            if (args.finding_for is None or not args.paths or args.verification_trial
+                    or args.repeat_verification or args.bundle or args.file_contents or args.preview
+                    or any(value is not None for value in
+                           (args.path, args.diff_after, args.content_after, args.offset))):
+                raise ValueError("--finding requires --finding-for BASE:CONTRIBUTION and --paths only")
+        elif args.finding_for is not None:
+            raise ValueError("--finding-for requires --finding")
     if (args.command == "integrate" and args.verification_trial
             and (args.inspect or args.export_patch or args.reject is not None)):
         raise ValueError("--verification-trial requires a testing review or publish")
@@ -122,6 +133,15 @@ def known_result(record: Record, resident: str, run: str, argv: list[str], reque
                 and "review_install" in receipt):
             return receipt
     if sequence is not None and event is not None and event["actor"] == resident:
+        if args.command == "integrate" and args.finding is not None:
+            from .review_handoff import KIND
+
+            data = event["data"]
+            if (event["op"] != "life" or data.get("kind") != KIND
+                    or data.get("target") != args.target or data.get("reviewer_run") != run
+                    or f"{data.get('base')}:{data.get('contribution')}" != args.finding_for
+                    or data.get("paths") != args.paths or data.get("summary") != args.finding.strip()):
+                raise ValueError("request id reused with different content")
         return {"request": key, "sequence": sequence, "replayed": True}
     if args.command == "runtime-refresh":
         from .runtime import selected
@@ -181,6 +201,11 @@ def execute(record: Record, workspace: Path, resident: str, run: str, argv: list
 
         return complete(record, args.task, resident, args.token, requestid)
     if args.command == "integrate":
+        if args.finding is not None:
+            from .review_handoff import record_finding
+
+            return record_finding(record, args.target, resident, run, args.finding_for,
+                                  args.paths, args.finding, requestid)
         from .source_delivery import active_reviewers
         reviewer = active_reviewers(state).get(args.target)
         if reviewer is not None and reviewer != resident:

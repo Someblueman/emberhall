@@ -58,10 +58,11 @@ JOURNAL_EXCLUDED_FIELDS = frozenset({"candidate", "diagnostics", "review_install
 
 
 def source(record: Record, run: str, actor: str, *, admitted: bool = False,
-           allow_absent_workspace: bool = False):
+           allow_absent_workspace: bool = False, state: dict | None = None):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", run):
         raise ValueError("invalid run ID")
-    state = record.read_state()
+    if state is None:
+        state = record.read_state()
     item = state.get("life", {}).get("runs", {}).get(run)
     if not item or item["status"] != "completed":
         raise ValueError("contribution requires a stopped resident")
@@ -363,13 +364,13 @@ def inspect_contribution(
     if content_offset is not None and path is None:
         raise ValueError("content continuation requires an exact changed path")
     from .source_delivery import review_result
+    state = record.read_state()
     decided = None
     if re.fullmatch(r"[A-Za-z0-9_-]{1,100}", run):
         decided = review_result(record.common / "house-home", run)
     if decided:
         outcome = {"status": decided["status"], "candidate_head": decided.get("candidate_head")}
         if decided["status"] == "tests-failed":
-            state = record.read_state()
             resident = state["residents"].get(actor, {})
             item = state["life"]["runs"].get(run, {})
             if resident.get("awake") and item.get("status") == "completed":
@@ -380,7 +381,7 @@ def inspect_contribution(
                     if key in diagnostics
                 }
     try:
-        workspace, report = source(record, run, actor)
+        workspace, report = source(record, run, actor, state=state)
     except (OSError, ValueError):
         if decided:
             return {"run": run, "contribution": decided.get("contribution"),
@@ -397,6 +398,12 @@ def inspect_contribution(
         result["recovered_at"] = report["recovered_at"]
     if decided:
         result["outcome"] = outcome
+    elif not bundle and path is None and diff_after is None and not preview:
+        from .review_handoff import matching
+
+        findings = matching(state, run, actor, report, paths)
+        if findings:
+            result["review_findings"] = findings
     if preview:
         result["preview"] = conflict_preview(record.root, workspace, report)
     if bundle:

@@ -389,6 +389,10 @@ def apply(state, event):
     if kind in {"room-plan", "room-open", "room-repurpose", "room-close"}:
         from .building import apply as build
         build(state, event)
+    elif kind == "review-finding":
+        from .review_handoff import apply as apply_finding
+
+        apply_finding(state, event)
     elif kind == "identity":
         fields(data, {"kind", "agent", "model"})
         from .providers import validate_model
