@@ -225,6 +225,7 @@ class WholePieceStayTests(unittest.TestCase):
             project_work.STAGED_MILESTONES: {},
             project_work.INSTALL_WAIT: {}, project_work.WHOLE_PIECES: {}})
         self.state["shelf"]["projects"]["skein"].update(slot="house", deadline=20_000)
+        self.state["at"] = 10_600  # live state always carries the last event time
         self.run = self.state["life"]["runs"]["run1"]
         self.run.update(mode="work", wake_reason="open-piece", wake_project="skein")
 
@@ -266,7 +267,7 @@ class WholePieceStayTests(unittest.TestCase):
         self.state["tasks"]["earlier"] = {"status": "done", "project": "skein", "owner": "past", "finished_at": 7}
         self.state["life"]["runs"]["source"] = {"status": "completed", "mode": "work", "resident": "past",
             "task": "earlier", "started_sequence": 2, "ended_sequence": 8}
-        self.state["life"]["requests"] = {"review": {"status": "pending", "review_run": "source"}}
+        self.state["life"]["requests"] = {"review": {"status": "pending", "review_run": "source", "at": 10_500}}
         self.assertIsNone(self.answer(self.state, events))
         self.state["life"]["requests"].clear()
         for change in ({"slot": "small"}, {"status": "done"}, {"deadline": 1}):
