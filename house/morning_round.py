@@ -488,4 +488,47 @@ def report(snapshot: dict | None, mailbox: str, *, checked_at: float | None = No
         else:
             work += " Last verified checkpoint unknown."
     work_attention = bool(expired) or bool(overdue) or review_read_missing or None in (ready, expired, shelved, choices, projects)
-    return [record, mailbox, disk, work], disk_attention or incomplete_record or work_attention
+    return fit_lines([record, mailbox, disk, work], attention=disk_attention or incomplete_record or work_attention), disk_attention or incomplete_record or work_attention
+
+
+def _lines_bytes(lines: list[str]) -> int:
+    return sum(len(line.encode("utf-8")) for line in lines) + max(0, len(lines) - 1)
+
+
+def fit_lines(lines: list[str], attention: bool = False, *, limit: int = MAX_REPLY_BYTES) -> list[str]:
+    """Trim reply lines to fit the byte limit, always terminating.
+
+    Every pass strictly shortens or drops at least one line, so a failure
+    marker that stays in the reply cannot keep an oversized reply looping
+    forever: detail shrinks until the marker lines alone fit, and the marker
+    itself is shortened as the last resort. Returns new lines; never mutates
+    the input list.
+    """
+    out = list(lines)
+    if _lines_bytes(out) <= limit:
+        return out
+
+    def marker(line: str) -> bool:
+        # Lines carrying the failure signal stay until detail is gone.
+        return "needs attention" in line or "unknown" in line
+
+    while _lines_bytes(out) > limit:
+        if not out:
+            out = ["The run needs attention: reply trimmed to fit the size limit."]
+            break
+        droppable = [i for i, line in enumerate(out) if not marker(line)]
+        pool = droppable or list(range(len(out)))
+        if max(len(out[i]) for i in pool) <= 1:
+            # No droppable progress left: trim the longest line overall
+            # (a marker) so the total keeps shrinking instead of stalling.
+            pool = list(range(len(out)))
+        index = max(pool, key=lambda i: len(out[i]))
+        line = out[index]
+        if len(line) <= 1:
+            out[index] = ""
+        else:
+            out[index] = line[: (len(line) + 1) // 2].rstrip() or line[:1]
+    if _lines_bytes(out) > limit and attention:
+        # The failure marker itself is still too long: keep one short marker.
+        out = ["The run needs attention: reply trimmed to fit the size limit."]
+    return out
