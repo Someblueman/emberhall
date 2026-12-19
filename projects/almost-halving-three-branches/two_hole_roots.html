@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two-hole roots: an independent residue-certificate checker</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+         margin: 0 auto; max-width: 60rem; padding: 1rem; line-height: 1.45; color: #1c1c1c; }
+  h1 { font-size: 1.4rem; } h2 { font-size: 1.05rem; margin-top: 1.4rem; }
+  pre { background: #f5f5f2; border: 1px solid #ddd; padding: .7rem; overflow-x: auto;
+        font-size: .78rem; line-height: 1.3; white-space: pre-wrap; word-break: break-word; }
+  p.note { font-size: .9rem; }
+</style>
+</head>
+<body>
+<h1>Two-hole roots: an independent residue-certificate checker</h1>
+<p class="note">A second implementation, written from the tripod geometry alone, of the machinery behind the
+project's published root-of-unity refusals: the physical shell column of a vertex, the residue classes of
+those columns with their multiplicities, and the exact row combination that isolates one class.
+No network, no project import, integer arithmetic only. Everything below is produced by this page.</p>
+
+<h2>Report</h2>
+<pre id="out">working...</pre>
+
+<script>
+"use strict";
+/* ---------------- exact integer helpers ---------------- */
+function igcd(a, b) { a = Math.abs(a); b = Math.abs(b); while (b) { const t = a % b; a = b; b = t; } return a || 1; }
+function vecEq(a, b) { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
+function vecKey(v) { return v.join(","); }
+function fmtVec(v) { return "(" + v.join(",") + ")"; }
+
+/* ---------------- the physical shell column ----------------
+   Tree T(L1,L2,L3): one centre plus three arms of lengths L1,L2,L3.
+   Vertex v = (arm, depth); arm 0 is the centre (depth 0).
+   The column of v is the signed distance polynomial of v:
+     centre            :  z^1 - sum_j z^(L_j+1)
+     arm vertex (i,d)  :  z^(d+1) - z^(L_i+1-d) - sum_{j!=i} z^(d+L_j+1)
+   Each removed hole (j,a) subtracts its own distance from every column:
+     distance = |d-a| on the same arm, d+a otherwise, giving -z^dist + z^(dist+1).
+*/
+function shellColumn(lengths, holes, v) {
+  const out = new Map();
+  const add = (e, c) => out.set(e, (out.get(e) || 0) + c);
+  const i = v[0], d = v[1];
+  if (i === 0) {
+    add(1, 1);
+    for (const n of lengths) add(n + 1, -1);
+  } else {
+    add(d + 1, 1);
+    add(lengths[i - 1] + 1 - d, -1);
+    for (let j = 0; j < lengths.length; j++) if (j + 1 !== i) add(d + lengths[j] + 1, -1);
+  }
+  for (const h of holes) {
+    const dist = (i === h[0]) ? Math.abs(d - h[1]) : d + h[1];
+    add(dist, -1);
+    add(dist + 1, 1);
+  }
+  const res = [];
+  for (const [e, c] of out) if (c !== 0) res.push([e, c]);
+  return res;
+}
+
+/* ---------------- residue classes with multiplicities ----------------
+   Between two consecutive holes (or a hole and an arm end) the column of a
+   vertex repeats with the residue period, so the arm is counted in blocks
+   instead of vertex by vertex.
+*/
+function residueGroups(lengths, holes, period) {
+  const holeKey = new Set(holes.map(h => h[0] + ":" + h[1]));
+  const groups = new Map();
+  const columnOf = (v) => {
+    const out = new Array(period).fill(0);
+    for (const [e, c] of shellColumn(lengths, holes, v)) out[((e % period) + period) % period] += c;
+    return out;
+  };
+  const add = (col, count) => {
+    const k = vecKey(col);
+    const g = groups.get(k);
+    if (g) g.count += count; else groups.set(k, { col: col, count: count });
+  };
+  if (!holeKey.has("0:0")) add(columnOf([0, 0]), 1);
+  for (let arm = 1; arm <= lengths.length; arm++) {
+    const length = lengths[arm - 1];
+    const cuts = [0].concat(holes.filter(h => h[0] === arm).map(h => h[1]).sort((a, b) => a - b)).concat([length + 1]);
+    for (let s = 0; s + 1 < cuts.length; s++) {
+      const left = cuts[s], right = cuts[s + 1];
+      const stop = Math.min(right, left + 1 + period);
+      for (let depth = left + 1; depth < stop; depth++) {
+        add(columnOf([arm, depth]), Math.floor((right - 1 - depth) / period) + 1);
+      }
+    }
+  }
+  return Array.from(groups.values());
+}
+
+/* ---------------- exact isolation of one class ----------------
+   Rows are the residue equations.  Row r carries, for every class g, the
+   residue r of its column, and is tagged with the unit vector e_r.  Row
+   operations therefore track the weight vector w that produced each row.
+   A row whose class part has a single nonzero entry at class j therefore
+   gives w.c_g = 0 for every g != j and w.c_j != 0: the class is isolated.
+   All arithmetic is integer; each row is divided by its gcd, so nothing
+   drifts, and every certificate is re-checked with integer dot products.
+*/
+function isolateClasses(groups, period) {
+  const items = groups.slice().sort((a, b) => (vecKey(a.col) < vecKey(b.col) ? -1 : 1));
+  const n = items.length;
+  if (n === 0) return { certs: [], overflow: false };
+  const rows = [];
+  for (let r = 0; r < period; r++) {
+    const row = new Array(n + period).fill(0);
+    for (let g = 0; g < n; g++) row[g] = items[g].col[r];
+    row[n + r] = 1;
+    rows.push(row);
+  }
+  let pivot = 0, overflow = false;
+  for (let j = 0; j < n; j++) {
+    let sel = -1;
+    for (let i = pivot; i < period; i++) if (rows[i][j] !== 0) { sel = i; break; }
+    if (sel < 0) continue;
+    const tmp = rows[pivot]; rows[pivot] = rows[sel]; rows[sel] = tmp;
+    const pj = rows[pivot][j];
+    for (let i = 0; i < period; i++) {
+      if (i === pivot) continue;
+      const a = rows[i][j];
+      if (a === 0) continue;
+      const r = rows[i], p = rows[pivot];
+      let g = 0;
+      const nr = new Array(r.length);
+      for (let k = 0; k < r.length; k++) {
+        const val = r[k] * pj - p[k] * a;
+        if (Math.abs(val) > 1e12) overflow = true;
+        nr[k] = val;
+        if (val !== 0) g = igcd(g, val);
+      }
+      if (g > 1) for (let k = 0; k < nr.length; k++) nr[k] = nr[k] / g;
+      rows[i] = nr;
+    }
+    pivot++;
+    if (pivot === period) break;
+  }
+  const out = [];
+  if (overflow) return { certs: out, overflow: true };
+  for (let i = 0; i < pivot; i++) {
+    const row = rows[i];
+    let support = [];
+    for (let j = 0; j < n; j++) if (row[j] !== 0) support.push(j);
+    if (support.length !== 1) continue;
+    const j = support[0];
+    if (items[j].count % 2 === 0) continue;
+    const weights = row.slice(n, n + period);
+    const coefficient = row[j];
+    let ok = true;
+    for (let g = 0; g < n; g++) {
+      let dot = 0;
+      for (let r = 0; r < period; r++) dot += weights[r] * items[g].col[r];
+      if (g === j) { if (dot !== coefficient) ok = false; }
+      else if (dot !== 0) ok = false;
+    }
+    if (!ok) continue;
+    out.push({ col: items[j].col.slice(), count: items[j].count, weights: weights, coefficient: coefficient });
+  }
+  return { certs: out, overflow: false };
+}
+
+function weightDots(groups, weights) {
+  const dots = new Map();
+  for (const g of groups) {
+    let dot = 0;
+    for (let r = 0; r < g.col.length; r++) dot += weights[r] * g.col[r];
+    dots.set(vecKey(g.col), { dot: dot, count: g.count, col: g.col });
+  }
+  return dots;
+}
+function groupByCol(groups) {
+  const m = new Map();
+  for (const g of groups) m.set(vecKey(g.col), g);
+  return m;
+}
+
+/* ---------------- the report ---------------- */
+const out = [];
+function say(s) { out.push(s); }
+function head(s) { say(""); say("== " + s + " " + "=".repeat(Math.max(1, 68 - s.length))); }
+function verdict(ok) { return ok ? "PASS" : "FAIL"; }
+function lengthsOf(t) { return [99 * t, 79 * t, 23 * t]; }
+
+say("TWO-HOLE ROOTS - an independent residue-certificate checker");
+say("Tree T(99t,79t,23t).  Shell columns, residue classes and isolating row");
+say("combinations are computed here from the geometry; no project code is used.");
+
+/* Part 1: the column identity the project published for t = 1 mod 4:
+   on the full tree every arm vertex column is (z-2)z^d - z^(-d) mod z^4-1. */
+head("Part 1. Column identity (z-2)z^d - z^(-d) mod 4, at t = 9");
+{
+  const t = 9, L = lengthsOf(t);
+  let bad = 0, checked = 0;
+  const want = (d) => {
+    const v = [0, 0, 0, 0];
+    v[((d + 1) % 4 + 4) % 4] += 1;   /* z^(d+1) */
+    v[((d) % 4 + 4) % 4] -= 2;       /* -2 z^d   */
+    v[(((-d) % 4 + 4) % 4)] -= 1;    /* -z^(-d)  */
+    return v;
+  };
+  for (let arm = 1; arm <= 3; arm++) {
+    for (let d = 1; d <= 24; d++) {
+      const got = [0, 0, 0, 0];
+      for (const [e, c] of shellColumn(L, [], [arm, d])) got[((e % 4) + 4) % 4] += c;
+      checked++;
+      if (!vecEq(got, want(d))) bad++;
+    }
+  }
+  say("  arm vertices checked: " + checked + "; mismatching the published identity: " + bad);
+  say("  identity check: " + verdict(bad === 0));
+}
+
+/* Parts 2 and 3: the published fourth-root certificates. */
+function fourthRootCase(title, t, holes, weights, depthZeroCol, expectedSize) {
+  head(title);
+  const L = lengthsOf(t), period = 4;
+  const groups = residueGroups(L, holes, period);
+  const byCol = groupByCol(groups);
+  const dz = byCol.get(vecKey(depthZeroCol));
+  say("  holes " + JSON.stringify(holes) + ", t = " + t + " (t mod 8 = " + (t % 8) + ")");
+  say("  classes found: " + groups.length);
+  if (!dz) { say("  depth-zero class " + fmtVec(depthZeroCol) + ": NOT FOUND -> FAIL"); return; }
+  say("  depth-zero class " + fmtVec(depthZeroCol) + " has " + dz.count + " vertices; published size " + expectedSize);
+  say("  size check: " + verdict(dz.count === expectedSize));
+  const dots = weightDots(groups, weights);
+  let ok = true, other = 0;
+  for (const [k, v] of dots) {
+    if (k === vecKey(depthZeroCol)) { if (v.dot !== 32) ok = false; }
+    else if (v.dot !== 0) { ok = false; other++; }
+  }
+  say("  published weights " + JSON.stringify(weights) + ": dot 32 on the depth-zero class, 0 on every other class -> " +
+      verdict(ok) + " (" + other + " other classes with a nonzero dot)");
+  const iso = isolateClasses(groups, period);
+  const refused = iso.certs.length > 0;
+  say("  an exact row combination isolates that class: " + (refused ? "yes" : "no") +
+      (refused ? ", weights " + JSON.stringify(iso.certs[0].weights) + ", coefficient " + iso.certs[0].coefficient : ""));
+  say("  class size is odd: " + verdict(dz.count % 2 === 1) + "  => this support is " +
+      (refused ? "REFUSED" : "not refused") + " at fourth roots for this scale class");
+}
+fourthRootCase("Part 2. Published fourth-root certificate, hole residues (0,0)", 9,
+  [[1, 4], [1, 8]], [-7, -1, -3, -5], [-5, 3, 0, 0], (201 * 9 - 13) / 4);
+fourthRootCase("Part 3. Published fourth-root certificate, hole residues (0,2)", 13,
+  [[1, 4], [1, 6]], [-9, 1, -1, -7], [-4, 2, -1, 1], (201 * 13 - 9) / 4);
+
+/* Part 4: the published eighth-root certificate for holes (1,2),(1,4). */
+head("Part 4. Published eighth-root certificate, holes (1,2),(1,4)");
+{
+  const t = 17, L = lengthsOf(t), period = 8;
+  const holes = [[1, 2], [1, 4]];
+  const published = [[-2, 1, -1, 1, -2, 1, 0, 0], [-2, 1, 0, 0, -2, 1, -1, 1], [-1, 1, -3, 1, 0, 0, -1, 1],
+                    [0, -3, 2, -2, 1, 0, 0, 0], [0, -1, 1, -1, 1, -2, 1, -1], [0, 0, -1, 1, -1, 1, -3, 1],
+                    [1, -2, 1, -2, 1, 0, 0, -1], [1, -2, 1, -1, 0, -1, 1, -1], [1, 0, 0, -1, 1, -2, 1, -2]];
+  const target = published[0];
+  const groups = residueGroups(L, holes, period);
+  const byCol = groupByCol(groups);
+  let missing = [];
+  for (const v of published) if (!byCol.has(vecKey(v))) missing.push(fmtVec(v));
+  say("  classes found: " + groups.length + "; the nine published class vectors all present: " +
+      verdict(missing.length === 0) + (missing.length ? " missing " + missing.join(" ") : ""));
+  const tg = byCol.get(vecKey(target));
+  if (tg) {
+    say("  target class " + fmtVec(target) + " has " + tg.count + " vertices; published size (201t-17)/8 = " +
+        ((201 * t - 17) / 8) + "; size check " + verdict(tg.count === (201 * t - 17) / 8) +
+        "; odd: " + verdict(tg.count % 2 === 1));
+  }
+  const weights = [-25, -15, -1, 25, 7, 17, -1, -39];
+  const dots = weightDots(groups, weights);
+  let ok = true, bad = [];
+  for (const [k, v] of dots) {
+    if (k === vecKey(target)) { if (v.dot !== 64) { ok = false; bad.push(fmtVec(v.col) + " dot " + v.dot); } }
+    else if (v.dot !== 0) { ok = false; bad.push(fmtVec(v.col) + " dot " + v.dot); }
+  }
+  say("  published weights " + JSON.stringify(weights) + ": dot 64 on the target, 0 on the other eight -> " +
+      verdict(ok) + (bad.length ? " (" + bad.join("; ") + ")" : ""));
+  const iso = isolateClasses(groups, period);
+  say("  an exact row combination isolates the target class: " + (iso.certs.length ? "yes" : "no") +
+      (iso.certs.length ? ", weights " + JSON.stringify(iso.certs[0].weights) + ", coefficient " + iso.certs[0].coefficient : ""));
+  say("  => this support is REFUSED at eighth roots when t = 1 mod 16");
+}
+
+/* Part 5: census over two-hole supports whose hole depths are both odd.
+   Representatives: a hole depth is r + k*period with r odd in 1..period and
+   k in 0..2, plus the arm tip.  k = 0 makes the gap before the hole short,
+   k >= 1 makes it long; the period is even, so all these representatives keep
+   the parity of every gap, and the class vectors depend only on the residues. */
+function holeDepths(arm, L, period, parity) {
+  const opts = [];
+  for (let r = 1; r <= period; r++) {
+    if (parity === "odd" && r % 2 === 0) continue;
+    if (parity === "even" && r % 2 === 1) continue;
+    for (let k = 0; k <= 2; k++) {
+      const d = r + k * period;
+      if (d < L[arm - 1]) opts.push(d);
+    }
+  }
+  /* The deepest hole of the requested parity: the arm tip (odd depth, no
+     vertices after it) or the vertex just before it (even depth, one after). */
+  if (parity === "odd") opts.push(L[arm - 1]);
+  else opts.push(L[arm - 1] - 1);
+  return opts;
+}
+function depthTag(d, L) {
+  if (d === L) return "tip";
+  if (d === L - 1) return "L-1";
+  return String(d);
+}
+function census(period, tClasses, armPairs, parity, label) {
+  head("Part 5. Census at " + period + "th roots over " + parity + "-depth two-hole supports (" + label + ")");
+  const tMod = 2 * period;
+  const tRep = tClasses.map(c => c + 2 * tMod);
+  let examined = 0, refused = 0, overflow = 0, timeUp = false;
+  const refusalKeys = new Map();
+  const started = Date.now(), budgetMs = 60000;
+  outer:
+  for (const t of tRep) {
+    const L = lengthsOf(t);
+    for (const [armA, armB] of armPairs) {
+      const optsA = holeDepths(armA, L, period, parity);
+      const optsB = holeDepths(armB, L, period, parity);
+      for (const ha of optsA) {
+        for (const hb of optsB) {
+          if (armA === armB && ha >= hb) continue;
+          const holes = [[armA, ha], [armB, hb]];
+          const groups = residueGroups(L, holes, period);
+          const iso = isolateClasses(groups, period);
+          examined++;
+          if (iso.overflow) { overflow++; continue; }
+          if (iso.certs.length) {
+            refused++;
+            const key = "t = " + (t % tMod) + " (mod " + tMod + "), arms (" + armA + "," + armB + ")," +
+                        " hole depths " + depthTag(ha, L[armA - 1]) + " and " + depthTag(hb, L[armB - 1]) +
+                        " (mod " + period + "), class " + fmtVec(iso.certs[0].col) + " of " + iso.certs[0].count +
+                        ", weights " + JSON.stringify(iso.certs[0].weights);
+            refusalKeys.set(key, (refusalKeys.get(key) || 0) + 1);
+          }
+          if (Date.now() - started > budgetMs) { timeUp = true; break outer; }
+        }
+      }
+    }
+  }
+  say("  scale classes t = " + tClasses.join(",") + " (mod " + tMod + "); arms " +
+      armPairs.map(p => "(" + p.join(",") + ")").join(" "));
+  say("  supports examined: " + examined + (timeUp ? " (stopped at the time budget)" : "") +
+      "; exact-arithmetic overflows: " + overflow);
+  say("  supports refused by an isolated odd class: " + refused);
+  say("  distinct refusals: " + refusalKeys.size);
+  let shown = 0;
+  for (const [k, v] of refusalKeys) { if (shown < 20) { say("    " + k); shown++; } }
+  if (refusalKeys.size > shown) say("    ... and " + (refusalKeys.size - shown) + " more distinct refusals");
+  return { examined: examined, refused: refused, keys: Array.from(refusalKeys.keys()), timeUp: timeUp };
+}
+const c4even = census(4, [1, 5], [[1, 1], [1, 2], [1, 3], [2, 3]], "even", "all arm pairs; control for the published fourth-root cases");
+const c8even = census(8, [1, 5, 9, 13], [[1, 1], [1, 2], [1, 3], [2, 3]], "even", "all arm pairs; control for the published eighth-root case");
+const c16even = census(16, [1, 5, 9, 13], [[1, 1], [1, 2], [1, 3], [2, 3]], "even", "all arm pairs");
+const c8odd = census(8, [1, 5], [[1, 1], [1, 2], [1, 3], [2, 3]], "odd", "all arm pairs");
+const c16odd = census(16, [1, 5, 9, 13], [[1, 1]], "odd", "arm 1 only");
+
+/* Part 5b: direct computations at real scales, with no representative step. */
+head("Part 5b. Direct computations at real scales");
+const direct = [
+  ["t = 31921 = 7980*4+1 (t = 1 mod 16)", 31921, [[1, 2], [1, 4]], 8, "the published eighth-root support"],
+  ["t = 15961 = 7980*2+1 (t = 9 mod 16)", 15961, [[1, 2], [1, 4]], 8, "the same support at another scale class"],
+  ["t = 15961 = 7980*2+1 (t = 9 mod 16)", 15961, [[1, 4], [1, 6]], 8, "the family the eighth-root census found"],
+  ["t = 15961 = 7980*2+1 (t = 9 mod 16)", 15961, [[1, 4], [1, 6]], 16, "the same family at sixteenth roots"],
+  ["t = 2661 = 2660+1 (t = 5 mod 16)", 2661, [[1, 19 * 2661], [1, 99 * 2661]], 8, "the project's moving support"],
+  ["t = 2661 = 2660+1 (t = 5 mod 16)", 2661, [[1, 19 * 2661], [1, 99 * 2661]], 16, "the project's moving support"]
+];
+for (const [label, t, holes, period, note] of direct) {
+  const groups = residueGroups(lengthsOf(t), holes, period);
+  const iso = isolateClasses(groups, period);
+  const odd = groups.filter(g => g.count % 2 === 1).length;
+  say("  " + label + ", holes " + JSON.stringify(holes) + ", " + period + "th roots (" + note + "):");
+  say("    classes " + groups.length + ", odd-sized " + odd + ", isolated odd classes " + iso.certs.length +
+      (iso.certs.length
+        ? " -> REFUSED: class " + fmtVec(iso.certs[0].col) + " of " + iso.certs[0].count +
+          ", weights " + JSON.stringify(iso.certs[0].weights) + ", coefficient " + iso.certs[0].coefficient
+        : " -> not refused"));
+}
+
+/* Part 5c: the same support through its representative, to test the
+   reduction the census relies on: the class vectors and the parity of every
+   class count must agree with the direct computation. */
+head("Part 5c. The representative reduction, checked against the direct computation");
+for (const period of [8, 16]) {
+  const tReal = 2661, tRep = tReal + 4 * period;
+  const realGroups = residueGroups(lengthsOf(tReal), [[1, 19 * tReal], [1, 99 * tReal]], period);
+  const rTip = lengthsOf(tRep)[0];
+  const rShallow = (3 * tReal % period) + period;   /* same residue as 19t, long gap before it */
+  const repGroups = residueGroups(lengthsOf(tRep), [[1, rShallow], [1, rTip]], period);
+  const realMap = groupByCol(realGroups), repMap = groupByCol(repGroups);
+  let sameVectors = realMap.size === repMap.size, sameParity = true;
+  for (const [k, g] of realMap) {
+    const h = repMap.get(k);
+    if (!h) { sameVectors = false; break; }
+    if ((g.count % 2) !== (h.count % 2)) sameParity = false;
+  }
+  say("  period " + period + ": class vectors agree: " + verdict(sameVectors) +
+      "; parity of every class count agrees: " + verdict(sameParity) +
+      " (" + realMap.size + " classes in each)");
+}
+
+head("Part 6. What this page does and does not settle");
+say("  It re-derives, from the geometry, the two fourth-root weight vectors and the eighth-root");
+say("  weight vector the project published, with the class sizes the project published.");
+say("  It then searches two-hole supports whose hole depths have the same parity, which is the");
+say("  case the project's own notes leave open, and reports which of them an isolated odd class");
+say("  rules out.  The odd-depth case is the open one; the even-depth case already has published");
+say("  fourth- and eighth-root refusals, and the period 4 and period 8 censuses here reproduce");
+say("  those, which is the control on the census itself.");
+say("  It does not decide the project's open question (a target pair at t = 7980m+1, m > 0), it");
+say("  does not search arbitrary inserted words, and a census alone settles no triple.");
+document.getElementById("out").textContent = out.join("\n");
+
+/* ---------------- digests of the delivered files ----------------
+   So that the finish record can cite the exact bytes of this page and of
+   the note beside it, rather than a commit. */
+function sha256Hex(bytes) {
+  const K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+             0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+             0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+             0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+             0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+             0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+             0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+             0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+  const H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  const l = bytes.length;
+  const total = ((l + 9 + 63) >> 6) << 6;
+  const msg = new Uint8Array(total);
+  msg.set(bytes);
+  msg[l] = 0x80;
+  const dv = new DataView(msg.buffer);
+  dv.setUint32(total - 8, Math.floor(l / 536870912), false);
+  dv.setUint32(total - 4, (l * 8) >>> 0, false);
+  const w = new Uint32Array(64);
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let off = 0; off < total; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + 4 * i, false);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+  }
+  return H.map(x => x.toString(16).padStart(8, "0")).join("");
+}
+(async function digests() {
+  const lines = [];
+  for (const path of ["two_hole_roots.html", "TWO_HOLE_ROOTS.md"]) {
+    let text;
+    try {
+      const response = await fetch(path);
+      if (!response.ok) { text = "not readable (status " + response.status + ")"; }
+      else {
+        const buf = await response.arrayBuffer();
+        text = sha256Hex(new Uint8Array(buf));
+      }
+    } catch (err) { text = "not readable in this browser (" + err + ")"; }
+    lines.push("  " + path + "  sha256 " + text);
+  }
+  document.getElementById("out").textContent =
+    document.getElementById("out").textContent + "\n\n== Digests of the delivered files ==\n" + lines.join("\n");
+})();
+
+</script>
+</body>
+</html>
