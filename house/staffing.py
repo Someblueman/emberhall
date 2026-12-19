@@ -117,9 +117,10 @@ def validate_help(state: dict, request: dict) -> None:
                 "helper help requires an eligible task or independent source review")
 
 
-def early_helper_help(state: dict) -> bool:
+def early_helper_help(state: dict, active_helpers: int) -> bool:
     from . import project_work, shelf
-    return project_work.reasoned_wakes(state) and shelf.house_only(state) and shelf.house_work_matters(state)
+    return (active_helpers == 0 and project_work.reasoned_wakes(state)
+            and shelf.house_only(state) and shelf.house_work_matters(state))
 
 
 def validate_admission(state: dict, data: dict, at: float) -> None:
@@ -139,7 +140,7 @@ def validate_admission(state: dict, data: dict, at: float) -> None:
                 "resident capacity reached" if enabled(state) else "three residents are already home")
         return
     require(enabled(state), "helper staffing requires activation migration")
-    require((c["regular"] >= 2 or (helper(request) and early_helper_help(state)))
+    require((c["regular"] >= 2 or (helper(request) and early_helper_help(state, c["helpers"])))
             and c["helpers"] < c["helper_limit"] and c["total"] < c["total_limit"],
             "helper capacity changed")
     require("explore_generation" not in data, "helper cannot explore")
@@ -181,7 +182,8 @@ def select(state: dict, at: float, demand: dict, *, skip_unavailable: bool = Fal
     from .life import model_available, provider_available, return_eligible
     c = capacity(state)
     explicit_only = c["regular"] < 2
-    if (not enabled(state) or (explicit_only and not early_helper_help(state)) or c["helpers"] >= c["helper_limit"]
+    if (not enabled(state) or (explicit_only and not early_helper_help(state, c["helpers"]))
+            or c["helpers"] >= c["helper_limit"]
             or c["total"] >= c["total_limit"] or not provider_available(state, "codex", at)
             or not codex_room(state)):
         return None

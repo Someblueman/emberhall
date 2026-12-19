@@ -3980,20 +3980,30 @@ class Coordinator:
                         continue
                     if limits["regular"] >= limits["regular_limit"]:
                         break
+                    pending = [(key, requests[key]) for key in demand["pending_help"]
+                               if not staffing.helper(requests[key]) or
+                               (not provider_available(state, "codex", at) and "target_resident" not in requests[key])]
                     from . import ballot_work
                     if reasoned_house and ballot_work.enabled(state):
                         tasks = state["tasks"]
-                        blocked = {key for key in demand["uncovered_task_ids"] if "ballot_choice" in tasks[key]
-                                   and choose_provider(state, at, ballot_task=tasks[key]) is None}
+
+                        def ballot_unavailable(task_id, request):
+                            task = tasks.get(task_id, {})
+                            if "ballot_choice" not in task:
+                                return False
+                            if "target_resident" in request:
+                                # Workload already checked eligibility and the exact route's quota.
+                                return request["agent"] == "codex" and not staffing.codex_room(state)
+                            return choose_provider(state, at, request.get("agent"), ballot_task=task) is None
+
+                        blocked = {key for key in demand["uncovered_task_ids"] if ballot_unavailable(key, {})}
                         if blocked:
                             demand["ready_tasks"] = [key for key in demand["ready_tasks"] if key not in blocked]
                             demand["uncovered_task_ids"] = [key for key in demand["uncovered_task_ids"]
                                                             if key not in blocked]
                             demand["uncovered_tasks"] = len(demand["uncovered_task_ids"])
-                    pending = [(key, state["life"]["requests"][key]) for key in demand["pending_help"]
-                               if not staffing.helper(state["life"]["requests"][key]) or
-                               (not provider_available(state, "codex", at) and
-                                "target_resident" not in state["life"]["requests"][key])]
+                        pending = [(key, request) for key, request in pending
+                                   if not ballot_unavailable(request.get("task"), request)]
                     # The places a waiting review adds are the review's (staffing.review_room): past the usual
                     # limit only the coordinator's own reviews start, oldest first, so building work cannot
                     # take them and a review that finds no reviewer holds only its own place.

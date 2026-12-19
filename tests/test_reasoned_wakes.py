@@ -275,6 +275,33 @@ class ReasonedWakeTests(unittest.TestCase):
         self.assertEqual(0, staffing.capacity(self.record.read_state())["regular"])
         self.finish(run)
 
+    def test_early_helper_leaves_room_for_a_second_ordinary_codex_run(self):
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        self.upgrade(staffing.LIGHT)
+        self.activate()
+        self.record.append("life", life.CONTROLLER, start_data("ordinary-one"))
+        model = staffing.HELPER_MODELS[0]
+        for key in ("first", "second"):
+            self.task(key, ready=True, helper="build")
+            self.record.append("life", "alice", {"kind": "help", "request": key, "reason": "Build fixture",
+                                                 "task": key, "agent": "codex", "model": model})
+        first, = self.started()
+        self.assertEqual("first", self.run_item(first)["help_request"])
+        state = self.record.read_state()
+        self.assertTrue(staffing.codex_room(state))
+        self.assertIsNone(staffing.select(state, state["at"], life.workload(state, state["at"])))
+        with self.assertRaisesRegex(ValueError, "helper capacity changed"):
+            self.record.append("life", life.CONTROLLER, start_data("early-second", model=model, help_request="second",
+                                                                   task="second", task_generation=0))
+        self.record.append("life", life.CONTROLLER, start_data("ordinary-two"))
+        resident = self.run_item(first)["resident"]
+        self.record.append("arrive", resident, {"name": "First helper"})
+        self.finish_task("first", resident, "source.txt")
+        self.finish(first)
+        second, = self.started()
+        self.assertEqual("second", self.run_item(second)["help_request"])
+        self.finish(second)
+
     def test_ready_task_help_and_review_take_available_places(self):
         self.offer_ideas()
         self.choice("measure", winner="timing")
@@ -396,6 +423,32 @@ class ReasonedWakeTests(unittest.TestCase):
         self.assertEqual("open", self.record.read_state()["tasks"]["comparison"]["status"])
         self.finish(work)
         self.finish(council)
+
+    def test_ballot_help_without_available_voter_does_not_block_other_admissions(self):
+        self.offer_ideas()
+        self.choice("measure")
+        self.stopped_resident("voter", agent="muse", model=providers.DEFAULTS["muse"])
+        self.activate()
+        self.activate_ballot_work()
+        self.upgrade(providers.COUNCIL_TURN)
+        self.record.append("life", life.CONTROLLER, {"kind": "budget", "agent": "muse", "until": self.wall + 900,
+                                                       "reason": "Fixture cooldown"})
+        self.task("comparison", ready=True, ballot_choice="measure")
+        self.record.append("life", "alice", {"kind": "help", "request": "ballot-help", "reason": "Compare ideas",
+                                             "task": "comparison"})
+        self.record.append("life", "alice", {"kind": "help", "request": "ordinary-help", "reason": "Help with fixture"})
+        self.task("build", ready=True)
+        state = self.record.read_state()
+        demand = life.workload(state, state["at"])
+        self.assertEqual(["ballot-help", "ordinary-help"], demand["pending_help"])
+        self.assertEqual(["build"], demand["uncovered_task_ids"])
+        help_run, work, council = self.started()
+        self.assertEqual("ordinary-help", self.run_item(help_run)["help_request"])
+        self.assertTrue(self.run_item(work)["backlog"])
+        self.assertEqual("council", self.run_item(council)["wake_reason"])
+        self.assertEqual("pending", self.record.read_state()["life"]["requests"]["ballot-help"]["status"])
+        for run in (help_run, work, council):
+            self.finish(run)
 
     def test_interactive_wake_before_voter_admission_is_a_clean_refusal(self):
         self.offer_ideas()
