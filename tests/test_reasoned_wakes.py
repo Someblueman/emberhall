@@ -1,0 +1,324 @@
+"""Reasoned admissions on disposable journals with inert native processes."""
+import time
+import unittest
+from unittest.mock import patch
+
+from house import home, life, maintenance, project_work, providers, shelf, staffing
+from house.home_work import git
+from house.record import Record
+from tests import test_efficiency, test_home, test_house_work
+from tests.test_helper_staffing import migrate
+from tests.test_open_research import PART
+from tests.test_project_work import projects, start_data
+from tests.test_wake_policy import approval as wake_approval
+
+
+class ReasonedWakeTests(unittest.TestCase):
+    upgrade = test_efficiency.EfficiencyTests.upgrade
+    finish_task = test_efficiency.EfficiencyTests.finish
+
+    def setUp(self):
+        self.fixture = test_home.HomeTests()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        self.record = projects(self.fixture)
+        root = self.record.root
+        (root / "source.txt").write_text("base\n")
+        git(root, "add", "source.txt")
+        git(root, "-c", "commit.gpgsign=false", "-c", "user.name=Test", "-c", "user.email=test@local",
+            "commit", "-m", "Initial source")
+        self.record.append("council-wake-authorize", "alice", wake_approval())
+        for scope in (maintenance.BACKLOG_SCOPE, maintenance.CONTINUITY_SCOPE, maintenance.PROJECT_WORK_SCOPE,
+                      maintenance.EXPLORER_SCOPE):
+            migrate(self.record, scope)
+        for scope in (maintenance.KEEP_MOVING_SCOPE, maintenance.COURSE_SCOPE, shelf.OPEN_RESEARCH,
+                      shelf.WORTH_BUILDING, shelf.WHO_ASKED, shelf.HIGHER, shelf.SHARED, shelf.LONE, shelf.MOMENTUM,
+                      shelf.HOUSE_WORK, shelf.HOUSE_SLOTS, shelf.HOUSE_REPAIRS,
+                      shelf.HOUSE_WORK_MATTERS, project_work.STAGED_MILESTONES, providers.HOUSEKEEPING):
+            self.upgrade(scope)
+        for resident, kind in (("bob", "codex"), ("carol", "muse"), ("dana", "opencode")):
+            self.record.append("life", resident, {"kind": "identity", "agent": kind, "model": providers.DEFAULTS[kind]})
+        self.now = time.monotonic()
+        self.wall = self.record.read_state()["at"]
+        self.clock = self.enterContext(patch.object(home, "time", wraps=time))
+        self.clock.monotonic.side_effect = lambda: self.now
+        self.clock.time.side_effect = lambda: max(self.wall, time.time())
+        self.enterContext(patch.object(home, "group_stopped", return_value=True))
+        self.coordinator = home.Coordinator(self.record, self.fixture.runtime)
+        self.addCleanup(self.coordinator.close)
+
+    def activate(self):
+        self.upgrade(project_work.REASONED_WAKES)
+        self.coordinator._empty_improve_runs = home.IMPROVE_BACKOFF_THRESHOLD
+        self.coordinator._last_improve_start = self.now
+
+    def shelf_event(self, kind, actor="alice", **data):
+        self.record.append("shelf", actor, {"kind": kind, **data})
+
+    def offer_ideas(self, *, keep_both=False):
+        self.shelf_event("explore-start", round="house-draft", token="draft", seconds=60,
+                         expect=self.record.read_state()["shelf"]["generation"])
+        self.shelf_event("explore-publish", round="house-draft", token="draft", ideas=[
+            test_house_work.house_idea(key) for key in ("timing", "testing")])
+        for key in (("timing", "testing") if keep_both else ("timing",)):
+            for resident in ("bob", "carol", "dana"):
+                self.shelf_event("idea-second", actor=resident, idea=key, verdict="keep",
+                                 finding=PART)
+        self.wall = self.record.read_state()["at"] + 6 * 3600
+        with patch("house.record.time.time", return_value=self.wall):
+            self.record.append("say", "alice", {"text": "The choice wait has elapsed."})
+
+    def choice(self, key, candidates=("timing",), owner="alice", winner=None):
+        self.shelf_event("choice-open", actor=owner, choice=key, slot="house", milestones={
+            item: {"milestone": f"Verify {item}"} for item in candidates})
+        if winner is not None:
+            for voter in ("bob", "carol", "dana"):
+                self.shelf_event("choice-vote", actor=voter, choice=key, idea=winner, reason="Useful fixture")
+
+    def task(self, key, actor="alice", **fields):
+        self.record.append("task", actor, {"task": key, "title": key, "description": "Bounded fixture", **fields})
+
+    def started(self):
+        return self.coordinator.tick(poll=False)["started"]
+
+    def run_item(self, run):
+        return self.record.read_state()["life"]["runs"][run]
+
+    def finish(self, run):
+        if running := self.coordinator.running.get(run):
+            running.process.wait(timeout=15)
+            self.assertIn(run, self.coordinator.reap())
+        self.assertEqual("completed", self.run_item(run)["status"])
+
+    def stopped_resident(self, run, **fields):
+        item = start_data(run) | fields
+        self.record.append("life", life.CONTROLLER, item)
+        self.record.append("arrive", item["resident"], {"name": run.title()})
+        self.record.append("sleep", item["resident"], {"through": self.record.read_state()["sequence"], "note": "Ready"})
+        self.record.append("life", life.CONTROLLER, {"kind": "run-finish", "run": run, "outcome": "success",
+                           "exit_code": 0, "usage": {}, "elapsed_seconds": 1})
+        return item["resident"]
+
+    def test_before_scope_starts_an_unassigned_improve_after_scope_leaves_place_empty(self):
+        run, = self.started()
+        self.assertEqual("improve", self.coordinator.focus_record()["focus"])
+        self.assertNotIn("wake_reason", self.run_item(run))
+        self.finish(run)
+        self.activate()
+        with patch.object(self.coordinator, "start", wraps=self.coordinator.start) as start:
+            self.assertEqual([], self.started())
+            start.assert_not_called()
+        self.assertIsNone(self.coordinator.start("codex"))
+
+    def test_scout_interval_in_flight_and_restart_delay(self):
+        self.activate()
+        self.now += home.SCOUT_INTERVAL_SECONDS - 1
+        self.assertEqual([], self.started())
+        self.now += 1
+        first, = self.started()
+        self.assertEqual("scout", self.run_item(first)["wake_reason"])
+        prompt = (self.coordinator.private / first / "prompt.txt").read_text()
+        self.assertIn("take one measured cost from the Steward's 9 December order", prompt)
+        self.now += home.SCOUT_INTERVAL_SECONDS
+        self.assertIsNone(self.coordinator.start("codex"))
+        self.finish(first)
+        second, = self.started()
+        self.finish(second)
+        self.now += home.SCOUT_INTERVAL_SECONDS - 1
+        self.assertEqual([], self.started())
+        self.now += 1
+        restarted = home.Coordinator(Record(self.record.root), self.fixture.runtime)
+        self.addCleanup(restarted.close)
+        self.assertEqual([], restarted.tick(poll=False)["started"])
+
+    def test_open_piece_is_project_specific_and_empty_retry_survives_replay(self):
+        self.offer_ideas(keep_both=True)
+        self.choice("measure", ("timing", "testing"), winner="timing")
+        self.choice("check", ("testing",), winner="testing")
+        self.activate()
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        first = self.coordinator.start("codex")
+        second = self.coordinator.start("codex")
+        self.assertEqual(("open-piece", "measure"), tuple(self.run_item(first)[k] for k in ("wake_reason", "wake_project")))
+        self.assertEqual("check", self.run_item(second)["wake_project"])
+        self.assertIsNone(self.coordinator.start("codex"))
+        prompt = (self.coordinator.private / second / "prompt.txt").read_text()
+        self.assertIn("check (", prompt)
+        self.assertIn("--project check --ready", prompt)
+        self.assertNotIn("--project measure --ready", prompt)
+        self.finish(first)
+        self.finish(second)
+        self.task("unrelated")
+        state = Record(self.record.root).read_state()
+        end = state["life"]["runs"][first]["ended_at"]
+        self.assertIsNone(project_work.open_piece(state, end + 2 * 3600 - 1))
+        self.assertEqual("measure", project_work.open_piece(state, end + 2 * 3600))
+
+    def test_project_events_release_its_retry_and_open_need_blocks_it(self):
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        self.activate()
+        run, = self.started()
+        self.finish(run)
+        self.assertEqual([], self.started())
+        self.shelf_event("need-raise", need="answer", need_kind="other", **{"for": "measure"}, ask="Decide",
+                         unlocks=PART, without=PART, tried=PART, cost="None")
+        self.assertEqual([], self.started())
+        self.shelf_event("need-withdraw", need="answer", reason="A local trial now suffices")
+        next_run, = self.started()
+        self.assertEqual("measure", self.run_item(next_run)["wake_project"])
+        resident = self.run_item(next_run)["resident"]
+        self.record.append("arrive", resident, {"name": "Builder"})
+        self.task("piece", actor=resident, project="measure")
+        state = self.record.read_state()
+        self.assertIsNone(project_work.open_piece(state, state["at"]))
+        self.record.append("withdraw", resident, {"task": "piece", "expect": 0, "reason": "Superseded before work"})
+        self.finish(next_run)
+        state = self.record.read_state()
+        self.assertEqual("measure", project_work.open_piece(state, state["at"]))
+
+    def test_ready_task_help_and_review_take_available_places(self):
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        self.activate()
+        self.task("build", project="measure", ready=True)
+        run, = self.started()
+        self.assertEqual("build", self.run_item(run)["task"])
+        self.assertNotIn("wake_reason", self.run_item(run))
+        self.finish(run)
+        self.finish_task("build", "alice", "source.txt")
+        self.record.append("life", "alice", {"kind": "help", "request": "help", "reason": "Help with fixture"})
+        help_run, = self.started()
+        self.assertEqual("help", self.run_item(help_run)["help_request"])
+        resident = self.run_item(help_run)["resident"]
+        self.record.append("arrive", resident, {"name": "Helper"})
+        self.record.append("sleep", resident, {"through": self.record.read_state()["sequence"], "note": "Done"})
+        self.finish(help_run)
+        self.enterContext(patch("house.source_delivery.enabled", return_value=True))
+        self.record.append("life", "alice", {"kind": "help", "request": "review", "review_run": run,
+                                             "reason": "Review the change"})
+        review, = self.started()
+        self.assertEqual("review", self.run_item(review)["help_request"])
+        self.assertEqual("review", self.run_item(review)["mode"])
+        self.finish(review)
+
+    def test_closing_owner_is_selected_on_its_route_without_waiting_for_scout(self):
+        self.offer_ideas()
+        owner = self.stopped_resident("owner", agent="muse", model=providers.DEFAULTS["muse"])
+        self.record.append("wake", owner, {})
+        self.choice("measure", owner=owner, winner="timing")
+        self.record.append("sleep", owner, {"through": self.record.read_state()["sequence"], "note": "Ready"})
+        self.task("proof", project="measure")
+        self.finish_task("proof", "alice", "source.txt")
+        self.activate()
+        run, = self.started()
+        item = self.run_item(run)
+        self.assertEqual(("closing-owner", owner, "muse"), (item["wake_reason"], item["resident"], item["agent"]))
+        prompt = (self.coordinator.private / run / "prompt.txt").read_text()
+        self.assertIn("YOUR PROJECT measure", prompt)
+        self.record.append("wake", owner, {})
+        self.record.append("sleep", owner, {"through": self.record.read_state()["sequence"], "note": "Decision pending"})
+        self.finish(run)
+        state = self.record.read_state()
+        self.assertIsNone(home.closing_owner(state, "muse", item["started_at"] + 3 * 3600 - 1))
+        self.assertEqual(owner, home.closing_owner(state, "muse", item["started_at"] + 3 * 3600))
+
+    def test_research_and_council_can_start_with_scout_asleep(self):
+        self.activate()
+        self.upgrade(shelf.FLOW)
+        self.upgrade(shelf.HOUSE_RESEARCH)
+        self.shelf_event("research-permit", rounds=1, reason="Run a staged trial")
+        self.task("next", ready=True)
+        explorer, backlog = self.started()
+        self.assertIn("explore_generation", self.run_item(explorer))
+        self.assertTrue(self.run_item(backlog)["backlog"])
+        self.finish(explorer)
+        self.finish(backlog)
+        self.record.append("withdraw", "alice", {"task": "next", "expect": 0, "reason": "Fixture is complete"})
+        self.shelf_event("explore-start", round="research", token="research", seconds=90,
+                         expect=self.record.read_state()["shelf"]["generation"])
+        self.upgrade(providers.COUNCIL_TURN)
+        council, = self.started()
+        self.assertEqual("council", self.run_item(council)["wake_reason"])
+        self.assertEqual(council, self.coordinator.focus_record()["council"]["run"])
+        self.finish(council)
+
+    def test_in_flight_scout_does_not_cover_a_new_ready_task(self):
+        self.activate()
+        self.now += home.SCOUT_INTERVAL_SECONDS
+        scout, = self.started()
+        self.task("ready-work", ready=True)
+        with patch.object(self.coordinator, "reap", return_value=[]):
+            task_run, = self.started()
+        self.assertTrue(self.run_item(task_run)["backlog"])
+        self.assertEqual("active", self.run_item(scout)["status"])
+        for run in (scout, task_run):
+            if run in self.coordinator.running:
+                self.finish(run)
+
+    def test_open_choice_wakes_an_eligible_voter_at_baseline(self):
+        self.offer_ideas()
+        self.choice("measure")
+        self.stopped_resident("already-voted")
+        voter = self.stopped_resident("eligible", agent="muse", model=providers.DEFAULTS["muse"])
+        self.record.append("wake", "resident-already-voted", {})
+        self.shelf_event("choice-vote", actor="resident-already-voted", choice="measure", idea="timing", reason="Useful")
+        self.record.append("sleep", "resident-already-voted", {"through": self.record.read_state()["sequence"], "note": "Voted"})
+        self.activate()
+        state = self.record.read_state()
+        sequence = state["maintenance"]["migrations"][project_work.REASONED_WAKES]["sequence"]
+        old = maintenance.protected_manifest(state)
+        self.record.append("owner-migrate", "alice", self.record.read_event(sequence)["data"] | {
+            "scope": maintenance.BALLOT_SCOPE, "approval_sha256": maintenance.SOURCES[maintenance.BALLOT_SCOPE],
+            "protected_files": old | {"house/ballot_work.py": "b" * 64},
+            "previous_manifest_sha256": maintenance.fingerprint(old),
+        })
+        self.record.append("life", life.CONTROLLER, start_data("busy", agent="opencode", model=providers.DEFAULTS["opencode"]))
+        self.assertEqual(1, staffing.capacity(self.record.read_state())["baseline"])
+        run, = self.started()
+        item = self.run_item(run)
+        self.assertEqual(("choice-vote", voter), (item["wake_reason"], item["resident"]))
+        prompt = (self.coordinator.private / run / "prompt.txt").read_text()
+        self.assertIn("A VOTE NEEDS YOU BEFORE ANY OTHER WORK: measure", prompt)
+        self.finish(run)
+        self.task("comparison", ready=True, ballot_choice="measure")
+        bound, = self.started()
+        item = self.run_item(bound)
+        self.assertEqual(("comparison", voter, True), (item["task"], item["resident"], item["ballot_open"]))
+        self.finish(bound)
+
+    def test_choice_opening_takes_a_free_place(self):
+        self.offer_ideas()
+        self.activate()
+        run, = self.started()
+        self.assertEqual("choice-open", self.run_item(run)["wake_reason"])
+        self.assertIsNone(self.coordinator.start("codex"))
+        prompt = (self.coordinator.private / run / "prompt.txt").read_text()
+        self.assertIn("A HOUSE CHOICE CAN OPEN NOW", prompt)
+        self.finish(run)
+
+    def test_parked_task_and_spinning_project_do_not_offer_open_pieces(self):
+        self.offer_ideas(keep_both=True)
+        self.choice("measure", ("timing", "testing"), winner="timing")
+        self.choice("check", ("testing",), winner="testing")
+        self.activate()
+        self.task("parked", project="measure")
+        for index in range(4):
+            key = f"evidence-{index}"
+            self.task(key, project="check")
+            self.finish_task(key, "alice", f"evidence/{key}.md")
+        self.assertEqual({"check"}, project_work.spinning_projects(self.record.read_state()))
+        self.assertEqual([], self.started())
+
+    def test_planning_takes_a_free_place_before_open_piece(self):
+        self.offer_ideas()
+        owner = self.stopped_resident("planner")
+        self.record.append("wake", owner, {})
+        self.choice("measure", owner=owner, winner="timing")
+        self.record.append("sleep", owner, {"through": self.record.read_state()["sequence"], "note": "Ready"})
+        self.upgrade(providers.REVIEW_LOOP)
+        self.activate()
+        run, = self.started()
+        self.assertEqual("measure", self.run_item(run)["planning_project"])
+        self.assertNotIn("wake_reason", self.run_item(run))
+        self.finish(run)

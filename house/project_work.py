@@ -9,6 +9,8 @@ from .model import require, string
 
 SCOPE = "project-work-routing-20261114"
 STAGED_MILESTONES = "upgrade-20261218-staged-milestones"
+REASONED_WAKES = "upgrade-20261219-reasoned-wakes"
+OPEN_PIECE_RETRY_SECONDS = 2 * 3600
 ADMISSION_SECONDS = 900
 PLANNING_RETRY_HOURS = (3, 6, 12, 24)
 STALL_HOURS = 48
@@ -20,6 +22,94 @@ SOURCE_CHANGE = "changes_outside_evidence"
 
 def staged_milestones(state: dict) -> bool:
     return STAGED_MILESTONES in state.get("maintenance", {}).get("migrations", {})
+
+
+def reasoned_wakes(state: dict) -> bool:
+    return REASONED_WAKES in state.get("maintenance", {}).get("migrations", {})
+
+
+def house_piece_projects(state: dict) -> list[str]:
+    """Active house projects that can take new pieces."""
+    waiting = {need.get("for") for need in state.get("shelf", {}).get("needs", {}).values()
+               if need.get("status") == "open"}
+    blocked = waiting | spinning_projects(state)
+    return [key for key in shelf.house_projects(state) if key not in blocked]
+
+
+def open_piece(state: dict, at: float) -> str | None:
+    projects = house_piece_projects(state)
+    if not projects:
+        return None
+    tasks, life = state["tasks"], state.get("life", {})
+    runs, requests = life.get("runs", {}), life.get("requests", {})
+    busy = {task.get("project") for task in tasks.values() if task["status"] not in {"done", "withdrawn"}}
+    for run in runs.values():
+        if run["status"] != "active":
+            continue
+        request = requests.get(run.get("help_request"), {})
+        task = run.get("task") or request.get("task") or runs.get(request.get("review_run"), {}).get("task")
+        busy.update((tasks.get(task, {}).get("project"), run.get("planning_project"), run.get("wake_project")))
+    for key in projects:
+        if key in busy:
+            continue
+        attempt = state.get("open_piece_wakes", {}).get(key)
+        if attempt is None or at - runs.get(attempt, {}).get("ended_at", 0) >= OPEN_PIECE_RETRY_SECONDS:
+            return key
+    return None
+
+
+def track_reasoned_wakes(state: dict, event: dict, *, previous_project: str | None) -> None:
+    """Project retry state is derived from existing assignment observations and work events."""
+    op, data = event["op"], event["data"]
+    runs = state.get("life", {}).get("runs", {})
+    whole = state.get("shelf", {})
+    attempts = state.get("open_piece_wakes", {})
+    if op == "say":
+        from .life import CONTROLLER
+        from .work_metrics import ASSIGNMENT_PREFIX
+        text = data["text"]
+        if event["actor"] != CONTROLLER or not text.startswith(ASSIGNMENT_PREFIX):
+            return
+        try:
+            observation = json.loads(text[len(ASSIGNMENT_PREFIX):])
+        except (ValueError, RecursionError):
+            return
+        if not isinstance(observation, dict) or not isinstance(observation.get("run"), str):
+            return
+        run_id = observation["run"]
+        run = runs.get(run_id)
+        reason, project = observation.get("wake_reason"), observation.get("wake_project")
+        if (event["id"] != f"home-{run_id}-assignment" or not run or run["status"] != "active"
+                or reason not in ("open-piece", "closing-owner", "scout", "choice-vote", "choice-open", "council")):
+            return
+        run["wake_reason"] = reason
+        if isinstance(project, str) and project in whole.get("projects", {}):
+            run["wake_project"] = project
+            if reason == "open-piece":
+                state.setdefault("open_piece_wakes", {})[project] = run_id
+        return
+    if not attempts:
+        return
+    projects = set()
+    if op in {"task", "ready", "finish", "withdraw"}:
+        task = data["task"]
+        projects.add(state["tasks"][task].get("project"))
+        projects.add(previous_project)
+    elif op == "shelf" and "trial" not in data:
+        projects.add(data.get("project"))
+        idea = None
+        if data["kind"].startswith("need-"):
+            idea = whole.get("needs", {}).get(data.get("need"), {}).get("for")
+            projects.add(idea)
+        elif data["kind"].startswith("idea-"):
+            idea = data.get("idea")
+        if idea is not None:
+            projects.update(key for key in attempts if whole["projects"][key].get("idea") == idea)
+    for project in projects & attempts.keys():
+        run = runs[attempts[project]]
+        if (run["status"] == "completed" or whole["projects"][project]["status"] != "active"
+                or (op == "task" and event["actor"] == run["resident"])):
+            del attempts[project]
 
 
 def changes_source(paths) -> bool:

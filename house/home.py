@@ -433,6 +433,7 @@ COUNCIL_FOLLOWUP_SECONDS = 2 * 3600
 IMPROVE_BACKOFF_THRESHOLD = 3
 IMPROVE_BACKOFF_INITIAL_SECONDS = 5 * 60
 IMPROVE_BACKOFF_MAX_SECONDS = 30 * 60
+SCOUT_INTERVAL_SECONDS = 15 * 60
 CLOSING_OWNER_RETRY_SECONDS = 3 * 3600
 # A resident's own life events are requests such as help, so they count as action.
 RUN_BOOKKEEPING_OPS = frozenset({"wake", "sleep", "say", "renew", "arrive"})
@@ -546,11 +547,14 @@ def closing_projects(state: dict) -> dict[str, dict]:
             if project.get("status") == "active" and (key in spinning or (finished.get(key) and all(finished[key])))}
 
 
-def closing_owner(state: dict, kind: str, at: float, allowed=lambda resident: True) -> str | None:
+def closing_owner(state: dict, kind: str, at: float, allowed=lambda resident: True, *,
+                  projects: dict | None = None) -> str | None:
     """Select an eligible owner whose project needs a closing decision."""
     owners: dict[str, int] = {}
     staged = project_work.staged_milestones(state)
-    for project in closing_projects(state).values():
+    if projects is None:
+        projects = closing_projects(state)
+    for project in projects.values():
         owner = project["owner"]
         change = 0
         if staged:
@@ -962,13 +966,13 @@ HIGHER_GUIDE = (
     "idea; three residents will open what you cite and any one of them can end it. ")
 
 
-def asked_prompt(state: dict, resident: str, *, slim: bool = False) -> str:
+def asked_prompt(state: dict, resident: str, *, slim: bool = False, at: float | None = None) -> str:
     """The who-asked test, the page viewer and what a need may ask (owner migration shelf.WHO_ASKED)."""
     from . import shelf as shelf_model
     if shelf_model.asked_since(state) is None:
         return ""
     shelf = state.get("shelf", {})
-    ideas, now = shelf.get("ideas", {}), state["at"]
+    ideas, now = shelf.get("ideas", {}), state["at"] if at is None else at
     def hours(due: float) -> str:
         return f"{max(0, round((due - now) / 3600))} h left"
     higher = shelf_model.higher_since(state) is not None
@@ -1427,22 +1431,26 @@ STAGED_TRIAL_GUIDANCE = (
     "journal for a future event. Raise one need if the owner or Steward must act. "
 )
 
+MEASURED_HOUSE_WORK = (
+    "take one measured cost from the Steward's 9 December order that you met in this run, and "
+    "either build a bounded fix as one --ready task naming the files it owns, or bring it to the "
+    "shelf as a house idea. A crash, blank page or broken control on the live site may also be "
+    "fixed. If none of these applies, hand off and sleep.\n"
+)
+
+
+def house_project_label(state: dict, key: str) -> str:
+    whole = state["shelf"]
+    project = whole["projects"][key]
+    title = whole.get("ideas", {}).get(project.get("idea"), {}).get("title", key)
+    milestone = str(project.get("milestone", "")).strip().rstrip(".")
+    return f"{key} ({title}), milestone: {milestone}" if milestone else f"{key} ({title})"
+
 
 def house_fallback(state: dict, *, slim: bool = False) -> str:
     """What a house focus run does when no house project task is free to claim."""
     from . import shelf as shelf_model
-    shelf = state.get("shelf", {})
-    # A project waiting on the Steward or owner takes no new tasks (Work efficiently, 5 December).
-    waiting = {need.get("for") for need in shelf.get("needs", {}).values() if need.get("status") == "open"}
-    spinning = project_work.spinning_projects(state)
-    projects = []
-    for key in shelf_model.house_projects(state):
-        if key in waiting or key in spinning:
-            continue
-        project = shelf["projects"][key]
-        title = shelf.get("ideas", {}).get(project.get("idea"), {}).get("title", key)
-        milestone = str(project.get("milestone", "")).strip().rstrip(".")
-        projects.append(f"{key} ({title}), milestone: {milestone}" if milestone else f"{key} ({title})")
+    projects = [house_project_label(state, key) for key in project_work.house_piece_projects(state)]
     review = ("If this run was assigned a house project contribution to review, review it first (never your own): "
               "decide, or hand it back saying exactly what is missing. ")
     if shelf_model.house_improves(state):
@@ -1451,10 +1459,7 @@ def house_fallback(state: dict, *, slim: bool = False) -> str:
     visible = ("fix a crash, blank or stuck page, or broken control on the public site that you have met yourself, "
                "with a task that names the files it owns. Do not sleep BLOCKED for lack of a task.\n")
     if shelf_model.house_work_matters(state):
-        visible = ("take one measured cost from the Steward's 9 December order that you met in this run, and "
-                   "either build a bounded fix as one --ready task naming the files it owns, or bring it to the "
-                   "shelf as a house idea. A crash, blank page or broken control on the live site may also be "
-                   "fixed. If none of these applies, hand off and sleep.\n")
+        visible = MEASURED_HOUSE_WORK
     if project_work.staged_milestones(state):
         if not projects:
             return review + "No house project is taking new pieces. " + STAGED_TRIAL_GUIDANCE + "Otherwise " + visible
@@ -1967,6 +1972,14 @@ class Running:
     pgid: int | None = None  # Reconnected groups have no child process handle.
 
 
+@dataclass(frozen=True)
+class WakeReason:
+    reason: str
+    kind: str | None = None
+    resident: str | None = None
+    project: str | None = None
+
+
 def transcript_activity(path: Path) -> tuple[tuple[int, int], float]:
     stdout, stderr = (run_transcripts.Transcript.locate(path / name).recent_activity()
                       for name in run_transcripts.NAMES)
@@ -2016,6 +2029,7 @@ class Coordinator:
         self._empty_improve_runs = 0
         self._last_improve_start = 0.0
         self._ready_improve_tasks: set[str] = set()
+        self._last_scout_start = time.monotonic()
         self.stopping = False
         self.restarting = False
 
@@ -2250,7 +2264,7 @@ class Coordinator:
         ordinary = (item["mode"] == "work" and "planning_project" not in item
                     and "explore_generation" not in item and not staffing.helper(item))
         # A failed or rate-limited run says nothing about whether there was work to do.
-        if (not receipt["replayed"] and result["outcome"] == "success"
+        if (not project_work.reasoned_wakes(state) and not receipt["replayed"] and result["outcome"] == "success"
                 and (improve or (ordinary and self._empty_improve_runs))):
             if any(event["actor"] == item["resident"] and event["op"] not in RUN_BOOKKEEPING_OPS
                    for event in run_events):
@@ -2642,6 +2656,7 @@ class Coordinator:
                 "or remain in a post-completion wait. Queued contributions do not replace this assignment.\n")
         repairing = shelf_model.house_only(state)
         house_improves = shelf_model.house_improves(state)
+        wake_reason = assigned.get("wake_reason")
         repair_focus = (repairing and self.focus in REPAIR_FOCUS and assigned.get("mode") != "review"
                         and not staffing.helper(assigned))
         procedure = None
@@ -2702,7 +2717,8 @@ class Coordinator:
         if course.enabled(state) and not staffing.helper(assigned):
             add("Course correction", course_prompt(state, assigned, slim=slim, procedure=procedure))
             add("Deep runs", deep_prompt(state, assigned, slim=slim))
-            add("Shelf guidance", asked_prompt(state, resident, slim=slim))
+            add("Shelf guidance", asked_prompt(state, resident, slim=slim,
+                                               at=current["at"] if wake_reason == "choice-open" else None))
             if not repairing or repair_focus:
                 add("Choice closing", closing_line(state, resident))
             if assigned.get("mode") != "review" and "explore_generation" not in assigned:
@@ -2729,7 +2745,18 @@ class Coordinator:
                     add("House focus", "Use your house focus if the assigned work is unavailable.\n")
                 else:
                     add("House focus", "After your assigned work, or if it is unavailable, use your house focus.\n")
-            add("Focus", focus_prompt(state, self.focus, at=max(time.time(), state["at"]), slim=slim))
+            if wake_reason == "open-piece":
+                key = assigned["wake_project"]
+                add("Focus", house_project_label(state, key) + ". " +
+                    (STAGED_TRIAL_GUIDANCE if project_work.staged_milestones(state) else "") +
+                    f"Open one bounded --project {key} --ready task for a missing piece you can build or a trial "
+                    "you can run now. Check existing tasks and claims, name the files it owns, then claim, build, "
+                    "test and hand off. If there's already an available task for the piece, claim it. "
+                    "If no piece is available, hand off and sleep.\n")
+            elif wake_reason == "scout":
+                add("Focus", "HOUSE FOCUS for this run (scout): " + MEASURED_HOUSE_WORK)
+            elif wake_reason not in {"closing-owner", "choice-vote", "choice-open"}:
+                add("Focus", focus_prompt(state, self.focus, at=max(time.time(), state["at"]), slim=slim))
         add("Public Hearth", public_hearth)
         from .source_delivery import active_reviewers, integration_inflight
         requests = None
@@ -2789,6 +2816,7 @@ class Coordinator:
         from . import shelf as shelf_model
         repairing = daughter is None and shelf_model.house_only(state)
         house_improve = repairing and shelf_model.house_work_matters(state)
+        reasoned = project_work.reasoned_wakes(state)
         staged = project_work.staged_milestones(state)
         if repairing and not shelf_model.house_research(state):
             explore_generation = None
@@ -2835,6 +2863,14 @@ class Coordinator:
         for source_run in {review_source, task_source} - {None}:
             authors.add(state["life"]["runs"][source_run]["resident"])
         bound_task = state["tasks"].get(task_id, {}) if task_id is not None else {}
+        unbound = help_id is None and task_id is None and not backlog
+        wake = None
+        if (reasoned and house_improve and unbound and planning_project is None
+                and explore_generation is None and not staffing.helper({"agent": kind, "model": model})):
+            limits = staffing.capacity(state)
+            wake = self.reasoned_wake(state, at, allow_improve=not scheduled or limits["regular"] < limits["baseline"])
+            if wake is None or wake.kind not in (None, kind):
+                return None
         if ("target_resident" not in request and "model" not in request and helper_model is None and ballot_work.enabled(state)
                 and "ballot_choice" in bound_task
                 and state["shelf"]["choices"][bound_task["ballot_choice"]]["status"] == "open"):
@@ -2853,6 +2889,9 @@ class Coordinator:
         if planning_project is not None:
             resident = state["shelf"]["projects"][planning_project]["owner"]
             model = route[1]
+        elif wake is not None and wake.resident is not None:
+            resident = wake.resident
+            model = lived(state, kind, latest_run(state, resident)["model"])
         elif "target_resident" in request:
             target = request["target_resident"]
             if kind != request.get("agent") or model != requested(state, kind, request.get("model")):
@@ -2868,17 +2907,17 @@ class Coordinator:
             allowed = lambda resident: resident not in authors and ballot_work.eligible(state, bound_task, resident)
             # An owner whose project has nothing left open goes first: only they can close it or move it on.
             turn = None
-            if rotating:
+            if rotating and not (reasoned and house_improve):
                 if not staged:
                     turn = closing_owner(state, kind, at, allowed)
                 elif (help_id is None and task_id is None and not backlog and explore_generation is None
-                      and focus != COUNCIL_FOCUS and not self.improve_backing_off()):
+                      and focus != COUNCIL_FOCUS and (reasoned or not self.improve_backing_off())):
                     closing_turn = closing_owner(state, kind, at, allowed)
                     if closing_turn and repairing and self.home_focus(state) == COUNCIL_FOCUS:
                         closing_turn = None
                     turn = closing_turn
-                if turn is None:
-                    turn = course.next_resident(state, kind, at, allowed)
+            if rotating and turn is None:
+                turn = course.next_resident(state, kind, at, allowed)
             if turn is not None:
                 model = lived(state, kind, latest_run(state, turn)["model"])
             eligible = [turn] if turn is not None else [
@@ -2936,10 +2975,11 @@ class Coordinator:
                 mode = "review"
         ordinary = (mode != "review" and planning_project is None and explore_generation is None
                     and not staffing.helper({"agent": kind, "model": model}))
-        unbound = help_id is None and task_id is None and not backlog
         if repairing:
             self.focus = None
-            if ordinary and house_improve and not unbound:
+            if wake is not None:
+                self.focus = COUNCIL_FOCUS if wake.reason == COUNCIL_FOCUS else "improve"
+            elif ordinary and house_improve and not unbound:
                 self.focus = "improve"
             elif ordinary:
                 self.focus = self.home_focus(state, allow_council=unbound)
@@ -2990,7 +3030,9 @@ class Coordinator:
             if not clean:
                 raise
             return None
-        if ordinary and unbound and (closing_turn or (house_improve and self.focus == "improve")):
+        if wake is not None and wake.reason == "scout":
+            self._last_scout_start = time.monotonic()
+        if not reasoned and ordinary and unbound and (closing_turn or (house_improve and self.focus == "improve")):
             self._improve_runs.add(run)
             self._last_improve_start = time.monotonic()
         if review_readable is not None:
@@ -3012,6 +3054,10 @@ class Coordinator:
                 "requested_agent": request.get("agent"), "help_request": help_id,
                 "window": work_metrics.WINDOW, "prior_starts": work_metrics.counts(state, selected_lane, KINDS)
             }
+            if wake is not None:
+                observation["wake_reason"] = wake.reason
+                if wake.project is not None:
+                    observation["wake_project"] = wake.project
             if selected_lane == "explore" and not observation["helper"]:
                 observation.update(explorer_finding_observation(state))
             if task_parity is not None and task_parity.applies_at_admission(self.record, state, admission["sequence"]):
@@ -3310,11 +3356,61 @@ class Coordinator:
             return self.start(kind, scheduled=True, focus=focus)
         return None
 
+    def reasoned_wake(self, state: dict, at: float, *, allow_improve: bool = True) -> WakeReason | None:
+        """Select a reason and, for votes or closing work, the resident who can act."""
+        from . import course, shelf as shelf_model
+        if self.home_focus(state) == COUNCIL_FOCUS:
+            return WakeReason(COUNCIL_FOCUS)
+        runs = state.get("life", {}).get("runs", {})
+        active_reasons = {run.get("wake_reason") for run in runs.values() if run["status"] == "active"}
+        families = [kind for kind in KINDS if provider_available(state, kind, at)
+                    and (kind != "codex" or staffing.codex_room(state))]
+        if (course.enabled(state) and shelf_model.asked_since(state) is not None
+                and shelf_model.higher_since(state) is not None and shelf_model.lone_since(state) is not None):
+            whole = shelf_model.empty() | state.get("shelf", {})
+            choices = [choice for choice in whole["choices"].values()
+                       if choice["status"] == "open" and shelf_model.choice_allowed(state, choice.get("slot"))]
+            if choices:
+                voters = []
+                excluded = [set(choice["votes"]) | {whole["ideas"][key]["author"] for key in choice["candidates"]}
+                            for choice in choices]
+                for resident in state["residents"]:
+                    if not any(resident not in disallowed for disallowed in excluded):
+                        continue
+                    previous = latest_run(state, resident)
+                    if previous is None or previous["agent"] not in families or staffing.helper(previous):
+                        continue
+                    kind = previous["agent"]
+                    model = lived(state, kind, previous["model"])
+                    if return_eligible(state, resident, kind, model, at) and model_available(state, kind, model, at):
+                        voters.append((previous["ended_sequence"], resident, kind))
+                if voters:
+                    _, resident, kind = min(voters)
+                    return WakeReason("choice-vote", kind, resident)
+            elif "choice-open" not in active_reasons and any(
+                    shelf_model.choice_allowed(state, slot) and shelf_model.slot_open(state, whole, slot)
+                    and shelf_model.ready(state, slot, at)["open"] for slot in shelf_model.scales(state)):
+                return WakeReason("choice-open")
+        if not allow_improve:
+            return None
+        closing = closing_projects(state)
+        for kind in families:
+            owner = closing_owner(state, kind, at, lambda resident: not staffing.helper(latest_run(state, resident)),
+                                  projects=closing)
+            if owner is not None:
+                project = next(key for key, item in closing.items() if item["owner"] == owner)
+                return WakeReason("closing-owner", kind, owner, project)
+        if project := project_work.open_piece(state, at):
+            return WakeReason("open-piece", project=project)
+        if "scout" not in active_reasons and time.monotonic() - self._last_scout_start >= SCOUT_INTERVAL_SECONDS:
+            return WakeReason("scout")
+        return None
+
     def home_focus(self, state: dict, idle: bool = False, *, allow_council: bool = True) -> str | None:
         """The house focus for the next ordinary run, or None while one is under way or recent.
 
-        Under the higher bar an empty project slot is expected. A run with nothing else selected
-        works on the house, with a pause after repeated empty improve runs during house time.
+        During reasoned House Time the unassigned improve decision belongs to reasoned_wake.
+        The earlier rotation pauses after repeated empty improve runs.
         """
         daughter = daughter_policy.profile(state)
         if daughter is not None:
@@ -3345,7 +3441,7 @@ class Coordinator:
                     return COUNCIL_FOCUS
         if repairing:
             if shelf_model.house_work_matters(state):
-                if self.improve_backing_off():
+                if project_work.reasoned_wakes(state) or self.improve_backing_off():
                     return None
                 return "improve"
             count = last.get("count", 0)
@@ -3811,13 +3907,15 @@ class Coordinator:
                     from . import shelf as shelf_model
                     repairing = daughter is None and shelf_model.house_only(state)
                     house_improve = repairing and shelf_model.house_work_matters(state)
+                    reasoned = project_work.reasoned_wakes(state)
+                    reasoned_house = reasoned and house_improve
                     staged = project_work.staged_milestones(state)
                     if daughter is not None or (repairing and not shelf_model.house_research(state)):
                         demand["explore_generation"] = None
                     from .source_delivery import integration_inflight
                     demand = review_demand(state, demand, self.private, integration_inflight(self.record, self.private),
                                            scan_deferred(self.record, state, at))
-                    if staged:
+                    if staged and not reasoned:
                         ready = set(demand["ready_tasks"])
                         if ready - self._ready_improve_tasks:
                             self._empty_improve_runs = 0
@@ -3825,7 +3923,7 @@ class Coordinator:
                         self._ready_improve_tasks = ready | {key for key in self._ready_improve_tasks
                             if state["tasks"][key].get("ready") is True
                             and state["tasks"][key]["status"] not in {"done", "withdrawn"}}
-                    elif house_improve and demand["ready_tasks"]:
+                    elif house_improve and not reasoned and demand["ready_tasks"]:
                         self._empty_improve_runs = 0
                     if daughter is not None:
                         run = service_trace.call(self, "admission.start", self.start_daughter_turn, state, at, demand)
@@ -3833,13 +3931,18 @@ class Coordinator:
                         if run is not None:
                             started.append(run)
                         break
+                    limits = staffing.capacity(state)
                     if not demand["wanted_starts"]:
-                        break
+                        if not reasoned_house or limits["total"] >= limits["total_limit"]:
+                            break
+                        from .home_control import paused
+                        if paused(state, at):
+                            break
                     planning = demand.get("planning_projects", {})
                     requests = state.get("life", {}).get("requests", {})
                     planning_due = planning and not any("review_run" in requests.get(key, {}) for key in demand["pending_help"])
                     review_due = project_work.review_turn_exhausted(state)
-                    room, limits = staffing.review_room(state), staffing.capacity(state)
+                    room = staffing.review_room(state)
                     building = None
                     if planning_due or review_due:
                         # A due project helper can use any place the journal admits. An active review
@@ -3890,9 +3993,13 @@ class Coordinator:
                         pending = [(reviews[0][1], state["life"]["requests"][reviews[0][1]])]
                         demand = {**demand, "uncovered_tasks": 0, "uncovered_task_ids": [], "ready_tasks": [],
                                   "explore_generation": None}
+                    wake = None
                     if (limits["regular"] >= limits["baseline"] and not pending and not building
                             and not demand["uncovered_tasks"] and demand["explore_generation"] is None):
-                        break
+                        if reasoned_house:
+                            wake = self.reasoned_wake(state, at, allow_improve=False)
+                        if wake is None:
+                            break
                     from . import ballot_work
                     candidates = (demand["uncovered_task_ids"] if ballot_work.enabled(state) and
                                   any("ballot_choice" in state["tasks"][k] for k in demand["ready_tasks"])
@@ -3914,12 +4021,18 @@ class Coordinator:
                     if planning_project:
                         request, backlog, explore = (None, {}), False, None
                         task_args["planning_project"] = planning_project
-                    elif focus or (not building and repairing and not pending and selected_task.get("helper") != "review"):
+                    elif (reasoned_house and not building and not pending and selected_task.get("helper") != "review"
+                          and demand["explore_generation"] is not None):
+                        # Keep the House Time Explorer's ordinary turn ahead of build work.
+                        request, backlog, explore = (None, {}), False, demand["explore_generation"]
+                    elif focus or (not reasoned_house and not building and repairing and not pending
+                                   and selected_task.get("helper") != "review"):
                         request, backlog, explore = (None, {}), False, None
                         if repairing and not focus and shelf_model.house_research(state):
                             # House research: one Explorer round at a time, before another repair start.
                             explore = demand["explore_generation"]
-                        if (house_improve and explore is None and self._empty_improve_runs >= IMPROVE_BACKOFF_THRESHOLD
+                        if (not reasoned and house_improve and explore is None
+                                and self._empty_improve_runs >= IMPROVE_BACKOFF_THRESHOLD
                                 and self.home_focus(state, idle=True) is None):
                             # Ready work still waiting keeps starts going, as before the streak counted it.
                             # Ballots keep their own eligible-voter routing, so only other ready work counts.
@@ -3940,6 +4053,11 @@ class Coordinator:
                             if "ballot_choice" in state["tasks"][candidate]:
                                 task_args = {"task_id": candidate, "task_generation": state["tasks"][candidate]["generation"]}
                         explore = demand["explore_generation"] if help_id is None and not backlog else None
+                    if (reasoned_house and request[0] is None and not backlog and explore is None
+                            and planning_project is None):
+                        wake = wake or self.reasoned_wake(state, at)
+                        if wake is None:
+                            break
                     from . import ballot_work
                     task = task_args.get("task_id") or request[1].get("task")
                     bound = state["tasks"].get(task, {})
@@ -3952,6 +4070,8 @@ class Coordinator:
                     tied = [] if observe else None
                     if planning_project:
                         kind = planning[planning_project][0]
+                    elif wake is not None and wake.kind is not None:
+                        kind = wake.kind
                     else:
                         kind = choose_provider(state, time.time(), request[1].get("agent"), exploring=explore is not None,
                                                reviewing="review_run" in request[1], ballot_task=ballot_task,

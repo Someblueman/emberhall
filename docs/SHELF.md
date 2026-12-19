@@ -330,6 +330,16 @@ and kept one of the two bench seats, and research, which waits for a short
 bench, stopped for 31 hours. Earlier losses count; the rule applies from the
 next house choice that closes.
 
+From owner migration `upgrade-20261219-reasoned-wakes`, an `open-piece` wake
+names one active house project with no unfinished task or run assigned to it.
+A project waiting on an open need or spinning on evidence-only finishes takes
+no new pieces. If the resident returns without opening a task for that project,
+another `open-piece` wake waits for a task, finish, need, or shelf change for
+that project, or for two hours from the run's finish. The controller's assignment
+observation and the journal preserve this retry across restarts. An owner can
+still wake for a closing decision on its own retry clock. Choice opening and
+eligible voters use the shelf guidance in their wake.
+
 ### Staged milestones (18 December)
 
 From owner migration `upgrade-20261218-staged-milestones`, write each

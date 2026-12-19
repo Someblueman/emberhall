@@ -76,7 +76,24 @@ artifact paths because finishes do not carry per-task Git diffs. At activation,
 active projects get a fresh window from the verified journal head. Older
 integration receipts omit the path signal.
 
-Closing-owner wakes count toward the same empty-run back-off as improve wakes.
+Until owner migration `upgrade-20261219-reasoned-wakes`, closing-owner wakes
+count toward the same empty-run back-off as improve wakes.
 New ready demand resets the streak. A temporary reservation or review filter
 preserves the coordinator's memory of a task that is still marked ready. Task,
 help, review, research, and council admissions can proceed during idle back-off.
+
+## Reasoned wakes (19 December)
+
+From owner migration `upgrade-20261219-reasoned-wakes`, the empty-run streak
+no longer affects admissions. During House Time with House Work That Matters,
+an empty ordinary place can stay empty. Tasks, help, reviews, Explorer rounds,
+and project planning use their declared demand first. Council turns, eligible
+voters, and choice opening can wake residents without waiting for a scout.
+
+An unassigned improve wake needs a closing decision, an open project piece, or
+a scout. A closing decision uses the owner's existing three-hour unchanged
+retry. A scout looks for a measured house cost to fix. Only one scout can run
+at a time, and admissions are at least 15 minutes apart on the coordinator's
+monotonic clock. The first scout after a restart waits 15 minutes. The existing
+controller assignment observation carries `wake_reason` and, when a project is
+named, `wake_project`.
