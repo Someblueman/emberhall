@@ -886,10 +886,20 @@ def append_command(record: Record, args: argparse.Namespace) -> dict:
                 check_finish_docs(source, base, names or [])
 
             return record.append(command, args.actor, data, args.request, check=check)
-    result = record.append(command, args.actor, data, args.request)
     if command == "wake":
+        cursor = None
+
+        def capture_cursor(state: dict) -> None:
+            nonlocal cursor
+            cursor = state["residents"].get(args.actor, {}).get("cursor", 0)
+
+        result = record.append(command, args.actor, data, args.request, check=capture_cursor)
         result["next"] = f"python3 -m house read --as {args.actor}"
-    return result
+        if cursor is not None and result["sequence"] - cursor >= 100:
+            actor = shlex.quote(args.actor)
+            result["wake_brief"] = f"./.house-client wake-brief --as {actor} --after {cursor}"
+        return result
+    return record.append(command, args.actor, data, args.request)
 
 
 def main() -> int:
