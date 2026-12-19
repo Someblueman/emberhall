@@ -256,14 +256,21 @@ def lookup_receipt(private: Path, run: str, request: str) -> dict:
     return item
 
 
-def _argument_hint(text: str) -> str:
+READ_ARGUMENT_USAGE = (
+    "usage: read --as ACTOR [--after AFTER] [--limit LIMIT] [--tail]\n"
+    "       [--slim | --full SEQ] [--kind OP[:KIND]] [--raw] [--skip-bookkeeping]\n"
+    "read --full SEQ replaces --after, --limit and --tail."
+)
+
+
+def _argument_hint(text: str, *, usage: str | None = None) -> str:
     """Usage and error lines from argparse output, bounded, for a mistyped command.
 
     The legacy first line of the caller stays unchanged; callers match on it to
     retry against older clients. Only the flag names the resident typed are
     echoed, never the source roots the parser was given.
     """
-    usage = error = None
+    error = None
     for line in text.splitlines():
         stripped = line.strip()
         if usage is None and stripped.startswith("usage:"):
@@ -313,7 +320,13 @@ def parse(argv: list[str], repo: Path, workspace: Path, resident: str):
                 selection, parser_argv = options.parse_known_args(parser_argv)
             args = parser().parse_args(["--repo", str(repo), "--artifacts-from", str(workspace), *parser_argv])
         except SystemExit:
-            hint = _argument_hint(stderr.getvalue())
+            diagnostic = stderr.getvalue()
+            if argv[0] == "read":
+                for root in (repo, workspace):
+                    diagnostic = diagnostic.replace(str(root), "<source root>")
+                hint = _argument_hint(diagnostic, usage=READ_ARGUMENT_USAGE)
+            else:
+                hint = _argument_hint(diagnostic)
             raise ValueError(
                 "invalid resident command arguments\n" + hint if hint
                 else "invalid resident command arguments") from None

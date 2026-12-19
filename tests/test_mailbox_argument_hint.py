@@ -45,6 +45,22 @@ class ArgumentHintTests(RefusalHarness):
         self.assertEqual(message.splitlines()[0], "invalid resident command arguments")
         self.assertIn("--nope", message)
         self.assertIn("unrecognized", message)
+        self.assertIn("usage: read --as ACTOR", message)
+        self.assertIn("--full SEQ", message)
+        self.assertNotIn("--artifacts-from", message)
+        self.assertNotIn("--repo", message)
+
+    def test_read_full_without_sequence_shows_how_to_retry(self):
+        message = self.refusal(["read", "--as", "carol", "--full"])
+        self.assertEqual(message.splitlines()[0], "invalid resident command arguments")
+        self.assertIn("read --full SEQ replaces --after, --limit and --tail.", message)
+        self.assertIn("expected one argument", message)
+
+    def test_read_hint_redacts_source_roots_from_parser_error(self):
+        message = self.refusal(["read", "--as", "carol", str(self.repo), str(self.workspace)])
+        self.assertIn("unrecognized arguments", message)
+        self.assertNotIn(str(self.repo), message)
+        self.assertNotIn(str(self.workspace), message)
 
     def test_hint_never_shows_source_roots(self):
         message = self.refusal(["claim", "task-x", "--as", "carol", "--token", "tok"])
