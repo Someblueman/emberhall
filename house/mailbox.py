@@ -4,6 +4,7 @@ from __future__ import annotations
 from argparse import ArgumentParser
 from collections import deque
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
+import difflib
 import hashlib
 import io
 import json
@@ -272,10 +273,26 @@ def _argument_hint(text: str) -> str:
     return "\n".join(line for line in (usage, error) if line)
 
 
+def _unknown_command(name: str) -> str:
+    """Refusal for a first word that is no resident command, naming what to send.
+
+    A bare refusal costs the resident a second round trip on help before the
+    retry; naming the word and the nearest real command lets the same run
+    correct itself. The echo is bounded and escaped, and no other argument or
+    source root appears in it.
+    """
+    shown = name[:40]
+    nearest = difflib.get_close_matches(shown, sorted(ALLOWED), n=1, cutoff=0.6)
+    hint = f"; did you mean {nearest[0]!r}?" if nearest else ""
+    return f"unknown resident command {shown!r}{hint}; run --help for the command list"
+
+
 def parse(argv: list[str], repo: Path, workspace: Path, resident: str):
     if (not isinstance(argv, list) or not 1 <= len(argv) <= 128 or
-            not all(isinstance(arg, str) and len(arg) <= 100_000 for arg in argv) or argv[0] not in ALLOWED):
+            not all(isinstance(arg, str) and len(arg) <= 100_000 for arg in argv)):
         raise ValueError("use a bounded normal resident command")
+    if argv[0] not in ALLOWED:
+        raise ValueError(_unknown_command(argv[0]))
     if any(arg in {"--repo", "--artifacts-from", "--help", "-h"} or
            arg.startswith(("--repo=", "--artifacts-from=")) for arg in argv):
         raise ValueError("mailbox command cannot override its root or request remote help")
