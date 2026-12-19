@@ -48,12 +48,21 @@ def _label(op: str, data: dict) -> str:
     return _short(" ".join(parts), 96) or op
 
 
+def _digest_bytes(digest: dict) -> int:
+    """Size of a digest as the fixed client prints it."""
+    return len(json.dumps(digest, indent=2).encode("utf-8"))
+
+
 def gap_digest(events: list, cursor: int, head_sequence: int) -> dict:
     """Summarise every journal event after ``cursor`` up to ``head_sequence``.
 
     The digest covers the whole gap, capped at GAP_MAX_EVENTS events: counts
     reconcile with the covered total, and significant events keep their
     sequence anchors. Housekeeping lines stay in the counts only.
+
+    The count table is chosen before the named events, so a wide gap keeps
+    the events themselves instead of losing every name to a count table that
+    was going to be replaced anyway.
     """
     events = [event for event in events if cursor < event["sequence"] <= head_sequence]
     events.sort(key=lambda event: event["sequence"])
@@ -70,27 +79,51 @@ def gap_digest(events: list, cursor: int, head_sequence: int) -> dict:
             significant.append({"sequence": sequence, "op": op, "actor": actor,
                                 "text": _label(op, event.get("data"))})
     covered = events[-1]["sequence"] if events else cursor
-    digest = {"from": cursor + 1, "to": covered, "total": covered - cursor,
-              "head": head_sequence, "complete": covered >= head_sequence,
-              "omitted": 0,
-              "counts": sorted(counts.values(), key=lambda item: -item["last"]),
-              "significant": significant}
-    while len(json.dumps(digest, indent=2).encode("utf-8")) > GAP_DIGEST_BYTES and significant:
-        significant.pop(0)
-        digest["omitted"] += 1
-    if len(json.dumps(digest, indent=2).encode("utf-8")) > GAP_DIGEST_BYTES:
-        # Pathological actor fan-out: counts by operation alone still account
-        # for every covered event, just without the speaker.
-        by_operation: dict[str, dict] = {}
-        for event in events:
-            entry = by_operation.setdefault(event["op"], {"op": event["op"], "count": 0,
-                                                          "first": event["sequence"],
-                                                          "last": event["sequence"]})
-            entry["count"] += 1
-            entry["last"] = event["sequence"]
-        digest["counts"] = sorted(by_operation.values(), key=lambda item: -item["last"])
-        if len(json.dumps(digest, indent=2).encode("utf-8")) > GAP_DIGEST_BYTES:
-            raise ValueError("gap digest exceeds its byte budget")
+    by_operation: dict[str, dict] = {}
+    for event in events:
+        entry = by_operation.setdefault(event["op"], {"op": event["op"], "count": 0,
+                                                      "first": event["sequence"],
+                                                      "last": event["sequence"]})
+        entry["count"] += 1
+        entry["last"] = event["sequence"]
+    tables = [sorted(counts.values(), key=lambda item: -item["last"]),
+              sorted(by_operation.values(), key=lambda item: -item["last"])]
+    base = {"from": cursor + 1, "to": covered, "total": covered - cursor,
+            "head": head_sequence, "complete": covered >= head_sequence}
+    # The per-actor table names who did what; the by-operation table is the
+    # fallback for a pathological actor fan-out and still accounts for every
+    # covered event, just without the speaker. Take the first table that fits
+    # the budget on its own, so the room left over is spent on events. The
+    # omitted counter is measured at its widest here, so the empty case is
+    # never the one that overflows.
+    chosen = None
+    for table in tables:
+        empty = base | {"omitted": len(significant), "counts": table, "significant": []}
+        if _digest_bytes(empty) <= GAP_DIGEST_BYTES:
+            chosen = table
+            break
+    if chosen is None:
+        raise ValueError("gap digest exceeds its byte budget")
+
+    def candidate(keep: int) -> dict:
+        """The digest keeping the ``keep`` newest named events."""
+        return base | {"omitted": len(significant) - keep, "counts": chosen,
+                       "significant": significant[len(significant) - keep:]}
+
+    # Named events are trimmed from the oldest end, which is what a resident
+    # reading a backlog needs least. Binary search over how many are kept
+    # costs a handful of size checks instead of one per event.
+    low, high = 0, len(significant)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if _digest_bytes(candidate(middle)) <= GAP_DIGEST_BYTES:
+            low = middle
+        else:
+            high = middle - 1
+    digest = candidate(low)
+    while _digest_bytes(digest) > GAP_DIGEST_BYTES and digest["significant"]:
+        low -= 1
+        digest = candidate(low)
     return digest
 
 
