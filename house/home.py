@@ -543,8 +543,10 @@ def closing_projects(state: dict) -> dict[str, dict]:
                     continue
             finished.setdefault(key, []).append(done)
     spinning = project_work.spinning_projects(state) if staged else set()
+    waiting = project_work.delivery_wait_projects(state) if project_work.install_wait(state) else set()
     return {key: project for key, project in projects.items()
-            if project.get("status") == "active" and (key in spinning or (finished.get(key) and all(finished[key])))}
+            if key not in waiting and project.get("status") == "active"
+            and (key in spinning or (finished.get(key) and all(finished[key])))}
 
 
 def closing_owner(state: dict, kind: str, at: float, allowed=lambda resident: True, *,
@@ -562,6 +564,8 @@ def closing_owner(state: dict, kind: str, at: float, allowed=lambda resident: Tr
             for field in ("completed", "owners"):
                 if project.get(field):
                     change = max(change, project[field][-1]["sequence"])
+        if project_work.install_wait(state):
+            change = max(change, project.get("last_delivery_sequence", 0))
         owners[owner] = max(owners.get(owner, 0), change)
     for owner in sorted(owners):
         previous = latest_run(state, owner)
@@ -2820,6 +2824,8 @@ class Coordinator:
         staged = project_work.staged_milestones(state)
         if repairing and not shelf_model.house_research(state):
             explore_generation = None
+        if backlog and task_id is None and help_id is None and project_work.bound_backlog(state):
+            return None
         model = requested(state, kind, request.get("model", providers.default(state, kind))) if request.get("agent") == kind else providers.default(state, kind)
         if helper_model is not None:
             if kind != "codex" or helper_model not in staffing.HELPER_MODELS:
@@ -3005,7 +3011,8 @@ class Coordinator:
                                 "project help demand changed", "project planning demand changed",
                                 "ballot task generation changed", "ballot task demand changed",
                                 "ballot choice state changed", "ballot resident eligibility changed",
-                                "ballot task coverage changed", "ballot task binding changed"} or (backlog and message == "ready backlog demand changed")
+                                "ballot task coverage changed", "ballot task binding changed"} or (backlog and message in {
+                                    "ready backlog demand changed", "ready backlog requires a bound task"})
             if "candidate_wake" in request and message in {
                     "candidate wake task changed", "candidate wake policy changed",
                     "candidate wake admission mismatch", "candidate wake already consumed"}:
@@ -3911,6 +3918,7 @@ class Coordinator:
                     house_improve = repairing and shelf_model.house_work_matters(state)
                     reasoned = project_work.reasoned_wakes(state)
                     reasoned_house = reasoned and house_improve
+                    bound_backlog = reasoned_house and project_work.install_wait(state)
                     staged = project_work.staged_milestones(state)
                     if daughter is not None or (repairing and not shelf_model.house_research(state)):
                         demand["explore_generation"] = None
@@ -4022,9 +4030,9 @@ class Coordinator:
                             wake = self.reasoned_wake(state, at, allow_improve=False)
                         if wake is None:
                             break
-                    candidates = (demand["uncovered_task_ids"] if ballot_work.enabled(state) and
-                                  any("ballot_choice" in state["tasks"][k] for k in demand["ready_tasks"])
-                                  else demand["ready_tasks"])
+                    ballot_ready = ballot_work.enabled(state) and any(
+                        "ballot_choice" in state["tasks"][key] for key in demand["ready_tasks"])
+                    candidates = demand["uncovered_task_ids"] if bound_backlog or ballot_ready else demand["ready_tasks"]
                     selected = building
                     if selected is None:
                         selected = project_work.first(state, max(time.time(), state["at"]),
@@ -4069,7 +4077,14 @@ class Coordinator:
                         help_id = selected["help_request"] if selected else pending[0][0] if pending else None
                         request = (help_id, state["life"]["requests"][help_id]) if help_id else (None, {})
                         backlog = help_id is None and demand["uncovered_tasks"] > 0
-                        if backlog and demand["uncovered_task_ids"]:
+                        if backlog and bound_backlog:
+                            claim_at = max(time.time(), state["at"])
+                            candidate = next((key for key in demand["uncovered_task_ids"]
+                                              if project_work.available(state, key, claim_at)), None)
+                            backlog = candidate is not None
+                            if backlog:
+                                task_args = {"task_id": candidate, "task_generation": state["tasks"][candidate]["generation"]}
+                        elif backlog and demand["uncovered_task_ids"]:
                             candidate = demand["uncovered_task_ids"][0]
                             if "ballot_choice" in state["tasks"][candidate]:
                                 task_args = {"task_id": candidate, "task_generation": state["tasks"][candidate]["generation"]}

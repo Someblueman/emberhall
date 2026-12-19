@@ -10,6 +10,7 @@ from .model import require, string
 SCOPE = "project-work-routing-20261114"
 STAGED_MILESTONES = "upgrade-20261218-staged-milestones"
 REASONED_WAKES = "upgrade-20261219-reasoned-wakes"
+INSTALL_WAIT = "upgrade-20261219-install-wait"
 OPEN_PIECE_RETRY_SECONDS = 2 * 3600
 ADMISSION_SECONDS = 900
 PLANNING_RETRY_HOURS = (3, 6, 12, 24)
@@ -28,11 +29,115 @@ def reasoned_wakes(state: dict) -> bool:
     return REASONED_WAKES in state.get("maintenance", {}).get("migrations", {})
 
 
+def install_wait(state: dict) -> bool:
+    return INSTALL_WAIT in state.get("maintenance", {}).get("migrations", {})
+
+
+def bound_backlog(state: dict) -> bool:
+    return install_wait(state) and reasoned_wakes(state) and shelf.house_only(state) and shelf.house_work_matters(state)
+
+
+def install_runs(state: dict) -> list[str]:
+    maintenance = state.get("maintenance", {})
+    queued = maintenance.get("review_install")
+    if queued is None:
+        return []
+    sequence = state["receipts"][queued["request"]]
+    if any(item.get("source_head") == queued["commit"] and item["sequence"] > sequence
+           for item in maintenance["migrations"].values()):
+        return []  # An owner upgrade already installed this exact target.
+    return state.get("project_install_runs", [queued["run"]])
+
+
+def seed_install_wait(state: dict, events) -> None:
+    """Recover contributions coalesced into a batch before this scope."""
+    from .providers import INSTALL_AFTER_REVIEW
+
+    if not install_runs(state):
+        return
+    maintenance = state["maintenance"]
+    first = maintenance["migrations"][INSTALL_AFTER_REVIEW]["sequence"]
+    for request, entry in maintenance.get("renovations", {}).items():
+        if request.startswith("review-install:"):
+            first = max(first, entry["sequence"])
+    runs, installed = [], set()
+    for event in reversed(list(events[first:state["sequence"]])):
+        op, data = event["op"], event["data"]
+        if op in {"renovation-install", "renovation-failed"} and data["proposal"].startswith("review-install:"):
+            break
+        if op == "owner-migrate":
+            installed.add(data["source_head"])
+        elif op == "renovation-request":
+            if data["status"] == "cleared":
+                break
+            if data["status"] == "queued":
+                if data["commit"] in installed:
+                    break
+                runs.append(data["run"])
+    if runs:
+        state["project_install_runs"] = list(reversed(runs))
+
+
+def delivery_wait_projects(state: dict) -> set[str]:
+    """Projects awaiting a recorded source review, integration or runtime install."""
+    from .source_delivery import review_target
+
+    tasks, life = state["tasks"], state.get("life", {})
+    runs, requests = life.get("runs", {}), life.get("requests", {})
+    integrated = state.get("project_integrated_runs", {})
+    reviewing = {review_target(request, tasks) for request in requests.values()
+                 if request["status"] in {"pending", "assigned"}}
+    for run in runs.values():
+        if run["status"] != "active":
+            continue
+        review = run.get("review")
+        if review is None:
+            reviewing.add(review_target(run, tasks))
+        elif "expired_at" not in review and review.get("outcome") in (None, "approved"):
+            reviewing.add(review["target"])
+    projects = set()
+    for source in (reviewing - integrated.keys() - {None}) | set(install_runs(state)):
+        run = runs.get(source, {})
+        if run.get("status") != "completed":
+            continue
+        linked = {_assigned_task(run, requests), *state.get("project_run_tasks", {}).get(source, {})}
+        # Unbound builders may have finished a piece without an admission task.
+        linked.update(key for key, task in tasks.items()
+                      if task.get("project") and task["status"] == "done" and task.get("owner") == run["resident"]
+                      and run["started_sequence"] < task.get("finished_at", 0) < run["ended_sequence"])
+        projects.update(tasks[key]["project"] for key in linked if "project" in tasks.get(key, {}))
+    return projects
+
+
+def delivery_change(event: dict) -> bool:
+    op, data = event["op"], event["data"]
+    return (op in {"renovation-request", "renovation-install", "renovation-failed", "owner-migrate"}
+            or (op == "life" and data.get("kind") in {"review-decided", "review-expired", "help-resolved", "run-finish"})
+            or (op == "say" and isinstance(data.get("text"), str) and data["text"].startswith(INTEGRATION_NOTICE)))
+
+
+def track_delivery_wait(state: dict, event: dict, waiting: set[str], queued: list[str], sequence: int) -> None:
+    op, data = event["op"], event["data"]
+    if op == "renovation-request" and data["status"] == "queued":
+        # A newer target contains the combined runtime delta of the pending batch.
+        state["project_install_runs"] = list(dict.fromkeys([*queued, data["run"]]))
+    elif not install_runs(state):
+        state.pop("project_install_runs", None)
+    projects = state.get("shelf", {}).get("projects", {})
+    attempts = state.get("open_piece_wakes", {})
+    for key in sorted(waiting - delivery_wait_projects(state)):
+        if key in projects:
+            projects[key]["last_delivery_sequence"] = sequence
+        attempts.pop(key, None)
+
+
 def house_piece_projects(state: dict) -> list[str]:
     """Active house projects that can take new pieces."""
     waiting = {need.get("for") for need in state.get("shelf", {}).get("needs", {}).values()
                if need.get("status") == "open"}
     blocked = waiting | spinning_projects(state)
+    if install_wait(state):
+        blocked |= delivery_wait_projects(state)
     return [key for key in shelf.house_projects(state) if key not in blocked]
 
 
@@ -44,6 +149,7 @@ def open_piece(state: dict, at: float) -> str | None:
         return None
     tasks, life = state["tasks"], state.get("life", {})
     runs, requests = life.get("runs", {}), life.get("requests", {})
+    waiting_for_delivery = install_wait(state)
     busy = {task.get("project") for task in tasks.values() if task["status"] not in {"done", "withdrawn"}}
     for run in runs.values():
         if run["status"] != "active":
@@ -51,9 +157,10 @@ def open_piece(state: dict, at: float) -> str | None:
         request = requests.get(run.get("help_request"), {})
         task = run.get("task") or request.get("task")
         busy.update((tasks.get(task, {}).get("project"), run.get("planning_project"), run.get("wake_project")))
-        source = run.get("review", {}).get("target") or review_target(request, tasks) or review_target(run, tasks)
-        if source is not None:
-            busy.update(help_projects(state, {"review_run": source}, at, help_id=None))
+        if not waiting_for_delivery:
+            source = run.get("review", {}).get("target") or review_target(request, tasks) or review_target(run, tasks)
+            if source is not None:
+                busy.update(help_projects(state, {"review_run": source}, at, help_id=None))
     for key in projects:
         if key in busy or active_project(state, key, at) is None:
             continue
@@ -530,6 +637,6 @@ def validate_admission(state: dict, data: dict, at: float) -> None:
     task = state["tasks"].get(task_id, {})
     require(type(data.get("task_generation")) is int
             and data["task_generation"] == task.get("generation"), "project task generation changed")
-    require("project" in task and available(state, task_id, at), "project task demand changed")
+    require(("project" in task or bound_backlog(state)) and available(state, task_id, at), "project task demand changed")
     require(data.get("backlog") is True and not {"help_request", "explore_generation"} & data.keys(),
             "invalid project task admission")

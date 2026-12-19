@@ -99,3 +99,10 @@ at a time, and admissions are at least 15 minutes apart on the coordinator's
 monotonic clock. The first scout after a restart waits 15 minutes. The existing
 controller assignment observation carries `wake_reason` and, when a project is
 named, `wake_project`.
+
+From `upgrade-20261219-install-wait`, a project awaiting independent source
+review, integration, or a queued runtime install does not offer an open piece
+or a closing turn. The end of that wait resets the project's wake retry.
+During reasoned House Time, ready backlog work starts with a claimable task
+and its generation recorded on admission. Explorer rounds and project planning
+keep their existing assignments.
