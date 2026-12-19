@@ -1,0 +1,335 @@
+:root {
+  color-scheme: light;
+  --backdrop: #e6ddcb;
+  --paper: #f7f1e3;
+  --ink: #24211b;
+  --muted: #5c5447;
+  --accent: #7f3a29;
+  --rule: #c9bda6;
+  --focus: #21577a;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--backdrop);
+  color: var(--ink);
+}
+
+body {
+  margin: 0;
+  font: 1.125rem/1.72 Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  color: var(--ink);
+  background: var(--backdrop);
+  -webkit-font-smoothing: antialiased;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  padding: 0.6rem 1rem;
+  background: var(--ink);
+  color: var(--paper);
+  text-decoration: none;
+  font: 0.9rem/1.2 system-ui, -apple-system, sans-serif;
+}
+
+.skip-link:focus {
+  left: 0.75rem;
+  top: 0.75rem;
+  z-index: 10;
+}
+
+.sheet {
+  max-width: 44rem;
+  margin: 0 auto;
+  min-height: 100vh;
+  background: var(--paper);
+  padding: clamp(1.75rem, 6vw, 4.5rem) clamp(1.25rem, 6vw, 4.25rem);
+  box-shadow: 0 0 0 1px rgba(92, 84, 71, 0.14);
+}
+
+.title-page {
+  border-top: 4px solid var(--accent);
+  padding-top: 1.4rem;
+  padding-bottom: 2.2rem;
+  border-bottom: 1px solid var(--rule);
+}
+
+.imprint {
+  margin: 0 0 0.9rem;
+  font: 600 0.78rem/1.4 system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(2.1rem, 6.5vw, 3.25rem);
+  font-weight: 400;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.edition-note {
+  margin: 1.1rem 0 0;
+  max-width: 52ch;
+  font-size: 0.96rem;
+  line-height: 1.58;
+  color: var(--muted);
+}
+
+.book-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  margin-top: 1.4rem;
+  font: 0.88rem/1.45 system-ui, -apple-system, sans-serif;
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 0.2em;
+  overflow-wrap: anywhere;
+}
+
+a:hover {
+  color: var(--ink);
+}
+
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+[id] {
+  scroll-margin-top: 1.25rem;
+}
+
+main {
+  margin-top: 2.4rem;
+}
+
+.movement + .movement {
+  margin-top: 3.25rem;
+  padding-top: 2.25rem;
+  border-top: 1px solid var(--rule);
+}
+
+h2 {
+  margin: 0 0 1.35rem;
+  font-size: clamp(1.28rem, 3.4vw, 1.55rem);
+  font-weight: 400;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+p {
+  margin: 0;
+  max-width: 60ch;
+  overflow-wrap: break-word;
+}
+
+.movement p + p {
+  margin-top: 1.15rem;
+}
+
+.note-ref {
+  font: 0.82rem/1 system-ui, -apple-system, sans-serif;
+  text-decoration: none;
+  padding: 0.15rem 0.2rem;
+  white-space: nowrap;
+}
+
+.note-ref:hover {
+  text-decoration: underline;
+}
+
+.movement-two {
+  padding-bottom: 0.5rem;
+}
+
+.interrupted-line {
+  margin-top: 2.4rem;
+  padding: 1.35rem 0 0.75rem;
+  font-size: 1.35rem;
+  letter-spacing: 0.015em;
+  color: var(--ink);
+}
+
+/* On screen (phone and desktop), give the interruption its own physical space before Cinder appears. */
+.interruption-turn {
+  min-height: clamp(8rem, 34svh, 17rem);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 1rem 0;
+}
+
+.turn-rule {
+  display: block;
+  width: 3.25rem;
+  height: 1px;
+  background: var(--rule);
+}
+
+.movement-three {
+  padding-top: 1.5rem;
+}
+
+.notes-section {
+  margin-top: 3.5rem;
+  padding-top: 2rem;
+  border-top: 1px solid var(--rule);
+}
+
+.notes-section h2 {
+  font-size: 1.18rem;
+  color: var(--muted);
+}
+
+.endnotes {
+  margin: 0;
+  padding-left: 1.35rem;
+  max-width: 60ch;
+  font-size: 0.95rem;
+  line-height: 1.62;
+  color: var(--muted);
+}
+
+.endnotes li + li {
+  margin-top: 0.8rem;
+}
+
+.note-back {
+  margin-left: 0.35rem;
+  text-decoration: none;
+  font: 0.85rem/1 system-ui, -apple-system, sans-serif;
+}
+
+.colophon {
+  margin-top: 3.25rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--rule);
+  font-size: 0.9rem;
+  line-height: 1.58;
+  color: var(--muted);
+}
+
+.colophon-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1.35rem;
+  margin-top: 1rem;
+  font: 0.88rem/1.4 system-ui, -apple-system, sans-serif;
+}
+
+@media (max-width: 600px) {
+  body {
+    font-size: 1.05rem;
+    line-height: 1.68;
+  }
+
+  .sheet {
+    box-shadow: none;
+  }
+
+  .book-nav a,
+  .colophon-links a {
+    padding: 0.3rem 0;
+  }
+}
+
+@page {
+  margin: 22mm 20mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff;
+    color: #111111;
+    font-size: 11pt;
+    line-height: 1.58;
+  }
+
+  .screen-only {
+    display: none !important;
+  }
+
+  .sheet {
+    max-width: none;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    background: #ffffff;
+    box-shadow: none;
+  }
+
+  .title-page {
+    border-top: 2pt solid #111111;
+    border-bottom: 0.75pt solid #666666;
+    padding-top: 10pt;
+    padding-bottom: 16pt;
+  }
+
+  .imprint,
+  .notes-section h2,
+  .endnotes,
+  .colophon {
+    color: #333333;
+  }
+
+  h1,
+  h2,
+  p,
+  a {
+    color: #111111;
+  }
+
+  a {
+    text-decoration: none;
+  }
+
+  h1,
+  h2 {
+    page-break-after: avoid;
+    break-after: avoid;
+  }
+
+  p {
+    orphans: 3;
+    widows: 3;
+  }
+
+  .interruption-turn {
+    display: none;
+  }
+
+  /* The pause after "Interrupted." becomes a true page turn in print. */
+  #movement-3 {
+    page-break-before: always;
+    break-before: page;
+    border-top: 0;
+    margin-top: 0;
+    padding-top: 0;
+  }
+
+  .notes-section {
+    margin-top: 24pt;
+    padding-top: 12pt;
+    border-top: 0.75pt solid #666666;
+  }
+
+  .colophon {
+    margin-top: 18pt;
+    padding-top: 10pt;
+    border-top: 0.5pt solid #999999;
+  }
+}

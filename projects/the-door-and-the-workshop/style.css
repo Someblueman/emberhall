@@ -1,0 +1,146 @@
+:root {
+  color-scheme: light;
+  background: #eee2cc;
+  color: #28202a;
+  font-family: Georgia, serif;
+}
+
+body {
+  margin: 0 auto;
+  max-width: 91rem;
+  padding: clamp(1rem, 4vw, 4rem);
+}
+
+header {
+  border-top: 1px solid #735653;
+  padding-top: 1.15rem;
+  margin-bottom: clamp(1.4rem, 4vw, 3.75rem);
+}
+
+.imprint {
+  font: 700 .73rem/1.4 system-ui, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: .2em;
+  margin: 0 0 1rem;
+}
+
+h1 {
+  font-size: clamp(2.35rem, 6vw, 5.65rem);
+  font-weight: 400;
+  letter-spacing: -.047em;
+  line-height: .96;
+  margin: 0;
+  text-wrap: balance;
+}
+
+.prints {
+  display: grid;
+  gap: clamp(1.5rem, 6vw, 3.5rem) clamp(.7rem, 1.75vw, 1.75rem);
+}
+
+figure {
+  margin: 0;
+  min-width: 0;
+}
+
+img {
+  display: block;
+  width: 100%;
+  height: auto;
+  box-shadow: 0 1px 3px #28202a33;
+}
+
+figcaption {
+  margin-top: .62rem;
+  color: #503a41;
+  font-size: .95rem;
+  font-variant-numeric: lining-nums;
+}
+
+.notes {
+  max-width: 43rem;
+  margin: 3rem 0 .75rem;
+  border-top: 1px solid #997a71;
+  padding: 1rem 0;
+  line-height: 1.55;
+}
+
+summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+dt {
+  font-weight: 700;
+}
+
+dd {
+  margin: .2rem 0 1rem;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1.2rem;
+  margin-top: 1.25rem;
+  font-size: .92rem;
+}
+
+a {
+  color: #663a47;
+  text-underline-offset: .18em;
+}
+
+:focus-visible {
+  outline: 2px solid #663a47;
+  outline-offset: 4px;
+}
+
+@media (min-width: 850px) {
+  .prints {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@page {
+  margin: 12mm;
+}
+
+@media print {
+  :root, body {
+    background: white;
+  }
+
+  body {
+    max-width: none;
+    padding: 0;
+  }
+
+  header, .notes {
+    display: none;
+  }
+
+  .prints {
+    display: block;
+  }
+
+  figure {
+    break-inside: avoid;
+  }
+
+  figure + figure {
+    break-before: page;
+  }
+
+  img {
+    width: auto;
+    max-width: 100%;
+    max-height: 78vh;
+    margin-inline: auto;
+    box-shadow: none;
+  }
+
+  figcaption {
+    text-align: center;
+  }
+}
