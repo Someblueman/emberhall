@@ -150,6 +150,17 @@ def _extract_events_and_meta(payloads: list[Any]) -> tuple[list[dict[str, Any]],
     through = max(through_vals) if through_vals else last_seq
     latest = max(latest_vals) if latest_vals else last_seq
 
+    # A cursor ahead of the journal head is invalid on its own: reject it
+    # even when no other cursor error (gaps, has_more) exists.
+    if through is not None and latest is not None and through > latest:
+        raise ValueError(
+            f"cursor through {through} is ahead of journal latest {latest}"
+        )
+    if last_seq is not None and latest is not None and last_seq > latest:
+        raise ValueError(
+            f"event sequence {last_seq} is ahead of journal latest {latest}"
+        )
+
     # Recompute has_more from coverage, not merely OR of payload flags.
     # The earlier OR caused a false incomplete when the final contiguous
     # page said has_more=False but an earlier page had said true.
@@ -412,6 +423,24 @@ def build_digest(
         else:
             other_operations.append(item)
 
+    # Incomplete windows and snapshot budget trimming can otherwise hide
+    # assignments silently: surface them as witnessed failures, not just
+    # limitation prose. These entries are not journal events, so --brief
+    # keeps flagging only event sequences (see below).
+    witnessed: list[dict[str, Any]] = []
+    if cursor["has_more"] or cursor["gaps"]:
+        bits = []
+        if cursor["has_more"]:
+            bits.append("journal interval is incomplete (paginate further)")
+        if cursor["gaps"]:
+            bits.append(f"sequence gaps {cursor['gaps']}")
+        witnessed.append({
+            "sequence": cursor["through"] if cursor["through"] is not None else 0,
+            "actor": "digest",
+            "op": "digest",
+            "detail": "Witnessed incomplete event window: " + "; ".join(bits) + ".",
+        })
+
     limitations = [
         "Read-only offline digest: does not acknowledge unseen events or mutate the journal.",
         "Statements (`say`) reflect resident reports/intentions, not verified accepted operations.",
@@ -431,6 +460,25 @@ def build_digest(
         "telemetry": telemetry_items,
         "other_operations": other_operations,
     }
+    # Budget trimming that hid queued assignments must also be witnessed.
+    # Caps already report counts via `remaining`; these entries put the
+    # omission in front of the failures section instead of leaving it as
+    # prose alone.
+    if wake_snapshot is not None:
+        omitted = []
+        for section in ("ready", "projects", "help"):
+            if section in wake_snapshot:
+                left = wake_snapshot[section].get("remaining", 0)
+                if isinstance(left, int) and left > 0:
+                    omitted.append(f"{section} {left}")
+        if omitted:
+            witnessed.append({
+                "sequence": cursor["through"] if cursor["through"] is not None else 0,
+                "actor": "digest",
+                "op": "digest",
+                "detail": ("Witnessed budget trim omitted queued assignments: "
+                           + ", ".join(omitted) + "."),
+            })
     if brief:
         return {
             "cursor": cursor,
@@ -445,7 +493,7 @@ def build_digest(
     result: dict[str, Any] = {
         "cursor": cursor,
         **groups,
-        "errors_and_failures": errors_and_failures,
+        "errors_and_failures": errors_and_failures + witnessed,
         "limitations": limitations,
     }
     if hidden:
