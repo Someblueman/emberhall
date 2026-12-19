@@ -11,6 +11,7 @@ from unittest.mock import patch
 from house import test_sandbox
 from house.home_work import contribution, git, room
 from house.integrate import DIAGNOSTIC_CHUNK, DIAGNOSTIC_LIMIT, failure_diagnostics, integrate
+from tests.room_capabilities import requires_host_integration
 from tests.support import HouseCase
 
 
@@ -133,6 +134,7 @@ class IntegrationDiagnosticsTests(HouseCase):
     def notice_payload(self, event):
         return json.loads(event["data"]["text"][len("house-integration-v1 "):])
 
+    @requires_host_integration
     def test_failed_gate_reports_hashed_tail_and_excludes_it_from_journal(self):
         self.candidate("one", FAILING)
         result = integrate(self.record, "one", "alice", publish=True)
@@ -175,6 +177,7 @@ class IntegrationDiagnosticsTests(HouseCase):
         self.assertEqual(payload["base"], result["base"])
         self.assertEqual(payload["contribution"], result["contribution"])
 
+    @requires_host_integration
     def test_success_and_replay_do_not_manufacture_diagnostics(self):
         self.candidate("one", PASSING)
         accepted = integrate(self.record, "one", "alice", publish=True)
@@ -206,6 +209,7 @@ class IntegrationDiagnosticsTests(HouseCase):
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(self.record.read()[2], journal)
 
+    @requires_host_integration
     def test_changed_candidate_after_passing_tests_gets_honest_reason(self):
         self.candidate("one", PASSING)
         real_run = test_sandbox.run
