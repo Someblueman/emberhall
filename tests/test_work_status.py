@@ -279,6 +279,58 @@ class WorkStatusTests(HouseCase):
         self.assertIn("requires --idea", error)
         self.assertEqual(self.record.read(), before)
 
+    def test_queue_marks_undispatchable_project_work_without_hiding_rows(self):
+        state = {
+            "house_id": "test-house", "name": "Test", "sequence": 1,
+            "shelf": {"projects": {
+                "active-proj": {"status": "active", "deadline": 9999},
+                "dropped-proj": {"status": "dropped"},
+                "finished-proj": {"status": "done"},
+            }},
+            "tasks": {
+                "ordinary": {"status": "open", "ready": True, "generation": 0,
+                             "owner": None, "until": 0},
+                "active-work": {"status": "open", "ready": True, "generation": 0,
+                                "owner": None, "until": 0, "project": "active-proj"},
+                "dropped-work": {"status": "open", "ready": True, "generation": 0,
+                                 "owner": None, "until": 0, "project": "dropped-proj"},
+                "finished-work": {"status": "open", "ready": True, "generation": 0,
+                                  "owner": None, "until": 0, "project": "finished-proj"},
+                "gone-work": {"status": "open", "ready": True, "generation": 0,
+                              "owner": None, "until": 0, "project": "gone-proj"},
+            },
+        }
+        with patch("house.work_status.time.time", return_value=1000):
+            page = task_page(state, "head", limit=10, offset=0)
+            dropped_detail = task_detail(state, "head", "dropped-work")
+            ordinary_detail = task_detail(state, "head", "ordinary")
+
+        self.assertEqual(page["page"]["total"], 5)
+        self.assertEqual(len(page["tasks"]), 5)
+        self.assertEqual(page["omitted"], {"done": 0, "unqueued_open": 0})
+        tasks = page["tasks"]
+        self.assertTrue(tasks["ordinary"]["available"])
+        self.assertTrue(tasks["ordinary"]["dispatchable"])
+        self.assertNotIn("dispatch_reason", tasks["ordinary"])
+        self.assertTrue(tasks["active-work"]["available"])
+        self.assertTrue(tasks["active-work"]["dispatchable"])
+        self.assertNotIn("dispatch_reason", tasks["active-work"])
+        self.assertTrue(tasks["dropped-work"]["available"])
+        self.assertFalse(tasks["dropped-work"]["dispatchable"])
+        self.assertIn("dropped-proj", tasks["dropped-work"]["dispatch_reason"])
+        self.assertIn("dropped", tasks["dropped-work"]["dispatch_reason"])
+        self.assertNotIn("\n", tasks["dropped-work"]["dispatch_reason"])
+        self.assertFalse(tasks["finished-work"]["dispatchable"])
+        self.assertIn("finished-proj", tasks["finished-work"]["dispatch_reason"])
+        self.assertFalse(tasks["gone-work"]["dispatchable"])
+        self.assertIn("gone-proj", tasks["gone-work"]["dispatch_reason"])
+        self.assertIn("not dispatchable", " ".join(page["limitations"]))
+        self.assertFalse(dropped_detail["task"]["dispatchable"])
+        self.assertIn("dropped-proj", dropped_detail["task"]["dispatch_reason"])
+        self.assertIn("not dispatchable", " ".join(dropped_detail["limitations"]))
+        self.assertTrue(ordinary_detail["task"]["dispatchable"])
+        self.assertNotIn("dispatch_reason", ordinary_detail["task"])
+
     def test_finished_task_lookup_rejects_mixed_modes_and_invalid_queries(self):
         query = ("status", "--finished-task", "exact deletion bound")
         for options in (("--tasks",), ("--queue",), ("--shelf",), ("--snapshot",),

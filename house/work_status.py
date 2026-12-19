@@ -4,6 +4,27 @@ from __future__ import annotations
 import shlex
 import time
 
+from . import project_work
+
+DISPATCH_LIMIT = ("A row marked not dispatchable names a project the coordinator will not dispatch; "
+                  "it stays listed so the queue matches the dispatcher. Read dispatch_reason one line.")
+
+
+def _dispatch_info(state: dict, task: dict, at: float) -> tuple[bool, str | None]:
+    project = task.get("project")
+    if not project:
+        return True, None
+    if not project_work.enabled(state):
+        return True, None
+    if project_work.active_project(state, project, at) is not None:
+        return True, None
+    item = state.get("shelf", {}).get("projects", {}).get(project)
+    if item is None:
+        return False, f"project {project} is not active"
+    if item.get("status") == "active":
+        return False, f"project {project} is expired"
+    return False, f"project {project} is {item.get('status', 'inactive')}"
+
 
 def task_detail(state: dict, head: str, task_id: str) -> dict:
     if not isinstance(task_id, str) or not task_id.strip():
@@ -18,6 +39,10 @@ def task_detail(state: dict, head: str, task_id: str) -> dict:
     detail = {key: task[key] for key in fields if key in task}
     detail["available"] = (task["status"] == "open"
                            or (task["status"] == "claimed" and task["until"] <= at))
+    dispatchable, reason = _dispatch_info(state, task, at)
+    detail["dispatchable"] = dispatchable
+    if reason is not None:
+        detail["dispatch_reason"] = reason
     if "artifacts" in task:
         detail["artifacts"] = {
             name: {"sha256": value["sha256"]} for name, value in task["artifacts"].items()
@@ -36,6 +61,7 @@ def task_detail(state: dict, head: str, task_id: str) -> dict:
             "inspect ownership and claim the current generation before working.",
             "Claim tokens, used tokens and inline artifact payloads are omitted; use history for "
             "event-by-event records.",
+            DISPATCH_LIMIT,
         ],
     }
 
@@ -69,6 +95,10 @@ def task_page(state: dict, head: str, *, limit: int, offset: int, id_prefix: str
             if len(description) > SLIM_DESCRIPTION_MAX:
                 page[name]["description"] = description[:SLIM_DESCRIPTION_MAX - 3] + "..."
         page[name]["available"] = task["status"] == "open" or task["until"] <= at
+        dispatchable, reason = _dispatch_info(state, task, at)
+        page[name]["dispatchable"] = dispatchable
+        if reason is not None:
+            page[name]["dispatch_reason"] = reason
     following = offset + len(page)
     more = following < len(names)
     return {
@@ -91,5 +121,6 @@ def task_page(state: dict, head: str, *, limit: int, offset: int, id_prefix: str
             "inspect ownership and claim the current generation before working.",
             "Completed and unqueued open tasks are counted but omitted; projects, votes, help "
             "and other house work remain in full status and the verified record.",
+            DISPATCH_LIMIT,
         ],
     }
