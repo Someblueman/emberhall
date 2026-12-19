@@ -196,6 +196,7 @@ def select(state: dict, at: float, demand: dict, *, skip_unavailable: bool = Fal
                   else demand["ready_tasks"])
     ready = [k for k in candidates if task_eligible(state["tasks"][k])] if demand["uncovered_tasks"] else []
     available_models = [model for model in HELPER_MODELS if model_available(state, "codex", model, at)]
+    install_wait = project_work.install_wait(state)
 
     def eligible_models(task_id: str | None, request: dict) -> list[str]:
         models = [model for model in available_models if request.get("model", model) == model]
@@ -206,7 +207,18 @@ def select(state: dict, at: float, demand: dict, *, skip_unavailable: bool = Fal
             models = [model for model in models if any(
                 ballot_work.eligible(state, task, resident) and return_eligible(state, resident, "codex", model, at)
                 for resident in targets)]
+        if install_wait and not request and "review_run" in task:
+            author = state["life"]["runs"][task["review_run"]]["resident"]
+            models = [model for model in models if any(
+                resident != author and ballot_work.eligible(state, task, resident)
+                and return_eligible(state, resident, "codex", model, at) for resident in state["residents"])]
         return models
+
+    if install_wait:
+        blocked = {key for key in ready if "review_run" in state["tasks"][key] and not eligible_models(key, {})}
+        if blocked:
+            ready = [key for key in ready if key not in blocked]
+            candidates = [key for key in candidates if key not in blocked]
 
     pending_demand = demand["pending_help"]
     if explicit_only:

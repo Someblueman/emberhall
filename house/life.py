@@ -623,6 +623,7 @@ def apply(state, event):
             if "backlog" in data:
                 require(data["backlog"] is True and "help_request" not in data,
                         "invalid backlog admission")
+                require("task" in data or not project_work.bound_backlog(state), "ready backlog requires a bound task")
                 # A bound builder reserves a verified ready task. An unassigned wake's
                 # potential coverage cannot take away the project's reserved turn.
                 bound_builder = (review_loop and data["mode"] == "work" and "task" in data

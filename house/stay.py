@@ -12,15 +12,19 @@ round up with a reason. Building ends by saying what blocks further progress
 (a sleep note containing "BLOCKED:"). Either way the run's 45 minutes passing,
 or three refusals, lets the sleep through. Helpers, reviews, votes and upkeep
 are not held at all. The efficiency order lets builders sleep after finishing
-or releasing their task.
+or releasing their task. Whole pieces adds one continuation after an early
+finish or release when the same house project can take more work.
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
 import time
 
-from . import providers, shelf, staffing
+from . import project_work, providers, shelf, staffing
 
 BUDGET_SECONDS = 2700
+NEXT_PIECE_SECONDS = 40 * 60
 REFUSALS = 3
 MARK = "BLOCKED:"
 LOG = "stay.json"
@@ -58,9 +62,10 @@ def tail_events(offset: int, items: list[dict]) -> _TailEvents:
 
 
 def needs_events(state: dict, run: str) -> bool:
-    """Whether stretch() needs claim events from started_sequence onward."""
+    """Whether the sleep gate needs task events from started_sequence onward."""
     item = state.get("life", {}).get("runs", {}).get(run)
-    if (shelf.deep_since(state) is None or item is None or item.get("status") != "active"
+    if ((shelf.deep_since(state) is None and not project_work.whole_pieces(state))
+            or item is None or item.get("status") != "active"
             or staffing.helper(item)):
         return False
     resident, record = item["resident"], state.get("shelf", {})
@@ -101,10 +106,40 @@ def stretch(state: dict, events: list[dict], run: str, now: float | None = None)
     return None
 
 
-def refusal(state: dict, events: list[dict], run: str, note: str, now: float, refused: int) -> str | None:
+def _next_piece(state: dict, events: list[dict], run: str, now: float) -> str | None:
+    if not needs_events(state, run):
+        return None
+    item = state["life"]["runs"][run]
+    if now - item["started_at"] >= NEXT_PIECE_SECONDS or not project_work.builder_run(state, item):
+        return None
+    at = max(now, state.get("at", now))
+    eligible = None
+    for event in reversed(events[item["started_sequence"]:]):
+        if event["op"] not in {"finish", "release"} or event["actor"] != item["resident"]:
+            continue
+        task = state["tasks"].get(event["data"]["task"], {})
+        project = task.get("project")
+        if not project or not project_work.building_task(task):
+            continue
+        # The open-wake selector would count this run's own reservation as busy.
+        if eligible is None:
+            eligible = set(project_work.house_piece_projects(state))
+        if project in eligible and project_work.active_project(state, project, at) is not None:
+            return project
+    return None
+
+
+def refusal(state: dict, events: list[dict], run: str, note: str, now: float, refused: int, *,
+            offer_next: bool = True) -> str | None:
     """Why this run should not sleep yet, or None when the sleep may go through."""
     work = stretch(state, events, run, now)
-    if work is None or refused >= REFUSALS:
+    if refused >= REFUSALS:
+        return None
+    if work is None:
+        if offer_next and project_work.whole_pieces(state) and MARK not in note:
+            if project := _next_piece(state, events, run, now):
+                return (f"Not yet. Claim or open the next milestone piece on project {project} in this run. "
+                        f"If blocked, sleep with {MARK} and the exact blocker. Use a new request ID to sleep.")
         return None
     spent = now - state["life"]["runs"][run]["started_at"]
     if spent >= BUDGET_SECONDS:
@@ -120,6 +155,9 @@ def refusal(state: dict, events: list[dict], run: str, note: str, now: float, re
     if MARK in note:
         return None
     if providers.efficiency_changed(state):
+        if project_work.whole_pieces(state):
+            return (f"Not yet. You still hold a task on project {work['project']}. Finish it or release it with "
+                    "an explicit handoff. Use a new request ID when you sleep.")
         return (f"Not yet. You still hold a task on project {work['project']}. Finish or release it, "
                 "then sleep with your handoff under a new request ID.")
     milestone = " ".join(work["milestone"].split())
@@ -131,7 +169,19 @@ def refusal(state: dict, events: list[dict], run: str, note: str, now: float, re
             "(if only the Steward can unblock it, raise a need first).")
 
 
-def gate(state: dict, events: list[dict], run: str, note: str, receipts: int) -> None:
+def _turn_focus(private: Path, run: str) -> str | None:
+    try:
+        turns = json.loads((private / "home-focus.json").read_text())
+        if turns.get("council", {}).get("run") == run:
+            return "council"
+        if turns.get("run") == run:
+            return turns.get("focus")
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def gate(state: dict, events: list[dict], run: str, note: str, receipts: int, *, private: Path | None = None) -> None:
     """Refuse an early sleep, remembering privately how often this run was refused."""
     from .mailbox import read_json, write_json
     try:
@@ -140,10 +190,22 @@ def gate(state: dict, events: list[dict], run: str, note: str, receipts: int) ->
     except FileNotFoundError:
         log, refused = {"refused": 0, "at": []}, 0
     now = time.time()
-    message = refusal(state, events, run, note, now, refused)
+    whole = project_work.whole_pieces(state)
+    options = {}
+    if whole:
+        offer_next = not log.get("next_piece")
+        if offer_next and private is not None:
+            item = state["life"]["runs"].get(run, {})
+            offer_next = (not (private / "low-disk.json").exists()
+                          and project_work.builder_run(state, item, focus=_turn_focus(private, run)))
+        options["offer_next"] = offer_next
+    message = refusal(state, events, run, note, now, refused, **options)
     if message is None:
         return
+    offered_next = log.get("next_piece")
     log = {"refused": refused + 1, "kind": (stretch(state, events, run, now) or {}).get("kind"),
            "at": [*log.get("at", [])[-8:], now]}
+    if whole and (offered_next or log["kind"] is None):
+        log["next_piece"] = True
     write_json(receipts, LOG, log, 64_000)
     raise NotYet(message)

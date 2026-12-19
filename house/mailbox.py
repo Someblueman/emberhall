@@ -790,12 +790,12 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
                             raise ValueError("prerequisite source differs from the stopped contribution")
                 if args.command == "sleep":
                     from . import stay
+                    events = []
                     if stay.needs_events(state, run):
                         started = state["life"]["runs"][run]["started_sequence"]
                         tail = _read_events_from(record, resident, started, state["sequence"])
-                        stay.gate(state, stay.tail_events(started, tail), run, args.note, receipts)
-                    else:
-                        stay.gate(state, [], run, args.note, receipts)
+                        events = stay.tail_events(started, tail)
+                    stay.gate(state, events, run, args.note, receipts, private=record.common / "house-home")
                     from .providers import housekeeping_changed
                     if housekeeping_changed(state):
                         from .mailbox_jobs import unfinished_changes

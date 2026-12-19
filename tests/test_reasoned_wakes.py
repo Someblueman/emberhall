@@ -4,8 +4,10 @@ import time
 import unittest
 from unittest.mock import patch
 
-from house import home, life, maintenance, project_work, providers, shelf, staffing
+from house import home, integrate, life, mailbox, maintenance, project_work, providers, renovation, shelf, source_delivery, staffing, stay
+from house.files import workspace_path
 from house.home_work import git
+from house.model import apply_event
 from house.record import Record
 from house.work_metrics import ASSIGNMENT_PREFIX
 from tests import test_efficiency, test_home, test_house_work
@@ -97,6 +99,10 @@ class ReasonedWakeTests(unittest.TestCase):
     def run_item(self, run):
         return self.record.read_state()["life"]["runs"][run]
 
+    def stop_fixture(self, run):
+        self.record.append("life", life.CONTROLLER, {"kind": "run-finish", "run": run, "outcome": "success",
+                                                     "exit_code": 0, "usage": {}, "elapsed_seconds": 1})
+
     def finish(self, run):
         if running := self.coordinator.running.get(run):
             running.process.wait(timeout=15)
@@ -108,9 +114,32 @@ class ReasonedWakeTests(unittest.TestCase):
         self.record.append("life", life.CONTROLLER, item)
         self.record.append("arrive", item["resident"], {"name": run.title()})
         self.record.append("sleep", item["resident"], {"through": self.record.read_state()["sequence"], "note": "Ready"})
-        self.record.append("life", life.CONTROLLER, {"kind": "run-finish", "run": run, "outcome": "success",
-                           "exit_code": 0, "usage": {}, "elapsed_seconds": 1})
+        self.stop_fixture(run)
         return item["resident"]
+
+    def contribution(self, project, run="source"):
+        resident = "resident-" + run
+        self.record.append("life", life.CONTROLLER, start_data(run))
+        self.record.append("arrive", resident, {"name": run.title()})
+        self.task(run + "-proof", actor=resident, project=project)
+        self.finish_task(run + "-proof", resident, "source.txt")
+        self.stop_fixture(run)
+
+    def queue_install(self, run, commit):
+        receipt = {"run": run, "actor": "alice", "status": "integrated", "test_exit": 0,
+                   "base": "a" * 40, "contribution": "b" * 40, "candidate_head": commit}
+        self.record.append("say", "alice", {"text": project_work.INTEGRATION_NOTICE + json.dumps(receipt),
+                                             project_work.SOURCE_CHANGE: True}, "integrated-for-review-install:" + run)
+        request = renovation.review_request_id(run)
+        self.record.append("renovation-request", life.CONTROLLER, {"run": run, "author": "resident-" + run,
+            "reviewer": "alice", "contribution": receipt["contribution"], "commit": commit,
+            "status": "queued", "files": {"house/home.py": "d" * 64}}, request)
+        return request
+
+    def review_help(self, task, source="source"):
+        self.task(task, ready=True, helper="review", review_run=source)
+        return self.record.append("life", "alice", {"kind": "help", "request": task + "-help", "task": task,
+                                                    "reason": "Review the change"})
 
     def test_before_scope_starts_an_unassigned_improve_after_scope_leaves_place_empty(self):
         run, = self.started()
@@ -122,6 +151,168 @@ class ReasonedWakeTests(unittest.TestCase):
             self.assertEqual([], self.started())
             start.assert_not_called()
         self.assertIsNone(self.coordinator.start("codex"))
+
+    def test_whole_pieces_switches_the_builder_brief_and_mailbox_without_rewriting_the_prefix(self):
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        for scope in (providers.EFFICIENCY, shelf.DEEP_RUNS, staffing.LIGHT, providers.INSTALL_AFTER_REVIEW):
+            self.upgrade(scope)
+        self.activate()
+        self.upgrade(project_work.INSTALL_WAIT)
+        run, = self.started()
+        resident = self.run_item(run)["resident"]
+        workspace = workspace_path(self.record, run)
+        old = (self.coordinator.private / run / "prompt.txt").read_text()
+        for line in ("Finish one task, hand off and sleep", "When your piece is done, finish and sleep",
+                     "Finish or release your project task", "Open one bounded --project measure"):
+            self.assertIn(line, old)
+        self.assertNotIn(home.WHOLE_PIECE_GUIDANCE, old)
+        self.assertIn("bounded piece", home.house_work_line(self.record.read_state()))
+        self.assertIn("one bounded --project task", home.house_fallback(self.record.read_state()))
+
+        before, prefix, _ = self.record.read()
+        self.upgrade(project_work.WHOLE_PIECES)
+        state, events, _, replayed = Record(self.record.root).read_with_replay_base(len(prefix))
+        self.assertEqual(before, replayed)
+        self.assertEqual(prefix, events[:len(prefix)])
+        self.assertEqual(before["life"], state["life"])
+        prompt = self.coordinator.prompt(state, run, resident, workspace, workspace / ".house-client", None)
+        for line in (home.WHOLE_PIECE_GUIDANCE.strip(), "outcome, owned files and acceptance check",
+                     "before 40 minutes", "milestone piece with --project measure --ready"):
+            self.assertIn(line, prompt)
+        for line in ("Finish one task, hand off and sleep", "When your piece is done, finish and sleep",
+                     "Finish or release your project task", "Open one bounded --project measure"):
+            self.assertNotIn(line, prompt)
+        self.assertEqual(1, prompt.count("up to about 60 minutes"))
+        self.assertIn("coherent milestone piece", home.house_fallback(state))
+
+        self.record.append("arrive", resident, {"name": "Builder"})
+        self.task("build", actor=resident, project="measure")
+        self.finish_task("build", resident, "source.txt")
+        state = self.record.read_state()
+        with (mailbox.directory(self.coordinator.private, run, "mailbox", create=True) as receipts,
+              patch("house.stay.time.time", return_value=state["at"])):
+            def sleep(request):
+                key = mailbox.alias_id(request)
+                argv = ["sleep", "--as", resident, "--through", str(state["sequence"]), "--note", "Handoff",
+                        "--request", request]
+                return mailbox.process(self.record, workspace, resident, run, key,
+                                       {"version": 1, "id": key, "argv": argv}, receipts)
+
+            refused = sleep("first-sleep")
+            self.assertFalse(refused["ok"])
+            self.assertIn("next milestone piece on project measure", refused["error"])
+            self.assertEqual(state["sequence"], self.record.read_state()["sequence"])
+            self.assertEqual(refused, sleep("first-sleep"))
+            self.task("follow-up", actor=resident, project="measure")
+            self.finish_task("follow-up", resident, "tests/check.txt")
+            state = self.record.read_state()
+            self.assertTrue(sleep("second-sleep")["ok"])
+        self.finish(run)
+
+    def test_backlog_start_binds_an_available_nonproject_task_after_install_wait(self):
+        self.activate()
+        self.task("ordinary", ready=True)
+        old, = self.started()
+        self.assertTrue(self.run_item(old)["backlog"])
+        self.assertNotIn("task", self.run_item(old))
+        self.assertNotIn("wake_reason", self.run_item(old))
+        self.finish(old)
+
+        self.upgrade(project_work.INSTALL_WAIT)
+        self.assertIsNone(self.coordinator.start("codex", backlog=True))
+        self.assertEqual(1, len(life.workload(self.record.read_state(), self.wall)["uncovered_task_ids"]))
+        with patch.object(project_work, "available", return_value=False):
+            self.assertEqual([], self.started(), "a backlog count cannot start a run without a claimable task")
+        bound, = self.started()
+        self.assertEqual("ordinary", self.run_item(bound)["task"])
+        self.assertEqual(0, self.run_item(bound)["task_generation"])
+        self.assertEqual([], self.started(), "the bound start reserves this generation")
+        self.finish(bound)
+
+    def test_ordinary_builder_on_helper_marked_build_gets_whole_piece_continuation(self):
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        for scope in (providers.EFFICIENCY, shelf.DEEP_RUNS, providers.INSTALL_AFTER_REVIEW, project_work.INSTALL_WAIT):
+            self.upgrade(scope)
+        self.activate()
+        self.task("piece", project="measure", ready=True, helper="build")
+        run, = self.started()
+        item = self.run_item(run)
+        self.assertEqual("piece", item["task"])
+        self.assertFalse(staffing.helper(item))
+        old = (self.coordinator.private / run / "prompt.txt").read_text()
+        self.assertIn("Finish one task, hand off and sleep", old)
+
+        self.upgrade(project_work.WHOLE_PIECES)
+        resident = item["resident"]
+        workspace = workspace_path(self.record, run)
+        prompt = self.coordinator.prompt(self.record.read_state(), run, resident, workspace, workspace / ".house-client", None)
+        self.assertIn(home.WHOLE_PIECE_GUIDANCE.strip(), prompt)
+        self.assertNotIn("Finish one task, hand off and sleep", prompt)
+        self.record.append("arrive", resident, {"name": "Builder"})
+        self.finish_task("piece", resident, "source.txt")
+        state, events, _ = self.record.read()
+        self.assertIn("next milestone piece on project measure",
+                      stay.refusal(state, events, run, "Handoff", state["at"], 0))
+        self.finish(run)
+
+    def test_unassignable_ready_review_leaves_room_for_later_work_and_council(self):
+        self.activate()
+        self.upgrade(project_work.INSTALL_WAIT)
+        self.upgrade(providers.COUNCIL_TURN)
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        self.stopped_resident("source")
+        self.task("review", ready=True, helper="review", review_run="source")
+        self.task("ordinary", ready=True)
+        work, council = self.started()
+        self.assertEqual("ordinary", self.run_item(work)["task"])
+        self.assertEqual("council", self.run_item(council)["wake_reason"])
+        self.assertEqual("open", self.record.read_state()["tasks"]["review"]["status"])
+        self.finish(work)
+        self.finish(council)
+
+    def test_review_task_targeting_its_author_leaves_room_for_work_and_council(self):
+        self.activate()
+        self.upgrade(providers.COUNCIL_TURN)
+        for scope in (maintenance.HELPER_SCOPE, maintenance.TARGETED_WAKE_SCOPE):
+            migrate(self.record, scope)
+        author = self.stopped_resident("source")
+        self.task("review", ready=True, helper="review", review_run="source")
+        self.record.append("life", "alice", {"kind": "help", "request": "to-author", "reason": "Review source",
+                           "task": "review", "target_resident": author, "agent": "codex",
+                           "model": self.run_item("source")["model"]})
+        self.task("ordinary", ready=True)
+        self.assertEqual([], self.started())
+
+        self.upgrade(project_work.INSTALL_WAIT)
+        work, council = self.started()
+        self.assertEqual("ordinary", self.run_item(work)["task"])
+        self.assertEqual("council", self.run_item(council)["wake_reason"])
+        self.finish(work)
+        self.finish(council)
+
+    def test_unassignable_ready_review_does_not_take_the_only_helper_slot(self):
+        self.activate()
+        self.upgrade(providers.INSTALL_AFTER_REVIEW)
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        self.stopped_resident("source")
+        self.task("review", ready=True, helper="review", review_run="source")
+        self.task("build", ready=True, helper="build")
+        for key in ("ordinary-one", "ordinary-two", "ordinary-three"):
+            self.record.append("life", "alice", {"kind": "help", "request": key, "reason": "Ordinary work"})
+            self.record.append("life", life.CONTROLLER, start_data(key, help_request=key))
+        self.assertEqual([], self.started())
+
+        self.upgrade(project_work.INSTALL_WAIT)
+        run, = self.started()
+        item = self.run_item(run)
+        self.assertTrue(staffing.helper(item))
+        self.assertEqual("build", item["task"])
+        self.finish(run)
+        for key in ("ordinary-one", "ordinary-two", "ordinary-three"):
+            self.stop_fixture(key)
 
     def test_scout_interval_in_flight_and_restart_delay(self):
         self.activate()
@@ -224,6 +415,296 @@ class ReasonedWakeTests(unittest.TestCase):
         self.record.append("life", life.CONTROLLER, completed | {"run": "review"})
         state = self.record.read_state()
         self.assertEqual("measure", project_work.open_piece(state, state["at"]))
+
+    def test_queued_install_blocks_both_wakes_until_recorded_and_releases_retries(self):
+        self.offer_ideas()
+        owner = self.stopped_resident("owner", agent="muse", model=providers.DEFAULTS["muse"])
+        self.record.append("wake", owner, {})
+        self.choice("measure", owner=owner, winner="timing")
+        self.record.append("sleep", owner, {"through": self.record.read_state()["sequence"], "note": "Ready"})
+        self.activate()
+        self.upgrade(providers.INSTALL_AFTER_REVIEW)
+        self.contribution("measure")
+        request = self.queue_install("source", "c" * 40)
+
+        before = self.record.read_state()
+        self.assertEqual("measure", project_work.open_piece(before, before["at"]))
+        closing, = self.started()
+        self.assertEqual("closing-owner", self.run_item(closing)["wake_reason"])
+        self.finish(closing)
+        piece, = self.started()
+        self.assertEqual("open-piece", self.run_item(piece)["wake_reason"])
+        self.finish(piece)
+        self.upgrade(project_work.INSTALL_WAIT)
+
+        waiting = Record(self.record.root).read_state()
+        self.assertNotIn("measure", project_work.house_piece_projects(waiting))
+        self.assertNotIn("measure", home.closing_projects(waiting))
+        self.assertEqual(piece, waiting["open_piece_wakes"]["measure"])
+        self.assertEqual([], self.started())
+
+        self.record.append("renovation-install", life.CONTROLLER, {"proposal": request, "source_head": "c" * 40,
+            "protected_files": renovation.target_manifest(waiting, request),
+            "previous_manifest_sha256": maintenance.fingerprint(maintenance.protected_manifest(waiting)),
+            "previous_runtime_sha256": "d" * 64, "runtime_sha256": "e" * 64,
+            "test_count": 0, "test_output_sha256": None})
+        installed = Record(self.record.root).read_state()
+        self.assertEqual("measure", project_work.open_piece(installed, installed["at"]))
+        self.assertEqual(owner, home.closing_owner(installed, "muse", installed["at"]))
+
+    def test_coalesced_install_keeps_both_projects_waiting_across_activation(self):
+        self.offer_ideas(keep_both=True)
+        self.choice("measure", ("timing", "testing"), winner="timing")
+        self.choice("check", ("testing",), winner="testing")
+        self.activate()
+        self.upgrade(providers.INSTALL_AFTER_REVIEW)
+        self.contribution("measure")
+        self.queue_install("source", "c" * 40)
+        self.contribution("check", "other")
+        request = self.queue_install("other", "e" * 40)
+        self.upgrade(project_work.INSTALL_WAIT)
+        state = Record(self.record.root).read_state()
+        self.assertEqual([], project_work.house_piece_projects(state))
+        self.assertEqual({}, home.closing_projects(state))
+
+        self.record.append("renovation-failed", life.CONTROLLER, {"proposal": request, "reason": "Tip moved"})
+        state = Record(self.record.root).read_state()
+        self.assertEqual({"check", "measure"}, set(project_work.house_piece_projects(state)))
+        self.assertEqual({"check", "measure"}, set(home.closing_projects(state)))
+        replay = None
+        events = self.record.read()[1]
+        for event in events:
+            replay = apply_event(replay, event, prior_events=events)
+        self.assertEqual(state, replay)
+
+    def test_review_queue_blocks_project_until_independent_rejection(self):
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        migrate(self.record, maintenance.DELIVERY_SCOPE)
+        self.activate()
+        self.contribution("measure")
+        self.record.append("life", "alice", {"kind": "help", "request": "review", "review_run": "source",
+                                             "reason": "Review the change"})
+        before = self.record.read_state()
+        self.assertIn("measure", home.closing_projects(before))
+        self.assertEqual("measure", project_work.open_piece(before, before["at"]))
+        self.upgrade(project_work.INSTALL_WAIT)
+        waiting = self.record.read_state()
+        self.assertNotIn("measure", home.closing_projects(waiting))
+        self.assertIsNone(project_work.open_piece(waiting, waiting["at"]))
+
+        self.record.append("life", life.CONTROLLER, start_data("review", mode="review", help_request="review",
+                                                               review_lease_seconds=60))
+        self.record.append("arrive", "resident-review", {"name": "Reviewer"})
+        self.assertNotIn("measure", home.closing_projects(self.record.read_state()))
+        self.record.append("life", life.CONTROLLER, {"kind": "review-decided", "run": "review",
+                           "reviewer": "resident-review", "target": "source", "outcome": "rejected"})
+        rejected = Record(self.record.root).read_state()
+        self.assertEqual(rejected["sequence"], rejected["shelf"]["projects"]["measure"]["last_delivery_sequence"])
+        self.assertIn("measure", home.closing_projects(rejected))
+        self.assertEqual("measure", project_work.open_piece(rejected, rejected["at"]))
+
+    def test_stale_rejection_resolves_help_that_names_only_a_review_task(self):
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        self.activate()
+        self.contribution("measure")
+        self.review_help("review")
+        folder = self.coordinator.private / "source"
+        folder.mkdir()
+        (folder / "contribution.json").write_text(json.dumps({"commit": "b" * 40}))
+        source_delivery.close_review(self.record, self.coordinator.private, {"run": "source", "commit": "b" * 40},
+                                     "a" * 40, "Stale source")
+        self.coordinator.resolve_completed_help()
+        self.assertEqual("pending", self.record.read_state()["life"]["requests"]["review-help"]["status"])
+        self.upgrade(project_work.INSTALL_WAIT)
+        self.assertNotIn("measure", home.closing_projects(self.record.read_state()))
+        self.coordinator.resolve_completed_help()
+        state = Record(self.record.root).read_state()
+        self.assertEqual("resolved", state["life"]["requests"]["review-help"]["status"])
+        self.assertEqual("measure", project_work.open_piece(state, state["at"]))
+
+    def test_inactive_terminal_review_tasks_stop_blocking_both_wakes_without_writes(self):
+        self.offer_ideas()
+        owner = self.stopped_resident("owner", agent="muse", model=providers.DEFAULTS["muse"])
+        self.record.append("wake", owner, {})
+        self.choice("measure", owner=owner, winner="timing")
+        self.record.append("sleep", owner, {"through": self.record.read_state()["sequence"], "note": "Ready"})
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        self.activate()
+        outcomes = ("rejected", "conflict", "tests-failed")
+        for outcome in outcomes:
+            self.stopped_resident(outcome)
+            self.task("review-" + outcome, project="measure", ready=True, helper="review", review_run=outcome)
+        before, prefix, _ = self.record.read()
+        cutoff = before["at"] + 6 * 3600
+        self.assertNotIn("last_task_activity_at", before["shelf"]["projects"]["measure"])
+        self.assertNotIn("measure", home.closing_projects(before, cutoff))
+        self.assertIsNone(project_work.open_piece(before, cutoff))
+        self.upgrade(project_work.INSTALL_WAIT)
+        state, _, _, replayed = Record(self.record.root).read_with_replay_base(len(prefix))
+        self.assertEqual(before, replayed)
+        self.assertEqual(before["at"], state["shelf"]["projects"]["measure"]["last_task_activity_at"])
+
+        for index, outcome in enumerate(outcomes, 1):
+            reviewed_at = before["at"] + index * 600
+            with patch("house.record.time.time", return_value=reviewed_at):
+                folder = self.coordinator.private / outcome
+                folder.mkdir()
+                (folder / "contribution.json").write_text(json.dumps({"commit": "b" * 40}))
+                integrate.save_result(self.record, "alice", folder / "integration.json", {"run": outcome,
+                    "actor": "alice", "base": "a" * 40, "contribution": "b" * 40, "status": outcome})
+            state = Record(self.record.root).read_state()
+            self.assertEqual(reviewed_at, state["shelf"]["projects"]["measure"]["last_task_activity_at"])
+        cutoff = reviewed_at + 6 * 3600
+        self.assertNotIn("measure", home.closing_projects(state, cutoff - 1))
+        self.assertIsNone(project_work.open_piece(state, cutoff - 1))
+        self.assertIn("measure", home.closing_projects(state, cutoff))
+        self.assertEqual("measure", project_work.open_piece(state, cutoff))
+        self.assertEqual(state, self.record.read_state())
+
+        self.wall = cutoff
+        run, = self.started()
+        self.assertEqual("closing-owner", self.run_item(run)["wake_reason"])
+        prompt = (self.coordinator.private / run / "prompt.txt").read_text()
+        self.assertIn("HAS STALE OPEN TASKS", prompt)
+        self.finish(run)
+        state = Record(self.record.root).read_state()
+        self.assertTrue(all(state["tasks"]["review-" + outcome]["status"] == "open" for outcome in outcomes))
+
+    def test_project_task_clock_tracks_claims_readiness_finishes_withdrawals_and_review(self):
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        migrate(self.record, maintenance.DELIVERY_SCOPE)
+        self.upgrade(project_work.INSTALL_WAIT)
+        self.contribution("measure")
+
+        def activity(op, **data):
+            at = self.record.read_state()["at"] + 60
+            with patch("house.record.time.time", return_value=at):
+                self.record.append(op, "alice", data)
+            project = self.record.read_state()["shelf"]["projects"]["measure"]
+            self.assertEqual(at, project["last_task_activity_at"], op)
+
+        activity("task", task="work", title="Work", description="Fixture", project="measure")
+        activity("ready", task="work", expect=0, ready=True)
+        activity("claim", task="work", expect=1, token="work", seconds=180)
+        proof = self.record.read_state()["tasks"]["source-proof"]
+        artifacts = self.record.read_event(proof["finished_at"])["data"]["artifacts"]
+        activity("finish", task="work", token="work", result="Fixture", artifacts=artifacts)
+        activity("task", task="obsolete", title="Obsolete", description="Fixture", project="measure")
+        activity("withdraw", task="obsolete", expect=0, reason="Fixture")
+        activity("life", kind="help", request="review", review_run="source", reason="Review fixture")
+
+    def test_live_lease_and_active_task_assignment_keep_an_inactive_project_busy(self):
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        self.activate()
+        self.upgrade(project_work.INSTALL_WAIT)
+        self.task("leased", project="measure")
+        claim = self.record.append("claim", "alice", {"task": "leased", "expect": 0, "token": "lease", "seconds": 7 * 3600})
+        self.task("assigned", project="measure", ready=True)
+        self.record.append("life", life.CONTROLLER, start_data("builder", task="assigned", task_generation=0, backlog=True))
+        state = self.record.read_state()
+        lease_end = self.record.read_event(claim["sequence"])["at"] + 7 * 3600
+        self.assertNotIn("measure", home.closing_projects(state, lease_end))
+        self.assertIsNone(project_work.open_piece(state, lease_end))
+        self.stop_fixture("builder")
+        state = Record(self.record.root).read_state()
+        self.assertNotIn("measure", home.closing_projects(state, lease_end - 1))
+        self.assertIsNone(project_work.open_piece(state, lease_end - 1))
+        self.assertIn("measure", home.closing_projects(state, lease_end))
+        self.assertEqual("measure", project_work.open_piece(state, lease_end))
+
+    def test_withdrawing_standalone_review_resets_source_project_retries(self):
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        self.activate()
+        self.upgrade(project_work.INSTALL_WAIT)
+        self.contribution("measure")
+        piece, = self.started()
+        self.finish(piece)
+        self.review_help("review")
+        state = self.record.read_state()
+        self.assertEqual(piece, state["open_piece_wakes"]["measure"])
+        self.assertNotIn("measure", home.closing_projects(state))
+        withdrawal = self.record.append("withdraw", "alice", {"task": "review", "expect": 0, "reason": "Handed back"})
+        state = Record(self.record.root).read_state()
+        self.assertNotIn("measure", state["open_piece_wakes"])
+        self.assertEqual(withdrawal["sequence"], state["shelf"]["projects"]["measure"]["last_delivery_sequence"])
+        self.assertEqual("measure", project_work.open_piece(state, state["at"]))
+
+    def test_newer_owner_install_with_matching_runtime_bytes_releases_queue(self):
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        self.activate()
+        self.upgrade(providers.INSTALL_AFTER_REVIEW)
+        self.upgrade(project_work.INSTALL_WAIT)
+        self.contribution("measure")
+        self.queue_install("source", "c" * 40)
+        self.upgrade("upgrade-20261219-unrelated-fixture")
+        state = self.record.read_state()
+        self.assertNotIn("measure", home.closing_projects(state))
+        prior = state["maintenance"]["migrations"]["upgrade-20261219-unrelated-fixture"]["sequence"]
+        manifest = maintenance.protected_manifest(state)
+        self.record.append("owner-migrate", "alice", self.record.read_event(prior)["data"] | {
+            "scope": "upgrade-20261219-matching-fixture", "source_head": "e" * 40,
+            "previous_manifest_sha256": maintenance.fingerprint(manifest),
+            "protected_files": manifest | {"house/home.py": "d" * 64}})
+        state = Record(self.record.root).read_state()
+        self.assertIn("measure", home.closing_projects(state))
+        self.assertEqual("measure", project_work.open_piece(state, state["at"]))
+
+    def test_continuous_wait_expires_after_six_hours_without_a_new_event(self):
+        self.offer_ideas()
+        owner = self.stopped_resident("owner", agent="muse", model=providers.DEFAULTS["muse"])
+        self.record.append("wake", owner, {})
+        self.choice("measure", owner=owner, winner="timing")
+        self.record.append("sleep", owner, {"through": self.record.read_state()["sequence"], "note": "Ready"})
+        self.activate()
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        self.upgrade(providers.INSTALL_AFTER_REVIEW)
+        self.contribution("measure")
+        self.review_help("first")
+        since = self.record.read_state()["at"]
+        self.upgrade(project_work.INSTALL_WAIT)
+        with patch("house.record.time.time", return_value=since + 5 * 3600):
+            self.contribution("measure", "other")
+            self.queue_install("other", "c" * 40)
+            self.record.append("withdraw", "alice", {"task": "first", "expect": 0, "reason": "Handed back"})
+        state = Record(self.record.root).read_state()
+        expiry = since + 6 * 3600
+        self.assertNotIn("measure", home.closing_projects(state, expiry - 1))
+        self.assertIsNone(project_work.open_piece(state, expiry - 1))
+        self.assertIn("measure", home.closing_projects(state, expiry))
+        self.assertEqual("measure", project_work.open_piece(state, expiry))
+        self.wall = expiry
+        closing, = self.started()
+        self.assertEqual("closing-owner", self.run_item(closing)["wake_reason"])
+        self.assertIn("YOUR PROJECT measure", (self.coordinator.private / closing / "prompt.txt").read_text())
+        self.finish(closing)
+
+    def test_delivery_wait_lookup_indexes_task_finishes_once(self):
+        class CountedTasks(dict):
+            scans = 0
+
+            def values(self):
+                self.scans += 1
+                return super().values()
+
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        self.contribution("measure")
+        self.contribution("measure", "other")
+        self.review_help("first")
+        self.review_help("second", "other")
+        state = self.record.read_state()
+        state["tasks"] = CountedTasks(state["tasks"])
+        self.assertEqual({"measure"}, project_work.delivery_waits(state).keys())
+        self.assertEqual(1, state["tasks"].scans)
 
     def test_expired_project_does_not_wake_before_the_next_journal_event(self):
         self.offer_ideas()
@@ -341,10 +822,13 @@ class ReasonedWakeTests(unittest.TestCase):
         self.assertEqual(("closing-owner", owner, "muse"), (item["wake_reason"], item["resident"], item["agent"]))
         prompt = (self.coordinator.private / run / "prompt.txt").read_text()
         self.assertIn("YOUR PROJECT measure", prompt)
+        self.assertIn("If build work remains, open one bounded piece", prompt)
         self.record.append("wake", owner, {})
         self.record.append("sleep", owner, {"through": self.record.read_state()["sequence"], "note": "Decision pending"})
         self.finish(run)
+        self.upgrade(project_work.WHOLE_PIECES)
         state = self.record.read_state()
+        self.assertIn("If work remains, claim or open a coherent milestone piece", home.closing_line(state, owner))
         self.assertIsNone(home.closing_owner(state, "muse", item["started_at"] + 3 * 3600 - 1))
         self.assertEqual(owner, home.closing_owner(state, "muse", item["started_at"] + 3 * 3600))
 
@@ -505,4 +989,11 @@ class ReasonedWakeTests(unittest.TestCase):
         run, = self.started()
         self.assertEqual("measure", self.run_item(run)["planning_project"])
         self.assertNotIn("wake_reason", self.run_item(run))
+        self.assertIn("Plan its first building slice", (self.coordinator.private / run / "prompt.txt").read_text())
         self.finish(run)
+        self.upgrade(project_work.WHOLE_PIECES)
+        workspace = workspace_path(self.record, run)
+        prompt = self.coordinator.prompt(self.record.read_state(), run, owner, workspace,
+                                         workspace / ".house-client", None)
+        self.assertIn("first coherent milestone piece with --project measure --ready", prompt)
+        self.assertNotIn("first building slice", prompt)

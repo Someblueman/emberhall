@@ -102,6 +102,16 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
     seq = state["sequence"] + 1
     actor = event["actor"]
     previous_project = None
+    from . import project_work
+    activating_wait = op == "owner-migrate" and data.get("scope") == project_work.INSTALL_WAIT
+    if activating_wait:
+        project_work.seed_install_wait(state, prior_events)
+    delivery_change = activating_wait or (project_work.install_wait(state) and project_work.delivery_change(event))
+    if delivery_change:
+        waiting = state.get("project_delivery_wait_since")
+        if waiting is None:
+            waiting = project_work.delivery_waits(state)
+        queued = project_work.install_runs(state)
     if op == "daughter-bootstrap":
         from .daughter_policy import apply
         apply(state, event, prior_events=prior_events)
@@ -374,4 +384,10 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
             track_reasoned_wakes(state, event, previous_project=previous_project)
     state.update(sequence=seq, at=at)
     state["receipts"][event["id"]] = seq
+    if delivery_change:
+        project_work.track_delivery_wait(state, event, waiting, queued, seq)
+    if activating_wait:
+        project_work.seed_task_activity(state, prior_events)
+    elif project_work.install_wait(state):
+        project_work.track_task_activity(state, event, seq, previous_project)
     return state

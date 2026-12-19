@@ -1,10 +1,12 @@
 """Deep runs (Steward decision, 16 November): a research floor and a keep-going answer to early sleep."""
 import copy
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from house import mailbox, providers, shelf, stay
+from house import mailbox, project_work, providers, shelf, stay
 from house.home import deep_prompt
 from tests import test_shelf
 from tests.test_mailbox import MailboxCase
@@ -210,6 +212,94 @@ class StayMailboxTests(MailboxCase):
         self.collect(self.sleep("sleep-1"))
         self.assertFalse(self.record.read()[0]["residents"][self.resident]["awake"])
         self.assertFalse((self.private / self.run / "mailbox" / stay.LOG).exists())
+
+
+class WholePieceStayTests(unittest.TestCase):
+    NOW = StayTests.NOW
+    answer = StayTests.answer
+
+    def setUp(self):
+        self.state = house(task="slice")
+        self.state["maintenance"]["migrations"].update({
+            providers.EFFICIENCY: {}, shelf.HOUSE_WORK: {"at": 1}, shelf.HOUSE_REPAIRS: {"at": 1},
+            project_work.STAGED_MILESTONES: {},
+            project_work.INSTALL_WAIT: {}, project_work.WHOLE_PIECES: {}})
+        self.state["shelf"]["projects"]["skein"].update(slot="house", deadline=20_000)
+        self.state["at"] = 10_600  # live state always carries the last event time
+        self.run = self.state["life"]["runs"]["run1"]
+        self.run.update(mode="work", wake_reason="open-piece", wake_project="skein")
+
+    def ended(self, op="finish", actor="builder"):
+        self.state["tasks"]["slice"].update(status="done" if op == "finish" else "open")
+        return claimed("slice") + [{"op": op, "actor": actor, "data": {"task": "slice"}}]
+
+    def test_finish_or_release_in_this_run_before_forty_minutes(self):
+        for op in ("finish", "release"):
+            with self.subTest(op=op):
+                events = self.ended(op)
+                self.assertIn("next milestone piece on project skein in this run",
+                              self.answer(self.state, events, now=10_000 + 40 * MINUTE - 1))
+                self.assertIsNone(self.answer(self.state, events, now=10_000 + 40 * MINUTE))
+                self.assertIsNone(self.answer(self.state, events[:4]))
+                self.assertIsNone(self.answer(self.state, self.ended(op, actor="someone-else")))
+        self.state["maintenance"]["migrations"].pop(project_work.WHOLE_PIECES)
+        self.assertIsNone(self.answer(self.state, self.ended()))
+
+    def test_only_builders_get_the_new_refusal(self):
+        events = self.ended()
+        original = dict(self.run)
+        for role in ({"agent": "codex", "model": "gpt-6-luna"}, {"mode": "review"},
+                     {"review": {"target": "source"}}, {"explore_generation": 0}, {"ballot_open": True},
+                     *({"wake_reason": reason} for reason in ("council", "upkeep", "choice-open", "choice-vote")),
+                     *({"status": "completed", "outcome": outcome} for outcome in ("quota", "failed"))):
+            with self.subTest(role=role):
+                self.run.clear()
+                self.run.update(original | role)
+                self.assertIsNone(self.answer(self.state, events))
+
+    def test_only_the_same_eligible_house_project_can_continue(self):
+        events = self.ended()
+        projects = self.state["shelf"]["projects"]
+        projects["other"] = dict(projects["skein"])
+        self.state["shelf"]["needs"] = {"install": {"status": "open", "for": "skein"}}
+        self.assertIsNone(self.answer(self.state, events))
+        self.state["shelf"]["needs"].clear()
+        self.state["tasks"]["earlier"] = {"status": "done", "project": "skein", "owner": "past", "finished_at": 7}
+        self.state["life"]["runs"]["source"] = {"status": "completed", "mode": "work", "resident": "past",
+            "task": "earlier", "started_sequence": 2, "ended_sequence": 8}
+        self.state["life"]["requests"] = {"review": {"status": "pending", "review_run": "source", "at": 10_500}}
+        self.assertIsNone(self.answer(self.state, events))
+        self.state["life"]["requests"].clear()
+        for change in ({"slot": "small"}, {"status": "done"}, {"deadline": 1}):
+            with self.subTest(project=change):
+                projects["skein"] = projects["other"] | change
+                self.assertIsNone(self.answer(self.state, events))
+
+    def test_blocked_and_three_refusals_still_allow_sleep(self):
+        events = self.ended()
+        self.assertIsNone(self.answer(self.state, events, note="BLOCKED: install needed."))
+        self.assertIsNone(self.answer(self.state, events, refused=stay.REFUSALS))
+        self.assertIsNotNone(self.answer(self.state, events, refused=stay.REFUSALS - 1))
+
+    def test_gate_offers_one_next_piece_even_after_a_live_claim_refusal(self):
+        with TemporaryDirectory() as folder, patch("house.stay.time.time", return_value=self.NOW):
+            private = Path(folder)
+            with mailbox.directory(private) as receipts:
+                self.state["tasks"]["slice"].update(status="claimed", owner="builder", until=self.NOW + MINUTE)
+                with self.assertRaisesRegex(stay.NotYet, "still hold a task"):
+                    stay.gate(self.state, claimed("slice"), "run1", "Handoff", receipts, private=private)
+                events = self.ended()
+                (private / "low-disk.json").touch()
+                stay.gate(self.state, events, "run1", "Handoff", receipts, private=private)
+                (private / "low-disk.json").unlink()
+                focus = private / "home-focus.json"
+                focus.write_text(json.dumps({"run": "run1", "focus": "tend"}))
+                stay.gate(self.state, events, "run1", "Handoff", receipts, private=private)
+                focus.unlink()
+                with self.assertRaisesRegex(stay.NotYet, "next milestone piece"):
+                    stay.gate(self.state, events, "run1", "Handoff", receipts, private=private)
+                stay.gate(self.state, events, "run1", "Handoff", receipts, private=private)
+                self.assertEqual(2, mailbox.read_json(receipts, stay.LOG, 64_000)["refused"])
 
 
 if __name__ == "__main__":

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import re
+from bisect import bisect_left, bisect_right
+from operator import itemgetter
 
 from . import shelf
 from .model import require, string
@@ -10,6 +12,9 @@ from .model import require, string
 SCOPE = "project-work-routing-20261114"
 STAGED_MILESTONES = "upgrade-20261218-staged-milestones"
 REASONED_WAKES = "upgrade-20261219-reasoned-wakes"
+INSTALL_WAIT = "upgrade-20261219-install-wait"
+DELIVERY_WAIT_SECONDS = 6 * 3600
+WHOLE_PIECES = "upgrade-20261219-whole-pieces"
 OPEN_PIECE_RETRY_SECONDS = 2 * 3600
 ADMISSION_SECONDS = 900
 PLANNING_RETRY_HOURS = (3, 6, 12, 24)
@@ -28,32 +33,224 @@ def reasoned_wakes(state: dict) -> bool:
     return REASONED_WAKES in state.get("maintenance", {}).get("migrations", {})
 
 
-def house_piece_projects(state: dict) -> list[str]:
+def install_wait(state: dict) -> bool:
+    return INSTALL_WAIT in state.get("maintenance", {}).get("migrations", {})
+
+
+def whole_pieces(state: dict) -> bool:
+    return WHOLE_PIECES in state.get("maintenance", {}).get("migrations", {})
+
+
+def building_task(task: dict) -> bool:
+    return task.get("helper") in (None, "build") and {"ballot_choice", "review_run"}.isdisjoint(task)
+
+
+def builder_run(state: dict, run: dict, *, focus: str | None = None) -> bool:
+    """Whether this assignment can take ordinary project building work."""
+    from . import staffing
+
+    if (run.get("mode") == "review" or staffing.helper(run)
+            or {"explore_generation", "candidate_wake", "review", "review_run", "ballot_open"} & run.keys()
+            or run.get("wake_reason") in {"council", "choice-open", "choice-vote", "upkeep"}
+            or focus in {"council", "checks", "research", "tend", "upkeep"}):
+        return False
+    request = state.get("life", {}).get("requests", {}).get(run.get("help_request"), {})
+    return "review_run" not in request and building_task(state["tasks"].get(run.get("task", request.get("task")), {}))
+
+
+def bound_backlog(state: dict) -> bool:
+    return install_wait(state) and reasoned_wakes(state) and shelf.house_only(state) and shelf.house_work_matters(state)
+
+
+def _owner_installed(queued: dict, install: dict) -> bool:
+    manifest = install["protected_files"]
+    return install["source_head"] == queued["commit"] or all(
+        digest is not None and manifest.get(path) == digest for path, digest in queued["files"].items())
+
+
+def install_runs(state: dict) -> dict[str, float]:
+    maintenance = state.get("maintenance", {})
+    queued = maintenance.get("review_install")
+    if queued is None:
+        return {}
+    sequence = state["receipts"][queued["request"]]
+    if any(item["sequence"] > sequence and _owner_installed(queued, item)
+           for item in maintenance["migrations"].values()):
+        return {}
+    return state.get("project_install_runs", {queued["run"]: state["at"]})
+
+
+def seed_install_wait(state: dict, events) -> None:
+    """Recover contributions coalesced into a batch before this scope."""
+    from .providers import INSTALL_AFTER_REVIEW
+
+    if not install_runs(state):
+        return
+    maintenance = state["maintenance"]
+    first = maintenance["migrations"][INSTALL_AFTER_REVIEW]["sequence"]
+    for request, entry in maintenance.get("renovations", {}).items():
+        if request.startswith("review-install:"):
+            first = max(first, entry["sequence"])
+    runs, installed = {}, []
+    for event in reversed(list(events[first:state["sequence"]])):
+        op, data = event["op"], event["data"]
+        if op in {"renovation-install", "renovation-failed"} and data["proposal"].startswith("review-install:"):
+            break
+        if op == "owner-migrate":
+            installed.append(data)
+        elif op == "renovation-request":
+            if data["status"] == "cleared":
+                break
+            if data["status"] == "queued":
+                if any(_owner_installed(data, install) for install in installed):
+                    break
+                runs[data["run"]] = event["at"]
+    if runs:
+        state["project_install_runs"] = runs
+
+
+def delivery_waits(state: dict) -> dict[str, float]:
+    """Earliest outstanding review or install record for each linked project."""
+    from .source_delivery import review_target
+
+    tasks, life = state["tasks"], state.get("life", {})
+    runs, requests = life.get("runs", {}), life.get("requests", {})
+    integrated = state.get("project_integrated_runs", {})
+    sources = install_runs(state).copy()
+
+    def add_review(target, at):
+        if target is not None and target not in integrated:
+            sources[target] = min(at, sources.get(target, at))
+
+    for request in requests.values():
+        if request["status"] in {"pending", "assigned"}:
+            add_review(review_target(request, tasks), request["at"])
+    for run in runs.values():
+        if run["status"] != "active":
+            continue
+        review = run.get("review")
+        if review is None:
+            add_review(review_target(run, tasks), run["started_at"])
+        elif "expired_at" not in review and review.get("outcome") in (None, "approved"):
+            add_review(review["target"], run["started_at"])
+    if not sources:
+        return {}
+    finishes: dict[str, list[tuple[int, str]]] = {}
+    for task in tasks.values():
+        if task["status"] == "done" and task.get("project") and task.get("finished_at"):
+            finishes.setdefault(task["owner"], []).append((task["finished_at"], task["project"]))
+    finish_sequence = itemgetter(0)
+    for finished in finishes.values():
+        finished.sort(key=finish_sequence)
+    projects = {}
+    for source, at in sources.items():
+        run = runs.get(source, {})
+        if run.get("status") != "completed":
+            continue
+        linked = {_assigned_task(run, requests), *state.get("project_run_tasks", {}).get(source, {})}
+        keys = {tasks[key]["project"] for key in linked if "project" in tasks.get(key, {})}
+        # Unbound builders may have finished a piece without an admission task.
+        finished = finishes.get(run["resident"], ())
+        first = bisect_right(finished, run["started_sequence"], key=finish_sequence)
+        stop = bisect_left(finished, run["ended_sequence"], key=finish_sequence)
+        keys.update(project for _, project in finished[first:stop])
+        for key in keys:
+            projects[key] = min(at, projects.get(key, at))
+    return projects
+
+
+def delivery_wait_projects(state: dict, at: float | None = None) -> set[str]:
+    if at is None:
+        at = state["at"]
+    waits = state.get("project_delivery_wait_since")
+    if waits is None:
+        waits = delivery_waits(state)
+    return {key for key, since in waits.items() if at < since + DELIVERY_WAIT_SECONDS}
+
+
+def delivery_change(event: dict) -> bool:
+    op, data = event["op"], event["data"]
+    return (op in {"renovation-request", "renovation-install", "renovation-failed", "owner-migrate",
+                   "finish", "ready", "withdraw"}
+            or (op == "life" and data.get("kind") in {"help", "review-decided", "review-expired", "help-resolved",
+                                                     "run-start", "run-finish"})
+            or (op == "say" and isinstance(data.get("text"), str) and data["text"].startswith(INTEGRATION_NOTICE)))
+
+
+def track_delivery_wait(state: dict, event: dict, waiting: dict, queued: dict, sequence: int) -> None:
+    op, data = event["op"], event["data"]
+    if op == "renovation-request" and data["status"] == "queued":
+        # A newer target contains the combined runtime delta of the pending batch.
+        state["project_install_runs"] = queued | {data["run"]: event["at"]}
+    elif not install_runs(state):
+        state.pop("project_install_runs", None)
+    projects = state.get("shelf", {}).get("projects", {})
+    attempts = state.get("open_piece_wakes", {})
+    current = delivery_waits(state)
+    state["project_delivery_wait_since"] = {key: waiting.get(key, event["at"]) for key in sorted(current)}
+    for key in sorted(waiting.keys() - current.keys()):
+        if key in projects:
+            projects[key]["last_delivery_sequence"] = sequence
+        attempts.pop(key, None)
+
+
+def house_piece_projects(state: dict, at: float | None = None) -> list[str]:
     """Active house projects that can take new pieces."""
     waiting = {need.get("for") for need in state.get("shelf", {}).get("needs", {}).values()
                if need.get("status") == "open"}
     blocked = waiting | spinning_projects(state)
+    if install_wait(state):
+        blocked |= delivery_wait_projects(state, at)
     return [key for key in shelf.house_projects(state) if key not in blocked]
+
+
+def task_wake_blockers(state: dict, at: float) -> tuple[set[str], set[str]]:
+    """Return projects blocked by recent unfinished tasks, and by leases or active runs."""
+    scoped = install_wait(state)
+    projects = state.get("shelf", {}).get("projects", {})
+    assigned, active = set(), set()
+    if scoped:
+        life = state.get("life", {})
+        requests = life.get("requests", {})
+        for run in life.get("runs", {}).values():
+            if run["status"] == "active":
+                assigned.update((run.get("task"), requests.get(run.get("help_request"), {}).get("task")))
+                active.add(run["resident"])
+    busy, protected = set(), set()
+    for task_id, task in state.get("tasks", {}).items():
+        key, status = task.get("project"), task["status"]
+        if not key or status == "withdrawn":
+            continue
+        if scoped and (task_id in assigned or (status == "claimed" and (
+                task["until"] > at or task.get("owner") in active))):
+            protected.add(key)
+        if status != "done" and (not scoped or at <
+                projects.get(key, {}).get("last_task_activity_at", at) + DELIVERY_WAIT_SECONDS):
+            busy.add(key)
+    return busy, protected
 
 
 def open_piece(state: dict, at: float) -> str | None:
     from .source_delivery import review_target
 
-    projects = house_piece_projects(state)
+    projects = house_piece_projects(state, at)
     if not projects:
         return None
     tasks, life = state["tasks"], state.get("life", {})
     runs, requests = life.get("runs", {}), life.get("requests", {})
-    busy = {task.get("project") for task in tasks.values() if task["status"] not in {"done", "withdrawn"}}
+    waiting_for_delivery = install_wait(state)
+    busy, protected = task_wake_blockers(state, at)
+    busy |= protected
     for run in runs.values():
         if run["status"] != "active":
             continue
         request = requests.get(run.get("help_request"), {})
         task = run.get("task") or request.get("task")
         busy.update((tasks.get(task, {}).get("project"), run.get("planning_project"), run.get("wake_project")))
-        source = run.get("review", {}).get("target") or review_target(request, tasks) or review_target(run, tasks)
-        if source is not None:
-            busy.update(help_projects(state, {"review_run": source}, at, help_id=None))
+        if not waiting_for_delivery:
+            source = run.get("review", {}).get("target") or review_target(request, tasks) or review_target(run, tasks)
+            if source is not None:
+                busy.update(help_projects(state, {"review_run": source}, at, help_id=None))
     for key in projects:
         if key in busy or active_project(state, key, at) is None:
             continue
@@ -143,15 +340,19 @@ def spinning_projects(state: dict) -> set[str]:
     return spinning
 
 
-def _integrated_run(event: dict, runs: dict, sequence: int) -> str | None:
-    """Recognize the journal notice emitted for a successful terminal receipt."""
+def _integration_notice_run(event: dict, runs: dict, sequence: int, *, review_activity: bool = False) -> str | None:
+    """Recognize journal notices emitted by the integration worker."""
     if event["op"] != "say" or not event["data"]["text"].startswith(INTEGRATION_NOTICE):
         return None
     try:
         receipt = json.loads(event["data"]["text"][len(INTEGRATION_NOTICE):])
     except (ValueError, RecursionError):
         return None
-    if not isinstance(receipt, dict) or receipt.get("status") != "integrated":
+    if not isinstance(receipt, dict):
+        return None
+    status = receipt.get("status")
+    if status != "integrated" and (not review_activity or status not in (
+            "reviewed", "rejected", "conflict", "tests-failed", "tests-timeout")):
         return None
     run_id = receipt.get("run")
     if not isinstance(run_id, str):
@@ -160,7 +361,7 @@ def _integrated_run(event: dict, runs: dict, sequence: int) -> str | None:
     if (not run or run["status"] != "completed" or run.get("ended_sequence", sequence) >= sequence
             or event["actor"] == run["resident"] or event["actor"] != receipt.get("actor")):
         return None
-    if type(receipt.get("test_exit")) is not int or receipt["test_exit"] != 0:
+    if status == "integrated" and (type(receipt.get("test_exit")) is not int or receipt["test_exit"] != 0):
         return None
     if not all(isinstance(receipt.get(key), str) and re.fullmatch(r"[0-9a-f]{40}", receipt[key])
                for key in ("base", "contribution")):
@@ -168,6 +369,10 @@ def _integrated_run(event: dict, runs: dict, sequence: int) -> str | None:
     # Ordinary integration appends a generated ID. Recovery uses a stable ID.
     # A scheduled resident quoting a receipt uses a run-prefixed mailbox ID.
     request = event["id"]
+    if review_activity and status == "rejected":
+        from .life import CONTROLLER
+        if event["actor"] == CONTROLLER and request in ("source-review-stale-" + run_id, "source-review-present-" + run_id):
+            return run_id
     if (request != "integrated-for-review-install:" + run_id and not
             re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", request)):
         return None
@@ -184,7 +389,7 @@ def _assigned_task(run: dict, requests: dict) -> str | None:
 def _integration_tasks(event: dict, sequence: int, life: dict, run_tasks: dict, integrated_runs: dict,
                        *, source_only: bool = False):
     runs = life.get("runs", {})
-    run = _integrated_run(event, runs, sequence)
+    run = _integration_notice_run(event, runs, sequence)
     if run is None or run in integrated_runs:
         return ()
     integrated_runs[run] = sequence
@@ -262,6 +467,82 @@ def seed_progress(state: dict, events) -> None:
 def _reset_progress(project: dict, at: float) -> None:
     project["last_progress_at"] = at
     project.pop("drop_votes", None)
+
+
+def _review_projects(state: dict, *items: dict) -> set[str]:
+    """Follow review tasks and their source runs to project task associations."""
+    tasks, life = state["tasks"], state.get("life", {})
+    linked = set()
+    for item in items:
+        task_id = item.get("task")
+        source = item.get("review_run") or item.get("review", {}).get("target") or tasks.get(task_id, {}).get("review_run")
+        if source is None:
+            continue
+        run = life["runs"][source]
+        linked.update((task_id, _assigned_task(run, life.get("requests", {}))))
+        linked.update(state.get("project_run_tasks", {}).get(source, {}))
+    return {tasks[key]["project"] for key in linked if "project" in tasks.get(key, {})}
+
+
+def _mark_task_activity(projects: dict, keys, at: float) -> None:
+    for key in keys:
+        if key in projects and projects[key]["status"] == "active":
+            project = projects[key]
+            project["last_task_activity_at"] = max(at, project.get("last_task_activity_at", at))
+
+
+def seed_task_activity(state: dict, events) -> None:
+    """Start the scoped clock from the recorded work, claims, and reviews."""
+    projects = state.get("shelf", {}).get("projects", {})
+    sequences = {key: project.get("last_work_sequence", project["started_sequence"])
+                 for key, project in projects.items() if project["status"] == "active"}
+    if not sequences:
+        return
+    for task in state["tasks"].values():
+        key = task.get("project")
+        if key in sequences:
+            sequences[key] = max(sequences[key], task.get("claim_sequence", 0))
+    for key, sequence in sequences.items():
+        _mark_task_activity(projects, (key,), events[sequence - 1]["at"])
+    life = state.get("life", {})
+    requests = life.get("requests", {})
+    for request in requests.values():
+        at = max(request["at"], request.get("resolved_at", 0), request.get("expired_at", 0))
+        _mark_task_activity(projects, _review_projects(state, request), at)
+    for run in life.get("runs", {}).values():
+        if run["mode"] == "review" or "review" in run:
+            review = run.get("review", {})
+            at = max(run["started_at"], run.get("ended_at", 0), review.get("decided_at", 0), review.get("expired_at", 0))
+            _mark_task_activity(projects, _review_projects(state, run, requests.get(run.get("help_request"), {})), at)
+
+
+def track_task_activity(state: dict, event: dict, sequence: int, previous_project: str | None) -> None:
+    op, data = event["op"], event["data"]
+    projects = state.get("shelf", {}).get("projects", {})
+    if not projects:
+        return
+    if op in {"task", "ready", "finish", "withdraw", "claim"}:
+        task = state["tasks"][data["task"]]
+        keys = {task.get("project"), previous_project} | _review_projects(state, task)
+    elif op == "life":
+        life, kind = state["life"], data["kind"]
+        if kind in {"help", "help-resolved"}:
+            keys = _review_projects(state, life["requests"][data["request"]])
+        elif kind in {"run-start", "run-finish", "review-decided", "review-expired", "review-finding"}:
+            run = life["runs"][data["reviewer_run"] if kind == "review-finding" else data["run"]]
+            request = life["requests"].get(run.get("help_request"), {})
+            keys = _review_projects(state, run, request, {"review_run": data.get("target")})
+        else:
+            return
+    elif op == "say":
+        source = _integration_notice_run(event, state.get("life", {}).get("runs", {}), sequence, review_activity=True)
+        if source is None:
+            return
+        keys = _review_projects(state, {"review_run": source})
+        keys.update(task.get("project") for task in state["tasks"].values() if task.get("review_run") == source)
+    else:
+        return
+    _mark_task_activity(projects, keys, event["at"])
 
 
 def track_progress(state: dict, event: dict, sequence: int) -> None:
@@ -530,6 +811,6 @@ def validate_admission(state: dict, data: dict, at: float) -> None:
     task = state["tasks"].get(task_id, {})
     require(type(data.get("task_generation")) is int
             and data["task_generation"] == task.get("generation"), "project task generation changed")
-    require("project" in task and available(state, task_id, at), "project task demand changed")
+    require(("project" in task or bound_backlog(state)) and available(state, task_id, at), "project task demand changed")
     require(data.get("backlog") is True and not {"help_request", "explore_generation"} & data.keys(),
             "invalid project task admission")
