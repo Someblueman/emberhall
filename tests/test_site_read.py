@@ -1,7 +1,7 @@
 """Reading the house's own public site: one GET, one fixed origin, data back, and no real network in these tests."""
+import errno
 import hashlib
 import http.client
-import os
 import tempfile
 import threading
 import time
@@ -12,10 +12,6 @@ from unittest.mock import patch
 
 from house import mailbox, mailbox_jobs, renovation, resident_actions, site_read
 from tests.test_mailbox import MailboxCase
-
-SOCKETS = unittest.skipIf(os.environ.get("EMBERHALL_CANDIDATE_SANDBOX") == "1",
-                          "host-only: the candidate sandbox allows no sockets")
-
 
 def no_network(timeout):
     raise AssertionError("the network was used")
@@ -116,7 +112,12 @@ class Site:
             def handle_error(self, request, client_address):
                 pass  # a reader that stops early at the cap resets the connection; that is expected
 
-        self.httpd = Quiet(("127.0.0.1", 0), Handler)
+        try:
+            self.httpd = Quiet(("127.0.0.1", 0), Handler)
+        except PermissionError as exc:
+            if exc.errno not in (errno.EPERM, errno.EACCES):
+                raise
+            test.skipTest(f"room-limited: loopback server setup: {exc.strerror}")
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         test.addCleanup(self.httpd.server_close)
         test.addCleanup(self.httpd.shutdown)
@@ -125,7 +126,6 @@ class Site:
         return http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=timeout)
 
 
-@SOCKETS
 class FetchTests(unittest.TestCase):
     def setUp(self):
         self.site = Site(self)
