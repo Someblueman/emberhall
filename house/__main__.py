@@ -517,6 +517,8 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
                 summary["next"] = (f"digest --as {args.actor} --after {page['through']} --limit {limit} --brief"
                                    if page["has_more"] else None)
                 summary["read_exact"] = f"read --as {args.actor} --full SEQUENCE"
+                if page["latest"] - cursor >= 100:
+                    summary["wake_brief"] = f"./.house-client wake-brief --as {shlex.quote(args.actor)} --after {cursor}"
                 return summary
             return summary | {
                 "next": f"read --as {args.actor} --after {cursor} --limit {limit}",
