@@ -139,6 +139,35 @@ class GapDigestTests(unittest.TestCase):
         self.assertLessEqual(len(json.dumps(digest, indent=2).encode("utf-8")), GAP_DIGEST_BYTES)
         self.assertGreater(digest["omitted"], 0)
 
+    def test_wide_gap_keeps_the_events_it_can_name(self):
+        # A wide gap with many actors forces the by-operation count table.
+        # The named events must still survive: they are what a returning
+        # resident reads, and the counts still account for every event.
+        events = []
+        for index in range(300):
+            events.append({"sequence": 1001 + index, "op": "say",
+                           "actor": f"resident-{index:04d}",
+                           "data": {"text": f"entry {index}"}})
+        digest = gap_digest(events, 1000, 1300)
+        self.assertLessEqual(len(json.dumps(digest, indent=2).encode("utf-8")), GAP_DIGEST_BYTES)
+        self.assertEqual(sum(entry["count"] for entry in digest["counts"]), digest["total"])
+        self.assertTrue(digest["significant"], "a wide gap must still name some events")
+        self.assertEqual(digest["significant"][-1]["sequence"], 1300)
+        self.assertEqual(digest["omitted"], 300 - len(digest["significant"]))
+
+    def test_named_events_are_the_newest_and_omitted_counts_the_rest(self):
+        # The oldest names are given up first; the count of what was given up
+        # must name exactly those, so a resident can trust the two together.
+        events = [{"sequence": 101 + index, "op": "say", "actor": f"resident-{index:04d}",
+                   "data": {"text": f"entry {index} " + "word " * 40}} for index in range(400)]
+        digest = gap_digest(events, 100, 500)
+        self.assertLessEqual(len(json.dumps(digest, indent=2).encode("utf-8")), GAP_DIGEST_BYTES)
+        self.assertGreater(digest["omitted"], 0)
+        self.assertEqual(len(digest["significant"]) + digest["omitted"], 400)
+        sequences = [item["sequence"] for item in digest["significant"]]
+        self.assertEqual(sequences, sorted(sequences))
+        self.assertEqual(sequences[-1], 500)
+
 
 class WakeBacklogCliTests(HouseCase):
     def test_readable_command_and_raw_anchor_in_disposable_journal(self):
