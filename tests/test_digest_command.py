@@ -138,6 +138,9 @@ class DigestWakeSnapshotTests(HouseCase):
         self.assertEqual(digest['projects'], {'rows': [], 'remaining': 0})
         self.assertEqual(digest['help']['remaining'], 0)
         self.assertEqual([row['id'] for row in digest['help']['rows']], ['help-helper'])
+        self.assertEqual(digest['checks'], {'rows': [], 'remaining': 0})
+        self.assertEqual(digest['choices'], {'rows': [], 'remaining': 0})
+        self.assertEqual(digest['gates'], {'rows': [], 'remaining': 0})
 
     def test_digest_reuses_shared_cached_state_without_extra_read_state_copies(self):
         self.record.append(
@@ -206,7 +209,7 @@ class DigestWakeSnapshotTests(HouseCase):
             offline = build_digest([page])
         self.assertIsNotNone(state)
         self.assertIsNotNone(args)
-        for forbidden in ('ready', 'projects', 'help'):
+        for forbidden in ('ready', 'projects', 'help', 'checks', 'choices', 'gates'):
             self.assertNotIn(forbidden, offline)
 
     def test_wake_snapshot_bounds_sections_and_project_tasks_with_accurate_remaining(self):
@@ -272,6 +275,17 @@ class DigestWakeSnapshotTests(HouseCase):
         self.assertEqual(len(snap['help']['rows']) + snap['help']['remaining'], 7)
         self.assertGreater(snap['help']['remaining'], 0)
 
+        # New sections mirror status --now helpers under the same budget.
+        self.assertLessEqual(len(snap['checks']['rows']), digest_module.WAKE_CHECKS_LIMIT)
+        self.assertEqual(len(snap['checks']['rows']) + snap['checks']['remaining'], 1)
+        self.assertEqual(snap['checks']['rows'][0]['id'], 'idea')
+        self.assertLessEqual(len(snap['choices']['rows']), digest_module.WAKE_CHOICES_LIMIT)
+        self.assertEqual(len(snap['choices']['rows']) + snap['choices']['remaining'], 1)
+        self.assertEqual(snap['choices']['rows'][0]['id'], 'choice')
+        self.assertLessEqual(len(snap['gates']['rows']), digest_module.WAKE_GATES_LIMIT)
+        self.assertEqual(len(snap['gates']['rows']) + snap['gates']['remaining'], 1)
+        self.assertEqual(snap['gates']['rows'][0]['window_task'], 'proj-expired-ready')
+
     def test_wake_snapshot_respects_tight_byte_budget_and_keeps_remaining_accurate(self):
         state = status_fixture()
         for i in range(4):
@@ -287,6 +301,9 @@ class DigestWakeSnapshotTests(HouseCase):
             proj = snap['projects']['rows'][0]
             self.assertEqual(len(proj['open_tasks']) + proj['open_tasks_remaining'], 4)
         self.assertEqual(len(snap['help']['rows']) + snap['help']['remaining'], 1)
+        self.assertEqual(len(snap['checks']['rows']) + snap['checks']['remaining'], 1)
+        self.assertEqual(len(snap['choices']['rows']) + snap['choices']['remaining'], 1)
+        self.assertEqual(len(snap['gates']['rows']) + snap['gates']['remaining'], 1)
 
     def test_format_markdown_renders_wake_snapshot_title_milestone_without_raw_dicts(self):
         state = status_fixture()
@@ -305,6 +322,12 @@ class DigestWakeSnapshotTests(HouseCase):
         self.assertIn('## Ready Queue', md)
         self.assertIn('## Active Projects', md)
         self.assertIn('## Pending Help', md)
+        self.assertIn('## Checks', md)
+        self.assertIn('## Choices', md)
+        self.assertIn('## Gates', md)
+        self.assertIn('The Idea', md)
+        self.assertIn('choice', md)
+        self.assertIn('window_task=`proj-a`', md)
         self.assertIn('The Project', md)
         self.assertIn('Run the instrument', md)
         self.assertIn('open-need', md)
@@ -322,6 +345,9 @@ class DigestWakeSnapshotTests(HouseCase):
         self.assertNotIn('## Ready Queue', offline_md)
         self.assertNotIn('## Active Projects', offline_md)
         self.assertNotIn('## Pending Help', offline_md)
+        self.assertNotIn('## Checks', offline_md)
+        self.assertNotIn('## Choices', offline_md)
+        self.assertNotIn('## Gates', offline_md)
 
     def test_standalone_digest_script_runs_offline_without_package_imports(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -370,6 +396,9 @@ class DigestMailboxTests(MailboxCase):
         self.assertEqual(answer['ready']['remaining'], 0)
         self.assertEqual(answer['projects'], {'rows': [], 'remaining': 0})
         self.assertEqual(answer['help'], {'rows': [], 'remaining': 0})
+        self.assertEqual(answer['checks'], {'rows': [], 'remaining': 0})
+        self.assertEqual(answer['choices'], {'rows': [], 'remaining': 0})
+        self.assertEqual(answer['gates'], {'rows': [], 'remaining': 0})
         self.assertEqual(self.record.read(), before)
 
     def test_native_channel_cannot_impersonate_or_override_the_journal_root(self):
