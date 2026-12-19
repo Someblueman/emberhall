@@ -108,7 +108,9 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
         project_work.seed_install_wait(state, prior_events)
     delivery_change = activating_wait or (project_work.install_wait(state) and project_work.delivery_change(event))
     if delivery_change:
-        waiting = project_work.delivery_wait_projects(state)
+        waiting = state.get("project_delivery_wait_since")
+        if waiting is None:
+            waiting = project_work.delivery_waits(state)
         queued = project_work.install_runs(state)
     if op == "daughter-bootstrap":
         from .daughter_policy import apply

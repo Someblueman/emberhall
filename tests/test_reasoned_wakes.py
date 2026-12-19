@@ -4,7 +4,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from house import home, life, maintenance, project_work, providers, renovation, shelf, staffing
+from house import home, life, maintenance, project_work, providers, renovation, shelf, source_delivery, staffing
 from house.home_work import git
 from house.model import apply_event
 from house.record import Record
@@ -135,6 +135,11 @@ class ReasonedWakeTests(unittest.TestCase):
             "status": "queued", "files": {"house/home.py": "d" * 64}}, request)
         return request
 
+    def review_help(self, task, source="source"):
+        self.task(task, ready=True, helper="review", review_run=source)
+        return self.record.append("life", "alice", {"kind": "help", "request": task + "-help", "task": task,
+                                                    "reason": "Review the change"})
+
     def test_before_scope_starts_an_unassigned_improve_after_scope_leaves_place_empty(self):
         run, = self.started()
         self.assertEqual("improve", self.coordinator.focus_record()["focus"])
@@ -165,6 +170,21 @@ class ReasonedWakeTests(unittest.TestCase):
         self.assertEqual(0, self.run_item(bound)["task_generation"])
         self.assertEqual([], self.started(), "the bound start reserves this generation")
         self.finish(bound)
+
+    def test_unassignable_ready_review_leaves_room_for_later_work_and_council(self):
+        self.activate()
+        self.upgrade(project_work.INSTALL_WAIT)
+        self.upgrade(providers.COUNCIL_TURN)
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        self.stopped_resident("source")
+        self.task("review", ready=True, helper="review", review_run="source")
+        self.task("ordinary", ready=True)
+        work, council = self.started()
+        self.assertEqual("ordinary", self.run_item(work)["task"])
+        self.assertEqual("council", self.run_item(council)["wake_reason"])
+        self.assertEqual("open", self.record.read_state()["tasks"]["review"]["status"])
+        self.finish(work)
+        self.finish(council)
 
     def test_scout_interval_in_flight_and_restart_delay(self):
         self.activate()
@@ -355,6 +375,116 @@ class ReasonedWakeTests(unittest.TestCase):
         self.assertEqual(rejected["sequence"], rejected["shelf"]["projects"]["measure"]["last_delivery_sequence"])
         self.assertIn("measure", home.closing_projects(rejected))
         self.assertEqual("measure", project_work.open_piece(rejected, rejected["at"]))
+
+    def test_stale_rejection_resolves_help_that_names_only_a_review_task(self):
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        self.activate()
+        self.contribution("measure")
+        self.review_help("review")
+        folder = self.coordinator.private / "source"
+        folder.mkdir()
+        (folder / "contribution.json").write_text(json.dumps({"commit": "b" * 40}))
+        source_delivery.close_review(self.record, self.coordinator.private, {"run": "source", "commit": "b" * 40},
+                                     "a" * 40, "Stale source")
+        self.coordinator.resolve_completed_help()
+        self.assertEqual("pending", self.record.read_state()["life"]["requests"]["review-help"]["status"])
+        self.upgrade(project_work.INSTALL_WAIT)
+        self.assertNotIn("measure", home.closing_projects(self.record.read_state()))
+        self.coordinator.resolve_completed_help()
+        state = Record(self.record.root).read_state()
+        self.assertEqual("resolved", state["life"]["requests"]["review-help"]["status"])
+        self.assertEqual("measure", project_work.open_piece(state, state["at"]))
+
+    def test_withdrawing_standalone_review_resets_source_project_retries(self):
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        self.activate()
+        self.upgrade(project_work.INSTALL_WAIT)
+        self.contribution("measure")
+        piece, = self.started()
+        self.finish(piece)
+        self.review_help("review")
+        state = self.record.read_state()
+        self.assertEqual(piece, state["open_piece_wakes"]["measure"])
+        self.assertNotIn("measure", home.closing_projects(state))
+        withdrawal = self.record.append("withdraw", "alice", {"task": "review", "expect": 0, "reason": "Handed back"})
+        state = Record(self.record.root).read_state()
+        self.assertNotIn("measure", state["open_piece_wakes"])
+        self.assertEqual(withdrawal["sequence"], state["shelf"]["projects"]["measure"]["last_delivery_sequence"])
+        self.assertEqual("measure", project_work.open_piece(state, state["at"]))
+
+    def test_newer_owner_install_with_matching_runtime_bytes_releases_queue(self):
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        self.activate()
+        self.upgrade(providers.INSTALL_AFTER_REVIEW)
+        self.upgrade(project_work.INSTALL_WAIT)
+        self.contribution("measure")
+        self.queue_install("source", "c" * 40)
+        self.upgrade("upgrade-20261219-unrelated-fixture")
+        state = self.record.read_state()
+        self.assertNotIn("measure", home.closing_projects(state))
+        prior = state["maintenance"]["migrations"]["upgrade-20261219-unrelated-fixture"]["sequence"]
+        manifest = maintenance.protected_manifest(state)
+        self.record.append("owner-migrate", "alice", self.record.read_event(prior)["data"] | {
+            "scope": "upgrade-20261219-matching-fixture", "source_head": "e" * 40,
+            "previous_manifest_sha256": maintenance.fingerprint(manifest),
+            "protected_files": manifest | {"house/home.py": "d" * 64}})
+        state = Record(self.record.root).read_state()
+        self.assertIn("measure", home.closing_projects(state))
+        self.assertEqual("measure", project_work.open_piece(state, state["at"]))
+
+    def test_continuous_wait_expires_after_six_hours_without_a_new_event(self):
+        self.offer_ideas()
+        owner = self.stopped_resident("owner", agent="muse", model=providers.DEFAULTS["muse"])
+        self.record.append("wake", owner, {})
+        self.choice("measure", owner=owner, winner="timing")
+        self.record.append("sleep", owner, {"through": self.record.read_state()["sequence"], "note": "Ready"})
+        self.activate()
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        self.upgrade(providers.INSTALL_AFTER_REVIEW)
+        self.contribution("measure")
+        self.review_help("first")
+        since = self.record.read_state()["at"]
+        self.upgrade(project_work.INSTALL_WAIT)
+        with patch("house.record.time.time", return_value=since + 5 * 3600):
+            self.contribution("measure", "other")
+            self.queue_install("other", "c" * 40)
+            self.record.append("withdraw", "alice", {"task": "first", "expect": 0, "reason": "Handed back"})
+        state = Record(self.record.root).read_state()
+        expiry = since + 6 * 3600
+        self.assertNotIn("measure", home.closing_projects(state, expiry - 1))
+        self.assertIsNone(project_work.open_piece(state, expiry - 1))
+        self.assertIn("measure", home.closing_projects(state, expiry))
+        self.assertEqual("measure", project_work.open_piece(state, expiry))
+        self.wall = expiry
+        closing, = self.started()
+        self.assertEqual("closing-owner", self.run_item(closing)["wake_reason"])
+        self.assertIn("YOUR PROJECT measure", (self.coordinator.private / closing / "prompt.txt").read_text())
+        self.finish(closing)
+
+    def test_delivery_wait_lookup_indexes_task_finishes_once(self):
+        class CountedTasks(dict):
+            scans = 0
+
+            def values(self):
+                self.scans += 1
+                return super().values()
+
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        self.contribution("measure")
+        self.contribution("measure", "other")
+        self.review_help("first")
+        self.review_help("second", "other")
+        state = self.record.read_state()
+        state["tasks"] = CountedTasks(state["tasks"])
+        self.assertEqual({"measure"}, project_work.delivery_waits(state).keys())
+        self.assertEqual(1, state["tasks"].scans)
 
     def test_expired_project_does_not_wake_before_the_next_journal_event(self):
         self.offer_ideas()

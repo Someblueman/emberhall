@@ -102,7 +102,8 @@ named, `wake_project`.
 
 From `upgrade-20261219-install-wait`, a project awaiting independent source
 review, integration, or a queued runtime install does not offer an open piece
-or a closing turn. The end of that wait resets the project's wake retry.
+or a closing turn for up to six hours from the start of the wait. A recorded
+end to that wait resets the project's wake retry.
 During reasoned House Time, ready backlog work starts with a claimable task
 and its generation recorded on admission. Explorer rounds and project planning
 keep their existing assignments.

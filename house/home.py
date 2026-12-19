@@ -221,12 +221,12 @@ def _cached_deferred(record, state: dict, at: float, probe, cache: dict) -> dict
 
 def choose_provider(state: dict, now: float, preferred: str | None = None, *,
                     exploring: bool = False, reviewing: bool = False, ballot_task: dict | None = None,
-                    tied_families: list[str] | None = None) -> str | None:
+                    tied_families: list[str] | None = None, excluded=()) -> str | None:
     """Choose the established rotation winner. On a balanced pick, optionally collect its peers."""
     life = state.get("life", {})
     daughter = daughter_policy.profile(state)
     kinds = (daughter["agent"],) if daughter is not None else KINDS
-    available = [kind for kind in kinds if provider_available(state, kind, now)
+    available = [kind for kind in kinds if kind not in excluded and provider_available(state, kind, now)
                  and (kind != "codex" or staffing.codex_room(state))]
     if ballot_task is not None:
         from . import ballot_work
@@ -526,7 +526,7 @@ def showing(state: dict) -> bool:
     return SHOWN in state.get("maintenance", {}).get("migrations", {})
 
 
-def closing_projects(state: dict) -> dict[str, dict]:
+def closing_projects(state: dict, at: float | None = None) -> dict[str, dict]:
     """Active projects with every task done or an evidence-only streak."""
     staged = project_work.staged_milestones(state)
     if not (showing(state) or staged):
@@ -543,7 +543,7 @@ def closing_projects(state: dict) -> dict[str, dict]:
                     continue
             finished.setdefault(key, []).append(done)
     spinning = project_work.spinning_projects(state) if staged else set()
-    waiting = project_work.delivery_wait_projects(state) if project_work.install_wait(state) else set()
+    waiting = project_work.delivery_wait_projects(state, at) if project_work.install_wait(state) else set()
     return {key: project for key, project in projects.items()
             if key not in waiting and project.get("status") == "active"
             and (key in spinning or (finished.get(key) and all(finished[key])))}
@@ -555,7 +555,7 @@ def closing_owner(state: dict, kind: str, at: float, allowed=lambda resident: Tr
     owners: dict[str, int] = {}
     staged = project_work.staged_milestones(state)
     if projects is None:
-        projects = closing_projects(state)
+        projects = closing_projects(state, at)
     for project in projects.values():
         owner = project["owner"]
         change = 0
@@ -580,13 +580,13 @@ def closing_owner(state: dict, kind: str, at: float, allowed=lambda resident: Tr
     return None
 
 
-def closing_line(state: dict, resident: str) -> str:
+def closing_line(state: dict, resident: str, *, at: float | None = None) -> str:
     """Give the owner of a project awaiting a closing decision a next action."""
     from . import shelf as shelf_model
     lines = []
     staged = project_work.staged_milestones(state)
     spinning = project_work.spinning_projects(state)
-    for key, project in closing_projects(state).items():
+    for key, project in closing_projects(state, at).items():
         if project["owner"] != resident:
             continue
         title = state["shelf"]["ideas"].get(project["idea"], {}).get("title", key)
@@ -2070,7 +2070,7 @@ class Coordinator:
 
     def resolve_completed_help(self) -> None:
         """A typed task binding names a durable deliverable, not a native exit."""
-        from .source_delivery import review_result
+        from .source_delivery import review_result, review_target
 
         def pending_requests(state):
             return {key: request for key, request in state.get("life", {}).get("requests", {}).items()
@@ -2131,7 +2131,9 @@ class Coordinator:
                     "reason": f"Bound task {task_id} was withdrawn."},
                     f"home-help-{key}-task-withdrawn")
                 continue
-            if "review_run" in request and review_result(self.private, request["review_run"]):
+            source = (review_target(request, state["tasks"]) if project_work.install_wait(state)
+                      else request.get("review_run"))
+            if source is not None and review_result(self.private, source):
                 self.record.append("life", CONTROLLER, {"kind": "help-resolved", "request": key,
                     "reason": "The contribution has a terminal integration receipt."},
                     f"home-help-{key}-review-completed")
@@ -2724,7 +2726,8 @@ class Coordinator:
             add("Shelf guidance", asked_prompt(state, resident, slim=slim,
                                                at=current["at"] if wake_reason == "choice-open" else None))
             if not repairing or repair_focus:
-                add("Choice closing", closing_line(state, resident))
+                at = max(time.time(), current["at"]) if project_work.install_wait(state) else None
+                add("Choice closing", closing_line(state, resident, at=at))
             if assigned.get("mode") != "review" and "explore_generation" not in assigned:
                 add("Parked project", parked_line(state, resident))
             if (self.focus is None and not {"explore_generation", "planning_project"} & assigned.keys() and not help_request
@@ -3402,7 +3405,7 @@ class Coordinator:
                 return WakeReason("choice-open")
         if not allow_improve:
             return None
-        closing = closing_projects(state)
+        closing = closing_projects(state, at)
         for kind in families:
             owner = closing_owner(state, kind, at, lambda resident: not staffing.helper(latest_run(state, resident)),
                                   projects=closing)
@@ -3904,9 +3907,11 @@ class Coordinator:
             start = False    # residents already working carry on
         with service_trace.phase(self, "admission"):
             if start and not self.stopping:
-                capacity = (daughter["concurrent_runs"] if daughter is not None else
-                            staffing.capacity(self.record.read_state())["total_limit"])
-                for _ in range(capacity):
+                remaining = (daughter["concurrent_runs"] if daughter is not None else
+                             staffing.capacity(self.record.read_state())["total_limit"])
+                skipped_reviews, skipped_helpers, tried_review_routes = set(), set(), {}
+                while remaining:
+                    remaining -= 1
                     state = self.record.read_state()
                     at = max(time.time(), state["at"])
                     if daughter is not None and (self.running or daughter_policy.admission_refusal(
@@ -3923,6 +3928,8 @@ class Coordinator:
                     if daughter is not None or (repairing and not shelf_model.house_research(state)):
                         demand["explore_generation"] = None
                     from .source_delivery import integration_inflight
+                    if skipped_reviews:
+                        demand["ready_tasks"] = [key for key in demand["ready_tasks"] if key not in skipped_reviews]
                     demand = review_demand(state, demand, self.private, integration_inflight(self.record, self.private),
                                            scan_deferred(self.record, state, at))
                     if staged and not reasoned:
@@ -3974,13 +3981,18 @@ class Coordinator:
                             "review_run" not in (review := state["life"]["requests"].get(
                                 helper_plan.get("help_request"), {})) or review.get("resident") != CONTROLLER)):
                         helper_plan = None    # a review's extra place is not for other helper work
-                    if helper_plan:
+                    if helper_plan and helper_plan.get("task") not in skipped_helpers:
                         help_id = helper_plan.get("help_request")
+                        helper_task = helper_plan.get("task")
                         run = service_trace.call(self, "admission.start", self.start, "codex", help_id, backlog=help_id is None, scheduled=True,
-                            helper_model=helper_plan["helper_model"], task_id=helper_plan.get("task"),
+                            helper_model=helper_plan["helper_model"], task_id=helper_task,
                             task_generation=helper_plan.get("task_generation"))
                         self.service_mailboxes()
                         if run is None:
+                            if bound_backlog and help_id is None and "review_run" in state["tasks"].get(helper_task, {}):
+                                skipped_helpers.add(helper_task)
+                                remaining += 1
+                                continue
                             break
                         started.append(run)
                         if run not in self.running:
@@ -4097,6 +4109,8 @@ class Coordinator:
                     from . import ballot_work
                     task = task_args.get("task_id") or request[1].get("task")
                     bound = state["tasks"].get(task, {})
+                    ready_review = bound_backlog and backlog and "review_run" in bound
+                    tried = tried_review_routes.setdefault(task, set()) if ready_review else None
                     ballot_task = bound if (ballot_work.enabled(state) and "ballot_choice" in bound
                                             and "target_resident" not in request[1]) else None
                     observe = (bound and explore is None and focus is None
@@ -4111,8 +4125,12 @@ class Coordinator:
                     else:
                         kind = choose_provider(state, time.time(), request[1].get("agent"), exploring=explore is not None,
                                                reviewing="review_run" in request[1], ballot_task=ballot_task,
-                                               tied_families=tied)
+                                               tied_families=tied, **({"excluded": tried} if tried else {}))
                     if kind is None:
+                        if ready_review:
+                            skipped_reviews.add(task)
+                            remaining += 1
+                            continue
                         break
                     if tied is not None:
                         task_args["task_parity"] = TaskParity(task, bound["generation"], tuple(tied))
@@ -4123,6 +4141,10 @@ class Coordinator:
                         # Recorded even when the start failed, so a refused start is not retried every tick.
                         self.record_focus(run, focus)
                     if run is None:
+                        if ready_review:
+                            tried.add(kind)
+                            remaining += 1
+                            continue
                         break
                     started.append(run)
                     if run not in self.running:
