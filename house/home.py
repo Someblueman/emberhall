@@ -3022,10 +3022,32 @@ class Coordinator:
             self.service_light_mailboxes()
             workspace = home_work.room(self.record, self.private, run, base)
             self.service_light_mailboxes()
+            packet_note = None
+            if review_source is not None:
+                try:
+                    from . import review_packet as _review_packet
+                    from .integrate import source as _review_source
+                    _state2 = self.record.read_state()
+                    _source_ws, _report = _review_source(
+                        self.record, review_source, resident, admitted=True, state=_state2)
+                    _packet = _review_packet.stage_review_packet(
+                        _source_ws, _report, run, workspace, source_run=review_source)
+                    if _packet.get("status") == "ready":
+                        packet_note = (f"Review source is staged in {workspace}/.house-mailbox/"
+                                       f"review-packet-{review_source}/ (manifest.json). "
+                                       "The usual inspection instructions still work.\n")
+                    else:
+                        packet_note = ("Review source staging was unavailable; use the usual "
+                                       "inspection instructions.\n")
+                except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+                    packet_note = ("Review source staging was unavailable; use the usual "
+                                   "inspection instructions.\n")
             client = home_work.client(self.record, workspace, resident, self.runtime)
             self.service_light_mailboxes()
             request = state.get("life", {}).get("requests", {}).get(help_id)
             prompt = self.prompt(state, run, resident, workspace, client, request)
+            if packet_note:
+                prompt += "\n" + packet_note
             self.service_light_mailboxes()
             for key, _ in waiting_notes(state, resident):
                 self.record.append("life", CONTROLLER, {"kind": "help-resolved", "request": key,
