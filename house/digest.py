@@ -301,6 +301,39 @@ def _summarize_event(ev: dict[str, Any], telemetry: tuple[str, dict[str, Any]] |
     return summary
 
 
+# The expanded digest repeats, event by event, what ``read --slim`` already
+# prints as one line per event. Only these two lists flood when a window is
+# busy, so only these two are bounded; every decision section and every
+# failure stays complete, the bound is reported as counts instead of applied
+# in silence, and ``--brief`` still lists every event at one line each.
+EVENT_LIST_SECTIONS = ("telemetry", "other_operations")
+EVENT_LIST_ROWS = 12
+
+
+def _bound_event_sections(groups: dict[str, list[dict[str, Any]]]) -> dict[str, int]:
+    """Keep the first ``EVENT_LIST_ROWS`` of each event list in place.
+
+    Returns the number of later rows each bound hid, keyed by section, so the
+    caller can report them. Decision sections, failures and the cursor are
+    never touched.
+    """
+    hidden: dict[str, int] = {}
+    for name in EVENT_LIST_SECTIONS:
+        rows = groups.get(name) or []
+        if len(rows) > EVENT_LIST_ROWS:
+            hidden[name] = len(rows) - EVENT_LIST_ROWS
+            groups[name] = rows[:EVENT_LIST_ROWS]
+    return hidden
+
+
+def _bounded_limitation(hidden: dict[str, int]) -> str:
+    counts = ", ".join(f"{name} {count}" for name, count in sorted(hidden.items()))
+    return (
+        f"Event lists keep the first {EVENT_LIST_ROWS} rows of each ({counts} later rows hidden); "
+        "read --slim lists every event on one line and digest --brief lists them all in this reply."
+    )
+
+
 def build_digest(
     payloads: list[Any],
     *,
@@ -316,7 +349,9 @@ def build_digest(
 
     With ``brief=True`` the reply stays compact: one short line per event in
     ``groups``, possible failures by sequence in ``flagged_sequences``, and no
-    wake sections. The standard reply keeps its existing fields.
+    wake sections. The standard reply keeps its existing fields, and bounds the
+    two event lists at ``EVENT_LIST_ROWS`` rows each while reporting the counts
+    it hid (see ``_bound_event_sections``).
 
     With ``skip_bookkeeping=True`` pure watch-keeper run chatter (see
     :func:`is_bookkeeping_event`) is omitted from every section while order,
@@ -404,12 +439,17 @@ def build_digest(
             "flagged_sequences": [item["sequence"] for item in errors_and_failures],
             "limitations": limitations,
         }
+    hidden = _bound_event_sections(groups)
+    if hidden:
+        limitations.append(_bounded_limitation(hidden))
     result: dict[str, Any] = {
         "cursor": cursor,
         **groups,
         "errors_and_failures": errors_and_failures,
         "limitations": limitations,
     }
+    if hidden:
+        result["bounded"] = hidden
     if wake_snapshot is not None:
         for section in ("ready", "projects", "help"):
             if section in wake_snapshot:
