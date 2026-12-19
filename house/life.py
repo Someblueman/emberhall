@@ -350,6 +350,7 @@ def workload(state: dict, at: float) -> dict:
             and run["resident"] != exploring
             and not explorer_reserved(run, at)
             and generic_run_reserved(state, run, at)
+            and "wake_reason" not in run  # A dedicated reason does not cover newly ready work.
             and not ("task" in run and (project_routing or
                      (ballot_work.enabled(state) and "ballot_choice" in state["tasks"].get(run["task"], {}))))
             and not staffing.helper(run)

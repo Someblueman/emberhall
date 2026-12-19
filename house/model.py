@@ -101,6 +101,7 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
     require(at >= state["at"], "clock moved backwards")
     seq = state["sequence"] + 1
     actor = event["actor"]
+    previous_project = None
     if op == "daughter-bootstrap":
         from .daughter_policy import apply
         apply(state, event, prior_events=prior_events)
@@ -243,6 +244,7 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
                     "invalid readiness fields")
             require(resident["awake"], "sleeping residents cannot change readiness")
             task = state["tasks"][string(data, "task", 100)]
+            previous_project = task.get("project")
             require(task["status"] != "withdrawn", "task is withdrawn")
             require(task["status"] != "done", "task is done")
             require(task["until"] <= at, "task has a live lease; release before changing readiness")
@@ -364,10 +366,12 @@ def apply_event(previous: dict | None, event: dict, *, prior_events=()) -> dict:
         from .shelf_gate import advance
         advance(state, at, seq)
     if op in {"claim", "finish", "say", "shelf", "task", "ready", "withdraw"}:
-        from .project_work import staged_milestones, track_progress
+        from .project_work import reasoned_wakes, staged_milestones, track_progress, track_reasoned_wakes
         from .providers import council_stalls_changed
         if staged_milestones(state) or (op not in {"task", "ready", "withdraw"} and council_stalls_changed(state)):
             track_progress(state, event, seq)
+        if reasoned_wakes(state) and op != "claim":
+            track_reasoned_wakes(state, event, previous_project=previous_project)
     state.update(sequence=seq, at=at)
     state["receipts"][event["id"]] = seq
     return state
