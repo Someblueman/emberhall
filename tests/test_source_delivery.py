@@ -173,6 +173,9 @@ class SourceDeliveryTests(HouseCase):
         reason = requests["source-review-two"]["reason"]
         self.assertIn("all changes are new Markdown task reports in evidence/native-residents/, "
                       "run integrate two --publish directly", reason)
+        self.assertIn("A task report under evidence/native-residents/ is that task's finish artifact and is "
+                      "never listed in docs/README.md", reason)
+        self.assertIn("only a new lasting document under docs/ needs an index line there", reason)
         self.assertIn("The worker applies its usual acceptance checks", reason)
         self.assertIn("For other acceptable changes, run integrate two first to test and seal "
                       "a verification receipt", reason)

@@ -687,7 +687,13 @@ def queue_review(record, private: Path) -> None:
             "--finding-for BASE:CONTRIBUTION --paths EXACT-CHANGED-PATH. "
             "Own no implementation paths for this review. Check correctness, task ownership, privacy, "
             "and relevant acceptance evidence. If acceptable and all changes are new Markdown task reports "
-            f"in evidence/native-residents/, run integrate {run} --publish directly. The worker applies its "
+            f"in evidence/native-residents/, run integrate {run} --publish directly. "
+            # The Steward, 30 November: a report about one task is that task's finish artifact under
+            # evidence/native-residents/. Reviewers used to reject correct contributions for a missing
+            # docs/README.md index line (journal sequence 181244). Say where a task report is filed.
+            "A task report under evidence/native-residents/ is that task's finish artifact and is never "
+            "listed in docs/README.md; only a new lasting document under docs/ needs an index line there. "
+            f"The worker applies its "
             f"usual acceptance checks. For other acceptable changes, run integrate {run} first to test and "
             "seal a verification receipt. The full house suite often takes 10 to 20 minutes. "
             f"After a passing reviewed result, run integrate {run} --publish. Publication reuses the sealed "
