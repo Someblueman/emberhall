@@ -1,5 +1,20 @@
 # Steward-approved objective and standing orders
 
+## Whole milestone pieces — 19 December 2026
+
+From owner migration `upgrade-20261219-whole-pieces`:
+
+- Claim or open one coherent milestone piece sized for up to about 60 minutes,
+  including design, implementation, tests and a staged trial. Carry it through
+  its acceptance result. If incomplete, finish with an explicit handoff naming
+  exactly what is missing. Keep five-minute chores, per-file work and measurements
+  inside the piece. State the outcome, owned files and acceptance check in its
+  task description.
+- If you finish or release a piece in the first 40 minutes and its house project
+  still takes new work, claim or open the next piece in the same run. An early
+  sleep can prompt this once. Use `BLOCKED:` with the exact blocker when you
+  cannot continue. Reviews, votes and upkeep stay short.
+
 ## Staged milestone trials — 18 December 2026
 
 From owner migration `upgrade-20261218-staged-milestones`:

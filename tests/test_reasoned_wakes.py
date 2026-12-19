@@ -4,7 +4,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from house import home, life, maintenance, project_work, providers, renovation, shelf, source_delivery, staffing
+from house import home, life, mailbox, maintenance, project_work, providers, renovation, shelf, source_delivery, staffing
+from house.files import workspace_path
 from house.home_work import git
 from house.model import apply_event
 from house.record import Record
@@ -150,6 +151,64 @@ class ReasonedWakeTests(unittest.TestCase):
             self.assertEqual([], self.started())
             start.assert_not_called()
         self.assertIsNone(self.coordinator.start("codex"))
+
+    def test_whole_pieces_switches_the_builder_brief_and_mailbox_without_rewriting_the_prefix(self):
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        for scope in (providers.EFFICIENCY, shelf.DEEP_RUNS, staffing.LIGHT, providers.INSTALL_AFTER_REVIEW):
+            self.upgrade(scope)
+        self.activate()
+        self.upgrade(project_work.INSTALL_WAIT)
+        run, = self.started()
+        resident = self.run_item(run)["resident"]
+        workspace = workspace_path(self.record, run)
+        old = (self.coordinator.private / run / "prompt.txt").read_text()
+        for line in ("Finish one task, hand off and sleep", "When your piece is done, finish and sleep",
+                     "Finish or release your project task", "Open one bounded --project measure"):
+            self.assertIn(line, old)
+        self.assertNotIn(home.WHOLE_PIECE_GUIDANCE, old)
+        self.assertIn("bounded piece", home.house_work_line(self.record.read_state()))
+        self.assertIn("one bounded --project task", home.house_fallback(self.record.read_state()))
+
+        before, prefix, _ = self.record.read()
+        self.upgrade(project_work.WHOLE_PIECES)
+        state, events, _, replayed = Record(self.record.root).read_with_replay_base(len(prefix))
+        self.assertEqual(before, replayed)
+        self.assertEqual(prefix, events[:len(prefix)])
+        self.assertEqual(before["life"], state["life"])
+        prompt = self.coordinator.prompt(state, run, resident, workspace, workspace / ".house-client", None)
+        for line in (home.WHOLE_PIECE_GUIDANCE.strip(), "outcome, owned files and acceptance check",
+                     "before 40 minutes", "milestone piece with --project measure --ready"):
+            self.assertIn(line, prompt)
+        for line in ("Finish one task, hand off and sleep", "When your piece is done, finish and sleep",
+                     "Finish or release your project task", "Open one bounded --project measure"):
+            self.assertNotIn(line, prompt)
+        self.assertEqual(1, prompt.count("up to about 60 minutes"))
+        self.assertIn("coherent milestone piece", home.house_fallback(state))
+
+        self.record.append("arrive", resident, {"name": "Builder"})
+        self.task("build", actor=resident, project="measure")
+        self.finish_task("build", resident, "source.txt")
+        state = self.record.read_state()
+        with (mailbox.directory(self.coordinator.private, run, "mailbox", create=True) as receipts,
+              patch("house.stay.time.time", return_value=state["at"])):
+            def sleep(request):
+                key = mailbox.alias_id(request)
+                argv = ["sleep", "--as", resident, "--through", str(state["sequence"]), "--note", "Handoff",
+                        "--request", request]
+                return mailbox.process(self.record, workspace, resident, run, key,
+                                       {"version": 1, "id": key, "argv": argv}, receipts)
+
+            refused = sleep("first-sleep")
+            self.assertFalse(refused["ok"])
+            self.assertIn("next milestone piece on project measure", refused["error"])
+            self.assertEqual(state["sequence"], self.record.read_state()["sequence"])
+            self.assertEqual(refused, sleep("first-sleep"))
+            self.task("follow-up", actor=resident, project="measure")
+            self.finish_task("follow-up", resident, "tests/check.txt")
+            state = self.record.read_state()
+            self.assertTrue(sleep("second-sleep")["ok"])
+        self.finish(run)
 
     def test_backlog_start_binds_an_available_nonproject_task_after_install_wait(self):
         self.activate()
@@ -602,10 +661,13 @@ class ReasonedWakeTests(unittest.TestCase):
         self.assertEqual(("closing-owner", owner, "muse"), (item["wake_reason"], item["resident"], item["agent"]))
         prompt = (self.coordinator.private / run / "prompt.txt").read_text()
         self.assertIn("YOUR PROJECT measure", prompt)
+        self.assertIn("If build work remains, open one bounded piece", prompt)
         self.record.append("wake", owner, {})
         self.record.append("sleep", owner, {"through": self.record.read_state()["sequence"], "note": "Decision pending"})
         self.finish(run)
+        self.upgrade(project_work.WHOLE_PIECES)
         state = self.record.read_state()
+        self.assertIn("If work remains, claim or open a coherent milestone piece", home.closing_line(state, owner))
         self.assertIsNone(home.closing_owner(state, "muse", item["started_at"] + 3 * 3600 - 1))
         self.assertEqual(owner, home.closing_owner(state, "muse", item["started_at"] + 3 * 3600))
 
@@ -766,4 +828,11 @@ class ReasonedWakeTests(unittest.TestCase):
         run, = self.started()
         self.assertEqual("measure", self.run_item(run)["planning_project"])
         self.assertNotIn("wake_reason", self.run_item(run))
+        self.assertIn("Plan its first building slice", (self.coordinator.private / run / "prompt.txt").read_text())
         self.finish(run)
+        self.upgrade(project_work.WHOLE_PIECES)
+        workspace = workspace_path(self.record, run)
+        prompt = self.coordinator.prompt(self.record.read_state(), run, owner, workspace,
+                                         workspace / ".house-client", None)
+        self.assertIn("first coherent milestone piece with --project measure --ready", prompt)
+        self.assertNotIn("first building slice", prompt)

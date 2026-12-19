@@ -133,6 +133,21 @@ class EfficiencyTests(HouseCase):
         self.assertNotIn("Work efficiently (Steward, 5 December).", after)
         self.assertLess(len(home.EFFICIENCY_ORDER.split()), 150)
 
+    def test_whole_pieces_also_replaces_the_december_fifth_one_task_order_for_builders(self):
+        self.upgrade()
+        builder = self.start("old-builder")
+        self.assertIn("finish one task, hand off and sleep", self.prompt("old-builder", builder))
+        self.end("old-builder")
+        self.upgrade(project_work.WHOLE_PIECES)
+        builder = self.start("new-builder")
+        review = self.start("reviewer", mode="review", agent="opencode", model=providers.DEFAULTS["opencode"])
+        prompt = self.prompt("new-builder", builder)
+        self.assertIn(home.WHOLE_PIECE_GUIDANCE.strip(), prompt)
+        self.assertNotIn("finish one task, hand off and sleep", prompt)
+        self.assertNotIn("This replaces the November course correction", prompt)
+        self.assertIn("finish one task, hand off and sleep", self.prompt("reviewer", review))
+        self.assertNotIn(home.WHOLE_PIECE_GUIDANCE.strip(), self.prompt("reviewer", review))
+
     def test_evidence_and_unsuccessful_reviews_do_not_reset_the_clock(self):
         self.upgrade()
         with patch("house.record.time.time", return_value=self.started + 47 * HOUR):

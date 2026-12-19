@@ -14,6 +14,7 @@ STAGED_MILESTONES = "upgrade-20261218-staged-milestones"
 REASONED_WAKES = "upgrade-20261219-reasoned-wakes"
 INSTALL_WAIT = "upgrade-20261219-install-wait"
 DELIVERY_WAIT_SECONDS = 6 * 3600
+WHOLE_PIECES = "upgrade-20261219-whole-pieces"
 OPEN_PIECE_RETRY_SECONDS = 2 * 3600
 ADMISSION_SECONDS = 900
 PLANNING_RETRY_HOURS = (3, 6, 12, 24)
@@ -34,6 +35,27 @@ def reasoned_wakes(state: dict) -> bool:
 
 def install_wait(state: dict) -> bool:
     return INSTALL_WAIT in state.get("maintenance", {}).get("migrations", {})
+
+
+def whole_pieces(state: dict) -> bool:
+    return WHOLE_PIECES in state.get("maintenance", {}).get("migrations", {})
+
+
+def building_task(task: dict) -> bool:
+    return {"helper", "ballot_choice", "review_run"}.isdisjoint(task)
+
+
+def builder_run(state: dict, run: dict, *, focus: str | None = None) -> bool:
+    """Whether this assignment can take ordinary project building work."""
+    from . import staffing
+
+    if (run.get("mode") == "review" or staffing.helper(run)
+            or {"explore_generation", "candidate_wake", "review", "review_run", "ballot_open"} & run.keys()
+            or run.get("wake_reason") in {"council", "choice-open", "choice-vote", "upkeep"}
+            or focus in {"council", "checks", "research", "tend", "upkeep"}):
+        return False
+    request = state.get("life", {}).get("requests", {}).get(run.get("help_request"), {})
+    return "review_run" not in request and building_task(state["tasks"].get(run.get("task", request.get("task")), {}))
 
 
 def bound_backlog(state: dict) -> bool:

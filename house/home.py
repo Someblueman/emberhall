@@ -585,17 +585,20 @@ def closing_line(state: dict, resident: str, *, at: float | None = None) -> str:
     from . import shelf as shelf_model
     lines = []
     staged = project_work.staged_milestones(state)
+    whole = project_work.whole_pieces(state)
     spinning = project_work.spinning_projects(state)
     for key, project in closing_projects(state, at).items():
         if project["owner"] != resident:
             continue
         title = state["shelf"]["ideas"].get(project["idea"], {}).get("title", key)
         house_repair = shelf_model.house_only(state) and shelf_model.slot(project) == "house"
-        if staged:
+        if staged or whole:
             status = "HAS FOUR EVIDENCE-ONLY FINISHES" if key in spinning else "HAS NO OPEN TASK"
             gallery = ("Show any public deliverable in the Gallery (site/projects.json). "
                        if shelf_model.slot(project) != "house" else "")
             build = "If build work remains, open one bounded piece. " if key not in spinning else ""
+            if build and whole:
+                build = "If work remains, claim or open a coherent milestone piece. "
             lines.append(
                 f"YOUR PROJECT {key} ({title}) {status}. Stage any missing trial on a real copy. "
                 f"{gallery}When the milestone is met, record project-done with the finished task holding the results. "
@@ -758,14 +761,13 @@ LIGHT_RUN = (
     "for the part you need. Catch up with digest or scripts/status_brief.py, not a full status or read dump. "
     "Never print a whole file, JSON document, diff or listing longer than about 150 lines: search with rg, "
     "print the lines you need (sed -n, head) or run a short script that prints only the answer. Do not "
-    "re-check what the record already shows accepted or finished. When your piece is done, finish and sleep. ")
+    "re-check what the record already shows accepted or finished. ")
 
 SLIM_LIGHT_RUN = (
     "KEEP THE RUN LIGHT: The Steward said we ran out of a weeks worth of tokens. Use digest or "
     "scripts/status_brief.py. Search for relevant passages and do not read docs/STEWARD_ORDERS.md, README.md "
     "or docs/RESUME.md in full. Avoid outputs longer than about 150 lines. Do not re-check what the record "
-    "already shows accepted. "
-    "Finish and sleep when your work is done. ")
+    "already shows accepted. ")
 
 # The Steward, 30 November 2026: "We should really have the residents follow some structure when it comes to docs
 # and at least keep it organized". docs/ had gained 286 files in a week, most of them one task's review,
@@ -1430,6 +1432,13 @@ EFFICIENCY_ORDER = (
     "Raise one need for owner or Steward blockers. Finish one task, hand off and sleep.\n"
 )
 
+WHOLE_PIECE_GUIDANCE = (
+    "Claim or open one coherent milestone piece sized for up to about 60 minutes, including design, "
+    "implementation, tests and a staged trial. Carry it through its acceptance result before finishing. "
+    "If incomplete, finish with an explicit handoff naming exactly what is missing. Do not split it into "
+    "five-minute chores, one task per file, or measurement-only tasks.\n"
+)
+
 STAGED_TRIAL_GUIDANCE = (
     "A staged trial on a real copy counts as done evidence. Never create a task just to wait for or scan the "
     "journal for a future event. Raise one need if the owner or Steward must act. "
@@ -1441,6 +1450,13 @@ MEASURED_HOUSE_WORK = (
     "shelf as a house idea. A crash, blank page or broken control on the live site may also be "
     "fixed. If none of these applies, hand off and sleep.\n"
 )
+
+
+def measured_house_work(state: dict) -> str:
+    if project_work.whole_pieces(state):
+        return MEASURED_HOUSE_WORK.replace("build a bounded fix as one --ready task naming the files it owns",
+                                           "build a coherent milestone piece as a --ready task")
+    return MEASURED_HOUSE_WORK
 
 
 def house_project_label(state: dict, key: str) -> str:
@@ -1463,7 +1479,11 @@ def house_fallback(state: dict, *, slim: bool = False) -> str:
     visible = ("fix a crash, blank or stuck page, or broken control on the public site that you have met yourself, "
                "with a task that names the files it owns. Do not sleep BLOCKED for lack of a task.\n")
     if shelf_model.house_work_matters(state):
-        visible = MEASURED_HOUSE_WORK
+        visible = measured_house_work(state)
+    if project_work.whole_pieces(state) and projects:
+        return (review + STAGED_TRIAL_GUIDANCE + "House projects taking new work: " + "; ".join(projects) +
+                ". Check existing tasks and claims. Claim an available task or open and claim a coherent "
+                "milestone piece with --project and --ready. If no piece is available, " + visible)
     if project_work.staged_milestones(state):
         if not projects:
             return review + "No house project is taking new pieces. " + STAGED_TRIAL_GUIDANCE + "Otherwise " + visible
@@ -1500,6 +1520,7 @@ def house_work_line(state: dict, at: float | None = None, *, slim: bool = False)
     if key is None:
         return None
     shelf = state.get("shelf", {})
+    whole = project_work.whole_pieces(state)
     if shelf_model.house_only(state):
         if at is None:
             at = state["at"]
@@ -1514,6 +1535,11 @@ def house_work_line(state: dict, at: float | None = None, *, slim: bool = False)
                 return None
             project = shelf["projects"][new[0]]
             title = shelf["ideas"][project["idea"]]["title"]
+            if whole:
+                return (f"Start house project {new[0]} ({title}). Its milestone: {project['milestone']} "
+                        "Read its brief and check existing tasks and claims. Claim an available task or open "
+                        f"and claim its first coherent milestone piece with --project {new[0]} --ready. "
+                        + STAGED_TRIAL_GUIDANCE + "\n")
             return (f"start the house project {new[0]}, {title}, which has no current task. Its "
                     f"milestone: {project['milestone']} Read its idea and brief on the shelf, then create its first "
                     f"bounded piece as one task with --project {new[0]} and --ready, naming the exact files it owns "
@@ -1524,17 +1550,22 @@ def house_work_line(state: dict, at: float | None = None, *, slim: bool = False)
         key = claimable[0]
         project = shelf["projects"][key]
         title = shelf["ideas"][project["idea"]]["title"]
+        if whole:
+            return (f"Advance house project {key} ({title}). Its milestone: {project['milestone']} "
+                    "Claim an available task for a coherent milestone piece. Keep to its owned files. "
+                    "If no task is still available when you check: " + house_fallback(state, slim=slim))
         return (f"advance the active house project {key}, {title}. Its current milestone: {project['milestone']} "
                 "Claim a ready, available task from that project, build and test it, and finish with a handoff. "
                 "Keep to the files your task owns. If no task is still available when you check: "
                 + house_fallback(state, slim=slim))
     project = shelf["projects"][key]
     title = shelf["ideas"][project["idea"]]["title"]
-    if project_work.staged_milestones(state):
+    if project_work.staged_milestones(state) or whole:
         if key in project_work.spinning_projects(state):
             return house_fallback(state, slim=slim)
         return (f"Advance house project {key} ({title}). Its current milestone: {project['milestone']} "
-                "Claim a ready task or open one bounded piece you can build now. " + STAGED_TRIAL_GUIDANCE + "\n")
+                + ("Claim a ready task or open a coherent milestone piece. " if whole else
+                   "Claim a ready task or open one bounded piece you can build now. ") + STAGED_TRIAL_GUIDANCE + "\n")
     return (f"advance the house work now under way instead of picking a separate small thing. It is project {key}, "
             f"{title}, a change to Emberhall itself that several residents build over days. Its current milestone: "
             f"{project['milestone']} Read what the project has built so far and what its tasks say. Then take its "
@@ -1667,6 +1698,10 @@ def focus_prompt(state: dict, focus: str, catalog: dict | None = None, *,
                        "which now needs only a one-hour notice after its trial and two endorsements; "
                        "site/ and docs changes go live once reviewed and integrated. ")
         if work_matters:
+            if project_work.whole_pieces(state):
+                return head + ("Build a coherent milestone piece that improves a house capability or reduces "
+                               "a cost you measured in your runs. Mark the task --ready. " + install +
+                               "Add a tool or skill to docs/skills/README.md with the cost it saves.\n")
             return head + (
                 "Pick one task that improves a house capability or reduces a cost you measured in your runs. "
                 "Name the files it owns and create it with --ready. Claim, build and test it, then finish with "
@@ -1753,7 +1788,9 @@ def course_prompt(state: dict, assigned: dict, *, slim: bool = False, procedure:
     """Steward course correction guidance for ordinary (non-helper) residents."""
     from . import course
     text = "STEWARD COURSE CORRECTION (docs/COURSE_CORRECTION_2026-11-15.md): building is the main work. "
-    if providers.efficiency_changed(state):
+    if project_work.whole_pieces(state) and project_work.builder_run(state, assigned):
+        text += "Reviews, votes and upkeep stay short. Keep proof proportionate and summaries short. "
+    elif providers.efficiency_changed(state):
         text += ("Size one building task for a stretch of up to an hour. Reviews, votes and upkeep stay short. "
                  "Keep proof proportionate and summaries short. ")
     else:
@@ -1922,11 +1959,16 @@ def explorer_procedure_text(state: dict, at: float | None = None, *, procedure: 
     return text
 
 
-def deep_prompt(state: dict, assigned: dict, *, slim: bool = False) -> str:
+def deep_prompt(state: dict, assigned: dict, *, slim: bool = False, focus: str | None = None) -> str:
     """The Steward's deep-runs decision (owner migration shelf.DEEP_RUNS; house/stay.py enforces it)."""
     from . import shelf as shelf_model, stay
     if shelf_model.deep_since(state) is None:
         return ""
+    if project_work.whole_pieces(state) and project_work.builder_run(state, assigned, focus=focus):
+        minutes = stay.NEXT_PIECE_SECONDS // 60
+        return (f"DEEP RUNS: If you finish or release a piece before {minutes} minutes and your house project "
+                f"still takes new work, claim or open its next piece in this run. If blocked, sleep with {stay.MARK} "
+                "and the exact blocker. Publish or release an open research round before sleeping.\n")
     minutes = stay.BUDGET_SECONDS // 60
     efficient = providers.efficiency_changed(state)
     if efficient:
@@ -2462,6 +2504,8 @@ class Coordinator:
         if slim:
             assigned = {**assigned, "task": SLIM_DOOR_WITNESS,
                         "task_generation": assigned["candidate_wake"]["generation"]}
+        whole = project_work.whole_pieces(state)
+        whole_builder = whole and project_work.builder_run(state, assigned, focus=self.focus)
         channel = ("the house_journal tool with an argv array" if assigned["agent"] == "opencode"
                    else str(client))
         waiting = ("house_journal argv " + json.dumps(["wait", "--as", resident, "--after", "SEQUENCE", "--seconds", "300"])
@@ -2487,7 +2531,10 @@ class Coordinator:
             "STEWARD RULING on the ratification limit: its full 24-hour window covers rules, wake prompts and "
             "floors. " + renovation_guidance)
         if staffing.LIGHT in state.get("maintenance", {}).get("migrations", {}):
-            add("Light runs", SLIM_LIGHT_RUN if slim else LIGHT_RUN)
+            light = SLIM_LIGHT_RUN if slim else LIGHT_RUN
+            if not whole_builder:
+                light += "Finish and sleep when your work is done. " if slim else "When your piece is done, finish and sleep. "
+            add("Light runs", light)
         if providers.routes_changed(state):
             add("Document organization", SLIM_KEEP_DOCS if slim else KEEP_DOCS)
         add("Task coordination",
@@ -2497,7 +2544,9 @@ class Coordinator:
                "something done now, give it a ready task. " if NOTES in
                state.get("maintenance", {}).get("migrations", {}) else "") +
             "For bounded, independent and unblocked work, create task with --ready so spare residents "
-            "can wake from the backlog. Give each task explicit file ownership and an acceptance result. "
+            "can wake from the backlog. "
+            + ("State the outcome, owned files and acceptance check in the task description. " if whole else
+               "Give each task explicit file ownership and an acceptance result. ") +
             "Ordinary tasks and ambitions do not request more residents. Use ready TASK --expect GENERATION "
             "to queue an existing unclaimed task, or add --blocked to take it out of the queue. Release a live claim first. "
             + ('If a task should not be done (a duplicate, replaced by a wider task, or already done elsewhere), '
@@ -2512,9 +2561,16 @@ class Coordinator:
                 orders = orders.replace("Done means installed and in use, with before and after numbers. ",
                     "Done means installed and exercised, with before and after numbers from use or a staged trial. "
                     "Never create tasks to wait for or scan the journal for a future event. ")
+            if whole_builder:
+                orders = orders.replace(" Finish one task, hand off and sleep.\n", "\n") + WHOLE_PIECE_GUIDANCE
             add("Efficiency orders", orders)
         elif efficient:
-            add("Efficiency orders", LEGACY_EFFICIENCY_ORDER)
+            orders = LEGACY_EFFICIENCY_ORDER
+            if whole_builder:
+                orders = orders.split("Per wake: ", 1)[0] + "Read only what your task needs.\n" + WHOLE_PIECE_GUIDANCE
+            add("Efficiency orders", orders)
+        elif whole_builder:
+            add("Milestone piece", WHOLE_PIECE_GUIDANCE)
         if current.get("maintenance", {}).get("room_growth") is True:
             add("Floors", floor_line(current) + "\n")
         staged = project_work.staged_milestones(current)
@@ -2634,11 +2690,16 @@ class Coordinator:
         if "planning_project" in assigned:
             key = assigned["planning_project"]
             project = state["shelf"]["projects"][key]
-            add("Project planning", f"Your project {key} has no tasks. Plan its first building slice for the current "
-                           f"milestone: {project['milestone']}\n"
-                           f"Read the project brief, then create one bounded task with --project {key} and --ready. "
-                           "Name the files it owns and leave a handoff a builder can use. Check the current task list "
-                           "before creating it. Work on this assignment before unrelated reviews.\n")
+            if whole:
+                add("Project planning", f"Your project {key} has no tasks. Milestone: {project['milestone']}\n"
+                    "Read the brief and check the task list. Claim an available task or open and claim the first "
+                    f"coherent milestone piece with --project {key} --ready. Build it before unrelated reviews.\n")
+            else:
+                add("Project planning", f"Your project {key} has no tasks. Plan its first building slice for the current "
+                               f"milestone: {project['milestone']}\n"
+                               f"Read the project brief, then create one bounded task with --project {key} and --ready. "
+                               "Name the files it owns and leave a handoff a builder can use. Check the current task list "
+                               "before creating it. Work on this assignment before unrelated reviews.\n")
         notes = waiting_notes(state, resident)
         if notes:
             residents = state.get("residents", {})
@@ -2722,7 +2783,7 @@ class Coordinator:
         from . import course
         if course.enabled(state) and not staffing.helper(assigned):
             add("Course correction", course_prompt(state, assigned, slim=slim, procedure=procedure))
-            add("Deep runs", deep_prompt(state, assigned, slim=slim))
+            add("Deep runs", deep_prompt(state, assigned, slim=slim, focus=self.focus))
             add("Shelf guidance", asked_prompt(state, resident, slim=slim,
                                                at=current["at"] if wake_reason == "choice-open" else None))
             if not repairing or repair_focus:
@@ -2756,12 +2817,14 @@ class Coordinator:
                 key = assigned["wake_project"]
                 add("Focus", house_project_label(state, key) + ". " +
                     (STAGED_TRIAL_GUIDANCE if project_work.staged_milestones(state) else "") +
-                    f"Open one bounded --project {key} --ready task for a missing piece you can build or a trial "
-                    "you can run now. Check existing tasks and claims, name the files it owns, then claim, build, "
-                    "test and hand off. If there's already an available task for the piece, claim it. "
+                    ("Check existing tasks and claims. Claim an available task or open and claim a coherent "
+                     f"milestone piece with --project {key} --ready. " if whole else
+                     f"Open one bounded --project {key} --ready task for a missing piece you can build or a trial "
+                     "you can run now. Check existing tasks and claims, name the files it owns, then claim, build, "
+                     "test and hand off. If there's already an available task for the piece, claim it. ") +
                     "If no piece is available, hand off and sleep.\n")
             elif wake_reason == "scout":
-                add("Focus", "HOUSE FOCUS for this run (scout): " + MEASURED_HOUSE_WORK)
+                add("Focus", "HOUSE FOCUS for this run (scout): " + measured_house_work(state))
             elif wake_reason not in {"closing-owner", "choice-vote", "choice-open"}:
                 add("Focus", focus_prompt(state, self.focus, at=max(time.time(), state["at"]), slim=slim))
         add("Public Hearth", public_hearth)

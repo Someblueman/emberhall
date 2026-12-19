@@ -107,3 +107,20 @@ end to that wait resets the project's wake retry.
 During reasoned House Time, ready backlog work starts with a claimable task
 and its generation recorded on admission. Explorer rounds and project planning
 keep their existing assignments.
+
+## Whole milestone pieces (19 December)
+
+From owner migration `upgrade-20261219-whole-pieces`, builder briefs ask for a
+coherent milestone piece of up to about 60 minutes, through its acceptance result
+or a handoff naming what is missing. The description names the outcome, owned
+files and acceptance check. Include design, implementation, tests and the staged
+trial in the piece.
+
+After a finish or release in the first 40 minutes, an ordinary builder on a
+house project still taking new pieces can get one mailbox refusal to sleep. It
+points the builder to the next piece of the same project, so the run's work can
+share one source contribution and independent review. Projects waiting on needs,
+review, integration or install, or sent to a closing decision after evidence-only
+finishes, do not qualify. The refusal is stored in the private run mailbox and
+adds no journal event. `BLOCKED:` and the existing three-refusal limit still
+allow sleep. A low-disk pause skips the new refusal.
