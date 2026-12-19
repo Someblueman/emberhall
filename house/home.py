@@ -355,10 +355,17 @@ def review_demand(state: dict, demand: dict, private: Path, busy: bool, deferred
     holding = busy and not routes_changed(state)
     tasks = state["tasks"]
     reviewers = active_reviewers(state)
+    runs = state.get("life", {}).get("runs", {})
+    install_wait = project_work.install_wait(state)
 
     def blocked(item):
         target = review_target(item, tasks)
-        return target is not None and (target in reviewers or holding or review_result(private, target))
+        if target is None:
+            return False
+        author = runs.get(target, {}).get("resident")
+        return (target in reviewers or holding or
+                (install_wait and author is not None and item.get("target_resident") == author) or
+                review_result(private, target))
 
     demand["pending_help"] = [key for key in demand["pending_help"]
         if key not in deferred and not blocked(state["life"]["requests"][key])]
@@ -2196,6 +2203,32 @@ class Coordinator:
                 f"home-help-{key}-task-withdrawn")
         self.service_light_mailboxes()
 
+    def withdraw_rejected_project_reviews(self, state: dict) -> None:
+        """Close obsolete review tasks through the ordinary journal operation."""
+        from .source_delivery import review_result
+
+        if not (project_work.install_wait(state) and providers.housekeeping_changed(state)):
+            return
+        projects = state.get("shelf", {}).get("projects", {})
+        for key, task in state["tasks"].items():
+            if (task["status"] != "open" or "review_run" not in task
+                    or projects.get(task.get("project"), {}).get("status") != "active"):
+                continue
+            result = review_result(self.private, task["review_run"])
+            if not result or result["status"] != "rejected":
+                continue
+            try:
+                generation = task["generation"]
+                self.record.append("withdraw", CONTROLLER, {"task": key, "expect": generation,
+                                   "reason": "The source contribution has a terminal rejection receipt."},
+                                   f"home-rejected-review-{key}-{generation}")
+            except ValueError as error:
+                if str(error) not in {"only an open, unclaimed task can be withdrawn", "task generation changed",
+                                     "a resident was started for this task; withdraw it after that run ends",
+                                     "this task carries an open source review; the review must finish first",
+                                     "a room is being built under this task; close the room first"}:
+                    raise
+
     def recover_missing_review_copy(self) -> None:
         """Attempt at most one newly eligible recovery per housekeeping pass."""
         for failure in sorted(self.private.glob("*/preservation-error.json")):
@@ -3970,8 +4003,12 @@ class Coordinator:
             start = False    # residents already working carry on
         with service_trace.phase(self, "admission"):
             if start and not self.stopping:
-                remaining = (daughter["concurrent_runs"] if daughter is not None else
-                             staffing.capacity(self.record.read_state())["total_limit"])
+                if daughter is None:
+                    state = self.record.read_state()
+                    self.withdraw_rejected_project_reviews(state)
+                    remaining = staffing.capacity(state)["total_limit"]
+                else:
+                    remaining = daughter["concurrent_runs"]
                 skipped_reviews, skipped_helpers, tried_review_routes = set(), set(), {}
                 while remaining:
                     remaining -= 1

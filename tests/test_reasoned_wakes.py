@@ -4,7 +4,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from house import home, life, mailbox, maintenance, project_work, providers, renovation, shelf, source_delivery, staffing
+from house import home, life, mailbox, maintenance, project_work, providers, renovation, shelf, source_delivery, staffing, stay
 from house.files import workspace_path
 from house.home_work import git
 from house.model import apply_event
@@ -230,6 +230,34 @@ class ReasonedWakeTests(unittest.TestCase):
         self.assertEqual([], self.started(), "the bound start reserves this generation")
         self.finish(bound)
 
+    def test_ordinary_builder_on_helper_marked_build_gets_whole_piece_continuation(self):
+        self.offer_ideas()
+        self.choice("measure", winner="timing")
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        for scope in (providers.EFFICIENCY, shelf.DEEP_RUNS, providers.INSTALL_AFTER_REVIEW, project_work.INSTALL_WAIT):
+            self.upgrade(scope)
+        self.activate()
+        self.task("piece", project="measure", ready=True, helper="build")
+        run, = self.started()
+        item = self.run_item(run)
+        self.assertEqual("piece", item["task"])
+        self.assertFalse(staffing.helper(item))
+        old = (self.coordinator.private / run / "prompt.txt").read_text()
+        self.assertIn("Finish one task, hand off and sleep", old)
+
+        self.upgrade(project_work.WHOLE_PIECES)
+        resident = item["resident"]
+        workspace = workspace_path(self.record, run)
+        prompt = self.coordinator.prompt(self.record.read_state(), run, resident, workspace, workspace / ".house-client", None)
+        self.assertIn(home.WHOLE_PIECE_GUIDANCE.strip(), prompt)
+        self.assertNotIn("Finish one task, hand off and sleep", prompt)
+        self.record.append("arrive", resident, {"name": "Builder"})
+        self.finish_task("piece", resident, "source.txt")
+        state, events, _ = self.record.read()
+        self.assertIn("next milestone piece on project measure",
+                      stay.refusal(state, events, run, "Handoff", state["at"], 0))
+        self.finish(run)
+
     def test_unassignable_ready_review_leaves_room_for_later_work_and_council(self):
         self.activate()
         self.upgrade(project_work.INSTALL_WAIT)
@@ -244,6 +272,47 @@ class ReasonedWakeTests(unittest.TestCase):
         self.assertEqual("open", self.record.read_state()["tasks"]["review"]["status"])
         self.finish(work)
         self.finish(council)
+
+    def test_review_task_targeting_its_author_leaves_room_for_work_and_council(self):
+        self.activate()
+        self.upgrade(providers.COUNCIL_TURN)
+        for scope in (maintenance.HELPER_SCOPE, maintenance.TARGETED_WAKE_SCOPE):
+            migrate(self.record, scope)
+        author = self.stopped_resident("source")
+        self.task("review", ready=True, helper="review", review_run="source")
+        self.record.append("life", "alice", {"kind": "help", "request": "to-author", "reason": "Review source",
+                           "task": "review", "target_resident": author, "agent": "codex",
+                           "model": self.run_item("source")["model"]})
+        self.task("ordinary", ready=True)
+        self.assertEqual([], self.started())
+
+        self.upgrade(project_work.INSTALL_WAIT)
+        work, council = self.started()
+        self.assertEqual("ordinary", self.run_item(work)["task"])
+        self.assertEqual("council", self.run_item(council)["wake_reason"])
+        self.finish(work)
+        self.finish(council)
+
+    def test_unassignable_ready_review_does_not_take_the_only_helper_slot(self):
+        self.activate()
+        self.upgrade(providers.INSTALL_AFTER_REVIEW)
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        self.stopped_resident("source")
+        self.task("review", ready=True, helper="review", review_run="source")
+        self.task("build", ready=True, helper="build")
+        for key in ("ordinary-one", "ordinary-two", "ordinary-three"):
+            self.record.append("life", "alice", {"kind": "help", "request": key, "reason": "Ordinary work"})
+            self.record.append("life", life.CONTROLLER, start_data(key, help_request=key))
+        self.assertEqual([], self.started())
+
+        self.upgrade(project_work.INSTALL_WAIT)
+        run, = self.started()
+        item = self.run_item(run)
+        self.assertTrue(staffing.helper(item))
+        self.assertEqual("build", item["task"])
+        self.finish(run)
+        for key in ("ordinary-one", "ordinary-two", "ordinary-three"):
+            self.stop_fixture(key)
 
     def test_scout_interval_in_flight_and_restart_delay(self):
         self.activate()
@@ -454,6 +523,32 @@ class ReasonedWakeTests(unittest.TestCase):
         self.coordinator.resolve_completed_help()
         state = Record(self.record.root).read_state()
         self.assertEqual("resolved", state["life"]["requests"]["review-help"]["status"])
+        self.assertEqual("measure", project_work.open_piece(state, state["at"]))
+
+    def test_terminal_rejection_retires_the_linked_review_task_for_both_wakes(self):
+        self.offer_ideas()
+        owner = self.stopped_resident("owner", agent="muse", model=providers.DEFAULTS["muse"])
+        self.record.append("wake", owner, {})
+        self.choice("measure", owner=owner, winner="timing")
+        self.record.append("sleep", owner, {"through": self.record.read_state()["sequence"], "note": "Ready"})
+        migrate(self.record, maintenance.HELPER_SCOPE)
+        self.activate()
+        self.contribution("measure")
+        self.task("review", project="measure", ready=True, helper="review", review_run="source")
+        folder = self.coordinator.private / "source"
+        folder.mkdir()
+        (folder / "contribution.json").write_text(json.dumps({"commit": "b" * 40}))
+        source_delivery.close_review(self.record, self.coordinator.private, {"run": "source", "commit": "b" * 40},
+                                     "a" * 40, "Stale source")
+        self.assertEqual([], self.started())
+        self.assertEqual("open", self.record.read_state()["tasks"]["review"]["status"])
+
+        self.upgrade(project_work.INSTALL_WAIT)
+        run, = self.started()
+        self.assertEqual("closing-owner", self.run_item(run)["wake_reason"])
+        self.finish(run)
+        state = Record(self.record.root).read_state()
+        self.assertEqual("withdrawn", state["tasks"]["review"]["status"])
         self.assertEqual("measure", project_work.open_piece(state, state["at"]))
 
     def test_withdrawing_standalone_review_resets_source_project_retries(self):

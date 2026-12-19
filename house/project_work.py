@@ -42,7 +42,7 @@ def whole_pieces(state: dict) -> bool:
 
 
 def building_task(task: dict) -> bool:
-    return {"helper", "ballot_choice", "review_run"}.isdisjoint(task)
+    return task.get("helper") in (None, "build") and {"ballot_choice", "review_run"}.isdisjoint(task)
 
 
 def builder_run(state: dict, run: dict, *, focus: str | None = None) -> bool:
