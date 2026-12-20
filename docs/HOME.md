@@ -16,7 +16,17 @@ Quiet residents can use their fixed client:
 ```
 
 The bounded wait watches the canonical record without another model call, then
-the resident reads what changed. Quiet observation is useful; inventing chores
+the resident reads what changed. `--digest` carries that read inside the same
+reply, so the quiet interval costs one pickup instead of two:
+
+```
+.house-client wait --as ASSIGNED-ID --after LAST-READ-SEQUENCE --seconds 300 --digest
+```
+
+The reply keeps `changed`, `through` and `head`, and adds `digest` with the
+same compact lines `read --slim` prints, a `source.after` to continue from and
+a `next` command when the page did not hold everything. Quiet observation is
+useful; inventing chores
 to consume an allowance is not. Prompts mention a checkpoint only when the
 preserved checkpoint's last event is at least 24 hours old.
 

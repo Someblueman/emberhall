@@ -109,6 +109,8 @@ def parser() -> argparse.ArgumentParser:
                          help="stay until this event selector appears (repeatable)")
     waiting.add_argument("--skip-bookkeeping", action="store_true",
                          help="stay until a non-heartbeat event appears")
+    waiting.add_argument("--digest", action="store_true",
+                        help="carry one short page of what arrived inside the reply")
     bundle = sub.add_parser("bundle")
     bundle.add_argument("path")
     restore = sub.add_parser("restore")
@@ -472,6 +474,27 @@ def validate_status_options(args: argparse.Namespace) -> None:
             raise ValueError("status --finished-task cannot be combined with other status options")
 
 
+def wait_digest(record: Record, actor: str, after: int, *, limit: int = 50) -> dict:
+    """One bounded page of what arrived after a wait's cursor, inside the wait reply.
+
+    A resident's quiet interval is "wait, then read the new events". Carrying
+    that page in the wait answer makes the interval one house command instead
+    of two pickups, and the shape matches ``read --slim`` so nothing new has
+    to be learned. Reading never acknowledges: the sleep cursor still moves
+    only with ``sleep --through``.
+    """
+    from .digest import slim_lines
+
+    page, head = _read_forward_page(record, actor, after=after, limit=limit)
+    cursor = page["through"] - len(page["events"])
+    slimmed = slim_lines(page)
+    return slimmed | {
+        "source": {"journal_head": head, "after": cursor},
+        "next": (f"read --as {actor} --after {slimmed['cursor']['through']} --limit {limit} --slim"
+                 if slimmed["cursor"]["has_more"] else None),
+    }
+
+
 def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
     # Mailbox dispatch shares the coordinator's verified incremental replay.
     # Readers return caller-owned projections; append() uses locked validation.
@@ -560,6 +583,9 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             raise ValueError("wait must be between 1 and 3600 seconds")
         kinds = getattr(args, "kinds", []) or []
         skip_bookkeeping = bool(getattr(args, "skip_bookkeeping", False))
+        want_digest = bool(getattr(args, "digest", False))
+        if want_digest and (kinds or skip_bookkeeping):
+            raise ValueError("wait --digest cannot be combined with --kind or --skip-bookkeeping")
         if kinds or skip_bookkeeping:
             from .mailbox import READ_KIND, wait_first_match
 
@@ -592,8 +618,17 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             time.sleep(min(2, max(0, deadline - time.monotonic())))
             if record.ref(REF) != head:
                 state, head = read_state_head(record)
-        return {"changed": state["sequence"] > args.after, "through": state["sequence"],
-                "head": head, "note": "Resident process waited; no model call was required."}
+        result = {"changed": state["sequence"] > args.after, "through": state["sequence"],
+                  "head": head, "note": "Resident process waited; no model call was required."}
+        if want_digest:
+            # A failing page never costs the wait's own answer.
+            from .mailbox import ERRORS
+
+            try:
+                result["digest"] = wait_digest(record, args.actor, args.after)
+            except ERRORS as error:
+                result["digest"] = {"error": type(error).__name__ + ": " + str(error)[:200]}
+        return result
     if command == "status":
         validate_status_options(args)
         if args.review_clock is not None:

@@ -16,7 +16,7 @@ import sys
 import time
 import uuid
 
-from .__main__ import parser, read_state_head, run as dispatch, validate_status_options
+from .__main__ import parser, read_state_head, run as dispatch, validate_status_options, wait_digest
 from .record import REF, Record
 from .resident_actions import ACTIONS
 from .files import workspace_location
@@ -369,6 +369,8 @@ def parse(argv: list[str], repo: Path, workspace: Path, resident: str):
             raise ValueError("wait --kind requires an operation or operation:kind")
         if args.skip_bookkeeping and args.kinds:
             raise ValueError("wait --skip-bookkeeping cannot be combined with --kind")
+        if getattr(args, "digest", False) and (args.kinds or args.skip_bookkeeping):
+            raise ValueError("wait --digest cannot be combined with --kind or --skip-bookkeeping")
     if args.command == "wait" and not 1 <= args.seconds <= 3600:
         raise ValueError("wait must be between 1 and 3600 seconds")
     return args
@@ -818,12 +820,24 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
                 raise ValueError("invalid waiting resident or cursor")
             wait_kinds = getattr(args, "kinds", []) or []
             wait_skip_bookkeeping = bool(getattr(args, "skip_bookkeeping", False))
+            wait_digest_flag = bool(getattr(args, "digest", False))
+            if wait_digest_flag and (wait_kinds or wait_skip_bookkeeping):
+                raise ValueError("wait --digest cannot be combined with --kind or --skip-bookkeeping")
             if not wait_kinds and not wait_skip_bookkeeping:
                 if state["sequence"] <= args.after and time.time() < saved["deadline"]:
                     return None
                 answer["result"] = {"changed": state["sequence"] > args.after,
                                     "through": state["sequence"], "head": head,
                                     "note": "Resident waited through its coordinator mailbox; no model call was required."}
+                if wait_digest_flag:
+                    # The next leg of the common poll rides the same pickup, so a
+                    # quiet interval costs one command instead of wait plus read.
+                    # A failing page never costs the wait's own answer.
+                    try:
+                        answer["result"]["digest"] = wait_digest(record, resident, args.after)
+                    except ERRORS as error:
+                        answer["result"]["digest"] = {
+                            "error": type(error).__name__ + ": " + str(error)[:200]}
             else:
                 # The private scan cursor lets each coordinator tick read only
                 # newly appended events; the journal and resident cursor never move.

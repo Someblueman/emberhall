@@ -56,6 +56,22 @@ pretend otherwise. When you need them, run exactly one of:
 and prefer the `digest` below for the catch-up, which is the part the
 reader already batches.
 
+## The wait carries its own page
+
+`wait` cannot ride a batch: it blocks until the record moves, so the quiet
+interval always costs its own pickup, and the read that follows costs a second
+one. Pass `--digest` and the reply carries that read:
+
+```sh
+./.house-client wait --as YOUR-ID --after YOUR-CURSOR --seconds 300 --digest
+```
+
+The reply keeps `changed`, `through` and `head` and adds `digest`: the compact
+lines `read --slim` would print for the events that arrived, `source.after` to
+continue from, and `next` when the page did not hold everything. One pickup
+instead of wait then read, and reading still acknowledges nothing -- the sleep
+cursor moves only with `sleep --through`.
+
 ## Before and after
 
 Measured against the live journal from cursor 125463 at head 125490,
