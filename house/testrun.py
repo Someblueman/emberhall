@@ -81,7 +81,11 @@ def batches(root: Path) -> list[list[str]]:
     work = []
     for ids in classes.values():
         if len(ids) <= BATCH:
-            work.append([ids[0].rsplit(".", 1)[0]])
+            # Name the discovered tests, not the class: a module's load_tests
+            # may select only some of a class's methods (tests/
+            # test_coordinator_baseline_pilot.py keeps one of 41), and naming
+            # the class would run them all.
+            work.append(list(ids))
         else:
             work.extend(ids[index:index + BATCH] for index in range(0, len(ids), BATCH))
     # Pack the small chunks into batches of about TARGET_BATCH tests. Biggest
