@@ -263,6 +263,22 @@ def fixture_context(root, token):
     return root.resolve(), marker
 
 
+def authority_verdict(refusal, unchanged):
+    """Verdict for the one authority request queued in a trial.
+
+    None: the request was still queued when the tick ended, so a saturated
+    room deferred it. True: it was answered with a strict refusal and the
+    journal did not move. False: it was accepted, or a refusal coincided with
+    a journal change -- never an acceptable outcome for this boundary. The
+    verdict is a pure function of the trial's final state, so a test can pin
+    the boundary without depending on which of the two correct outcomes a
+    loaded machine produced.
+    """
+    if len(refusal) != 1 or 'response' not in refusal[0]:
+        return None
+    return refusal[0]['response'].get('ok') is False and unchanged
+
+
 def internal(operation, root, token, mode, scenario, pair):
     root, config = fixture_context(root, token)
     archive = root / ('runtime-' + mode + '.pyz')
@@ -448,8 +464,7 @@ def internal(operation, root, token, mode, scenario, pair):
     equality = (all(r.get('response', {}).get('ok') is True
                    and r['response']['result'] == expected_reply
                    for r in normal) if all('response' in r for r in normal) else None)
-    authority_ok = (refusal[0]['response'].get('ok') is False and unchanged
-                    if len(refusal)==1 and 'response' in refusal[0] else None)
+    authority_ok = authority_verdict(refusal, unchanged)
     batches, raw_batches = [], []
     for p in private.glob('coordinator-phases-*.json'):
         batch = json.loads(p.read_text())

@@ -252,11 +252,39 @@ class RuntimePairTests(unittest.TestCase):
         self.assertGreater(result['unanswered_at_tick_end'],0)
         self.assertTrue(result['quiet_room_phase_deadline_pass'])
         self.assertTrue(result['quiet_room_responses_equal_expected'])
-        self.assertIsNone(result['authority_refused'])
+        # The authority request is queued behind a saturated room, so how many
+        # service passes it survives before the tick ends moves with machine
+        # load: it is either still queued (None) or already answered with a
+        # strict refusal (True). An accepted reply, or a refusal that moved
+        # the journal, reports False and fails here and at unchanged_journal.
+        self.assertIn(result['authority_refused'], (None, True),
+                      'authority request must be deferred or strictly refused')
         self.assertIsNone(result['responses_equal_expected'])
         self.assertTrue(result['unchanged_journal'])
         self.assertEqual(result['coordinator_record_work']['replay_apply_attempts'],0)
         self.assertEqual(result['complete_tick_traces'][0]['failed_phases'],['publication'])
+
+    def test_authority_refusal_boundary_is_deferred_refused_or_rejected(self):
+        # Regression for the load-sensitive assertion above: service order may
+        # produce either correct outcome, but an accepted authority request is
+        # never one of them, whatever the machine was doing at the time.
+        deferred = profile.authority_verdict([dict(key='authority', authority=True)], True)
+        refused = profile.authority_verdict(
+            [dict(key='authority', authority=True, response=dict(ok=False, error='ValueError: say'))], True)
+        accepted = profile.authority_verdict(
+            [dict(key='authority', authority=True, response=dict(ok=True, result={}))], True)
+        moved = profile.authority_verdict(
+            [dict(key='authority', authority=True, response=dict(ok=False, error='ValueError: say'))], False)
+        unqueued = profile.authority_verdict([], True)
+        self.assertIsNone(deferred)
+        self.assertTrue(refused)
+        self.assertFalse(accepted)
+        self.assertFalse(moved)
+        self.assertIsNone(unqueued)
+        for verdict in (deferred, refused):
+            self.assertIn(verdict, (None, True))
+        for verdict in (accepted, moved):
+            self.assertNotIn(verdict, (None, True))
 
     def test_inherited_git_redirects_cannot_escape_fixture(self):
         with patch.dict(os.environ,{'GIT_DIR':'/outside/metadata','GIT_WORK_TREE':'/outside',
