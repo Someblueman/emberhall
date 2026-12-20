@@ -60,21 +60,24 @@ def gap_digest(events: list, cursor: int, head_sequence: int) -> dict:
     reconcile with the covered total, and significant events keep their
     sequence anchors. Housekeeping lines stay in the counts only.
 
-    The count table is chosen before the named events, so a wide gap keeps
-    the events themselves instead of losing every name to a count table that
-    was going to be replaced anyway.
+    The count table holds one row per actor with that actor's operations
+    broken down inside the row, so a crowd of actors that each ran several
+    operations costs one row apiece instead of one row per pair. It is
+    chosen before the named events, so a wide gap keeps the events
+    themselves instead of losing every name to a count table that was going
+    to be replaced anyway.
     """
     events = [event for event in events if cursor < event["sequence"] <= head_sequence]
     events.sort(key=lambda event: event["sequence"])
-    counts: dict[tuple, dict] = {}
+    counts: dict[str, dict] = {}
     significant = []
     for event in events:
         op, actor, sequence = event["op"], event["actor"], event["sequence"]
-        key = (op, actor)
-        entry = counts.setdefault(key, {"op": op, "actor": actor, "count": 0,
-                                        "first": sequence, "last": sequence})
+        entry = counts.setdefault(actor, {"actor": actor, "ops": {}, "count": 0,
+                                          "first": sequence, "last": sequence})
         entry["count"] += 1
         entry["last"] = sequence
+        entry["ops"][op] = entry["ops"].get(op, 0) + 1
         if not _background(op, actor, event.get("data")):
             significant.append({"sequence": sequence, "op": op, "actor": actor,
                                 "text": _label(op, event.get("data"))})
@@ -86,16 +89,24 @@ def gap_digest(events: list, cursor: int, head_sequence: int) -> dict:
                                                       "last": event["sequence"]})
         entry["count"] += 1
         entry["last"] = event["sequence"]
-    tables = [sorted(counts.values(), key=lambda item: -item["last"]),
-              sorted(by_operation.values(), key=lambda item: -item["last"])]
     base = {"from": cursor + 1, "to": covered, "total": covered - cursor,
             "head": head_sequence, "complete": covered >= head_sequence}
-    # The per-actor table names who did what; the by-operation table is the
-    # fallback for a pathological actor fan-out and still accounts for every
-    # covered event, just without the speaker. Take the first table that fits
-    # the budget on its own, so the room left over is spent on events. The
-    # omitted counter is measured at its widest here, so the empty case is
-    # never the one that overflows.
+    # One row per actor names who did what, with that actor's operations
+    # broken down inside the row, so the table costs a row per actor rather
+    # than a row per pair of actor and operation. The by-operation table
+    # remains the fallback for a pathological actor fan-out and still
+    # accounts for every covered event, just without the speaker. Take the
+    # first table that fits the budget on its own, so the room left over is
+    # spent on events. The omitted counter is measured at its widest here,
+    # so the empty case is never the one that overflows.
+    actors = [{"actor": entry["actor"],
+               "ops": ", ".join(f"{name} {count}" for name, count in
+                                sorted(entry["ops"].items(),
+                                       key=lambda item: (-item[1], item[0]))),
+               "count": entry["count"], "first": entry["first"], "last": entry["last"]}
+              for entry in counts.values()]
+    tables = [sorted(actors, key=lambda item: -item["last"]),
+              sorted(by_operation.values(), key=lambda item: -item["last"])]
     chosen = None
     for table in tables:
         empty = base | {"omitted": len(significant), "counts": table, "significant": []}

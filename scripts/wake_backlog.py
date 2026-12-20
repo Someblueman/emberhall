@@ -19,8 +19,14 @@ def _digest_lines(digest: dict) -> tuple[list, list]:
              f'| {digest["total"]} missed | head {digest["head"]}']
     for entry in digest["counts"]:
         span = f' [{entry["first"]}..{entry["last"]}]' if "first" in entry else ""
-        who = f' by {entry["actor"]}' if "actor" in entry else ""
-        lines.append(f'- {entry["op"]}{who} ×{entry["count"]}{span}')
+        if "actor" in entry:
+            # One row per actor: the operations it ran sit inside the row.
+            line = f'- {entry["actor"]} ×{entry["count"]}{span}'
+            if entry.get("ops"):
+                line += f' — {entry["ops"]}'
+        else:
+            line = f'- {entry["op"]} ×{entry["count"]}{span}'
+        lines.append(line)
     if digest["omitted"]:
         lines.append(f'  {digest["omitted"]} oldest significant events omitted')
     lines.append("Significant events:")
