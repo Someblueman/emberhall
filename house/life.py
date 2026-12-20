@@ -268,7 +268,7 @@ def _explorer_backing_off(state: dict, at: float) -> bool:
     if shelf._live_research_permit(state, record, at) is not None:
         return False
     closed = sorted((item for item in record.get("rounds", {}).values()
-                     if "closed_at" in item and item["closed_at"] >= migration["at"]),
+                     if "closed_sequence" in item and item["closed_sequence"] > migration["sequence"]),
                     key=lambda item: item["closed_sequence"], reverse=True)
     count = 0
     for item in closed:
