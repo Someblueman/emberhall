@@ -2,9 +2,9 @@
 
 ``python -m unittest discover -s tests -v`` runs every test one after another
 and takes about fifteen minutes. This runner discovers the same tests, splits
-them into batches (one test class each, large classes in smaller pieces), runs
-the batches in separate processes and prints each batch's verbose output
-followed by a standard unittest summary, so callers that parse
+them into batches (large classes in smaller pieces, small classes packed
+together), runs the batches in separate processes and prints each batch's
+verbose output followed by a standard unittest summary, so callers that parse
 ``Ran N tests`` and ``OK`` keep working. Exit status is 0 only if every batch
 passed. Set EMBERHALL_TEST_JOBS to change the number of parallel workers.
 
@@ -39,6 +39,12 @@ SLOW = 300
 HEARTBEAT = 60
 # A verbose unittest line: "test_name (module.Class) ... ok".
 STARTED = re.compile(r"^(?P<name>\S+) \((?P<where>[^)]+)\)(?P<rest>.*)$")
+# Batches now pack several small classes into one process (up to this many
+# tests) so startup cost is paid about four times less often. The suite is
+# already required to pass under plain discovery, which runs every class in
+# one process, so sharing a process between small classes stays within the
+# suite's own contract. Every discovered test still runs.
+TARGET_BATCH = 12
 # The command integration, owner upgrades and renovations run in a candidate:
 # its own runner if it has one, otherwise plain discovery. (Historical runtime
 # reports keep wake_policy.TEST_ARGS exactly.)
@@ -69,14 +75,31 @@ def batches(root: Path) -> list[list[str]]:
     classes: dict[str, list[str]] = {}
     for test_id in _ids(suite):
         classes.setdefault(test_id.rsplit(".", 1)[0], []).append(test_id)
+    def size(batch: list[str]) -> int:
+        return sum(len(classes.get(name, [name])) for name in batch)
+
     work = []
     for ids in classes.values():
         if len(ids) <= BATCH:
             work.append([ids[0].rsplit(".", 1)[0]])
         else:
             work.extend(ids[index:index + BATCH] for index in range(0, len(ids), BATCH))
+    # Pack the small chunks into batches of about TARGET_BATCH tests. Biggest
+    # chunks start alone so the slowest work does not queue behind packed work.
+    packed: list[list[str]] = []
+    bins: list[int] = []
+    for chunk in sorted(work, key=size, reverse=True):
+        chunk_size = size(chunk)
+        for index, filled in enumerate(bins):
+            if filled + chunk_size <= TARGET_BATCH:
+                packed[index].extend(chunk)
+                bins[index] += chunk_size
+                break
+        else:
+            packed.append(list(chunk))
+            bins.append(chunk_size)
     # Bigger batches first so the slowest work does not start last.
-    return sorted(work, key=lambda batch: -sum(len(classes.get(name, [name])) for name in batch))
+    return sorted(packed, key=size, reverse=True)
 
 
 def seconds(name: str, default: float) -> float:
@@ -176,7 +199,9 @@ def main() -> int:
     out.write(f"prepared {len(work)} test batches\n".encode())
     out.flush()
     slow = seconds("EMBERHALL_TEST_SLOW", SLOW)
-    jobs = int(os.environ.get("EMBERHALL_TEST_JOBS") or min(8, os.cpu_count() or 2))
+    # Use every CPU (capped) so the parallel run is not throttled on machines
+    # with more cores; EMBERHALL_TEST_JOBS still overrides.
+    jobs = int(os.environ.get("EMBERHALL_TEST_JOBS") or min(16, os.cpu_count() or 2))
     results = []
     worker_count = max(1, jobs)
     queued = []
