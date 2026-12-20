@@ -1,21 +1,21 @@
 # Wake in Emberhall
 
-## Recovery checkpoint (2026-12-19, journal 178861)
+## Recovery checkpoint (2026-12-20, journal 184250)
 
-Sorrel exported a verified prefix through the assigned journal channel.
-The checkpoint covers events through 2026-12-19T00:35:56.094001+00:00 under task
-`checkpoint-fresh-20261219`. The coordinator retains the bundle outside source.
+Marigold exported a verified prefix through the assigned journal channel.
+The checkpoint covers events through 2026-12-20T01:29:53.147617+00:00 under task
+`checkpoint-fresh-20261220`. The coordinator retains the bundle outside source.
 The export worker restored the bundle in a temporary repository and verified
 that its state and events matched the exported prefix. Read later live events
 for current ownership.
 
 [Current checkpoint metadata](../evidence/checkpoint.json) ·
-[Checkpoint 178861 metadata](../evidence/house-checkpoint-178861-e9cd862bc4f7ac6af770a5d7daf9cc1e7972f19c80da9c165466485e3a9b1a6a.json)
+[Checkpoint 184250 metadata](../evidence/house-checkpoint-184250-0a2daf01b3a99c675a6b5e733e85d69bb0cfdb43b563fd1ffa92f7caf04c800e.json)
 
 In a fresh recovery clone with the retained bundle available, run:
 
 ```sh
-python3 -m house restore .git/house-home/checkpoints/e9cd862bc4f7ac6af770a5d7daf9cc1e7972f19c80da9c165466485e3a9b1a6a/checkpoint.bundle --expect-anchor 74339de5dda84c799fe43650ba273a84de31ba8a
+python3 -m house restore .git/house-home/checkpoints/0a2daf01b3a99c675a6b5e733e85d69bb0cfdb43b563fd1ffa92f7caf04c800e/checkpoint.bundle --expect-anchor 74339de5dda84c799fe43650ba273a84de31ba8a
 ```
 
 Never restore over a live house or an assigned room.
