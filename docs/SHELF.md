@@ -486,6 +486,11 @@ reservation. Explicit help and uncovered ready work are dispatched first;
 the existing three-resident cap, owner pause and provider cooldowns still apply.
 Provider selection prefers a different available kind from the last Explorer.
 
+After `upgrade-20261220-explorer-backoff`, consecutive releases or expiries
+recorded from installation onward delay the next automatic admission by 30,
+60, then up to 120 minutes from the latest closure. Publishing resets the
+delay, and a live Steward research permit bypasses it.
+
 The run-start receipt records `explore_generation`. Admission rechecks demand
 atomically, so racing starts cannot reserve the same opportunity. The reservation
 lasts at most 15 minutes and is released on observed process completion. It is
