@@ -241,6 +241,34 @@ class MailboxTests(MailboxCase):
         self.assertEqual(victim.read_text(), "untouched")
         self.assertTrue(self.call("verify")["valid"])
 
+    def test_changed_poll_answers_without_rows_and_keeps_the_whole_receipt(self):
+        self.arrive()
+        before = self.record.read()
+        through = before[0]["sequence"]
+        reply = self.call("status", "--changed", str(through), "--as", self.resident)
+        self.assertFalse(reply["changed"])
+        self.assertEqual(reply["after"], through)
+        self.assertEqual(reply["through"], through)
+        self.assertNotIn("events", reply)
+        self.assertNotIn("tasks", reply)
+        # The poll moved no cursor and acknowledged nothing.
+        after = self.record.read()
+        self.assertEqual(before, after)
+        self.assertEqual(0, after[0]["residents"][self.resident]["cursor"])
+        # The saved receipt keeps the answer itself, not a bodyless stub.
+        found = 0
+        for path in self.responses.glob("*.json"):
+            body = json.loads(path.read_text())
+            result = body.get("result")
+            if not isinstance(result, dict) or "changed" not in result:
+                continue
+            found += 1
+            saved = json.loads((self.private / self.run / "mailbox" / path.name).read_text())
+            self.assertIn("result", saved["response"])
+            self.assertNotIn("omitted_read_body", saved["response"])
+            self.assertEqual(result["changed"], saved["response"]["result"]["changed"])
+        self.assertEqual(1, found)
+
     def test_many_waiters_cannot_starve_another_command(self):
         self.arrive()
         through = self.record.read()[0]["sequence"]

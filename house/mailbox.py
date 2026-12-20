@@ -44,19 +44,27 @@ def _bare_status(args) -> bool:
         and not args.house_focus and args.now is None and args.idea is None
         and not args.shelf and args.limit is None and args.offset is None
         and args.after is None and args.scale is None and args.standing is None
+        and getattr(args, "changed", None) is None
         and getattr(args, "id_prefix", None) is None
         and getattr(args, "idea_view", None) is None and not hasattr(args, "actor"))
 
 
-def thin_response(command: str, response: dict, full_size: int) -> dict:
+def is_changed_check(args) -> bool:
+    """True for the one-poll question that asks only whether the journal moved."""
+    return getattr(args, "command", None) == "status" and getattr(args, "changed", None) is not None
+
+
+def thin_response(command: str, response: dict, full_size: int, *, keep_result: bool = False) -> dict:
     """Compact stub for a successful read-only response; full copy goes to the room.
 
     The private envelope keeps timing, request and integrity hashes so
     work_metrics.waiting() and lookup_receipt() keep working. Mutations,
     action jobs and small results are kept in full. A stub only replaces a
-    response when it uses fewer bytes.
+    response when it uses fewer bytes. ``keep_result`` protects a reply that
+    is already small and whose whole point is its answer.
     """
-    if command not in READ_ONLY or not response.get("ok") or "result" not in response:
+    if (keep_result or command not in READ_ONLY or not response.get("ok")
+            or "result" not in response):
         return response
     raw = json.dumps(response["result"], sort_keys=True, allow_nan=False).encode()
     stub = {k: v for k, v in response.items() if k != "result"}
@@ -953,7 +961,8 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
             full_size = len(response_bytes(response))
         if full_size > MAX_RESPONSE:
             raise ValueError("response exceeds mailbox bound; request a smaller read")
-        retained_response = thin_response(args.command, response, full_size)
+        retained_response = thin_response(args.command, response, full_size,
+                                          keep_result=is_changed_check(args))
     except ERRORS as error:
         from .stay import NotYet
         # A keep-going answer has to say what is left to do; other errors stay short.

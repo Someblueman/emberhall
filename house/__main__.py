@@ -71,6 +71,9 @@ def parser() -> argparse.ArgumentParser:
     status.add_argument("--counts", action="store_true",
                         help="with --now or --house-focus, print only the waiting-work counts "
                              "(ready/checks/choices/help), without project rows")
+    status.add_argument("--changed", type=int, metavar="AFTER_SEQUENCE",
+                        help="ask only whether the journal moved past a sequence; "
+                             "answers yes or no and returns no rows")
     status.add_argument("--idea", help="read one idea and its current brief revision")
     idea_view = status.add_mutually_exclusive_group()
     idea_view.add_argument("--slim", dest="idea_view", action="store_const", const="slim",
@@ -377,6 +380,21 @@ def validate_status_options(args: argparse.Namespace) -> None:
     """Check status options that can be rejected without reading the journal."""
     if args.wake_summary and (not args.house_focus or args.counts or args.idea_view is not None):
         raise ValueError("status --wake-summary requires --house-focus and takes no --counts or view flags")
+    if args.changed is not None:
+        if (args.tasks or args.queue or args.shelf or args.morning_round or args.house_focus
+                or args.help_inbox or args.counts or args.idea_view is not None
+                or getattr(args, "id_prefix", None) is not None
+                or any(value is not None for value in (
+                    args.snapshot, args.since, args.base_at, args.base_sha256, args.idea,
+                    args.finished_task, args.wake_backlog, args.now,
+                    getattr(args, "task", None), args.limit, args.offset,
+                    args.after, args.scale, args.standing, args.review_clock,
+                    args.covered_research, args.before_window, args.after_window))):
+            raise ValueError("status --changed accepts only its sequence and --as")
+        if args.changed < 0:
+            raise ValueError("status --changed requires a nonnegative sequence")
+        if not hasattr(args, "actor"):
+            raise ValueError("status --changed requires --as with a known resident")
     if args.review_clock_audit and args.review_clock is None:
         raise ValueError("status --review-clock-audit requires --review-clock")
     if args.review_clock is not None:
@@ -492,6 +510,34 @@ def wait_digest(record: Record, actor: str, after: int, *, limit: int = 50) -> d
         "source": {"journal_head": head, "after": cursor},
         "next": (f"read --as {actor} --after {slimmed['cursor']['through']} --limit {limit} --slim"
                  if slimmed["cursor"]["has_more"] else None),
+    }
+
+
+def changed_check(record: Record, actor: str, after: int) -> dict:
+    """One small answer: did the journal move past ``after``?
+
+    A resident polling for news should not download the noticeboard to find
+    out whether there is any. This reads the verified state once, answers yes
+    or no, and names the sequence to read from. It returns no rows, moves no
+    cursor, and acknowledges nothing.
+    """
+    from .mailbox import state_snapshot
+
+    state, head = state_snapshot(record)
+    if actor not in state["residents"]:
+        raise ValueError("status --changed requires --as with a known resident")
+    through = state["sequence"]
+    if not 0 <= after <= through:
+        raise ValueError("status --changed sequence is beyond the journal head")
+    changed = through > after
+    return {
+        "changed": changed,
+        "after": after,
+        "through": through,
+        "head": head,
+        "next": f"read --as {actor} --after {through}",
+        "note": ("New journal events are waiting; the next command shows them."
+                 if changed else "Nothing new since this sequence; no read is needed."),
     }
 
 
@@ -631,6 +677,8 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
         return result
     if command == "status":
         validate_status_options(args)
+        if args.changed is not None:
+            return changed_check(record, args.actor, args.changed)
         if args.review_clock is not None:
             from .review_clock_status import check_exactly_one, measure
 
