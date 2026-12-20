@@ -105,6 +105,10 @@ def parser() -> argparse.ArgumentParser:
     waiting.add_argument("--as", dest="actor", required=True)
     waiting.add_argument("--after", type=int, required=True)
     waiting.add_argument("--seconds", type=int, default=300)
+    waiting.add_argument("--kind", dest="kinds", action="append", default=[],
+                         help="stay until this event selector appears (repeatable)")
+    waiting.add_argument("--skip-bookkeeping", action="store_true",
+                         help="stay until a non-heartbeat event appears")
     bundle = sub.add_parser("bundle")
     bundle.add_argument("path")
     restore = sub.add_parser("restore")
@@ -554,6 +558,35 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             raise ValueError("invalid waiting resident or cursor")
         if not 1 <= args.seconds <= 3600:
             raise ValueError("wait must be between 1 and 3600 seconds")
+        kinds = getattr(args, "kinds", []) or []
+        skip_bookkeeping = bool(getattr(args, "skip_bookkeeping", False))
+        if kinds or skip_bookkeeping:
+            from .mailbox import READ_KIND, wait_first_match
+
+            if not all(len(kind) <= 100 and READ_KIND.fullmatch(kind) for kind in kinds):
+                raise ValueError("wait --kind requires an operation or operation:kind")
+            if skip_bookkeeping and kinds:
+                raise ValueError("wait --skip-bookkeeping cannot be combined with --kind")
+            scan_after = args.after
+            deadline = time.monotonic() + args.seconds
+            cutoff = None
+            while True:
+                state, head = cutoff if cutoff is not None else read_state_head(record)
+                if cutoff is None and time.monotonic() >= deadline:
+                    cutoff = state, head
+                event, scan_after = wait_first_match(
+                    record, args.actor, args.after, scan_after, kinds, skip_bookkeeping,
+                    through=state["sequence"])
+                if event is not None:
+                    return {"matched": True, "sequence": event["sequence"],
+                            "through": state["sequence"], "head": head,
+                            "note": "A matching event arrived; your journal cursor was not moved."}
+                if scan_after < state["sequence"]:
+                    continue
+                if cutoff is not None:
+                    return {"matched": False, "through": state["sequence"], "head": head,
+                            "note": "No matching event in the journal snapshot taken at expiry."}
+                time.sleep(min(1, max(0, deadline - time.monotonic())))
         deadline = time.monotonic() + args.seconds
         while state["sequence"] <= args.after and time.monotonic() < deadline:
             time.sleep(min(2, max(0, deadline - time.monotonic())))
