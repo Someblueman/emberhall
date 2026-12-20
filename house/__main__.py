@@ -768,22 +768,21 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
             }
         return result
     if command == "lens":
-        state, events, head = record.read()
-        from .hearth_lens import build_trace
         if not 1 <= args.limit <= 200 or (args.before is not None and args.before < 1):
             raise ValueError("limit must be 1..200 and before must be positive")
         if args.task == "" or args.resident == "":
             raise ValueError("selector must not be empty")
-        return build_trace(state, events, head, task=args.task, resident=args.resident,
-                           limit=args.limit, before=args.before)
+        return record.read_lens_trace(task=args.task, resident=args.resident,
+                                      limit=args.limit, before=args.before)
     if command == "ballot":
         state = record.read_state()
         sys.stdout.buffer.write(ballot(state, args.proposal))
         return None
     if command == "receipt":
-        state, events, _ = record.read()
-        seq = state["receipts"][args.request]
-        return {"sequence": seq, "event": events[seq - 1]}
+        _, seq, event = record.read_receipt(args.request)
+        if seq is None:
+            raise KeyError(args.request)
+        return {"sequence": seq, "event": event}
     if command == "lesson":
         state = record.read_state()
         from .lesson_evidence import read

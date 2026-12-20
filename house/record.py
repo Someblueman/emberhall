@@ -18,7 +18,7 @@ import zlib
 
 from .governance import canonical
 from .model import apply_event, require
-from . import record_checkpoint, record_work
+from . import lens_index, record_checkpoint, record_work
 
 REF = "refs/heads/house-ledger"
 ANCHOR = "refs/house/foundation"
@@ -356,6 +356,84 @@ class Record:
             return copy.deepcopy(state), sequence, copy.deepcopy(event)
         return copy.deepcopy(state), None, None
 
+    def read_lens_trace(self, *, task: str | None = None, resident: str | None = None,
+                        limit: int = 40, before: int | None = None) -> dict:
+        """Return a bounded verified Hearth Lens trace without full-history replay or deepcopy."""
+        from heapq import nlargest
+        from . import hearth_lens
+
+        if (task is None) == (resident is None):
+            raise ValueError("select exactly one task or resident")
+        if not 1 <= limit <= 200 or (before is not None and before < 1):
+            raise ValueError("limit must be 1..200 and before must be positive")
+        if task == "" or resident == "":
+            raise ValueError("selector must not be empty")
+        if self._uses_legacy_read_hook():
+            state, events, head = self.read()
+            return hearth_lens.build_trace(state, events, head, task=task, resident=resident,
+                                           limit=limit, before=before)
+
+        state, commits, head = self._verified_state()
+        anchor = commits[0]
+        cached = getattr(self, "_lens_index", None)
+        loaded_from_disk = 0
+        if (cached is not None and cached[0] == anchor
+                and cached[2] <= len(commits) and commits[cached[2] - 1] == cached[1]):
+            done, index = cached[2], cached[3]
+            loaded_from_disk = done
+        else:
+            self._lens_index = None
+            folder = self._active_checkpoint_dir()
+            loaded = (
+                lens_index.load_index(folder, anchor, commits)
+                if folder is not None
+                else None
+            )
+            if loaded is not None:
+                done, index = loaded
+                loaded_from_disk = done
+            else:
+                done, index = 0, lens_index.empty_index()
+
+        if done < len(commits):
+            kept_events = self._replay.get("events") if self._replay else None
+            if kept_events is not None and len(kept_events) == len(commits):
+                lens_index.update_index(
+                    index,
+                    ((seq, kept_events[seq - 1]) for seq in range(done + 1, len(commits) + 1)),
+                )
+            else:
+                lens_index.update_index(
+                    index,
+                    ((done + offset + 1, event)
+                     for offset, (_, event) in enumerate(self._read_verified_commit_stream(commits, done))),
+                )
+        self._lens_index = (anchor, commits[-1], len(commits), index)
+        if done < len(commits) or loaded_from_disk == 0:
+            self._maybe_save_lens_index(anchor, commits, index, loaded_from_disk)
+
+        matched = lens_index.query_index(index, task=task, resident=resident)
+        eligible = [sequence for sequence in matched if before is None or sequence < before]
+        page_sequences = sorted(nlargest(limit, eligible))
+        page_events = self._read_verified_events_at(commits, page_sequences)
+        return hearth_lens.build_trace(
+            state,
+            None,
+            head,
+            task=task,
+            resident=resident,
+            limit=limit,
+            before=before,
+            indexed={
+                "verified_events": len(commits),
+                "page_events": page_events,
+                "page_sequences": page_sequences,
+                "expiries": index["expiries"],
+                "matching_total": len(matched),
+                "matching_before": len(eligible),
+            },
+        )
+
     def read_event(self, sequence: int) -> dict:
         """Return an isolated, unredacted event at a 1-based verified sequence."""
         if self._uses_legacy_read_hook():
@@ -515,6 +593,22 @@ class Record:
         require(offset == len(packed), "invalid Git object stream")
         return objects
 
+    @staticmethod
+    def _verify_commit_pair(parent: str | None, commit_kind: bytes, commit: bytes,
+                            event_kind: bytes, raw: bytes) -> dict:
+        require(commit_kind == b"commit" and event_kind == b"blob", "invalid object types")
+        headers = commit.split(b"\n\n", 1)[0].splitlines()
+        parents = [line[7:].decode() for line in headers if line.startswith(b"parent ")]
+        require(parents == ([parent] if parent else []), "journal is not linear")
+        blob = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).digest()
+        tree_body = b"100644 event.json\0" + blob
+        tree_hash = hashlib.sha1(b"tree " + str(len(tree_body)).encode() + b"\0" + tree_body).hexdigest()
+        trees = [line[5:].decode() for line in headers if line.startswith(b"tree ")]
+        require(trees == [tree_hash], "unexpected journal tree")
+        event = json.loads(raw)
+        require(canonical(event) == raw, "noncanonical event")
+        return event
+
     def _read_verified_commit_stream(self, commits: list[str], start: int, stop: int | None = None):
         """Yield verified (oid, event) pairs for commits[start:stop] in bounded Git batches."""
         end_index = len(commits) if stop is None else stop
@@ -528,19 +622,28 @@ class Record:
             for index, oid in enumerate(batch):
                 commit_kind, commit = objects[2 * index]
                 event_kind, raw = objects[2 * index + 1]
-                require(commit_kind == b"commit" and event_kind == b"blob", "invalid object types")
-                headers = commit.split(b"\n\n", 1)[0].splitlines()
-                parents = [line[7:].decode() for line in headers if line.startswith(b"parent ")]
-                require(parents == ([parent] if parent else []), "journal is not linear")
-                blob = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).digest()
-                tree_body = b"100644 event.json\0" + blob
-                tree_hash = hashlib.sha1(b"tree " + str(len(tree_body)).encode() + b"\0" + tree_body).hexdigest()
-                trees = [line[5:].decode() for line in headers if line.startswith(b"tree ")]
-                require(trees == [tree_hash], "unexpected journal tree")
-                event = json.loads(raw)
-                require(canonical(event) == raw, "noncanonical event")
+                event = self._verify_commit_pair(parent, commit_kind, commit, event_kind, raw)
                 yield oid, event
                 parent = oid
+
+    def _read_verified_events_at(self, commits: list[str], sequences: list[int]) -> dict[int, dict]:
+        """Return verified events for specific 1-based sequences without reading the whole journal."""
+        if not sequences:
+            return {}
+        kept = self._replay.get("events") if self._replay else None
+        if kept is not None and len(kept) == len(commits):
+            return {seq: copy.deepcopy(kept[seq - 1]) for seq in sequences}
+        result: dict[int, dict] = {}
+        for batch_start in range(0, len(sequences), VERIFY_BATCH):
+            batch = sequences[batch_start:batch_start + VERIFY_BATCH]
+            queries = [value for seq in batch for value in (commits[seq - 1], f"{commits[seq - 1]}:event.json")]
+            objects = self._read_batch_objects(queries)
+            for index, seq in enumerate(batch):
+                parent = commits[seq - 2] if seq > 1 else None
+                commit_kind, commit = objects[2 * index]
+                event_kind, raw = objects[2 * index + 1]
+                result[seq] = self._verify_commit_pair(parent, commit_kind, commit, event_kind, raw)
+        return result
 
     def _read_verified_events_slice(self, commits: list[str], start: int, stop: int) -> list[dict]:
         """Return verified events for commits[start:stop] without retaining them in Record."""
@@ -605,6 +708,35 @@ class Record:
             )
         except (OSError, ValueError, TypeError, KeyError, RuntimeError, ImportError, zipfile.BadZipFile):
             # The checkpoint is optional. The verified Git state is still usable.
+            pass
+
+    def _maybe_save_lens_index(self, anchor: str, commits: list[str], index: dict,
+                               loaded_sequence: int) -> None:
+        folder = self._active_checkpoint_dir()
+        if folder is None or not commits:
+            return
+        target = folder / lens_index.INDEX_NAME
+        try:
+            info = target.lstat()
+        except OSError:
+            info = None
+        try:
+            source_sha256 = None
+            if (loaded_sequence > 0
+                    and len(commits) - loaded_sequence < lens_index.SAVE_TAIL_THRESHOLD
+                    and info is not None
+                    and time.time() - info.st_mtime < lens_index.SAVE_INTERVAL_SECONDS):
+                header = lens_index.read_index_header(target)
+                if header is not None and self._checkpoint_on_chain(header, anchor, commits):
+                    source_sha256 = record_checkpoint.reducer_source_sha256()
+                    if header["source_sha256"] == source_sha256:
+                        return
+            lens_index.save_index(
+                folder, anchor, commits[-1], len(commits), index, source_sha256=source_sha256
+            )
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError, ImportError,
+                zipfile.BadZipFile, zlib.error):
+            # The lens index is optional. Verified streaming always remains available.
             pass
 
     @staticmethod

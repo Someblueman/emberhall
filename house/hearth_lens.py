@@ -189,23 +189,10 @@ def row(event: dict, sequence: int, data: dict) -> dict:
     return result
 
 
-def build_trace(state: dict, events: list[dict], head: str, *, task: str | None = None,
-                resident: str | None = None, limit: int = 40, before: int | None = None) -> dict:
-    """Format events already verified by Record.read; before pages rows, not state."""
-    if (task is None) == (resident is None):
-        raise ValueError("select exactly one task or resident")
-    if not 1 <= limit <= 200 or (before is not None and before < 1):
-        raise ValueError("limit must be 1..200 and before must be positive")
-    matches = matching_events(events, task=task, resident=resident)
-    eligible = [sequence for sequence in matches if before is None or sequence < before]
-    shown = []
-    for sequence in reversed(nlargest(limit, eligible)):
-        event, data, expiry = matches[sequence]
-        item = row(event, sequence, data)
-        if expiry is not None:
-            item["inference"] = expiry
-        shown.append(item)
-    omitted = len(eligible) - len(shown)
+def _assemble_trace(state: dict, head: str, verified_events: int, shown: list[dict], *,
+                    matching_total: int, matching_before: int,
+                    task: str | None = None, resident: str | None = None) -> dict:
+    omitted = matching_before - len(shown)
     summary = None
     if task is not None and task in state["tasks"]:
         item = state["tasks"][task]
@@ -224,12 +211,12 @@ def build_trace(state: dict, events: list[dict], head: str, *, task: str | None 
     return {
         "selector": {"task" if task is not None else "resident": task or resident},
         "source": {"journal_head": head, "house_id": state["house_id"],
-                   "verified_events": len(events), "observation_at": state["at"],
+                   "verified_events": verified_events, "observation_at": state["at"],
                    "observation_utc": utc(state["at"])},
         "summary_at_head": summary,
-        "page": {"matching_total": len(matches), "matching_before": len(eligible),
+        "page": {"matching_total": matching_total, "matching_before": matching_before,
                  "shown": len(shown), "omitted_earlier": omitted,
-                 "excluded_at_or_after_before": len(matches) - len(eligible),
+                 "excluded_at_or_after_before": matching_total - matching_before,
                  "next_before": shown[0]["sequence"] if omitted else None},
         "events": shown,
         "limitations": [
@@ -240,6 +227,44 @@ def build_trace(state: dict, events: list[dict], head: str, *, task: str | None 
             "A filtered view does not acknowledge omitted or unseen events or change a saved cursor.",
         ],
     }
+
+
+def build_trace(state: dict, events: list[dict] | None, head: str, *, task: str | None = None,
+                resident: str | None = None, limit: int = 40, before: int | None = None,
+                indexed: dict | None = None) -> dict:
+    """Format verified events (or pre-indexed page events); before pages rows, not state."""
+    if (task is None) == (resident is None):
+        raise ValueError("select exactly one task or resident")
+    if not 1 <= limit <= 200 or (before is not None and before < 1):
+        raise ValueError("limit must be 1..200 and before must be positive")
+    if indexed is not None:
+        shown = []
+        expiries = indexed["expiries"]
+        page_events = indexed["page_events"]
+        for sequence in indexed["page_sequences"]:
+            event = page_events[sequence]
+            item = row(event, sequence, event_data(event))
+            expiry = expiries.get(str(sequence))
+            if expiry is not None:
+                item["inference"] = dict(expiry)
+            shown.append(item)
+        return _assemble_trace(state, head, indexed["verified_events"], shown,
+                               matching_total=indexed["matching_total"],
+                               matching_before=indexed["matching_before"],
+                               task=task, resident=resident)
+    assert events is not None
+    matches = matching_events(events, task=task, resident=resident)
+    eligible = [sequence for sequence in matches if before is None or sequence < before]
+    shown = []
+    for sequence in reversed(nlargest(limit, eligible)):
+        event, data, expiry = matches[sequence]
+        item = row(event, sequence, data)
+        if expiry is not None:
+            item["inference"] = expiry
+        shown.append(item)
+    return _assemble_trace(state, head, len(events), shown,
+                           matching_total=len(matches), matching_before=len(eligible),
+                           task=task, resident=resident)
 
 
 def format_text(trace: dict) -> str:
@@ -274,9 +299,8 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("limit must be 1..200 and before must be positive")
         if args.task == "" or args.resident == "":
             raise ValueError("selector must not be empty")
-        state, events, head = Record(args.repo).read()
-        trace = build_trace(state, events, head, task=args.task, resident=args.resident,
-                            limit=args.limit, before=args.before)
+        trace = Record(args.repo).read_lens_trace(task=args.task, resident=args.resident,
+                                                  limit=args.limit, before=args.before)
         print(json.dumps(trace, ensure_ascii=True) if args.json else format_text(trace))
     except (ValueError, OSError, KeyError) as error:
         print("Hearth Lens: " + str(error), file=sys.stderr)
