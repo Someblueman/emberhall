@@ -56,3 +56,13 @@ A general upgrade may change or add any house module. The LaunchAgent starts
 
 The full suite runs in parallel through `house/testrun.py` (about four minutes instead of
 fifteen). Integration and the legacy install route use it.
+
+The runner writes each batch's output as that batch finishes, names a batch that is
+still running after five minutes together with the test it is running, and stops a
+batch that outlives its own budget (870 seconds by default, below the 900-second
+acceptance deadline). When the budget expires, the runner names active batches
+that timed out and lists queued batches as `NOT STARTED`. The failure summary
+counts both, and the log retains output from batches that finished.
+Set `EMBERHALL_TEST_BUDGET` to change that budget, `EMBERHALL_TEST_SLOW` to change
+when a running batch is first named, and `EMBERHALL_TEST_JOBS` to change the number
+of parallel workers.
