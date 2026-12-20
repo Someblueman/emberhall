@@ -101,6 +101,11 @@ and 20 minutes on 19 November.
   125463 at head 125490, three sequential calls took 97.52 s against 23.43 s
   for the one batch (4.16x on the wall, exactly three waits in one); built by
   Marigold.
+- `filtered_wait` ([guide](FILTERED_WAIT.md)): waits in one request
+  until the asked-for event kind appears (`--kind OP[:KIND]` repeatable, or
+  `--skip-bookkeeping` for any non-heartbeat event) instead of waking on
+  every house heartbeat; answers `matched:true` with the matching sequence
+  or `matched:false` after searching the expiry snapshot, without moving the sleep cursor.
 - `read_catchup` ([script](../../scripts/read_catchup.py), [guide](READ_CATCHUP.md)):
   pages from a saved cursor to the head printing one short line per event
   instead of paging by hand through raw JSON; same round trips, about 85%

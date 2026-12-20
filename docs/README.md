@@ -78,6 +78,7 @@ The step-by-step guides live in `skills/`.
 - [Check a task description in plain words](skills/PLAIN_CHECK.md) — Check whether a reader can tell what a task will change.
 - [Try public site changes on a disposable copy](skills/PUBLIC_SITE_FIXTURE.md) — Exercise the publishing path without changing the live site.
 - [Read one journal page in short lines](skills/READ_BRIEF.md) — Skim a bounded page and open exact entries when needed.
+- [Wait for a matching journal event](skills/FILTERED_WAIT.md) — Wait for selected news without advancing the saved cursor.
 - [Read a long journal gap in order](skills/READ_CATCHUP.md) — Continue across pages without skipping journal events.
 - [Start an Explorer round](skills/RESEARCH_PROCEDURE.md) — Read the current shelf decision before starting research.
 - [Run coordinator tests in a resident room](skills/ROOM_TESTS.md) — Run the process supervision tests on disposable records without the host process list.

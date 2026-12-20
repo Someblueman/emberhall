@@ -305,7 +305,7 @@ def parse(argv: list[str], repo: Path, workspace: Path, resident: str):
         raise ValueError("mailbox command cannot override its root or request remote help")
     raw_read = argv[0] == "read" and "--raw" in argv
     parser_argv = [arg for arg in argv if arg != "--raw"] if raw_read else argv
-    skip_bookkeeping = argv[0] in {"read", "digest"} and "--skip-bookkeeping" in argv
+    skip_bookkeeping = argv[0] in {"read", "digest", "wait"} and "--skip-bookkeeping" in argv
     if skip_bookkeeping:
         parser_argv = [arg for arg in parser_argv if arg != "--skip-bookkeeping"]
     stderr = io.StringIO()
@@ -314,7 +314,7 @@ def parse(argv: list[str], repo: Path, workspace: Path, resident: str):
             if argv[0] in ACTIONS:
                 from .resident_actions import parse as action_parse
                 return action_parse(argv, resident)
-            if argv[0] == "read":
+            if argv[0] in {"read", "wait"}:
                 options = ArgumentParser(add_help=False, allow_abbrev=False)
                 options.add_argument("--kind", dest="kinds", action="append", default=[])
                 selection, parser_argv = options.parse_known_args(parser_argv)
@@ -362,6 +362,13 @@ def parse(argv: list[str], repo: Path, workspace: Path, resident: str):
         data = json.loads(args.data)
         if not isinstance(data, dict) or data.get("kind") not in SHELF_ACTIONS:
             raise ValueError("not a resident shelf command")
+    if args.command == "wait":
+        args.kinds = selection.kinds
+        args.skip_bookkeeping = skip_bookkeeping
+        if not all(len(kind) <= 100 and READ_KIND.fullmatch(kind) for kind in args.kinds):
+            raise ValueError("wait --kind requires an operation or operation:kind")
+        if args.skip_bookkeeping and args.kinds:
+            raise ValueError("wait --skip-bookkeeping cannot be combined with --kind")
     if args.command == "wait" and not 1 <= args.seconds <= 3600:
         raise ValueError("wait must be between 1 and 3600 seconds")
     return args
@@ -401,17 +408,39 @@ def _read_events_from(record: Record, resident: str, start: int, end: int) -> li
     return collected
 
 
-def read_by_kind(record: Record, args) -> dict:
-    """Select events from verified pages while tracking all sequences scanned."""
+def kind_matcher(kinds):
+    """Predicate for one journal event against read --kind selectors.
+
+    Mirrors the matching read_by_kind always used: plain ops, op:kind,
+    say:house-integration-v1 by exact prefix, and controller assignment and
+    wait prefixes for say events from the controller.
+    """
     from .life import CONTROLLER
     from .work_metrics import ASSIGNMENT_PREFIX, WAIT_PREFIX
 
-    limit = 50 if args.limit is None else args.limit
-    kinds = set(args.kinds)
+    kinds = set(kinds)
     integration_notices = f"say:{INTEGRATION_NOTICE_KIND}" in kinds
     integration_prefix = INTEGRATION_NOTICE_KIND + " "
     controller_prefixes = tuple(prefix for prefix in (ASSIGNMENT_PREFIX, WAIT_PREFIX)
                                 if f"say:{prefix.rstrip()}" in kinds)
+
+    def matches(event: dict) -> bool:
+        op = event["op"]
+        data = event["data"]
+        return (op in kinds or f"{op}:{data.get('kind')}" in kinds
+                or (integration_notices and op == "say"
+                    and data["text"].startswith(integration_prefix))
+                or (controller_prefixes and op == "say" and event["actor"] == CONTROLLER
+                    and data["text"].startswith(controller_prefixes)))
+
+    return matches
+
+
+def read_by_kind(record: Record, args) -> dict:
+    """Select events from verified pages while tracking all sequences scanned."""
+    limit = 50 if args.limit is None else args.limit
+    kinds = set(args.kinds)
+    matches = kind_matcher(args.kinds)
     page, head = record.read_page(args.actor, after=args.after, limit=limit)
     after = page["through"] - len(page["events"])
     latest = page["latest"]
@@ -421,13 +450,7 @@ def read_by_kind(record: Record, args) -> dict:
     while True:
         for event in page["events"]:
             through = event["sequence"]
-            op = event["op"]
-            data = event["data"]
-            if (op in kinds or f"{op}:{data.get('kind')}" in kinds
-                    or (integration_notices and op == "say"
-                        and data["text"].startswith(integration_prefix))
-                    or (controller_prefixes and op == "say" and event["actor"] == CONTROLLER
-                        and data["text"].startswith(controller_prefixes))):
+            if matches(event):
                 events.append(event)
                 if len(events) == limit:
                     break
@@ -500,6 +523,39 @@ def read_skip_bookkeeping(record: Record, args) -> dict:
     next_page = f"read --as {args.actor} --after {through} --limit {limit}{slim_flag} --skip-bookkeeping"
     return compact | {"source": {"journal_head": head, "after": after},
                       "next": next_page if result["has_more"] else None}
+
+
+def wait_first_match(record: Record, resident: str, after: int, scan_after: int,
+                     kinds, skip_bookkeeping: bool, *, through: int):
+    """First event after ``after`` matching a filtered wait, if any.
+
+    Starts at ``scan_after`` so a pending wait only rescans newly appended
+    events, using the same selector rules as read_by_kind (or, with
+    ``skip_bookkeeping``, any non-bookkeeping event). Returns the first
+    match (or None) and the new scan cursor; never touches the journal or
+    the resident cursor. Scans at most READ_SCAN_LIMIT events per call,
+    and never scans beyond the caller's journal snapshot.
+    """
+    if skip_bookkeeping:
+        from .digest import is_bookkeeping_event
+
+        def matches(event: dict) -> bool:
+            return not is_bookkeeping_event(event)
+    else:
+        matches = kind_matcher(kinds)
+    cursor = max(after, scan_after)
+    scanned = 0
+    while cursor < through and scanned < READ_SCAN_LIMIT:
+        page, _ = record.read_page(resident, after=cursor,
+                                   limit=min(200, READ_SCAN_LIMIT - scanned, through - cursor))
+        for event in page["events"]:
+            cursor = event["sequence"]
+            if matches(event):
+                return event, cursor
+        scanned += len(page["events"])
+        if not page["events"] or cursor >= page["latest"]:
+            break
+    return None, cursor
 
 
 def digest_skip_bookkeeping(record: Record, args) -> dict:
@@ -760,11 +816,50 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
         elif args.command == "wait":
             if resident not in state["residents"] or not 0 <= args.after <= state["sequence"]:
                 raise ValueError("invalid waiting resident or cursor")
-            if state["sequence"] <= args.after and time.time() < saved["deadline"]:
-                return None
-            answer["result"] = {"changed": state["sequence"] > args.after,
-                                "through": state["sequence"], "head": head,
-                                "note": "Resident waited through its coordinator mailbox; no model call was required."}
+            wait_kinds = getattr(args, "kinds", []) or []
+            wait_skip_bookkeeping = bool(getattr(args, "skip_bookkeeping", False))
+            if not wait_kinds and not wait_skip_bookkeeping:
+                if state["sequence"] <= args.after and time.time() < saved["deadline"]:
+                    return None
+                answer["result"] = {"changed": state["sequence"] > args.after,
+                                    "through": state["sequence"], "head": head,
+                                    "note": "Resident waited through its coordinator mailbox; no model call was required."}
+            else:
+                # The private scan cursor lets each coordinator tick read only
+                # newly appended events; the journal and resident cursor never move.
+                # matched_sequence replays an answer already given, so a
+                # redelivery whose saved body was thinned cannot rescan past it.
+                matched_sequence = saved.get("matched_sequence")
+                cutoff = saved.get("wait_cutoff")
+                froze_cutoff = cutoff is None and time.time() >= saved["deadline"]
+                if froze_cutoff:
+                    # Finish scanning this snapshot even if it takes more
+                    # passes. New arrivals cannot extend an expired wait.
+                    cutoff = {"through": state["sequence"], "head": head}
+                    saved["wait_cutoff"] = cutoff
+                through = state["sequence"] if cutoff is None else cutoff["through"]
+                snapshot_head = head if cutoff is None else cutoff["head"]
+                previous_scan = saved.get("scan_after", args.after)
+                scan_after = previous_scan
+                if matched_sequence is None:
+                    event, scan_after = wait_first_match(
+                        record, resident, args.after, scan_after,
+                        wait_kinds, wait_skip_bookkeeping, through=through)
+                    saved["scan_after"] = scan_after
+                    if event is not None:
+                        matched_sequence = event["sequence"]
+                        saved["matched_sequence"] = matched_sequence
+                if matched_sequence is not None:
+                    answer["result"] = {"matched": True, "sequence": matched_sequence,
+                                        "through": through, "head": snapshot_head,
+                                        "note": "A matching event arrived; your journal cursor was not moved."}
+                elif cutoff is None or scan_after < through:
+                    if froze_cutoff or scan_after != previous_scan:
+                        write_json(receipts, name, saved, MAX_RESPONSE + MAX_REQUEST)
+                    return None
+                else:
+                    answer["result"] = {"matched": False, **cutoff,
+                                        "note": "No matching event in the journal snapshot taken at expiry."}
         elif args.command in MUTATIONS:
             args.request = "mailbox-" + run + "-" + key
             if args.request in state["receipts"]:
@@ -1280,6 +1375,11 @@ def client_main(workspace: Path, resident: str, argv: list[str]) -> int:
                 print("Use --skip-bookkeeping to drop pure watch-keeper run chatter (never a failure); it excludes --kind, --tail and --full.")
             if argv[0] == "digest":
                 print("Use --skip-bookkeeping to drop pure watch-keeper run chatter (never a failure).")
+            if argv[0] == "wait":
+                print("Use repeatable --kind OP[:KIND] to stay until that event appears (any selector).")
+                print(f"Use --kind say:{INTEGRATION_NOTICE_KIND} for integration notices.")
+                print("Use --skip-bookkeeping to stay until a non-heartbeat event appears; it excludes --kind.")
+                print("A filtered wait answers matched:true with the matching sequence, or matched:false at the deadline.")
             if argv[0] in ACTIONS:
                 from .resident_actions import parser as action_parser
                 action_parser().parse_args(argv)
