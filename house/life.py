@@ -252,11 +252,43 @@ def explorer_demand_without_covered_work_delay(state: dict, at: float) -> int | 
     return record["generation"]
 
 
+# A thin bench can keep asking for another Explorer even when recent rounds
+# found nothing new. Give automatic admissions more time between those rounds.
+EXPLORER_BACKOFF = "upgrade-20261220-explorer-backoff"
+EXPLORER_BACKOFF_SECONDS = (30 * 60, 60 * 60, 120 * 60)
+
+
+def _explorer_backing_off(state: dict, at: float) -> bool:
+    from . import shelf
+
+    migration = state.get("maintenance", {}).get("migrations", {}).get(EXPLORER_BACKOFF)
+    if migration is None:
+        return False
+    record = state.get("shelf", {})
+    if shelf._live_research_permit(state, record, at) is not None:
+        return False
+    closed = sorted((item for item in record.get("rounds", {}).values()
+                     if "closed_sequence" in item and item["closed_sequence"] > migration["sequence"]),
+                    key=lambda item: item["closed_sequence"], reverse=True)
+    count = 0
+    for item in closed:
+        if item["status"] not in {"released", "expired"}:
+            break
+        count += 1
+        if count == len(EXPLORER_BACKOFF_SECONDS):
+            break
+    if count == 0:
+        return False
+    return at < closed[0]["closed_at"] + EXPLORER_BACKOFF_SECONDS[count - 1]
+
+
 def explorer_demand(state: dict, at: float) -> int | None:
     from . import covered_research
 
     generation = explorer_demand_without_covered_work_delay(state, at)
-    if generation is not None and covered_research.admission_delay(state, at) is not None:
+    if generation is None or _explorer_backing_off(state, at):
+        return None
+    if covered_research.admission_delay(state, at) is not None:
         return None
     return generation
 
