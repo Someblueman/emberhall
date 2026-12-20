@@ -168,6 +168,49 @@ class GapDigestTests(unittest.TestCase):
         self.assertEqual(sequences, sorted(sequences))
         self.assertEqual(sequences[-1], 500)
 
+    def test_a_crowded_gap_spends_its_budget_on_names_not_on_the_count_table(self):
+        # Measured on a real wake (journal 184097..184276): 179 events from
+        # 17 actors produced 47 actor-and-operation count rows, the table
+        # took the 8 KiB budget, and the digest named only 3 of the 71
+        # events a reader can act on. One row per actor must leave the
+        # budget to the names while every event is still accounted for.
+        residents = [f"resident-{index:032x}" for index in range(16)]
+        events = []
+        sequence = 1000
+        for number in range(108):  # watch-keeper housekeeping: counts only
+            sequence += 1
+            kind = ("run-start", "run-launched", "run-finish", "budget")[number % 4]
+            events.append({"sequence": sequence, "op": "life", "actor": "watch-keeper",
+                           "data": {"kind": kind, "run": f"fixture-{number}"}})
+        for number in range(71):  # the events a returning reader acts on
+            sequence += 1
+            events.append({"sequence": sequence,
+                           "op": ("say", "claim", "finish")[number % 3],
+                           "actor": residents[number % len(residents)],
+                           "data": {"text": f"Something worth reading, entry {number}"}})
+        digest = gap_digest(events, 1000, sequence)
+
+        self.assertEqual(digest["total"], 179)
+        self.assertEqual(len(digest["counts"]), len(residents) + 1)
+        self.assertTrue(all("ops" in entry for entry in digest["counts"]))
+        self.assertEqual(sum(entry["count"] for entry in digest["counts"]), 179)
+        self.assertLessEqual(len(json.dumps(digest, indent=2).encode("utf-8")),
+                             GAP_DIGEST_BYTES)
+        self.assertGreaterEqual(len(digest["significant"]), 15)
+        self.assertEqual(len(digest["significant"]) + digest["omitted"], 71)
+
+    def test_wide_gap_falls_back_to_operations_when_actors_outgrow_the_table(self):
+        # The per-actor table is the first choice, not the only one: with an
+        # actor per event it no longer fits and the by-operation table still
+        # accounts for every event without a speaker.
+        events = [{"sequence": 101 + index, "op": "say",
+                   "actor": f"resident-{index:04d}",
+                   "data": {"text": f"entry {index}"}} for index in range(300)]
+        digest = gap_digest(events, 100, 400)
+        self.assertEqual(len(digest["counts"]), 1)
+        self.assertEqual(digest["counts"][0]["op"], "say")
+        self.assertEqual(digest["counts"][0]["count"], 300)
+
 
 class WakeBacklogCliTests(HouseCase):
     def test_readable_command_and_raw_anchor_in_disposable_journal(self):
