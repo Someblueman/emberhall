@@ -103,7 +103,7 @@ class RunnerLogTest(unittest.TestCase):
                                   **{f"test_queued_{n}.py": QUICK_MODULE for n in range(6)}})
             started = time.monotonic()
             result = self.run_runner(directory, trace=True, EMBERHALL_TEST_BUDGET="2",
-                                     EMBERHALL_TEST_JOBS="1")
+                                     EMBERHALL_TEST_JOBS="1", EMBERHALL_TEST_PACK="1")
             elapsed = time.monotonic() - started
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             launches = (Path(directory) / "batch-launches").read_text().splitlines()

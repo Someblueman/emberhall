@@ -86,12 +86,17 @@ def batches(root: Path) -> list[list[str]]:
             work.extend(ids[index:index + BATCH] for index in range(0, len(ids), BATCH))
     # Pack the small chunks into batches of about TARGET_BATCH tests. Biggest
     # chunks start alone so the slowest work does not queue behind packed work.
+    # EMBERHALL_TEST_PACK changes the packing target (1 runs each chunk alone).
+    try:
+        target = int(os.environ.get("EMBERHALL_TEST_PACK") or TARGET_BATCH)
+    except ValueError:
+        target = TARGET_BATCH
     packed: list[list[str]] = []
     bins: list[int] = []
     for chunk in sorted(work, key=size, reverse=True):
         chunk_size = size(chunk)
         for index, filled in enumerate(bins):
-            if filled + chunk_size <= TARGET_BATCH:
+            if filled + chunk_size <= target:
                 packed[index].extend(chunk)
                 bins[index] += chunk_size
                 break
