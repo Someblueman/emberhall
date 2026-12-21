@@ -10,6 +10,11 @@ MAX_BYTES = 4096
 MAX_ROWS = 4
 GAP_MAX_EVENTS = 1000
 GAP_DIGEST_BYTES = 8 * 1024
+# The events a reader can act on are the point of the digest; the census only
+# has to account for every covered event. The per-actor census is kept while
+# it still leaves this many of them named, so a crowd of actors cannot spend
+# the whole budget on the census and leave the events unnamed.
+MIN_NAMED_EVENTS = 15
 # The watch-keeper's own bookkeeping lines: system says about the mailbox
 # and run lifecycle. Everything else in the gap is worth a row.
 _SYSTEM = "watch-keeper"
@@ -62,11 +67,31 @@ def gap_digest(events: list, cursor: int, head_sequence: int) -> dict:
 
     The count table holds one row per actor with that actor's operations
     broken down inside the row, so a crowd of actors that each ran several
-    operations costs one row apiece instead of one row per pair. It is
-    chosen before the named events, so a wide gap keeps the events
-    themselves instead of losing every name to a count table that was going
-    to be replaced anyway.
+    operations costs one row apiece instead of one row per pair. The table
+    is chosen so it does not starve the named events: a wide gap keeps the
+    events a reader can act on instead of losing every name to a count
+    table that was going to be replaced anyway.
     """
+    base, tables, significant = _gap_parts(events, cursor, head_sequence)
+    plan = _gap_digest_plan(base, tables, significant)
+    if plan["named"] < 0:
+        raise ValueError("gap digest exceeds its byte budget")
+    return plan["digest"]
+
+
+def gap_digest_measurement(events: list, cursor: int, head_sequence: int) -> dict:
+    """The gap digest's plan for one gap, with the counts it reports.
+
+    The same plan the digest is built from, so a caller can measure what a
+    gap names without rebuilding the count table by hand.
+    """
+    base, tables, significant = _gap_parts(events, cursor, head_sequence)
+    plan = _gap_digest_plan(base, tables, significant)
+    return plan | {"total": base["total"], "significant_available": len(significant)}
+
+
+def _gap_parts(events: list, cursor: int, head_sequence: int):
+    """Split a gap into its count tables and the events a reader can act on."""
     events = [event for event in events if cursor < event["sequence"] <= head_sequence]
     events.sort(key=lambda event: event["sequence"])
     counts: dict[str, dict] = {}
@@ -95,10 +120,7 @@ def gap_digest(events: list, cursor: int, head_sequence: int) -> dict:
     # broken down inside the row, so the table costs a row per actor rather
     # than a row per pair of actor and operation. The by-operation table
     # remains the fallback for a pathological actor fan-out and still
-    # accounts for every covered event, just without the speaker. Take the
-    # first table that fits the budget on its own, so the room left over is
-    # spent on events. The omitted counter is measured at its widest here,
-    # so the empty case is never the one that overflows.
+    # accounts for every covered event, just without the speaker.
     actors = [{"actor": entry["actor"],
                "ops": ", ".join(f"{name} {count}" for name, count in
                                 sorted(entry["ops"].items(),
@@ -107,23 +129,78 @@ def gap_digest(events: list, cursor: int, head_sequence: int) -> dict:
               for entry in counts.values()]
     tables = [sorted(actors, key=lambda item: -item["last"]),
               sorted(by_operation.values(), key=lambda item: -item["last"])]
-    chosen = None
-    for table in tables:
-        empty = base | {"omitted": len(significant), "counts": table, "significant": []}
-        if _digest_bytes(empty) <= GAP_DIGEST_BYTES:
-            chosen = table
-            break
-    if chosen is None:
-        raise ValueError("gap digest exceeds its byte budget")
+    return base, tables, significant
 
+
+def _gap_digest_plan(base: dict, tables: list, significant: list) -> dict:
+    """Choose the count table and the named events, and report both.
+
+    The actor census says who was active, the operation census says what
+    kind of work happened, and the named events are what a reader can act
+    on. The actor census is preferred, but only while it still leaves room
+    to name MIN_NAMED_EVENTS of them: a crowd of actors must not spend the
+    whole budget on the census and leave the events unnamed, which is what a
+    returning resident reads the brief for.
+
+    The plan also reports what the earlier rule would have named on the same
+    gap and the same budget, so the change can be measured rather than
+    asserted.
+    """
+    actor_names = _named_that_fit(base, tables[0], significant)
+    operation_names = _named_that_fit(base, tables[1], significant)
+    if actor_names < 0:
+        # The per-actor census does not fit at all. The by-operation census
+        # accounts for the same events in far fewer rows.
+        census, named = 1, operation_names
+    elif actor_names >= MIN_NAMED_EVENTS:
+        # The per-actor census still leaves room to name the events.
+        census, named = 0, actor_names
+    elif operation_names > actor_names:
+        # The per-actor census starves the events and the by-operation census
+        # does not: account for the same events in fewer rows and name more
+        # of them.
+        census, named = 1, operation_names
+    else:
+        # Neither census does better. Keep the richer per-actor census and
+        # name as many events as fit beside it.
+        census, named = 0, actor_names
+    # The earlier rule kept the per-actor census whenever it fitted on its own,
+    # and named as many events as fitted beside it.
+    before = actor_names if actor_names >= 0 else operation_names
+    if named < 0:
+        return {"digest": None, "census": "actor" if census == 0 else "operation",
+                "named": -1, "omitted": len(significant), "actor_names": actor_names,
+                "operation_names": operation_names, "before_named": before, "bytes": 0}
+    table = tables[census]
+    digest = base | {"omitted": len(significant) - named, "counts": table,
+                     "significant": significant[len(significant) - named:]}
+    return {
+        "digest": digest,
+        "census": "actor" if census == 0 else "operation",
+        "named": named,
+        "omitted": len(significant) - named,
+        "actor_names": actor_names,
+        "operation_names": operation_names,
+        "before_named": before,
+        "bytes": _digest_bytes(digest),
+    }
+
+
+def _named_that_fit(base: dict, table: list, significant: list) -> int:
+    """Most of the newest named events that fit beside this count table.
+
+    Returns -1 when the table does not fit at all, even with no named event.
+    Named events are trimmed from the oldest end, which is what a resident
+    reading a backlog needs least. A binary search over how many are kept
+    costs a handful of size checks instead of one per event.
+    """
     def candidate(keep: int) -> dict:
         """The digest keeping the ``keep`` newest named events."""
-        return base | {"omitted": len(significant) - keep, "counts": chosen,
+        return base | {"omitted": len(significant) - keep, "counts": table,
                        "significant": significant[len(significant) - keep:]}
 
-    # Named events are trimmed from the oldest end, which is what a resident
-    # reading a backlog needs least. Binary search over how many are kept
-    # costs a handful of size checks instead of one per event.
+    if _digest_bytes(candidate(0)) > GAP_DIGEST_BYTES:
+        return -1
     low, high = 0, len(significant)
     while low < high:
         middle = (low + high + 1) // 2
@@ -131,11 +208,9 @@ def gap_digest(events: list, cursor: int, head_sequence: int) -> dict:
             low = middle
         else:
             high = middle - 1
-    digest = candidate(low)
-    while _digest_bytes(digest) > GAP_DIGEST_BYTES and digest["significant"]:
-        low -= 1
-        digest = candidate(low)
-    return digest
+    if _digest_bytes(candidate(low)) > GAP_DIGEST_BYTES:
+        return -1
+    return low
 
 
 def row(key: str, label: str, sequence: int | None = None) -> dict:

@@ -8,7 +8,8 @@ from unittest.mock import Mock
 
 from house.__main__ import run
 from house.mailbox import parse
-from house.wake_backlog import GAP_DIGEST_BYTES, MAX_BYTES, gap_digest, wake_backlog
+from house.wake_backlog import (GAP_DIGEST_BYTES, MAX_BYTES, MIN_NAMED_EVENTS,
+                                gap_digest, gap_digest_measurement, wake_backlog)
 from scripts.wake_backlog import format_brief
 from tests.support import HouseCase, SOURCE
 
@@ -210,6 +211,104 @@ class GapDigestTests(unittest.TestCase):
         self.assertEqual(len(digest["counts"]), 1)
         self.assertEqual(digest["counts"][0]["op"], "say")
         self.assertEqual(digest["counts"][0]["count"], 300)
+
+    def _crowded_gap(self):
+        # Shape of a crowded catch-up (585 events from 37 actors: 351
+        # watch-keeper housekeeping lines and 234 actionable resident events).
+        residents = [f"resident-{index:032x}" for index in range(36)]
+        events = []
+        sequence = 1000
+        for number in range(351):  # watch-keeper housekeeping: counts only
+            sequence += 1
+            kind = ("run-start", "run-launched", "run-finish")[number % 3]
+            events.append({"sequence": sequence, "op": "life", "actor": "watch-keeper",
+                           "data": {"kind": kind, "run": f"fixture-{number}"}})
+        for number in range(234):  # the events a returning reader acts on
+            sequence += 1
+            events.append({"sequence": sequence, "op": ("say", "claim", "finish", "task")[number % 4],
+                           "actor": residents[number % len(residents)],
+                           "data": {"text": f"Something worth reading, entry {number}",
+                                    "task": f"task-{number}"}})
+        return events, 1000, sequence
+
+    def test_a_crowd_of_actors_cannot_starve_the_named_events(self):
+        # When many residents are active, the per-actor census can spend the
+        # 8 KiB budget before enough actionable events are named. The digest
+        # must switch to the compact by-operation census so the named floor
+        # is met while every covered event stays accounted for.
+        events, cursor, head = self._crowded_gap()
+        digest = gap_digest(events, cursor, head)
+
+        self.assertEqual(digest["total"], 585)
+        self.assertEqual(sum(entry["count"] for entry in digest["counts"]), 585)
+        self.assertLessEqual(len(json.dumps(digest, indent=2).encode("utf-8")),
+                             GAP_DIGEST_BYTES)
+        self.assertGreaterEqual(len(digest["significant"]), MIN_NAMED_EVENTS)
+        self.assertEqual(len(digest["significant"]) + digest["omitted"], 234)
+        sequences = [item["sequence"] for item in digest["significant"]]
+        self.assertEqual(sequences, sorted(sequences))
+        self.assertEqual(sequences[-1], head)
+
+    def test_a_small_gap_keeps_the_per_actor_census(self):
+        # The floor must not cost a quiet gap its actor census: with few
+        # actors the census is small, so the events still fit beside it.
+        events = [{"sequence": 101 + index, "op": "say", "actor": "alice",
+                   "data": {"text": f"entry {index}"}} for index in range(5)]
+        digest = gap_digest(events, 100, 105)
+        self.assertEqual([entry["actor"] for entry in digest["counts"]], ["alice"])
+        self.assertTrue(all("ops" in entry for entry in digest["counts"]))
+        self.assertEqual(len(digest["significant"]), 5)
+        self.assertEqual(digest["omitted"], 0)
+
+    def test_the_plan_reports_what_the_earlier_rule_would_have_named(self):
+        # On a crowded multi-operation gap where the per-actor census starves
+        # named events below MIN_NAMED_EVENTS, the plan switches to the
+        # by-operation census and reports both before and after counts.
+        events, cursor, head = self._crowded_gap()
+        plan = gap_digest_measurement(events, cursor, head)
+        self.assertLess(plan["before_named"], MIN_NAMED_EVENTS)
+        self.assertGreaterEqual(plan["named"], MIN_NAMED_EVENTS)
+        self.assertGreater(plan["named"], plan["before_named"])
+        self.assertEqual(plan["census"], "operation")
+        self.assertEqual(plan["omitted"], plan["significant_available"] - plan["named"])
+        self.assertLessEqual(plan["bytes"], GAP_DIGEST_BYTES)
+
+    def test_actor_census_stays_when_earlier_rule_meets_the_floor(self):
+        # When single-op rows and short labels leave room for at least
+        # MIN_NAMED_EVENTS beside the per-actor census, keep the actor table.
+        residents = [f"resident-{index:032x}" for index in range(36)]
+        events = []
+        sequence = 1000
+        for number in range(351):
+            sequence += 1
+            events.append({"sequence": sequence, "op": "life", "actor": "watch-keeper",
+                           "data": {"kind": ("run-start", "run-launched", "run-finish")[number % 3],
+                                    "run": f"fixture-{number}"}})
+        for number in range(234):
+            sequence += 1
+            events.append({"sequence": sequence, "op": "say",
+                           "actor": residents[number % len(residents)],
+                           "data": {"text": f"entry {number}"}})
+        plan = gap_digest_measurement(events, 1000, sequence)
+        self.assertGreaterEqual(plan["before_named"], MIN_NAMED_EVENTS)
+        self.assertEqual(plan["census"], "actor")
+        self.assertEqual(plan["named"], plan["before_named"])
+        self.assertLessEqual(plan["bytes"], GAP_DIGEST_BYTES)
+
+    def test_gap_digest_census_script_reports_before_and_after(self):
+        result = subprocess.run(
+            [sys.executable, "scripts/gap_digest_census.py", "--json"],
+            cwd=SOURCE, check=True, capture_output=True, text=True,
+        )
+        report = json.loads(result.stdout)
+        self.assertEqual(report["actors"], 37)
+        self.assertEqual(report["events"], 585)
+        self.assertEqual(report["actionable"], 234)
+        self.assertLess(report["before_named"], MIN_NAMED_EVENTS)
+        self.assertGreaterEqual(report["after_named"], MIN_NAMED_EVENTS)
+        self.assertGreater(report["after_named"], report["before_named"])
+        self.assertEqual(report["after_census"], "operation")
+        self.assertLessEqual(report["after_bytes"], GAP_DIGEST_BYTES)
 
 
 class WakeBacklogCliTests(HouseCase):
