@@ -41,6 +41,33 @@ REVIEW_PROBE_TIMEOUT = 2
 PROSE_FILE_LIMIT = 64_000
 PROSE_TOTAL_LIMIT = 256_000
 PROSE_PATH_LIMIT = 64
+CHECKPOINT_FILE_LIMIT = 256_000
+_CHECKPOINT_DATED_RE = re.compile(r"evidence/house-checkpoint-[0-9]+-[0-9a-f]{64}\.json")
+_CHECKPOINT_METADATA_CHECK = (
+    "import datetime,json,pathlib,re,runpy,sys;"
+    "paths=sys.argv[1:];"
+    "summary=None;"
+    "\nfor p in paths:\n"
+    " d=json.loads(pathlib.Path(p).read_text(encoding='utf-8'))\n"
+    " assert isinstance(d,dict),p\n"
+    " for k in ('house_id','name','bundle'): assert isinstance(d.get(k),str) and d[k],k\n"
+    " for k in ('anchor','head'): assert isinstance(d.get(k),str) and re.fullmatch(r'[0-9a-f]{40}',d[k]),k\n"
+    " assert isinstance(d.get('bundle_sha256'),str) and re.fullmatch(r'[0-9a-f]{64}',d['bundle_sha256']),'bundle_sha256'\n"
+    " for k in ('events','bundle_bytes'): assert type(d.get(k)) is int and d[k]>0,k\n"
+    " assert d.get('restored_exact_state_and_events') is True,'restored_exact_state_and_events'\n"
+    " for k in ('first_event_utc','last_event_utc'):\n"
+    "  ts=datetime.datetime.fromisoformat(d[k])\n"
+    "  assert ts.tzinfo is not None,k\n"
+    " r=d.get('restore_receipt')\n"
+    " assert isinstance(r,dict) and r.get('anchor')==d['anchor'] and r.get('head')==d['head'] and r.get('events')==d['events'],'restore_receipt'\n"
+    " m=re.fullmatch(r'evidence/house-checkpoint-([0-9]+)-[0-9a-f]{64}\\.json',p)\n"
+    " if m: assert int(m.group(1))==d['events'],'filename events mismatch'\n"
+    " key=(d['house_id'],d['anchor'],d['head'],d['events'],d['bundle'],d['bundle_sha256'],d['bundle_bytes'])\n"
+    " if summary is None: summary=key\n"
+    " else: assert summary==key,'checkpoint files disagree'\n"
+    "print(f'Verified {len(paths)} checkpoint metadata file(s) OK')\n"
+    "runpy.run_path('scripts/restore_room_check.py', run_name='__main__')\n"
+)
 DIAGNOSTIC_LIMIT = 8_000
 DIAGNOSTIC_CHUNK = 64 * 1024
 FAILURE_COUNT_LIMIT = 30
@@ -761,12 +788,20 @@ def check_plan(candidate: Path, base: str, head: str) -> tuple[str, list[list[st
         if before and after and before[0] == after[0] == b"100644" and before[1] != after[1]:
             scope, commands = SCOPED_CHECKS[path]
             return scope, [list(command) for command in commands]
-    project_only = bool(paths) and all(re.fullmatch(r"projects/[A-Za-z0-9_-]+/.+", p) for p in paths)
+    checkpoint_scoped = _checkpoint_plan(candidate, base, head, paths)
+    if checkpoint_scoped is not None:
+        return checkpoint_scoped
+    project_paths = [p for p in paths if re.fullmatch(r"projects/[A-Za-z0-9_-]+/.+", p)]
+    extra_paths = [p for p in paths if not re.fullmatch(r"projects/[A-Za-z0-9_-]+/.+", p)]
+    project_only = bool(project_paths) and (
+        not extra_paths
+        or _eligible_new_native_resident_notes(candidate, base, head, extra_paths)
+    )
     if not project_only:
         from .testrun import SUITE_ARGS
         return "foundation", [[sys.executable, *SUITE_ARGS]]
     # Test each affected project, including its unchanged tests. No dependency install.
-    projects = sorted({"/".join(p.split("/")[:2]) for p in paths})
+    projects = sorted({"/".join(p.split("/")[:2]) for p in project_paths})
     # unittest's CLI exits 5 for zero discovered tests. A prose-only project
     # legitimately has none: report Ran 0 tests, then run its syntax checks.
     # Loading errors and actual failures still make the result unsuccessful.
@@ -776,7 +811,7 @@ def check_plan(candidate: Path, base: str, head: str) -> tuple[str, list[list[st
               "raise SystemExit(not result.wasSuccessful())")
     commands = [[sys.executable, "-c", runner, project]
                 for project in projects if (candidate / project).is_dir()]
-    for name in paths:
+    for name in project_paths:
         path = candidate / name
         if path.is_symlink():
             raise ValueError("project acceptance requires regular files")
@@ -789,6 +824,82 @@ def check_plan(candidate: Path, base: str, head: str) -> tuple[str, list[list[st
         elif path.suffix in {".js", ".mjs", ".cjs"}:
             commands.append(["node", "--check", name])
     return "projects:" + ",".join(projects), commands
+
+
+def _eligible_new_native_resident_notes(candidate: Path, base: str, head: str, paths: list[str]) -> bool:
+    """Validate bounded new non-authoritative finish reports under evidence/native-residents/."""
+    if not paths or len(paths) > PROSE_PATH_LIMIT:
+        return False
+    if not all(p.startswith("evidence/native-residents/") and _is_new_evidence_note_path(p) for p in paths):
+        return False
+    if any(_tree_entry(candidate, base, p, require_regular=False) is not None for p in paths):
+        return False
+    if _has_authoritative_evidence_marker(candidate, base, "native-residents"):
+        return False
+    try:
+        _validate_prose_commit(candidate, base, head, paths)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_bounded_utf8_blob(candidate: Path, tree: str, path: str, limit: int) -> bool:
+    entry = _tree_entry(candidate, tree, path, require_regular=False)
+    if entry is None or entry[0] != b"100644":
+        return False
+    oid = entry[1].decode("ascii")
+    size = int(subprocess.run(
+        ["git", "cat-file", "-s", oid], cwd=candidate,
+        capture_output=True, check=True, timeout=30,
+    ).stdout)
+    if size > limit:
+        return False
+    content = subprocess.run(
+        ["git", "cat-file", "blob", oid], cwd=candidate,
+        capture_output=True, check=True, timeout=30,
+    ).stdout
+    try:
+        decoded = content.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return "\0" not in decoded
+
+
+def _checkpoint_plan(candidate: Path, base: str, head: str, paths: list[str]) -> tuple[str, list[list[str]]] | None:
+    """Return a scoped check plan for bounded recovery checkpoint commits, or None."""
+    if not paths or len(paths) > PROSE_PATH_LIMIT:
+        return None
+    checkpoint_jsons: set[str] = set()
+    note_paths: list[str] = []
+    for path in paths:
+        if path == "evidence/checkpoint.json" or _CHECKPOINT_DATED_RE.fullmatch(path):
+            checkpoint_jsons.add(path)
+        elif path == "docs/RESUME.md":
+            continue
+        elif path.startswith("evidence/native-residents/") and _is_new_evidence_note_path(path):
+            note_paths.append(path)
+        else:
+            return None
+    if not checkpoint_jsons:
+        return None
+    checkpoint_jsons.add("evidence/checkpoint.json")
+    # Dated historical checkpoint files may only be added, never mutated or deleted.
+    for path in checkpoint_jsons:
+        if _CHECKPOINT_DATED_RE.fullmatch(path):
+            if _tree_entry(candidate, base, path, require_regular=False) is not None:
+                return None
+        if not _is_bounded_utf8_blob(candidate, head, path, CHECKPOINT_FILE_LIMIT):
+            return None
+    # The restore checker and its inputs must all be present in the candidate.
+    for path in ("docs/RESUME.md", "scripts/restore_room_check.py", "site/restore-room.html"):
+        if not _is_bounded_utf8_blob(candidate, head, path, CHECKPOINT_FILE_LIMIT):
+            return None
+    if note_paths and not _eligible_new_native_resident_notes(candidate, base, head, note_paths):
+        return None
+    return "checkpoint", [
+        [sys.executable, "-m", "unittest", "-v", "tests.test_resident_checkpoints"],
+        [sys.executable, "-c", _CHECKPOINT_METADATA_CHECK, *sorted(checkpoint_jsons)],
+    ]
 
 
 def _is_ordinary_prose_path(path: str) -> bool:

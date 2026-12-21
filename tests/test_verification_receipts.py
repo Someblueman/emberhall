@@ -244,6 +244,50 @@ class VerificationReceiptTests(unittest.TestCase):
         receipt = self.sealed_single(["tests/test_foo.py"], root)
         self.assertEqual(receipt["spot_check"], SPOT_FOO)
 
+    def test_script_change_spot_checks_mirrored_test(self):
+        root = self.candidate(["scripts/sample_tool.py", "tests/test_sample_tool.py"])
+        receipt = self.sealed_single(["scripts/sample_tool.py"], root)
+        expected = [sys.executable, "-m", "unittest", "tests.test_sample_tool"]
+        self.assertEqual(receipt["spot_check"], expected)
+        ok, why = verify(receipt, root=root,
+                         **self.single_kwargs(changed_paths=["scripts/sample_tool.py"]))
+        self.assertTrue(ok, why)
+
+    def test_aliased_house_module_spot_checks_verified_test_when_present(self):
+        root = self.candidate(["house/checkpoint.py", "tests/test_resident_checkpoints.py"])
+        receipt = self.sealed_single(["house/checkpoint.py"], root)
+        expected = [sys.executable, "-m", "unittest", "tests.test_resident_checkpoints"]
+        self.assertEqual(receipt["spot_check"], expected)
+        # Without the target test file in candidate root, falls back cleanly to None.
+        minimal = Path(self.tmp.name) / "minimal-candidate"
+        (minimal / "house").mkdir(parents=True)
+        (minimal / "house/checkpoint.py").write_text("# target\n")
+        receipt_missing = self.sealed_single(["house/checkpoint.py"], minimal)
+        self.assertIsNone(receipt_missing["spot_check"])
+
+    def test_non_test_helper_under_tests_does_not_claim_spot_check(self):
+        root = self.candidate(["tests/support.py"])
+        receipt = self.sealed_single(["tests/support.py"], root)
+        self.assertIsNone(receipt["spot_check"])
+
+    def test_spot_check_timeout_allows_multi_module_headroom(self):
+        root = self.candidate(["house/foo.py", "tests/test_foo.py"])
+        receipt = self.sealed_single(["house/foo.py"], root)
+        seen_timeouts = []
+
+        def fake_run(command, cwd, stdout, timeout, terminals=False):
+            seen_timeouts.append(timeout)
+            return type("R", (), {"returncode": 0})()
+
+        with patch("house.test_sandbox.run", side_effect=fake_run):
+            decision, why, _, _ = reviewer_decision(
+                receipt, candidate=root,
+                **self.single_kwargs(changed_paths=["house/foo.py"]))
+        self.assertEqual(decision, "reuse", why)
+        self.assertEqual(len(seen_timeouts), 1)
+        self.assertGreaterEqual(seen_timeouts[0], 180)
+        self.assertLess(seen_timeouts[0], 900)
+
     def test_change_without_matching_test_module_falls_back(self):
         root = self.candidate(["house/nomatch.py"])
         receipt = self.sealed_single(["house/nomatch.py"], root)

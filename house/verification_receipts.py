@@ -21,6 +21,30 @@ VERSION = 2
 TRIAL_ENV = "EMBERHALL_VERIFICATION_RECEIPTS"
 RECEIPT_FILENAME = "verification.json"
 OUTPUT_FILENAME = "verification.output"
+SPOT_CHECK_TIMEOUT = 240
+
+# Verified direct test modules for core house modules whose test files do not
+# follow the exact tests/test_<name>.py naming convention. Entries are only
+# emitted when the target test file exists in the candidate tree.
+_MIRRORED_ALIASES: dict[str, tuple[str, ...]] = {
+    "house/checkpoint.py": ("tests/test_resident_checkpoints.py",),
+    "house/course.py": ("tests/test_course_correction.py",),
+    "house/covered_research_windows.py": ("tests/test_covered_research_status.py",),
+    "house/digest.py": ("tests/test_digest_command.py",),
+    "house/first_page.py": ("tests/test_first_page_model.py",),
+    "house/hearth_lens.py": ("tests/test_hearth_lens_command.py",),
+    "house/record.py": ("tests/test_cold_records.py",),
+    "house/renovation.py": ("tests/test_delivered_renovations.py",),
+    "house/resident_actions.py": ("tests/test_integrate.py",),
+    "house/resident_client.py": ("tests/test_integrate.py",),
+    "house/review_clock.py": ("tests/test_review_clock_attempts.py",),
+    "house/review_clock_status.py": ("tests/test_review_clock_attempts.py",),
+    "house/service_trace.py": ("tests/test_home_service_trace.py",),
+    "house/staffing.py": ("tests/test_helper_staffing.py",),
+    "house/study_copy_grant.py": ("tests/test_study_copy_access.py",),
+    "house/test_scope.py": ("tests/test_integration_scope.py",),
+    "house/testrun.py": ("tests/test_testrun_progress.py",),
+}
 
 
 def _canonical(payload: dict) -> bytes:
@@ -45,20 +69,27 @@ def _bound_body(*, base: str, contribution: str, candidate_tree: str,
 def _mirrored_modules(changed_paths: list[str], root: Path | None) -> list[str]:
     """Map changed paths to dotted names of existing matching test modules.
 
-    house/<name>.py mirrors to tests/test_<name>.py; a changed tests/<path>.py
-    mirrors to itself. When a candidate root is given, only test files that
-    exist there are named; without one, paths alone decide.
+    house/<name>.py and scripts/<name>.py mirror to tests/test_<name>.py (or to
+    verified direct test aliases for non-1:1 house modules); a changed
+    tests/test_<name>.py mirrors to itself. When a candidate root is given,
+    only test files that exist there are named; without one, paths alone decide.
     """
     modules: set[str] = set()
     for path in changed_paths:
-        match = re.fullmatch(r"(?:house|tests)/([A-Za-z0-9_]+)\.py", path)
-        if not match:
-            continue
-        name = match.group(1)
-        test_file = f"tests/test_{name}.py" if path.startswith("house/") else path
-        if root is not None and not (root / test_file).is_file():
-            continue
-        modules.add(test_file[:-3].replace("/", "."))
+        candidates: list[str] = []
+        if path in _MIRRORED_ALIASES:
+            candidates.extend(_MIRRORED_ALIASES[path])
+        match = re.fullmatch(r"(house|scripts|tests)/([A-Za-z0-9_]+)\.py", path)
+        if match:
+            directory, name = match.group(1), match.group(2)
+            if directory in ("house", "scripts"):
+                candidates.append(f"tests/test_{name}.py")
+            elif name.startswith("test_"):
+                candidates.append(path)
+        for test_file in candidates:
+            if root is not None and not (root / test_file).is_file():
+                continue
+            modules.add(test_file[:-3].replace("/", "."))
     return sorted(modules)
 
 
@@ -180,7 +211,7 @@ def spot_check(receipt: dict | None, *, candidate: Path, test_scope: str = "") -
     try:
         with tempfile.TemporaryFile(mode="w+b") as sink:
             outcome = test_sandbox.run(
-                command, cwd=candidate, stdout=sink, timeout=120,
+                command, cwd=candidate, stdout=sink, timeout=SPOT_CHECK_TIMEOUT,
                 terminals=test_sandbox.terminals(test_scope, command))
     except Exception as error:  # noqa: BLE001 - a sandbox failure is a full-check signal
         # Runner errors can include command arguments and private paths.
