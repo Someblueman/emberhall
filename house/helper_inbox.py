@@ -23,7 +23,7 @@ def help_page(state: dict, head: str, *, limit: int, offset: int, at: float | No
         at = time.time()
     requests = state.get("life", {}).get("requests", {})
     tasks = state["tasks"]
-    reviewers = active_reviewers(state)
+    reviewers = active_reviewers(state, at=at)
     open_requests = sorted(
         ((key, request) for key, request in requests.items()
          if request["status"] in ("pending", "assigned") and not note(state, request)

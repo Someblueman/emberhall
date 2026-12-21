@@ -56,6 +56,10 @@ def _check_bounds(after_sequence: int, until_sequence: int | None) -> None:
         raise ValueError("until_sequence must be None or a nonnegative integer")
 
 
+def _attempt_sequence(run: dict) -> int:
+    return run.get("review", {}).get("claimed_sequence", run["started_sequence"])
+
+
 def _cohort(state: dict, after_sequence: int, until_sequence: int | None = None):
     """Shared last-30 window selection for measure and check_exactly_one."""
     life = state.get("life", {})
@@ -72,12 +76,12 @@ def _cohort(state: dict, after_sequence: int, until_sequence: int | None = None)
             assignments[key].append(run)
 
     for attempts in assignments.values():
-        attempts.sort(key=lambda run: run["started_sequence"])
+        attempts.sort(key=_attempt_sequence)
     _check_bounds(after_sequence, until_sequence)
     eligible = [(key, attempts) for key, attempts in assignments.items()
-                if attempts[0]["started_sequence"] > after_sequence
-                and (until_sequence is None or attempts[0]["started_sequence"] <= until_sequence)]
-    eligible.sort(key=lambda item: item[1][0]["started_sequence"])
+                if _attempt_sequence(attempts[0]) > after_sequence
+                and (until_sequence is None or _attempt_sequence(attempts[0]) <= until_sequence)]
+    eligible.sort(key=lambda item: _attempt_sequence(item[1][0]))
     return requests, eligible[-WINDOW_SIZE:]
 
 
@@ -98,7 +102,7 @@ def measure(state: dict, *, after_sequence: int = 0, until_sequence: int | None 
     decision_seconds = []
     wait_seconds = 0.0
     for key, attempts in window_pairs:
-        assigned_at = attempts[0]["started_at"]
+        assigned_at = attempts[0].get("review", {}).get("claimed_at", attempts[0]["started_at"])
         outcome, end = request_end(requests[key], attempts, cutoff)
         elapsed = end - assigned_at
         wait_seconds += elapsed
@@ -111,7 +115,7 @@ def measure(state: dict, *, after_sequence: int = 0, until_sequence: int | None 
             decision_seconds.append(elapsed)
         window.append({
             "request": key,
-            "assignment_sequences": [run["started_sequence"] for run in attempts],
+            "assignment_sequences": [_attempt_sequence(run) for run in attempts],
             "first_assigned_at": assigned_at,
             "outcome": outcome,
             "wait_through_at": end,

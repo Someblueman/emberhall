@@ -120,8 +120,8 @@ def _checks(state: dict, resident: str) -> list[dict]:
             for item in items]
 
 
-def _help(state: dict, resident: str) -> list[dict]:
-    items, _ = _help_items(state, resident)
+def _help(state: dict, resident: str, at: float | None = None) -> list[dict]:
+    items, _ = _help_items(state, resident, at=at)
     rows = []
     for item in items:
         if "task" in item:
@@ -201,7 +201,7 @@ def small_status(state: dict, head: str, resident: str, *, section: str = "all",
         "projects": lambda: _projects(shelf, resident, tasks=state["tasks"] if section == "projects" else None),
         "ready": lambda: _ready(state, shelf, resident, at),
         "checks": lambda: _checks(state, resident),
-        "help": lambda: _help(state, resident),
+        "help": lambda: _help(state, resident, at),
         "gates": lambda: _gates(state, shelf, resident, at),
     }
     names = SECTIONS if section == "all" else (section,)

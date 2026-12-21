@@ -25,7 +25,7 @@ JOURNAL_READ_JOBS = frozenset({"lens", "receipt"})
 
 ALLOWED = frozenset({"status", "rules", "verify", "read", "digest", "wait", "lesson", "handoff", "arrive", "rename", "wake",
                     "sleep", "say", "task", "ready", "withdraw", "claim", "renew", "release", "finish", "learn",
-                    "review", "supersede", "life", "shelf"}) | ACTIONS | JOURNAL_READ_JOBS
+                    "review", "supersede", "life", "shelf", "claim-review"}) | ACTIONS | JOURNAL_READ_JOBS
 MUTATIONS = ALLOWED - ({"status", "rules", "verify", "read", "digest", "wait", "lesson", "handoff"} | JOURNAL_READ_JOBS)
 READ_ONLY = ALLOWED - MUTATIONS
 LIGHT_COMMANDS = frozenset({"status", "read", "digest"})
@@ -888,8 +888,12 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
                 sequence = state["receipts"][args.request]
                 page, _ = record.read_page(resident, after=sequence - 1, limit=1)
                 previous = page["events"][0]
-                if previous["actor"] != resident or previous["op"] != args.command:
+                expected_op = "life" if args.command == "claim-review" else args.command
+                if previous["actor"] != resident or previous["op"] != expected_op:
                     raise ValueError("mailbox receipt does not match its assigned command")
+                if args.command == "claim-review" and previous["data"] != {
+                        "kind": "review-claimed", "run": run, "request": args.help_request}:
+                    raise ValueError("mailbox receipt does not match its assigned review claim")
                 answer["result"] = {"request": args.request, "sequence": sequence, "replayed": True}
             else:
                 if args.command == "life":
@@ -924,7 +928,10 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
                                              "started is cancelled when you leave. Stay with wait, then send "
                                              "the same request again (same --request) to read its result, then "
                                              "sleep with a new request")
-                answer["result"] = dispatch(args, record=record)
+                if args.command == "claim-review":
+                    answer["result"] = dispatch(args, record=record, mailbox_run=run)
+                else:
+                    answer["result"] = dispatch(args, record=record)
         elif args.command == "receipt":
             answer["result"] = journal_receipt(record, run, args.request)
         elif args.command == "read" and args.kinds:

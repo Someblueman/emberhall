@@ -172,8 +172,8 @@ def delivery_change(event: dict) -> bool:
     op, data = event["op"], event["data"]
     return (op in {"renovation-request", "renovation-install", "renovation-failed", "owner-migrate",
                    "finish", "ready", "withdraw"}
-            or (op == "life" and data.get("kind") in {"help", "review-decided", "review-expired", "help-resolved",
-                                                     "run-start", "run-finish"})
+            or (op == "life" and data.get("kind") in {"help", "review-claimed", "review-decided", "review-expired",
+                                                     "help-resolved", "run-start", "run-finish"})
             or (op == "say" and isinstance(data.get("text"), str) and data["text"].startswith(INTEGRATION_NOTICE)))
 
 
@@ -528,7 +528,7 @@ def track_task_activity(state: dict, event: dict, sequence: int, previous_projec
         life, kind = state["life"], data["kind"]
         if kind in {"help", "help-resolved"}:
             keys = _review_projects(state, life["requests"][data["request"]])
-        elif kind in {"run-start", "run-finish", "review-decided", "review-expired", "review-finding"}:
+        elif kind in {"run-start", "run-finish", "review-claimed", "review-decided", "review-expired", "review-finding"}:
             run = life["runs"][data["reviewer_run"] if kind == "review-finding" else data["run"]]
             request = life["requests"].get(run.get("help_request"), {})
             keys = _review_projects(state, run, request, {"review_run": data.get("target")})

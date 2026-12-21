@@ -361,9 +361,12 @@ def workload(state: dict, at: float) -> dict:
     requests = life.get("requests", {})
     from . import ballot_work, project_work
     from .providers import review_loop_changed
+    from .source_delivery import active_reviewers, review_target
     project_routing = project_work.enabled(state)
     review_loop = review_loop_changed(state)
+    reviewers = active_reviewers(state, at=at)
     pending = [key for key, request in requests.items() if request["status"] == "pending"
+               and review_target(request, state["tasks"]) not in reviewers
                and project_work.help_available(state, request, at, help_id=key)
                and (not staffing.helper(request) or staffing.help_eligible(state, request, at, help_id=key))
                and targeted_pending_eligible(state, request, at)]
@@ -482,6 +485,44 @@ def apply(state, event):
         source = string(data, "prerequisite_source", 40)
         require(re.fullmatch(r"[0-9a-f]{40}", source), "use the exact prerequisite source hash")
         run["source_prerequisite"] = {"run": prerequisite, "source": source}
+    elif kind == "review-claimed":
+        from .project_work import help_available
+        from .review_clock import DEFAULT_REVIEW_LEASE_SECONDS, pending_review
+        from .source_delivery import active_reviewers, enabled
+
+        fields(data, {"kind", "run", "request"})
+        require(enabled(state), "source delivery is not enabled")
+        run_id = identifier(data, "run")
+        run = life["runs"].get(run_id, {})
+        require(run.get("status") == "active" and run["resident"] == actor
+                and state["residents"][actor]["awake"], "claim requires your active, awake run")
+        require("help_request" not in run and "review" not in run,
+                "this run already has a help or review assignment")
+        key = identifier(data, "request")
+        request = life["requests"].get(key, {})
+        target = request.get("review_run")
+        require(target is not None and request.get("status") == "pending", "source review is not open")
+        require(request.get("review_deadline") is None or at < request["review_deadline"],
+                "source review deadline reached")
+        require(request.get("target_resident", actor) == actor, "source review is addressed to another resident")
+        require(help_available(state, request, at, help_id=key), "project help demand changed")
+        source = life["runs"].get(target, {})
+        require(source.get("status") == "completed" and source["resident"] != actor,
+                "source reviewer must be independent")
+        unswept = any(
+            other.get("status") == "active"
+            and (other_review := pending_review(other)) is not None
+            and other_review["target"] == target
+            for other in life["runs"].values()
+        )
+        require(target not in active_reviewers(state, at=at) and not unswept,
+                "source review already has an owner")
+        lease = request.get("lease_seconds", DEFAULT_REVIEW_LEASE_SECONDS)
+        deadline = at + lease
+        run["help_request"] = key
+        run["review"] = {"target": target, "deadline": deadline, "claimed_at": at, "claimed_sequence": seq}
+        request.update(status="assigned", run=run_id, review_assignment=run_id,
+                       review_assigned_at=at, review_deadline=deadline)
     elif kind == "help":
         fields(data, {"kind", "request", "reason"},
                {"task", "agent", "model", "review_run", "target_resident", "candidate_wake", "lease_seconds"})
@@ -609,10 +650,20 @@ def apply(state, event):
             task = state["tasks"].get(task_id, {})
             requested_task = state["tasks"].get(request_task, {})
             lease = request.get("lease_seconds", data.get("review_lease_seconds"))
-            if lease is not None:
-                from .source_delivery import review_target
+            from .review_clock import pending_review
+            from .source_delivery import review_target
 
-                review_source = review_target(request, state["tasks"]) or review_target(data, state["tasks"])
+            review_source = review_target(request, state["tasks"]) or review_target(data, state["tasks"])
+            if review_source is not None:
+                claimed_active = any(
+                    other.get("status") == "active"
+                    and (other_review := pending_review(other)) is not None
+                    and "claimed_at" in other_review
+                    and other_review["target"] == review_source
+                    for other in life["runs"].values()
+                )
+                require(not claimed_active, "source review already has an owner")
+            if lease is not None:
                 source = life["runs"].get(review_source, {})
                 require(source.get("status") == "completed", "invalid source review lease admission")
                 require(resident != source["resident"], "source reviewer must be independent")

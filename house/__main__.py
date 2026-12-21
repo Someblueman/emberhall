@@ -100,6 +100,10 @@ def parser() -> argparse.ArgumentParser:
     life.add_argument("--as", dest="actor", required=True)
     life.add_argument("--request")
     life.add_argument("--data", required=True, help="JSON life operation")
+    claim_review = sub.add_parser("claim-review", help="claim an open source review for this mailbox run")
+    claim_review.add_argument("help_request")
+    claim_review.add_argument("--as", dest="actor", required=True)
+    claim_review.add_argument("--request")
     shelf = sub.add_parser("shelf", help="publish ideas or vote under the enacted work-selection policy")
     shelf.add_argument("--as", dest="actor", required=True)
     shelf.add_argument("--request")
@@ -541,7 +545,8 @@ def changed_check(record: Record, actor: str, after: int) -> dict:
     }
 
 
-def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
+def run(args: argparse.Namespace, *, record: Record | None = None,
+        mailbox_run: str | None = None) -> object:
     # Mailbox dispatch shares the coordinator's verified incremental replay.
     # Readers return caller-owned projections; append() uses locked validation.
     # a cached snapshot must never become authority for a later write.
@@ -550,6 +555,11 @@ def run(args: argparse.Namespace, *, record: Record | None = None) -> object:
     elif record.root != Path(args.repo).resolve():
         raise ValueError("dispatch record does not match command root")
     command = args.command
+    if command == "claim-review":
+        if mailbox_run is None:
+            raise ValueError("claim-review requires your assigned resident mailbox")
+        return record.append("life", args.actor, {"kind": "review-claimed", "run": mailbox_run,
+                                                   "request": args.help_request}, args.request)
     if command == "found":
         key = Path(args.owner_public_key).read_text() if args.owner_public_key else ""
         return record.found(args.name, Path(args.rules).read_text(), key)

@@ -84,7 +84,9 @@ def sweep_expired_reviews(record, private: Path, *, state: dict | None = None) -
 
 def require_review_before_deadline(state: dict, target: str, actor: str) -> str | None:
     now = max(time.time(), state["at"])
-    marked = False
+    marked = any(request.get("review_run") == target and "lease_seconds" in request
+                 and request.get("status") in {"pending", "assigned"}
+                 for request in state["life"]["requests"].values())
     for assignment, run in state["life"]["runs"].items():
         if run.get("review", {}).get("target") != target:
             continue
@@ -163,13 +165,13 @@ def review_target(item: dict, tasks: dict) -> str | None:
     return None
 
 
-def active_reviewers(state: dict) -> dict[str, str]:
+def active_reviewers(state: dict, *, at: float | None = None) -> dict[str, str]:
     """Return each contribution's earliest active assigned reviewer."""
     life = state.get("life", {})
     runs = life.get("runs", {})
     tasks = state.get("tasks", {})
     first: dict[str, dict] = {}
-    now = max(time.time(), state.get("at", 0))
+    now = max(time.time(), state.get("at", 0)) if at is None else at
 
     def remember(target: str | None, run: dict) -> None:
         if target is None or run.get("status") != "active":

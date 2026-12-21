@@ -35,7 +35,7 @@ SLIM_COVERED_MILESTONE_MAX = 96
 SLIM_INBOX_REASON_MAX = 60
 SLIM_CATEGORY_REASON_MAX = 60
 QUEUE_ITEM_FIELDS = {
-    "kind", "id", "status", "task", "review_run", "targeted", "reason", "generation", "until",
+    "kind", "id", "status", "task", "review_run", "owned", "targeted", "reason", "generation", "until",
     "expired", "ready", "project", "prerequisite_run", "prerequisite_source",
     "opened_sequence", "votes_recorded", "slot", "brief_sequence", "keeps", "kinds", "scale",
 }

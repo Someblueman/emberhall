@@ -15,6 +15,10 @@ from collections import Counter, defaultdict
 WINDOW_SIZE = 30
 
 
+def _attempt_sequence(run: dict) -> int:
+    return run.get("review", {}).get("claimed_sequence", run["started_sequence"])
+
+
 def _cohort(state: dict, after_sequence: int) -> tuple[float, list[tuple[str, list[dict]]]]:
     cutoff = float(state["at"])
     life = state.get("life", {})
@@ -31,10 +35,10 @@ def _cohort(state: dict, after_sequence: int) -> tuple[float, list[tuple[str, li
             assignments[key].append(run)
 
     for attempts in assignments.values():
-        attempts.sort(key=lambda run: run["started_sequence"])
+        attempts.sort(key=_attempt_sequence)
     eligible = [(key, attempts) for key, attempts in assignments.items()
-                if attempts[0]["started_sequence"] > after_sequence]
-    eligible.sort(key=lambda item: item[1][0]["started_sequence"])
+                if _attempt_sequence(attempts[0]) > after_sequence]
+    eligible.sort(key=lambda item: _attempt_sequence(item[1][0]))
     return cutoff, eligible[-WINDOW_SIZE:]
 
 
@@ -67,7 +71,7 @@ def attempt_ends(state: dict, *, after_sequence: int = 0) -> dict:
             counts[outcome] += 1
             total_attempts += 1
             outcomes.append({
-                "sequence": run["started_sequence"],
+                "sequence": _attempt_sequence(run),
                 "outcome": outcome,
                 "ended_at": end,
             })

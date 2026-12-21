@@ -134,7 +134,7 @@ def _brief_items(state: dict, resident: str, person: dict) -> tuple[list[dict], 
                    "grounded_omitted": grounded_ok}
 
 
-def _help_items(state: dict, resident: str) -> tuple[list[dict], dict]:
+def _help_items(state: dict, resident: str, *, at: float | None = None) -> tuple[list[dict], dict]:
     """Unresolved help addressed to the resident, plus source reviews open to them.
 
     Reason is truncated to 96 chars (was 180) to cut reply bytes while
@@ -146,9 +146,11 @@ def _help_items(state: dict, resident: str) -> tuple[list[dict], dict]:
                     "reason": "No help state in this snapshot; addressed help "
                               "cannot be listed from this reply."}
     from .life import note
+    from .source_delivery import active_reviewers, review_target
 
     runs = life.get("runs") if isinstance(life.get("runs"), dict) else {}
     tasks = state.get("tasks", {})
+    reviewers = active_reviewers(state, at=at)
     items: list[dict] = []
     unresolved = 0
     for name, request in life["requests"].items():
@@ -164,6 +166,9 @@ def _help_items(state: dict, resident: str) -> tuple[list[dict], dict]:
         run = runs.get(run_id) if isinstance(run_id, str) else None
         live = isinstance(run, dict) and run.get("status") == "active"
         if live and run.get("resident") != resident:
+            continue
+        owner = reviewers.get(review_target(request, tasks))
+        if owner is not None and (owner != resident or not live):
             continue
         targeted = request.get("target_resident") == resident
         if not targeted and "target_resident" in request:
@@ -189,6 +194,7 @@ def _help_items(state: dict, resident: str) -> tuple[list[dict], dict]:
             item["task"] = request["task"]
         if review_run is not None:
             item["review_run"] = review_run
+            item["owned"] = bool(live and owner == resident)
         items.append(item)
     items.sort(key=lambda item: item["id"])
     return items, {"available": True, "unaddressed_omitted": unresolved - len(items)}
@@ -271,7 +277,7 @@ def personal_queue(state: dict, head: str, resident: str, *, limit: int = 10,
 
     vote_items, vote_meta = _vote_items(state, resident)
     brief_items, brief_meta = _brief_items(state, resident, person)
-    help_items, help_meta = _help_items(state, resident)
+    help_items, help_meta = _help_items(state, resident, at=at)
     claim_items, claim_meta = _claim_items(state, resident, at)
     prerequisite_items, prerequisite_meta = _prerequisite_items(record, state, resident)
 
