@@ -107,8 +107,11 @@ def trial(template: Path, destination: Path, mode: str, rounds: int) -> dict:
                 response = mailbox.process(record, room, ACTOR, 'controlled-run', key,
                                            request, fd, queued_at=queued)
             observed = time.time()
-            if not response or not response['ok']:
-                raise ValueError('controlled request failed')
+            if not response or not response.get('ok'):
+                detail = (response.get('error') if isinstance(response, dict) else None) or 'empty response'
+                raise ValueError(
+                    f"controlled request failed ({mode} #{index} {request['argv'][0]}): {detail}"
+                )
             saved = json.loads((receipts / (key + '.json')).read_bytes())
             rows.append({'request': index, 'command': request['argv'][0],
                          'queued_at': saved['queued_at'], 'dispatch_started_at': started,

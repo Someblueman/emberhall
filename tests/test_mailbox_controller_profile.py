@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from scripts.mailbox_controller_profile import main, profile, runtime_identity, sha, summarize
+from scripts.mailbox_controller_profile import main, profile, runtime_identity, sha, summarize, trial
 
 
 class ControllerProfileTests(unittest.TestCase):
@@ -100,3 +100,19 @@ class ControllerProfileTests(unittest.TestCase):
                 self.assertEqual(error.exception.code, 2)
                 measure.assert_not_called()
             self.assertEqual(output.read_bytes(), original)
+
+    def test_failed_controlled_request_surfaces_mode_command_and_error(self):
+        failed = {'id': 'req', 'sha256': '0' * 64, 'ok': False,
+                  'error': 'OSError: synthetic load fault'}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            template = root / 'template'
+            template.mkdir()
+            with patch('scripts.mailbox_controller_profile.Record'), \
+                    patch('scripts.mailbox_controller_profile.mailbox.snapshot'), \
+                    patch('scripts.mailbox_controller_profile.mailbox.process',
+                          return_value=failed):
+                with self.assertRaisesRegex(
+                    ValueError, r"baseline #0 read.*OSError: synthetic load fault"
+                ):
+                    trial(template, root / 'dest', 'baseline', 0)

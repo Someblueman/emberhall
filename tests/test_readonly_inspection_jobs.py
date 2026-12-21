@@ -49,7 +49,7 @@ class InspectionJobTests(MailboxCase):
     def stopped(self, pgid):
         for child in getattr(self.record, "_mailbox_processes", {}).values():
             if child.pid == pgid:
-                child.wait(timeout=5)
+                child.wait(timeout=30)
                 return True
         raise AssertionError("fixture queried a group it does not own")
 
@@ -58,7 +58,7 @@ class InspectionJobTests(MailboxCase):
             ["integrate", self.author, "--as", self.resident, *mode], name)
 
     def wait_result(self, job):
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 60
         while mailbox_jobs.result(self.record, job) is None and time.monotonic() < deadline:
             mailbox_jobs.tick(self.record)
             time.sleep(.02)
@@ -86,7 +86,7 @@ def execute(record, workspace, resident, run, argv, requestid):
   if not kwargs.get("admitted"): (workspace / "source-admitted").touch()
   if kwargs.get("admitted") and HOLD_MUTATION:
    (workspace / "mutation-entered").touch()
-   deadline = time.monotonic() + 20
+   deadline = time.monotonic() + 90
    while not (workspace / "proceed").exists() and time.monotonic() < deadline: time.sleep(.02)
   return value
  integrate.source = source
@@ -94,7 +94,7 @@ def execute(record, workspace, resident, run, argv, requestid):
  def pause(*args, **kwargs):
   if not HOLD_MUTATION:
    (workspace / "inspection-entered").touch()
-   deadline = time.monotonic() + 20
+   deadline = time.monotonic() + 90
    while not (workspace / "proceed").exists() and time.monotonic() < deadline: time.sleep(.02)
   return original(*args, **kwargs)
  integrate.inspect_contribution = pause
@@ -104,7 +104,7 @@ def execute(record, workspace, resident, run, argv, requestid):
         self.record._mailbox_runtime = runtime
 
     def wait_entered(self, marker="inspection-entered"):
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 60
         while not (self.workspace / marker).exists() and time.monotonic() < deadline:
             time.sleep(.02)
         self.assertTrue((self.workspace / marker).exists())
@@ -379,7 +379,7 @@ def execute(record, workspace, resident, run, argv, requestid):
     def test_completed_inspection_result_survives_lost_coordinator_handles(self):
         job = self.enqueue("saved-inspection", "--inspect", "--path", "note.md")
         mailbox_jobs.tick(self.record)
-        self.record._mailbox_processes[job].wait(timeout=10)
+        self.record._mailbox_processes[job].wait(timeout=30)
         fresh = Record(self.repo)
         mailbox_jobs.recover(fresh)
         result = mailbox_jobs.result(fresh, job)

@@ -2,7 +2,6 @@ import os
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -16,30 +15,46 @@ from tests.support import HouseCase
 
 
 @traced("tick", batch=True)
-def write_tick(owner, depth):
+def write_tick(owner, depth, advance=lambda _: None):
     requests = {str(index): {"review_run": "fixture", "status": "pending"} for index in range(depth)}
+    advance(0.01)
     with phase(owner, "source_review"):
         review_queue_depth(owner, {"life": {"requests": requests}})
+        advance(0.01)
     with phase(owner, "admission"):
-        pass
+        advance(0.01)
 
 
 class ReviewPhaseWindowTests(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(TemporaryDirectory())
         self.runtime = "a" * 64
-        self.process = Process(os.getpid(), time.time(), self.runtime, Path(directory))
+        # Keep wall and monotonic clocks locked together while running the real
+        # trace writer so parallel CPU preemption between time.time() and
+        # time.monotonic() cannot trip the 1 ms capture clock-continuity check.
+        base_wall = 1_700_000_000.0
+        mono = 100.0
+
+        def advance(step):
+            nonlocal mono
+            mono += step
+
+        self.process = Process(os.getpid(), base_wall + mono - 1.0, self.runtime, Path(directory))
         owner = SimpleNamespace(private=self.process.private, record=SimpleNamespace(),
                                 _service_trace_runtime_sha256=self.runtime,
                                 _service_trace_runtime_binding="executing-archive")
         initialize(owner.record)
         self.last_tick = SLOTS + 4
-        for tick in range(1, SLOTS + 1):
-            write_tick(owner, tick % 2)
-        self.first = self.grab(1, SLOTS)
-        for tick in range(SLOTS + 1, self.last_tick + 1):
-            write_tick(owner, tick % 2)
-        self.second = self.grab(SLOTS + 1, self.last_tick)
+        with patch("house.service_trace.time.time", side_effect=lambda: base_wall + mono), \
+             patch("house.service_trace.time.monotonic", side_effect=lambda: mono):
+            for tick in range(1, SLOTS + 1):
+                advance(0.05)
+                write_tick(owner, tick % 2, advance)
+            self.first = self.grab(1, SLOTS)
+            for tick in range(SLOTS + 1, self.last_tick + 1):
+                advance(0.05)
+                write_tick(owner, tick % 2, advance)
+            self.second = self.grab(SLOTS + 1, self.last_tick)
 
     def grab(self, first, last):
         return capture(lambda: self.process, self.runtime, first, last)

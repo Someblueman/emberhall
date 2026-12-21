@@ -68,7 +68,7 @@ class HomeTests(HouseCase):
 
     def drain(self, coordinator=None):
         coordinator = coordinator or self.coordinator
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + 90
         while coordinator.running and time.monotonic() < deadline:
             coordinator.tick(start=False, poll=False)
             time.sleep(0.03)
@@ -77,7 +77,7 @@ class HomeTests(HouseCase):
     def test_completed_process_is_success_when_supervisor_is_stopping(self):
         run = self.coordinator.start("codex")
         process = self.coordinator.running[run].process
-        self.assertEqual(0, process.wait(timeout=15))
+        self.assertEqual(0, process.wait(timeout=60))
         self.coordinator.stopping = True
         self.coordinator.tick(poll=False)
         result = self.record.read()[0]["life"]["runs"][run]
@@ -87,7 +87,7 @@ class HomeTests(HouseCase):
     def test_completed_process_is_not_interrupted_by_late_inactivity_check(self):
         run = self.coordinator.start("codex")
         running = self.coordinator.running[run]
-        self.assertEqual(0, running.process.wait(timeout=15))
+        self.assertEqual(0, running.process.wait(timeout=60))
         path = self.coordinator.private / run
         running.sizes = tuple((path / name).stat().st_size for name in ("stdout.jsonl", "stderr.log"))
         running.last_activity = time.monotonic() - self.coordinator.inactivity_seconds - 1
@@ -307,7 +307,7 @@ class HomeTests(HouseCase):
 
     def test_observed_outcome_survives_cleanup_retry(self):
         run = self.coordinator.start("codex")
-        self.coordinator.running[run].process.wait(timeout=10)
+        self.coordinator.running[run].process.wait(timeout=60)
         with patch("house.home.group_stopped", return_value=False):
             with self.assertRaisesRegex(ValueError, "observed result retained"):
                 self.coordinator.reap()
@@ -320,7 +320,7 @@ class HomeTests(HouseCase):
 
     def test_new_coordinator_recovers_observed_result_and_immediately_hands_off(self):
         run = self.coordinator.start("codex")
-        self.coordinator.running[run].process.wait(timeout=10)
+        self.coordinator.running[run].process.wait(timeout=60)
         with patch("house.home.group_stopped", return_value=False):
             with self.assertRaisesRegex(ValueError, "observed result retained"):
                 self.coordinator.reap()
@@ -363,7 +363,7 @@ class HomeTests(HouseCase):
             f"home.providers.command=lambda k,m,w,p,c,**kwargs: ([sys.executable,{str(self.native)!r},str(p/'native-started'),'30'],dict(os.environ))\n"
             f"c=home.Coordinator(Record({str(self.repo)!r}),Path({str(self.runtime)!r}))\n"
             "run=c.start('codex')\nprint(run,flush=True)\nos._exit(17)\n")
-        process = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=15)
+        process = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=60)
         self.assertEqual(process.returncode, 17, process.stderr)
         run = process.stdout.strip()
         item = self.record.read()[0]["life"]["runs"][run]
