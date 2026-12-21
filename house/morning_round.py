@@ -299,6 +299,7 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path, *,
         raise ValueError("status --morning-round requires --as with a known resident")
 
     # Use the coordinator's existing warning floor and the volume it measures.
+    from .disk_pace import pace_snapshot
     from .home import LOW_DISK_BYTES
     from .pulse import recent_session_inputs
 
@@ -307,6 +308,7 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path, *,
         free = shutil.disk_usage(volume).free
     except OSError:
         free = None
+    disk_pace = pace_snapshot(volume, observed_at=observed, free_bytes=free, floor_bytes=LOW_DISK_BYTES)["token"]
     tasks = state["tasks"].values()
     shelf = state.get("shelf")
     inputs = recent_session_inputs(state) if session_usage is None else session_usage
@@ -323,6 +325,7 @@ def health_snapshot(state: dict, head: str, resident: str, volume: Path, *,
         "last_event_at": state["at"],
         "free_bytes": free,
         "warning_floor_bytes": LOW_DISK_BYTES,
+        "disk_pace": disk_pace,
         "ready": sum(task["status"] == "open" and task.get("ready", False) for task in tasks),
         "expired": sum(task["status"] == "claimed" and task["until"] <= observed for task in tasks),
         "shelved": len(shelf_ids(shelf)) if shelf is not None else None,
@@ -376,6 +379,27 @@ def display_count(value: int | float | None) -> str:
     return "unknown" if type(value) not in (int, float) or not value >= 0 else f"{value:,}"
 
 
+def _pace_note(token: object) -> str | None:
+    from .disk_pace import parse_pace_token
+
+    parsed = parse_pace_token(token)
+    if parsed is None:
+        return "Recent pace unknown."
+    if parsed["status"] == "warn":
+        return (f"At recent {parsed['span_hours']}h pace, headroom reaches floor in "
+                f"~{parsed['hours_to_floor']}h (conditional on recent pace).")
+    if parsed["status"] == "ok":
+        return f"Recent {parsed['span_hours']}h pace steady."
+    labels = {
+        "none": "no history",
+        "short": "short history",
+        "gap": "sampling gap",
+        "stale": "stale history",
+        "reset": "history reset",
+    }
+    return f"Recent pace unknown ({labels.get(parsed['reason'], 'unavailable')})."
+
+
 def disk_line(snapshot: dict) -> tuple[str, bool]:
     free = count(snapshot.get("free_bytes"))
     floor = count(snapshot.get("warning_floor_bytes"))
@@ -389,11 +413,28 @@ def disk_line(snapshot: dict) -> tuple[str, bool]:
         return f"Disk headroom unknown. {details}", True
     if free < floor:
         return f"Disk needs attention. Free space is below the warning floor. {details}", True
-    if free - floor < STORAGE_BUFFER_DAYS * MAILBOX_GROWTH_BYTES_PER_DAY:
+    fixed_low = free - floor < STORAGE_BUFFER_DAYS * MAILBOX_GROWTH_BYTES_PER_DAY
+    if "disk_pace" not in snapshot:
+        if fixed_low:
+            return (f"Disk needs attention. There is {free / 2**30:.1f} GiB free. "
+                    "At the mailbox growth seen before packing, the space left before new wakes pause "
+                    f"would last less than a week. {details}"), True
+        return f"Disk has {free / 2**30:.1f} GiB free and meets the warning floor. {details}", False
+
+    from .disk_pace import parse_pace_token
+
+    token = snapshot.get("disk_pace")
+    parsed = parse_pace_token(token)
+    pace_warn = parsed is not None and parsed["status"] == "warn"
+    note = _pace_note(token)
+    if fixed_low:
         return (f"Disk needs attention. There is {free / 2**30:.1f} GiB free. "
                 "At the mailbox growth seen before packing, the space left before new wakes pause "
-                f"would last less than a week. {details}"), True
-    return f"Disk has {free / 2**30:.1f} GiB free and meets the warning floor. {details}", False
+                f"would last less than a week. {note} {details}"), True
+    if pace_warn:
+        return (f"Disk needs attention. There is {free / 2**30:.1f} GiB free. "
+                f"{note} {details}"), True
+    return f"Disk has {free / 2**30:.1f} GiB free and meets the warning floor. {note} {details}", False
 
 
 def report(snapshot: dict | None, mailbox: str, *, checked_at: float | None = None,

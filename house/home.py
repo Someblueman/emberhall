@@ -3787,6 +3787,11 @@ class Coordinator:
             free = shutil.disk_usage(self.record.common).free
         except (OSError, ValueError):
             return False
+        try:
+            from .disk_pace import history_path as disk_pace_path, record_sample as record_disk_pace
+            record_disk_pace(disk_pace_path(self.record.common), at=time.time(), free_bytes=free)
+        except (OSError, ValueError, TypeError):
+            pass
         low = free < LOW_DISK_BYTES
         marker = self.private / "low-disk.json"
         if low != marker.exists():

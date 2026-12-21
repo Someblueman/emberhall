@@ -604,6 +604,41 @@ class MorningRoundTests(unittest.TestCase):
         self.assertFalse(attention)
         self.assertIn("Last verified checkpoint unknown.", lines[3])
 
+    def test_disk_pace_warning_surfaces_in_health_snapshot_within_reply_limit(self):
+        from house.disk_pace import history_path, record_sample
+
+        state = snapshot_fixture()
+        del state["tasks"]["expired"]
+        del state["tasks"]["active"]
+        state["life"] = {"requests": {}}
+        base = 1_797_000_000.0
+        with tempfile.TemporaryDirectory() as tmp:
+            volume = Path(tmp)
+            with patch("house.morning_round.time.time", return_value=base), \
+                    patch("house.morning_round.shutil.disk_usage") as usage:
+                usage.return_value.free = LOW_DISK_BYTES + 16 * 1_000_000_000
+                before = health_snapshot(state, "a" * 40, "resident", volume)
+            self.assertEqual(before["disk_pace"], "u:none")
+            lines_before, attn_before = report(before, "One probe.")
+            self.assertFalse(attn_before)
+            self.assertIn("Recent pace unknown (no history).", lines_before[2])
+
+            path = history_path(volume)
+            for h in range(0, 74, 2):
+                free_h = int(40 * 2**30 - h * (3_000_000_000 / 24.0))
+                record_sample(path, at=base + h * 3600, free_bytes=free_h)
+            latest_t = base + 72 * 3600
+            latest_free = int(40 * 2**30 - 72 * (3_000_000_000 / 24.0))
+            with patch("house.morning_round.time.time", return_value=latest_t), \
+                    patch("house.morning_round.shutil.disk_usage") as usage:
+                usage.return_value.free = latest_free
+                after = health_snapshot(state, "a" * 40, "resident", volume)
+            self.assertTrue(after["disk_pace"].startswith("w"), after["disk_pace"])
+            self.assertLessEqual(len((json.dumps(after, indent=2, sort_keys=True) + "\n").encode()), MAX_REPLY_BYTES)
+            lines_after, attn_after = report(after, "One probe.")
+            self.assertTrue(attn_after)
+            self.assertIn("conditional on recent pace", lines_after[2])
+
     def test_incident_replay_names_the_fault_without_inventing_readings(self):
         replay = subprocess.run([sys.executable, "scripts/morning_round.py", "replay"],
                                 cwd=SOURCE, capture_output=True, text=True, timeout=5)
