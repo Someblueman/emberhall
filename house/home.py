@@ -23,7 +23,7 @@ import time
 import uuid
 
 from . import building, daughter_policy, home_work, inbox, mailbox, mailbox_jobs, project_work, providers, staffing, work_metrics
-from . import coordinator_timing, explorer_findings, run_transcripts, service_trace
+from . import coordinator_timing, explorer_findings, review_discovery, run_transcripts, service_trace
 from .life import (CONTROLLER, NOTES, SLIM_DOOR_WITNESS, waiting_notes, PROBE_SECONDS, latest_run, lived, model_available, open_models, provider_available, requested,
                    quota_rest, return_eligible, unknown_rest, validate_candidate_wake, workload)
 from .record import Record
@@ -312,38 +312,16 @@ def _terminal_receipt_stamp(contribution: Path) -> tuple | None:
 
 def pending_contributions(private: Path, *, requests: dict | None = None,
                           skip_unreadable: bool = False) -> list[dict]:
-    from .source_delivery import review_result, under_review
-    result = []
-    for path in sorted(private.glob("*/contribution.json")):
-        run = path.parent.name
-        if requests is not None and not under_review(requests, run):
-            continue
-        key = (str(private), run)
-        stamp = _terminal_receipt_stamp(path)
-        if stamp is not None and _TERMINAL_RECEIPTS.lookup(key, stamp):
-            continue
-        try:
-            item = json.loads(path.read_text())
-            if review_result(private, run):
-                # Cache only a terminal result whose receipts stayed unchanged
-                # through validation. Admission and closure still read fresh.
-                if stamp is not None and stamp == _terminal_receipt_stamp(path):
-                    _TERMINAL_RECEIPTS.store(key, stamp)
-                continue
-            if item.get("status") != "pending-review":
-                continue
-            commit, paths = item["commit"], item["paths"]
-            if skip_unreadable and (not isinstance(paths, list) or not all(isinstance(p, str) for p in paths)):
-                continue
-            candidate = {"run": run, "commit": commit, "paths": paths}
-            recovered_at = item.get("recovered_at")
-            if type(recovered_at) in (int, float) and 0 < recovered_at < float("inf"):
-                candidate["recovered_at"] = recovered_at
-            result.append(candidate)
-        except (OSError, ValueError, AttributeError, KeyError):
-            if not skip_unreadable:
-                raise
-    return result
+    if requests is not None:
+        runs = review_discovery.request_review_runs(requests)
+        candidates, _ = review_discovery.pending_for_runs(
+            private, runs, skip_unreadable=skip_unreadable, terminal_cache=_TERMINAL_RECEIPTS,
+        )
+        return candidates
+    candidates, _ = review_discovery.scan_all_runs(
+        private, skip_unreadable=skip_unreadable, terminal_cache=_TERMINAL_RECEIPTS,
+    )
+    return candidates
 
 
 def review_demand(state: dict, demand: dict, private: Path, busy: bool, deferred=()) -> dict:
@@ -2079,6 +2057,7 @@ class Coordinator:
         self.next_publish_check = 0.0
         self.next_housekeeping = 0.0
         self._review_copy_retry_at: dict[str, float] = {}
+        self._discovery = review_discovery.ReviewDiscovery(self.private)
         self.record_sweep_worker: Thread | None = None
         self.next_action_poll = 0.0
         self.next_light_mailbox = 0.0
@@ -2090,6 +2069,25 @@ class Coordinator:
         self._last_scout_start = time.monotonic()
         self.stopping = False
         self.restarting = False
+
+    def _review_discovery(self) -> review_discovery.ReviewDiscovery:
+        discovery = getattr(self, "_discovery", None)
+        if discovery is None or discovery.private != self.private:
+            discovery = review_discovery.ReviewDiscovery(self.private)
+            self._discovery = discovery
+        return discovery
+
+    def _discover_pending_contributions(self, private: Path, state: dict, *,
+                                        skip_unreadable: bool = False) -> list[dict]:
+        discovery = self._review_discovery()
+        if discovery.private != private:
+            return pending_contributions(private, skip_unreadable=skip_unreadable)
+        return discovery.discover(
+            state=state,
+            skip_unreadable=skip_unreadable,
+            terminal_cache=_TERMINAL_RECEIPTS,
+            on_progress=self.service_light_mailboxes,
+        )
 
     def life(self, kind: str, run: str, **data) -> dict:
         return self.record.append("life", CONTROLLER, {"kind": kind, "run": run, **data},
@@ -2237,10 +2235,12 @@ class Coordinator:
                 if not item or item["status"] != "completed":
                     continue
                 try:
-                    home_work.recover_contribution(
+                    recovered = home_work.recover_contribution(
                         self.record, self.private, run, state, events,
                         wide_reports=providers.routes_changed(state),
                         private_review_notes=providers.review_loop_changed(state) and item["mode"] == "review")
+                    if recovered and hasattr(self, "_review_discovery"):
+                        self._review_discovery().hint_run(run)
                 except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
                     if isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT):
                         # Recording a refusal may also fail when storage is full.
@@ -2284,6 +2284,8 @@ class Coordinator:
                                                                  and item["mode"] == "review"),
                                            message=home_work.contribution_message(
                                                home_work.finished_titles(state, events, item)))
+                    if (self.private / run / "contribution.json").exists() and hasattr(self, "_review_discovery"):
+                        self._review_discovery().hint_run(run)
                 except (OSError, ValueError, subprocess.SubprocessError) as contribution_error:
                     if not (self.private / run / "contribution.json").exists():
                         # A refused room is retained; it must not strand a dead resident.
@@ -3775,6 +3777,10 @@ class Coordinator:
                     recorded.append(run)
             except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
                 errors[run] = f"{type(error).__name__}: {error}"[:200]
+        discovery = getattr(self, "_discovery", None)
+        if discovery is not None:
+            for run in recorded:
+                discovery.hint_run(run)
         return {"recorded": recorded, "errors": errors}
 
     def disk_low(self) -> bool:
@@ -3963,6 +3969,7 @@ class Coordinator:
                 with queue_review_observers(
                     probe_evidence, lambda state: service_trace.review_queue_depth(self, state),
                     scan_deferred=scan_deferred,
+                    discover_pending=self._discover_pending_contributions,
                 ):
                     service_trace.call(self, "source_review", queue_review, self.record, self.private)
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:

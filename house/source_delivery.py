@@ -114,13 +114,13 @@ def review_evidence_wait(record, state: dict, run: str, *, fresh: bool = False) 
     return None
 
 
-_queue_review_observers = ContextVar("queue_review_observers", default=(None, None, None))
+_queue_review_observers = ContextVar("queue_review_observers", default=(None, None, None, None))
 
 
 @contextmanager
-def queue_review_observers(probe, observe_state, *, scan_deferred=None):
+def queue_review_observers(probe, observe_state, *, scan_deferred=None, discover_pending=None):
     """Share tick-local review decisions and observe the queue's input state."""
-    token = _queue_review_observers.set((probe, observe_state, scan_deferred))
+    token = _queue_review_observers.set((probe, observe_state, scan_deferred, discover_pending))
     try:
         yield
     finally:
@@ -555,7 +555,7 @@ def queue_review(record, private: Path) -> None:
     from .daughter_policy import profile
     from .home import pending_contributions
     state = record.read_state()
-    probe, observe_state, scan_deferred = _queue_review_observers.get()
+    probe, observe_state, scan_deferred, discover_pending = _queue_review_observers.get()
     if observe_state is not None:
         observe_state(state)
     if not enabled(state):
@@ -600,7 +600,9 @@ def queue_review(record, private: Path) -> None:
         deferred = scan(state)
         if opened(requests) >= limit:
             return  # Before the Steward's migration of 30 November, one review assignment at a time.
-    candidates = pending_contributions(private, skip_unreadable=backoff)
+    candidates = (discover_pending(private, state, skip_unreadable=backoff)
+                  if discover_pending is not None
+                  else pending_contributions(private, skip_unreadable=backoff))
     if changed:
         if close_pending_present_review(record, private, state, candidates):
             state = record.read_state()
