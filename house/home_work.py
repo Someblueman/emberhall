@@ -146,18 +146,37 @@ def preserve(private: Path, run: str, workspace: Path) -> dict:
     return {"workspace": "residents/" + run, "head": source_head(record), "rescue": rescue}
 
 
-def finished_reports(events: list[dict], run: dict) -> dict[str, dict]:
-    """References to the latest immutable artifacts finished during this launch."""
-    launched = run.get("launched_sequence")
-    if not launched:
-        return {}
-    result = {}
-    end = run.get("ended_sequence", len(events) + 1)
-    for sequence, event in enumerate(events[launched:end - 1], launched + 1):
+def run_event_window(run: dict, *, from_start: bool = False) -> tuple[int, int | None] | None:
+    """Return Python slice bounds between launch (or start) and finish."""
+    boundary = run.get("started_sequence" if from_start else "launched_sequence")
+    if not boundary:
+        return None
+    end = run.get("ended_sequence")
+    return boundary, None if end is None else max(boundary, end - 1)
+
+
+def _finished_events(events: list[dict], run: dict, start_sequence: int):
+    if type(start_sequence) is not int or start_sequence < 1:
+        raise ValueError("invalid first event sequence")
+    window = run_event_window(run)
+    if window is None:
+        return
+    start, end = window
+    first = start + 1 - start_sequence
+    if first < 0:
+        raise ValueError("events start after the run's finish window begins")
+    stop = None if end is None else max(0, end + 1 - start_sequence)
+    for sequence, event in enumerate(events[first:stop], start_sequence + first):
         if event["op"] == "finish" and event["actor"] == run["resident"]:
-            for name, artifact in event["data"]["artifacts"].items():
-                result[name] = {"task": event["data"]["task"], "sequence": sequence,
-                                "sha256": artifact["sha256"]}
+            yield sequence, event["data"]
+
+
+def finished_reports(events: list[dict], run: dict, *, start_sequence: int = 1) -> dict[str, dict]:
+    """References to the latest finished artifacts. start_sequence identifies events[0]."""
+    result = {}
+    for sequence, data in _finished_events(events, run, start_sequence):
+        for name, artifact in data["artifacts"].items():
+            result[name] = {"task": data["task"], "sequence": sequence, "sha256": artifact["sha256"]}
     return result
 
 
@@ -165,22 +184,17 @@ FALLBACK_MESSAGE = "Preserve resident contribution"
 SUBJECT_LIMIT = 72
 
 
-def finished_titles(state: dict, events: list[dict], run: dict) -> list[str]:
-    """Titles of tasks this run's resident finished during this launch, in finish order."""
-    launched = run.get("launched_sequence")
-    if not launched:
-        return []
-    end = run.get("ended_sequence", len(events) + 1)
+def finished_titles(state: dict, events: list[dict], run: dict, *, start_sequence: int = 1) -> list[str]:
+    """Task titles in finish order. start_sequence identifies events[0]."""
     titles: list[str] = []
     seen: set[str] = set()
-    for event in events[launched:end - 1]:
-        if event["op"] == "finish" and event["actor"] == run["resident"]:
-            key = str(event["data"]["task"])
-            if key in seen:
-                continue
-            seen.add(key)
-            task = state.get("tasks", {}).get(key, {})
-            titles.append(_one_line(task.get("title")) or _one_line(key) or "untitled task")
+    for _, data in _finished_events(events, run, start_sequence):
+        key = str(data["task"])
+        if key in seen:
+            continue
+        seen.add(key)
+        task = state.get("tasks", {}).get(key, {})
+        titles.append(_one_line(task.get("title")) or _one_line(key) or "untitled task")
     return titles
 
 
@@ -589,7 +603,8 @@ def verify_recovery_tree(workspace: Path, base: str, commit: str, files: dict,
 
 
 def recover_contribution(record: Record, private: Path, run: str, state: dict,
-                         events: list[dict], *, wide_reports: bool, private_review_notes: bool) -> bool:
+                         events: list[dict], *, wide_reports: bool, private_review_notes: bool,
+                         start_sequence: int = 1) -> bool:
     """Recover one stopped room. Caller holds the decision and integration locks."""
     folder = private / run
     destination = folder / "contribution.json"
@@ -615,7 +630,7 @@ def recover_contribution(record: Record, private: Path, run: str, state: dict,
     ref = f"refs/rescues/{run}/{digest}"
     if rescue_git(store, "rev-parse", "--verify", ref).decode().strip() != commit:
         raise ValueError("rescue ref does not bind the original run")
-    artifacts = finished_reports(events, item)
+    artifacts = finished_reports(events, item, start_sequence=start_sequence)
     if not artifacts:
         raise ValueError("run has no immutable finished artifacts")
     pending = folder / "contribution-recovery-pending.json"
@@ -649,7 +664,8 @@ def recover_contribution(record: Record, private: Path, run: str, state: dict,
     if resume is not None:
         verify_candidate(resume)
     contribution(workspace, base, destination, journal_artifacts=artifacts,
-                 message=contribution_message(finished_titles(state, events, item)),
+                 message=contribution_message(finished_titles(state, events, item,
+                                                              start_sequence=start_sequence)),
                  wide_reports=wide_reports, private_review_notes=private_review_notes,
                  before_move=verify_candidate, resume_commit=resume, recovered=True)
     return True

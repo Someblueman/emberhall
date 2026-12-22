@@ -23,8 +23,12 @@ def enabled(state: dict) -> bool:
     return MOMENTUM in state.get("maintenance", {}).get("migrations", {})
 
 
-def births(events: list | None) -> dict:
+def births(events: list | dict | None = None, *, lesson_births: dict | None = None) -> dict:
     """When each lesson was recorded. Lessons carry no clock of their own; only the journal does."""
+    if lesson_births is not None:
+        return lesson_births
+    if isinstance(events, dict):
+        return events
     return {event["data"]["lesson"]: event["at"] for event in events or () if event.get("op") == "learn"}
 
 
@@ -36,13 +40,14 @@ def short(claim: str, limit: int = 140) -> str:
     return cut.rstrip(" ,;:.") + "..."
 
 
-def lessons(state: dict, resident: str, limit: int = 3, events: list | None = None) -> list[dict]:
+def lessons(state: dict, resident: str, limit: int = 3, events: list | dict | None = None, *,
+            lesson_births: dict | None = None) -> list[dict]:
     """Unchecked lessons by others, newest first, those under three days old before any older one.
 
-    Without `events` the age is unknown (None) and the order is simply newest recorded first, which is
-    the order of state["lessons"].
+    Without events or an index the age is unknown (None), and lessons are
+    ordered newest recorded first using the order in state["lessons"].
     """
-    born, now = births(events), state["at"]
+    born, now = births(events, lesson_births=lesson_births), state["at"]
     names = {key: person.get("name", key) for key, person in state.get("residents", {}).items()}
     found = []
     for position, (key, item) in enumerate(state.get("lessons", {}).items()):
@@ -111,7 +116,8 @@ def review_command(resident: str) -> str:
             "through your fixed channel")
 
 
-def offer(state: dict, resident: str, events: list | None = None) -> str:
+def offer(state: dict, resident: str, events: list | dict | None = None, *,
+          lesson_births: dict | None = None) -> str:
     """A short block for every ordinary run: what the council and the lessons are waiting for."""
     if not enabled(state):
         return ""
@@ -119,7 +125,7 @@ def offer(state: dict, resident: str, events: list | None = None) -> str:
     waiting = council(state, resident)
     if waiting:
         text += "THE COUNCIL IS WAITING ON YOU:\n" + "".join(f"- {line}\n" for line in waiting)
-    unchecked = lessons(state, resident, 3, events)
+    unchecked = lessons(state, resident, 3, events, lesson_births=lesson_births)
     if unchecked:
         text += ("LESSONS NOBODY HAS CHECKED (a second look, optional, at most one this run):\n" + listing(unchecked)
                  + "To check one, open what it cites and see it yourself, then record " + review_command(resident)
@@ -134,7 +140,8 @@ def rooms(state: dict, resident: str) -> str:
     return ""
 
 
-def focus(state: dict, resident: str, events: list | None = None) -> str:
+def focus(state: dict, resident: str, events: list | dict | None = None, *,
+          lesson_births: dict | None = None) -> str:
     """A whole run given to second looks: house focus "checks". Used whether or not `enabled`."""
     text = FOCUS_HEAD + (
         "second looks. What one resident records, nobody else has yet seen with their own eyes, and most lessons have "
@@ -145,7 +152,7 @@ def focus(state: dict, resident: str, events: list | None = None) -> str:
     waiting = council(state, resident)
     text += ("2. The council. " + ("These wait on you:\n" + "".join(f"- {line}\n" for line in waiting) if waiting
                                    else "Nothing waits on you there now.\n"))
-    unchecked = lessons(state, resident, 8, events)
+    unchecked = lessons(state, resident, 8, events, lesson_births=lesson_births)
     if unchecked:
         text += ("3. Lessons nobody has checked. Pick up to three and really check them: open what each cites and "
                  "see it for yourself. The newest first:\n" + listing(unchecked) + "Record each check with "

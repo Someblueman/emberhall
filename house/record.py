@@ -93,6 +93,7 @@ class Record:
         """
         record_work.initialize(self)
         self._chain_cache: tuple[str, str, list[str]] | None = None
+        self._lesson_birth_index: tuple[int, str, dict[str, float]] | None = None
         self.root = Path(root).resolve()
         if checkpoint_dir is _AUTO_CHECKPOINT:
             self._auto_checkpoint = True
@@ -446,6 +447,49 @@ class Record:
         if events is not None:
             return copy.deepcopy(events[sequence - 1])
         return self._read_verified_events_slice(commits, sequence - 1, sequence)[0]
+
+    def read_events_slice(self, start: int, end: int | None = None) -> tuple[dict, list[dict], str]:
+        """Return isolated state, Python-style events[start:end], and their verified head.
+
+        Slice bounds are zero-based and half-open. Only the requested events
+        are returned, and the read does not create a retained full event list.
+        """
+        require(type(start) is int, "invalid event slice start")
+        require(end is None or type(end) is int, "invalid event slice end")
+        state, commits, head = self._verified_state()
+        start, stop, _ = slice(start, end).indices(len(commits))
+        kept = self._replay["events"]
+        events = (copy.deepcopy(kept[start:stop]) if kept is not None else
+                  self._read_verified_events_slice(commits, start, stop))
+        return copy.deepcopy(state), events, head
+
+    def read_lesson_births(self) -> tuple[dict, dict[str, float], str]:
+        """Return isolated state, indexed lesson timestamps and their verified head.
+
+        Scan the verified prefix once, then read only newly verified commits.
+        A rewind or divergent chain invalidates the index.
+        """
+        state, commits, head = self._verified_state()
+        done, births = self._lesson_birth_prefix(commits)
+        if done == len(commits):
+            return copy.deepcopy(state), births.copy(), head
+        indexed = births.copy()
+        kept = self._replay["events"]
+        events = ((kept[index] for index in range(done, len(kept))) if kept is not None else
+                  (event for _, event in self._read_verified_commit_stream(commits, done)))
+        indexed.update((event["data"]["lesson"], event["at"])
+                       for event in events if event["op"] == "learn")
+        self._lesson_birth_index = (len(commits), commits[-1], indexed)
+        return copy.deepcopy(state), indexed.copy(), head
+
+    def _lesson_birth_prefix(self, commits: list[str]) -> tuple[int, dict[str, float]]:
+        prior = self._lesson_birth_index
+        if prior is not None:
+            sequence, oid, indexed = prior
+            # A verified first-parent commit identifies its entire prefix.
+            if sequence <= len(commits) and oid == commits[sequence - 1]:
+                return sequence, indexed
+        return 0, {}
 
     def read_page(self, resident: str, *, after: int | None = None,
                   limit: int = 50, tail: bool = False) -> tuple[dict, str]:
@@ -906,7 +950,13 @@ class Record:
             else:
                 done, state = 0, None
         if kept_events is None:
-            state = self._replay_state_from(commits, done, state)
+            indexed_through, indexed = self._lesson_birth_prefix(commits)
+            if done < len(commits) and indexed_through == done:
+                births = indexed.copy()
+                state = self._replay_state_from(commits, done, state, lesson_births=births)
+                self._lesson_birth_index = (len(commits), commits[-1], births)
+            else:
+                state = self._replay_state_from(commits, done, state)
         elif done < len(commits):
             # Extend a copy: a reader still copying the previous list must not see it grow.
             state, kept_events = self._replay_from(commits, done, state, list(kept_events))
@@ -920,7 +970,8 @@ class Record:
             require(isinstance(event["data"], dict) and event["data"].get("foundation") == self.ref(ANCHOR),
                     "daughter bootstrap foundation differs from verified journal")
 
-    def _replay_state_from(self, commits: list[str], done: int, state: dict | None) -> dict:
+    def _replay_state_from(self, commits: list[str], done: int, state: dict | None, *,
+                           lesson_births: dict[str, float] | None = None) -> dict:
         """Verify and apply commits[done:] without retaining an in-memory event list."""
         if done == len(commits):
             assert state is not None
@@ -930,6 +981,8 @@ class Record:
             record_work.bump(self, 2)
             self._check_event_foundation(event)
             state = apply_event(state, event, prior_events=_LazyEventPrefix(self, commits, 0, seq))
+            if lesson_births is not None and event["op"] == "learn":
+                lesson_births[event["data"]["lesson"]] = event["at"]
             seq += 1
         assert state is not None
         return state
