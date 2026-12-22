@@ -340,3 +340,169 @@ class ResidentCheckpointTests(HouseCase):
                 with self.assertRaises((ValueError, OSError)):
                     self.create(request)
                 self.assertIsNone(self.known(request))
+
+    def test_checkpoint_export_replays_once_without_full_history_reads(self):
+        from house import record as record_mod
+        before = self.record.read()
+        expected_events = before[0]["sequence"]
+        # Warm self.record state as in a live coordinator/worker with sealed state.
+        self.record.read_state()
+        apply_calls = 0
+        orig_apply = record_mod.apply_event
+
+        def counting_apply(*args, **kwargs):
+            nonlocal apply_calls
+            apply_calls += 1
+            return orig_apply(*args, **kwargs)
+
+        with (patch.object(Record, "_verified_read",
+                           side_effect=AssertionError("unexpected full history read")),
+              patch.object(record_mod, "apply_event", side_effect=counting_apply)):
+            result = self.create("single-replay")
+
+        # Exactly one full verification replay inside restored._restore_verified().
+        self.assertEqual(apply_calls, expected_events)
+        self.assertEqual(result["head"], before[2])
+        self.assertEqual(result["events"], expected_events)
+        self.assertTrue(result["restored_exact_state_and_events"])
+        document = json.loads((self.workspace / result["metadata"]).read_text())
+        from datetime import datetime, timezone
+        self.assertEqual(document["first_event_utc"],
+                         datetime.fromtimestamp(before[1][0]["at"], timezone.utc).isoformat())
+        self.assertEqual(document["last_event_utc"],
+                         datetime.fromtimestamp(before[1][-1]["at"], timezone.utc).isoformat())
+        restored = Record(self.new_repo("single-replay-independent"))
+        restored.restore(str(self.workspace / result["bundle"]), result["anchor"])
+        self.assertEqual(restored.read(), before)
+
+    def test_checkpoint_verification_rejects_mismatched_prefix_or_state(self):
+        from house import record_checkpoint
+        # 1. Tampered prefix stream digest between canonical journal and restored bundle fails closed.
+        with patch.object(Record, "_prefix_stream_digest", return_value="0" * 64):
+            with self.assertRaisesRegex(ValueError, "did not reproduce exact state and events"):
+                self.create("tampered-digest")
+        self.assertFalse((self.workspace / "evidence").exists())
+        self.assertIsNone(self.known("tampered-digest"))
+
+        # 2. Tampered canonical state (from a warm sealed checkpoint) fails closed.
+        os.chmod(self.private, 0o700)
+        key_fd = os.open(self.private / record_checkpoint.KEY_NAME,
+                         os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(key_fd, "wb") as kf:
+            kf.write(os.urandom(32))
+        state, commits, _ = self.record._verified_state()
+        record_checkpoint.save_checkpoint(
+            self.private, self.record.ref(ANCHOR), commits[-1], len(commits), state
+        )
+        tampered = copy.deepcopy(state)
+        tampered["name"] = "Diverged"
+        with patch("house.record_checkpoint.load_checkpoint", return_value=(len(commits), tampered)):
+            with self.assertRaisesRegex(ValueError, "did not reproduce exact state and events"):
+                self.create("tampered-state")
+        self.assertFalse((self.workspace / "evidence").exists())
+        self.assertIsNone(self.known("tampered-state"))
+
+        # 3. Clean warm sealed checkpoint cross-check succeeds without extra full replay.
+        result = self.create("warm-crosscheck")
+        self.assertTrue(result["restored_exact_state_and_events"])
+
+    def test_restore_reuses_verified_replay_and_packed_persistent_cat_file(self):
+        import subprocess
+        from house import record as record_mod
+        # Add enough commits and pack them so git cat-file --batch is exercised.
+        for index in range(60):
+            self.record.append("say", self.resident, {"text": f"Packed event {index}"})
+        git(self.repo, "gc", "--quiet")
+        bundle = self.root / "packed.bundle"
+        self.record.bundle(str(bundle))
+        expected = self.record.read()
+        expected_count = expected[0]["sequence"]
+
+        dest = Record(self.new_repo("packed-restore"))
+        cat_file_spawns = 0
+        orig_popen = subprocess.Popen
+
+        def count_popen(cmd, *args, **kwargs):
+            nonlocal cat_file_spawns
+            if isinstance(cmd, (list, tuple)) and "cat-file" in cmd:
+                cat_file_spawns += 1
+            return orig_popen(cmd, *args, **kwargs)
+
+        with patch.object(record_mod, "VERIFY_BATCH", 16), \
+             patch.object(subprocess, "Popen", side_effect=count_popen):
+            receipt = dest.restore(str(bundle), self.record.ref(ANCHOR))
+        self.assertEqual(receipt["events"], expected_count)
+        self.assertEqual(cat_file_spawns, 1)
+
+        # Subsequent read_state() reuses the verified restore replay with zero apply_event calls.
+        with patch.object(record_mod, "apply_event",
+                          side_effect=AssertionError("unexpected replay after restore")):
+            self.assertEqual(dest.read_state(), expected[0])
+            self.assertEqual(dest.read(), expected)
+
+        # Appending one new event only applies that one new event.
+        dest.append("say", self.resident, {"text": "Post-restore event"})
+        self.assertEqual(dest.read_state()["sequence"], expected_count + 1)
+
+        # Persistent cat-file reader fails closed on missing objects and cleans up its child.
+        with patch.object(record_mod, "VERIFY_BATCH", 16):
+            with self.assertRaisesRegex(ValueError, "missing journal object"):
+                dest._prefix_stream_digest(["0" * 40] * 20)
+
+    def test_measure_file_enforces_exact_bound(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                handle = os.open("exact", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=fd)
+                with os.fdopen(handle, "wb") as output:
+                    output.write(b"y" * 64)
+                digest, size, _ = checkpoint.measure_file(fd, "exact", 64)
+                self.assertEqual(size, 64)
+                self.assertEqual(digest, hashlib.sha256(b"y" * 64).hexdigest())
+                with self.assertRaisesRegex(ValueError, "bounded"):
+                    checkpoint.measure_file(fd, "exact", 63)
+            finally:
+                os.close(fd)
+
+    def test_persistent_cat_file_rejects_mismatched_commit_oid_and_negative_size(self):
+        import io
+        import subprocess
+        from house import record as record_mod
+
+        class FakeProc:
+            def __init__(self, stdout_bytes: bytes):
+                self.stdin = io.BytesIO()
+                self.stdout = io.BytesIO(stdout_bytes)
+                self.stderr = io.BytesIO(b"")
+                self.terminated = False
+
+            def terminate(self):
+                self.terminated = True
+
+            def kill(self):
+                self.terminated = True
+
+            def wait(self, timeout=None):
+                return 0
+
+        # 1. Valid Git blob/commit content whose OID differs from the requested 40-hex commit query.
+        body = b"tree 0000000000000000000000000000000000000000\n\nfake\n"
+        actual_oid = hashlib.sha1(b"commit " + str(len(body)).encode() + b"\0" + body).hexdigest()
+        requested_oid = "a" * 40
+        self.assertNotEqual(actual_oid, requested_oid)
+        mismatched_stream = f"{actual_oid} commit {len(body)}\n".encode() + body + b"\n"
+        fake_mismatch = FakeProc(mismatched_stream)
+        with patch.object(subprocess, "Popen", return_value=fake_mismatch):
+            with self.assertRaisesRegex(ValueError, "corrupt Git object"):
+                with self.record._batch_object_reader(persistent=True) as read_batch:
+                    read_batch([requested_oid])
+        self.assertTrue(fake_mismatch.terminated)
+
+        # 2. Negative size header fails closed immediately without reading unbounded stdout.
+        negative_stream = f"{requested_oid} commit -1\n".encode()
+        fake_negative = FakeProc(negative_stream)
+        with patch.object(subprocess, "Popen", return_value=fake_negative):
+            with self.assertRaisesRegex(ValueError, "invalid Git object stream"):
+                with self.record._batch_object_reader(persistent=True) as read_batch:
+                    read_batch([requested_oid])
+        self.assertTrue(fake_negative.terminated)

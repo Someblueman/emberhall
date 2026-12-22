@@ -585,9 +585,12 @@ class Record:
             require(len(header) == 3, f"missing journal object: {query}")
             oid, kind, length = header
             size = int(length)
+            require(size >= 0, "invalid Git object stream")
             content = packed[end + 1:end + 1 + size]
             actual = hashlib.sha1(kind + b" " + str(size).encode() + b"\0" + content).hexdigest()
             require(actual == oid.decode(), "corrupt Git object")
+            if _HEX40.fullmatch(query):
+                require(actual == query, "corrupt Git object")
             objects.append((kind, content))
             offset = end + size + 2
         require(offset == len(packed), "invalid Git object stream")
@@ -609,22 +612,145 @@ class Record:
         require(canonical(event) == raw, "noncanonical event")
         return event
 
+    def _use_direct_git_reader(self) -> bool:
+        """True when a direct persistent git cat-file reader matches journal_git."""
+        if "git" in self.__dict__ or "journal_git" in self.__dict__:
+            return False
+        return type(self).git is Record.git and type(self).journal_git is Record.journal_git
+
+    @contextlib.contextmanager
+    def _batch_object_reader(self, *, persistent: bool = True):
+        """Yield a batch object reader that reuses one persistent git cat-file process on packed repos."""
+        if not persistent or not self._use_direct_git_reader():
+            yield self._read_batch_objects
+            return
+        proc: subprocess.Popen | None = None
+        # 64 queries (32 commits) <= ~3 KB < 4 KB POSIX PIPE_BUF, so writing one
+        # chunk to an empty pipe before draining its responses cannot deadlock.
+        chunk_queries = 64
+
+        def read_packed(queries: list[str]) -> list[tuple[bytes, bytes]]:
+            nonlocal proc
+            if proc is None:
+                env = dict(os.environ, GIT_AUTHOR_NAME="House journal", GIT_AUTHOR_EMAIL="house@local",
+                           GIT_COMMITTER_NAME="House journal", GIT_COMMITTER_EMAIL="house@local")
+                proc = subprocess.Popen(
+                    ["git", "-C", str(self.journal_root), "cat-file", "--batch"],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    env=env, pass_fds=getattr(self, "_lock_fds", ()),
+                )
+            assert proc.stdin is not None and proc.stdout is not None
+            objects: list[tuple[bytes, bytes]] = []
+            for start in range(0, len(queries), chunk_queries):
+                chunk = queries[start:start + chunk_queries]
+                proc.stdin.write(("\n".join(chunk) + "\n").encode())
+                proc.stdin.flush()
+                for query in chunk:
+                    line = proc.stdout.readline()
+                    require(bool(line), f"missing journal object: {query}")
+                    header = line.split()
+                    require(len(header) == 3, f"missing journal object: {query}")
+                    oid, kind, length = header
+                    size = int(length)
+                    require(size >= 0, "invalid Git object stream")
+                    content = proc.stdout.read(size)
+                    trailer = proc.stdout.read(1)
+                    require(len(content) == size and trailer == b"\n", "invalid Git object stream")
+                    actual = hashlib.sha1(kind + b" " + str(size).encode() + b"\0" + content).hexdigest()
+                    require(actual == oid.decode(), "corrupt Git object")
+                    if _HEX40.fullmatch(query):
+                        require(actual == query, "corrupt Git object")
+                    objects.append((kind, content))
+            return objects
+
+        def read_batch(queries: list[str]) -> list[tuple[bytes, bytes]]:
+            if proc is None:
+                loose: list[tuple[bytes, bytes]] = []
+                for query in queries:
+                    item = self._read_loose_query(query)
+                    if item is None:
+                        break
+                    loose.append(item)
+                else:
+                    return loose
+            return read_packed(queries)
+
+        succeeded = False
+        try:
+            yield read_batch
+            succeeded = True
+        finally:
+            if proc is not None:
+                try:
+                    if proc.stdin is not None:
+                        proc.stdin.close()
+                except OSError:
+                    pass
+                if succeeded:
+                    extra = proc.stdout.read(1) if proc.stdout is not None else b""
+                    err = proc.stderr.read() if proc.stderr is not None else b""
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+                    if proc.stderr is not None:
+                        proc.stderr.close()
+                    code = proc.wait()
+                    require(code == 0, err.decode(errors="replace").strip() or "Git command failed")
+                    require(extra == b"", "invalid Git object stream")
+                else:
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+                    for stream in (proc.stdout, proc.stderr):
+                        if stream is not None:
+                            try:
+                                stream.close()
+                            except OSError:
+                                pass
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+
+    @staticmethod
+    def _update_prefix_digest(hasher, oid: str, commit: bytes, raw: bytes) -> None:
+        hasher.update(f"{oid}\0{len(commit)}:{len(raw)}\0".encode("ascii"))
+        hasher.update(commit)
+        hasher.update(raw)
+
+    def _prefix_stream_digest(self, commits: list[str]) -> str:
+        """Compute the exact SHA-256 digest of every verified commit and event.json blob in commits."""
+        hasher = hashlib.sha256()
+        with self._batch_object_reader(persistent=len(commits) > VERIFY_BATCH) as read_batch:
+            for batch_start in range(0, len(commits), VERIFY_BATCH):
+                batch = commits[batch_start:min(batch_start + VERIFY_BATCH, len(commits))]
+                queries = [value for oid in batch for value in (oid, f"{oid}:event.json")]
+                objects = read_batch(queries)
+                for index, oid in enumerate(batch):
+                    commit_kind, commit = objects[2 * index]
+                    event_kind, raw = objects[2 * index + 1]
+                    require(commit_kind == b"commit" and event_kind == b"blob", "invalid object types")
+                    self._update_prefix_digest(hasher, oid, commit, raw)
+        return hasher.hexdigest()
+
     def _read_verified_commit_stream(self, commits: list[str], start: int, stop: int | None = None):
         """Yield verified (oid, event) pairs for commits[start:stop] in bounded Git batches."""
         end_index = len(commits) if stop is None else stop
         if start >= end_index:
             return
         parent = commits[start - 1] if start > 0 else None
-        for batch_start in range(start, end_index, VERIFY_BATCH):
-            batch = commits[batch_start:min(batch_start + VERIFY_BATCH, end_index)]
-            queries = [value for oid in batch for value in (oid, f"{oid}:event.json")]
-            objects = self._read_batch_objects(queries)
-            for index, oid in enumerate(batch):
-                commit_kind, commit = objects[2 * index]
-                event_kind, raw = objects[2 * index + 1]
-                event = self._verify_commit_pair(parent, commit_kind, commit, event_kind, raw)
-                yield oid, event
-                parent = oid
+        with self._batch_object_reader(persistent=(end_index - start) > VERIFY_BATCH) as read_batch:
+            for batch_start in range(start, end_index, VERIFY_BATCH):
+                batch = commits[batch_start:min(batch_start + VERIFY_BATCH, end_index)]
+                queries = [value for oid in batch for value in (oid, f"{oid}:event.json")]
+                objects = read_batch(queries)
+                for index, oid in enumerate(batch):
+                    commit_kind, commit = objects[2 * index]
+                    event_kind, raw = objects[2 * index + 1]
+                    event = self._verify_commit_pair(parent, commit_kind, commit, event_kind, raw)
+                    yield oid, event
+                    parent = oid
 
     def _read_verified_events_at(self, commits: list[str], sequences: list[int]) -> dict[int, dict]:
         """Return verified events for specific 1-based sequences without reading the whole journal."""
@@ -926,8 +1052,9 @@ class Record:
         self.journal_git("update-ref", "--stdin", data=(f"start\ncreate {REF} {head}\n"
                  f"create {ANCHOR} {anchor}\nprepare\ncommit\n").encode())
 
-    def restore(self, source: str, expected_anchor: str, *, selected_head: str | None = None) -> dict:
-        """Restore a full bundle or a verified first-parent point within that bundle."""
+    def _restore_verified(self, source: str, expected_anchor: str, *,
+                          selected_head: str | None = None) -> tuple[dict, dict, list[str], str, float, float]:
+        """Restore and return (receipt, state, commits, prefix_sha256, first_at, last_at)."""
         if selected_head is not None:
             require(len(selected_head) == 40 and all(c in "0123456789abcdef" for c in selected_head),
                     "selected checkpoint head must be a full lowercase SHA-1 object ID")
@@ -948,13 +1075,49 @@ class Record:
                     require(selected_head in lineage,
                             "selected checkpoint is outside the bundle's first-parent history")
                     refs[REF] = selected_head
-                # Validate the imported chain using an isolated Record view.
+                # Validate the imported chain from scratch using an isolated Record view
+                # without retaining all events or deep-copying state.
                 reader = Record(self.journal_root, checkpoint_dir=None)
                 original_ref = reader.ref
                 reader.ref = lambda name: refs[name] if name in refs else original_ref(name)
-                state, _, head = reader.read()
+                head, _, commits = reader._load_chain()
+                hasher = hashlib.sha256()
+                state: dict | None = None
+                first_at: float | None = None
+                last_at: float | None = None
+                parent: str | None = None
+                seq = 0
+                with reader._batch_object_reader(persistent=len(commits) > VERIFY_BATCH) as read_batch:
+                    for batch_start in range(0, len(commits), VERIFY_BATCH):
+                        batch = commits[batch_start:min(batch_start + VERIFY_BATCH, len(commits))]
+                        queries = [value for oid in batch for value in (oid, f"{oid}:event.json")]
+                        objects = read_batch(queries)
+                        for index, oid in enumerate(batch):
+                            commit_kind, commit = objects[2 * index]
+                            event_kind, raw = objects[2 * index + 1]
+                            event = reader._verify_commit_pair(parent, commit_kind, commit, event_kind, raw)
+                            record_work.bump(reader, 2)
+                            reader._check_event_foundation(event)
+                            state = apply_event(state, event, prior_events=_LazyEventPrefix(reader, commits, 0, seq))
+                            self._update_prefix_digest(hasher, oid, commit, raw)
+                            if first_at is None:
+                                first_at = event["at"]
+                            last_at = event["at"]
+                            parent = oid
+                            seq += 1
+                assert state is not None and first_at is not None and last_at is not None
                 self._publish_restored_refs(expected_anchor, head)
-                return {"head": head, "events": state["sequence"], "anchor": expected_anchor}
+                self._chain_cache = (head, expected_anchor, commits)
+                self._replay = {"commits": commits, "state": state, "events": None}
+                receipt = {"head": head, "events": state["sequence"], "anchor": expected_anchor}
+                return receipt, state, commits, hasher.hexdigest(), first_at, last_at
             finally:
                 for suffix in ("ledger", "foundation"):
                     self.journal_git("update-ref", "-d", f"{prefix}/{suffix}")
+
+    def restore(self, source: str, expected_anchor: str, *, selected_head: str | None = None) -> dict:
+        """Restore a full bundle or a verified first-parent point within that bundle."""
+        receipt, _, _, _, _, _ = self._restore_verified(
+            source, expected_anchor, selected_head=selected_head
+        )
+        return receipt

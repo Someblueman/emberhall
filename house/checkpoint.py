@@ -81,6 +81,30 @@ def read_file(fd: int, name: str, limit: int) -> tuple[bytes, list]:
         os.close(handle)
 
 
+def measure_file(fd: int, name: str, limit: int) -> tuple[str, int, list]:
+    """Stream-hash a bounded regular file without holding its entire body in memory."""
+    handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    try:
+        before = os.fstat(handle)
+        require(stat.S_ISREG(before.st_mode) and before.st_size <= limit,
+                "checkpoint file must be bounded and regular")
+        hasher = hashlib.sha256()
+        total = 0
+        with os.fdopen(handle, "rb", closefd=False) as source:
+            while True:
+                chunk = source.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                require(total <= limit, "checkpoint file must be bounded and regular")
+                hasher.update(chunk)
+        require(total == before.st_size and identity(before) == identity(os.fstat(handle)),
+                "checkpoint file changed during read")
+        return hasher.hexdigest(), total, identity(before)
+    finally:
+        os.close(handle)
+
+
 def _fresh_export(fd: int, house_id: str, cutoff: float, now: float) -> bool:
     job, _ = read_file(fd, "job.json", META_LIMIT)
     receipt = json.loads(job)["receipt"]
@@ -224,10 +248,10 @@ def prepare(record: Record, fd: int, job: Path, metadata: dict) -> None:
         return
     exported = metadata.get("prefix")
     try:
-        bundle_body, _ = read_file(fd, "checkpoint.bundle", BUNDLE_LIMIT)
+        bundle_sha256, bundle_bytes, _ = measure_file(fd, "checkpoint.bundle", BUNDLE_LIMIT)
     except FileNotFoundError:
         exported = record.bundle(str(job / "checkpoint.bundle"))
-        bundle_body, _ = read_file(fd, "checkpoint.bundle", BUNDLE_LIMIT)
+        bundle_sha256, bundle_bytes, _ = measure_file(fd, "checkpoint.bundle", BUNDLE_LIMIT)
     handle = os.open("checkpoint.bundle", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
     try:
         os.fsync(handle)
@@ -245,30 +269,49 @@ def prepare(record: Record, fd: int, job: Path, metadata: dict) -> None:
                 "retained checkpoint prefix changed")
     metadata["prefix"] = {"head": refs[REF], "anchor": refs[ANCHOR]}
     save(fd, metadata)
-    # Verify the retained prefix in the journal that contains its objects.
-    view = Record(record.journal_root, checkpoint_dir=None)
-    original_ref = view.ref
-    view.ref = lambda name: refs[name] if name in refs else original_ref(name)
-    state, events, head = view.read()
+    # Restore the retained bundle from scratch into a fresh repo (full replay,
+    # no on-disk checkpoint), then verify the canonical journal prefix matches
+    # every commit, canonical event blob, and (when a recent sealed checkpoint
+    # is on-chain) reduced state without replaying the full history three times.
     restore_path = Path(tempfile.mkdtemp(prefix="restore-", dir=job))
     record.git("init", "--quiet", str(restore_path))
     restored = Record(restore_path)
-    receipt = restored.restore(str(job / "checkpoint.bundle"), refs[ANCHOR])
-    require(restored.read() == (state, events, head) and restored.ref(ANCHOR) == refs[ANCHOR]
-            and receipt == {"head": head, "anchor": refs[ANCHOR], "events": len(events)},
+    receipt, state, restored_commits, restored_digest, first_at, last_at = (
+        restored._restore_verified(str(job / "checkpoint.bundle"), refs[ANCHOR])
+    )
+    head = restored.ref(REF)
+    event_count = len(restored_commits)
+    require(head == refs[REF] and restored.ref(ANCHOR) == refs[ANCHOR]
+            and receipt == {"head": head, "anchor": refs[ANCHOR], "events": event_count},
             "checkpoint restore did not reproduce exact state and events")
+    view = Record(record.journal_root, checkpoint_dir=None)
+    original_ref = view.ref
+    view.ref = lambda name: refs[name] if name in refs else original_ref(name)
+    view_head, view_anchor, view_commits = view._load_chain()
+    require(view_head == head and view_anchor == refs[ANCHOR]
+            and view_commits == restored_commits
+            and view._prefix_stream_digest(view_commits) == restored_digest,
+            "checkpoint restore did not reproduce exact state and events")
+    checkpoint_dir = record._active_checkpoint_dir()
+    if checkpoint_dir is not None:
+        from . import record_checkpoint
+        loaded = record_checkpoint.load_checkpoint(checkpoint_dir, view_anchor, view_commits)
+        if loaded is not None and len(view_commits) - loaded[0] <= 5000:
+            canonical_state = view._replay_state_from(view_commits, loaded[0], loaded[1])
+            require(canonical_state == state,
+                    "checkpoint restore did not reproduce exact state and events")
     shutil.rmtree(restore_path)  # Only this successfully verified, generated temporary repo.
-    stem = "house-checkpoint-" + str(len(events)) + "-" + job.name
+    stem = "house-checkpoint-" + str(event_count) + "-" + job.name
     from .course import enabled as course_enabled
     # Course correction: the verified bundle stays in the private store; Git keeps the summary.
     keep_private = course_enabled(record.read_state())
     bundle_path = (".git/house-home/" + job.relative_to(record.common / "house-home").as_posix()
                    + "/checkpoint.bundle") if keep_private else "evidence/" + stem + ".bundle"
     document = {"house_id": state["house_id"], "name": state["name"], "head": head,
-        "anchor": refs[ANCHOR], "events": len(events), "bundle": bundle_path,
-        "bundle_sha256": sha(bundle_body), "bundle_bytes": len(bundle_body),
-        "first_event_utc": datetime.fromtimestamp(events[0]["at"], timezone.utc).isoformat(),
-        "last_event_utc": datetime.fromtimestamp(events[-1]["at"], timezone.utc).isoformat(),
+        "anchor": refs[ANCHOR], "events": event_count, "bundle": bundle_path,
+        "bundle_sha256": bundle_sha256, "bundle_bytes": bundle_bytes,
+        "first_event_utc": datetime.fromtimestamp(first_at, timezone.utc).isoformat(),
+        "last_event_utc": datetime.fromtimestamp(last_at, timezone.utc).isoformat(),
         "restored_exact_state_and_events": True, "restore_receipt": receipt,
         "note": "Verified fixed journal prefix. Later events may be outside this export. "
                 "Not canonical publication, rule ratification or a claim of elapsed days."}
@@ -277,14 +320,16 @@ def prepare(record: Record, fd: int, job: Path, metadata: dict) -> None:
         write_new(fd, "checkpoint.json", raw)
     except FileExistsError:
         require(read_file(fd, "checkpoint.json", META_LIMIT)[0] == raw, "cached checkpoint metadata differs")
-    delivered = ((".json", raw),) if keep_private else ((".bundle", bundle_body), (".json", raw))
-    limits = {".json": META_LIMIT, ".bundle": BUNDLE_LIMIT}
-    metadata["outputs"] = {stem + suffix: {"cache": "checkpoint" + suffix,
-        "sha256": sha(body), "size": len(body), "limit": limits[suffix]} for suffix, body in delivered}
+    outputs = {stem + ".json": {"cache": "checkpoint.json",
+        "sha256": sha(raw), "size": len(raw), "limit": META_LIMIT}}
+    if not keep_private:
+        outputs[stem + ".bundle"] = {"cache": "checkpoint.bundle",
+            "sha256": bundle_sha256, "size": bundle_bytes, "limit": BUNDLE_LIMIT}
+    metadata["outputs"] = outputs
     metadata["result"] = {"format": "emberhall-resident-checkpoint-v1", "run": metadata["binding"]["run"],
-        "task": metadata["binding"]["task"], "task_generation": metadata["task_generation"], "head": head, "anchor": refs[ANCHOR], "events": len(events),
+        "task": metadata["binding"]["task"], "task_generation": metadata["task_generation"], "head": head, "anchor": refs[ANCHOR], "events": event_count,
         "bundle": document["bundle"], "metadata": "evidence/" + stem + ".json",
-        "bundle_sha256": sha(bundle_body), "bundle_bytes": len(bundle_body),
+        "bundle_sha256": bundle_sha256, "bundle_bytes": bundle_bytes,
         "metadata_sha256": sha(raw), "restored_exact_state_and_events": True}
     save(fd, metadata)
 
