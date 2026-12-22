@@ -46,9 +46,9 @@ def local_day(timestamp: float) -> str:
     return dt.datetime.fromtimestamp(timestamp).astimezone().date().isoformat()
 
 
-def entries(events: list[dict]) -> list[dict]:
+def entries(events: list[dict], offset: int = 0) -> list[dict]:
     result = []
-    for sequence, event in enumerate(events, 1):
+    for sequence, event in enumerate(events, offset + 1):
         text = event["data"].get("text", "")
         if event["op"] == "say" and event["actor"] == ACTOR and text.startswith(PREFIX):
             item = json.loads(text[len(PREFIX):])
@@ -72,7 +72,8 @@ def private_root(record: Record) -> Path:
     return path
 
 
-def admission_state(record: Record, state: dict, history: list[dict], now: float) -> tuple:
+def admission_state(record: Record, state: dict, history: list[dict], now: float,
+                    *, dirty_history=None) -> tuple:
     from .daughter_policy import profile
     if profile(state) is not None:
         return "use-reedbank-coordinator", None
@@ -81,6 +82,8 @@ def admission_state(record: Record, state: dict, history: list[dict], now: float
         return "live-task-claim", None
     if not record.git("status", "--porcelain", "--untracked-files=all").strip():
         return None, None
+    if dirty_history is not None:
+        history = dirty_history()
     previous = next((item for item in reversed(history) if item["kind"] == "start"), None)
     rescue = next((item for item in reversed(history) if previous and
                    item["kind"] == "rescue" and item["run"] == previous["run"]), None)
@@ -95,11 +98,66 @@ def admission_state(record: Record, state: dict, history: list[dict], now: float
     return "dirty-checkout-changed-after-rescue", None
 
 
+_EVENT_WINDOW = 128
+
+
+def event_windows(record: Record, end: int):
+    """Yield newest-first verified windows, with their original sequence offsets."""
+    while end:
+        start = max(0, end - _EVENT_WINDOW)
+        _, events, _ = record.read_events_slice(start, end)
+        yield start, events
+        end = start
+
+
+def daily_starts(record: Record, end: int, day: str) -> int:
+    # Every UTC offset has magnitude <24h. A start bearing this civil date
+    # therefore cannot have been sampled before this bound in any timezone.
+    # admit clamps event time upwards, and verified event times never decrease.
+    midnight = dt.datetime.fromisoformat(day).replace(tzinfo=dt.timezone.utc)
+    earliest = (midnight - dt.timedelta(days=1)).timestamp()
+    count = 0
+    for offset, events in event_windows(record, end):
+        count += sum(item["kind"] == "start" and item["local_day"] == day
+                     and item["at"] >= earliest for item in entries(events, offset))
+        if events[0]["at"] < earliest:
+            break
+    return count
+
+
+def rescue_history(record: Record, end: int) -> list[dict]:
+    """Find the latest start and its latest rescue for a dirty checkout."""
+    previous = next((item for offset, events in event_windows(record, end)
+                     for item in reversed(entries(events, offset))
+                     if item["kind"] == "start"), None)
+    if previous is None:
+        return []
+    rescue = next((item for offset, events in event_windows(record, end)
+                   for item in reversed(entries(events, offset))
+                   if item["kind"] == "rescue" and item["run"] == previous["run"]), None)
+    return [previous, rescue] if rescue is not None else [previous]
+
+
 def preserve_work(record: Record, run: str) -> None:
-    history = [item for item in entries(record.read()[1]) if item["run"] == run]
-    if any(item["kind"] in {"rescue", "rescue-blocked"} for item in history):
+    state = record.read_state()
+    # These receipts are written by admit and emit, and stay valid on reaping.
+    if any(f"watch-{run}-{kind}" in state["receipts"]
+           for kind in ("rescue", "rescue-blocked")):
         return
-    start = next(item for item in history if item["kind"] == "start")
+    # A standard start receipt does not imply that later rescue entries used
+    # standard request IDs. Check legacy entries throughout the verified history,
+    # keeping the earliest start just as the full-history implementation did.
+    start = None
+    for offset, events in event_windows(record, state["sequence"]):
+        for item in reversed(entries(events, offset)):
+            if item["run"] != run:
+                continue
+            if item["kind"] in {"rescue", "rescue-blocked"}:
+                return
+            if item["kind"] == "start":
+                start = item
+    if start is None:
+        raise ValueError(f"missing watch admission for {run}")
     if "source_head" not in start:
         return  # No clean admission witness: old/unattributed work remains blocked.
     try:
@@ -133,14 +191,15 @@ def admit(record: Record, run: str, seconds: float, prompt: Path, codex: str,
         raise ValueError(f"deadline must be positive and at most {limit} seconds")
     # Check ownership and budget against exactly the head that accepts the start.
     with record.locked():
-        state, events, head = record.read()
+        state, _, head = record.read_events_slice(0, 0)
         wall_time = time.time()
         now = max(wall_time, state["at"])
         day = local_day(wall_time)
-        reason, rescue = admission_state(record, state, entries(events), now)
-        count = sum(item["kind"] == "start" and item["local_day"] == day
-                    for item in entries(events))
-        if not reason and count >= MAX_STARTS:
+        reason, rescue = admission_state(
+            record, state, [], now,
+            dirty_history=lambda: rescue_history(record, state["sequence"]),
+        )
+        if not reason and daily_starts(record, state["sequence"], day) >= MAX_STARTS:
             reason = "daily-limit"
         kind = "skip" if reason else "start"
         fields = {"reason": reason} if reason else {
