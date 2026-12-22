@@ -2079,15 +2079,16 @@ class Coordinator:
 
     def _discover_pending_contributions(self, private: Path, state: dict, *,
                                         skip_unreadable: bool = False) -> list[dict]:
-        discovery = self._review_discovery()
-        if discovery.private != private:
-            return pending_contributions(private, skip_unreadable=skip_unreadable)
-        return discovery.discover(
-            state=state,
-            skip_unreadable=skip_unreadable,
-            terminal_cache=_TERMINAL_RECEIPTS,
-            on_progress=self.service_light_mailboxes,
-        )
+        with service_trace.phase(self, "source_review.discovery"):
+            discovery = self._review_discovery()
+            if discovery.private != private:
+                return pending_contributions(private, skip_unreadable=skip_unreadable)
+            return discovery.discover(
+                state=state,
+                skip_unreadable=skip_unreadable,
+                terminal_cache=_TERMINAL_RECEIPTS,
+                on_progress=self.service_light_mailboxes,
+            )
 
     def life(self, kind: str, run: str, **data) -> dict:
         return self.record.append("life", CONTROLLER, {"kind": kind, "run": run, **data},

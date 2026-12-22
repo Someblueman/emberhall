@@ -13,7 +13,8 @@ MAX_BYTES = 8000
 
 # Only these coordinator phase labels may leave the private trace.
 PHASE_NAMES = frozenset({
-    "reap", "help", "renovation", "allowance", "source_review", "admission",
+    "reap", "help", "renovation", "allowance", "source_review",
+    "source_review.discovery", "admission",
     "admission.start", "action_workers", "service_mailboxes", "mailbox.service",
     "service_mailboxes.cheap", "service_mailboxes.full", "service_mailboxes.light",
     "poll_and_publication_target", "source_delivery", "inbox", "publication", "housekeeping",

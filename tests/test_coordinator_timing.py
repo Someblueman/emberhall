@@ -86,6 +86,35 @@ class TimingMathTests(unittest.TestCase):
         self.assertEqual({"count": omitted, "failed": omitted, "phase_count": omitted,
                           "total_seconds": sum(range(1, omitted + 1)), "max_seconds": omitted}, other)
 
+    def test_source_review_discovery_phase_is_allowlisted_and_redacted(self):
+        self.assertIn("source_review.discovery", timing.PHASE_NAMES)
+        clock = Mock(return_value=1000)
+        aggregate = timing.Timing(clock)
+        run_id = "c" * 32
+        for value in range(1, 11):
+            batch = service_trace.Batch("d" * 64, "executing-archive")
+            batch.spans = [
+                span("tick", 4 * value),
+                span("source_review", 2 * value, waiting_reviews=1),
+                span("source_review.discovery", value * 0.1, parent=1,
+                     failed=value == 1, run=run_id, error="PRIVATE_SCAN_ERR",
+                     path=f"/private/{run_id}/contribution.json",
+                     argv=["PRIVATE_ARG"], record_work={"private_reads": 9}),
+            ]
+            aggregate.observe(batch)
+
+        clock.return_value = 4600
+        _, text = aggregate.due()
+        report = json.loads(text.removeprefix(timing.PREFIX))
+        self.assertEqual(
+            {"count": 10, "failed": 1, "total_seconds": 5.5,
+             "max_seconds": 1.0, "p50_seconds": 0.5, "p95_seconds": 1.0},
+            report["phases"]["source_review.discovery"],
+        )
+        for private in (run_id, "PRIVATE_SCAN_ERR", "contribution.json",
+                        "PRIVATE_ARG", "private_reads"):
+            self.assertNotIn(private, text)
+
 
 class CoordinatorTimingTests(HouseCase):
     def setUp(self):
@@ -164,3 +193,66 @@ class CoordinatorTimingTests(HouseCase):
             self.tick(4602)
             append.assert_not_called()
         self.assertEqual([(event, original)], self.reports())
+
+    def test_published_window_separates_source_review_discovery_from_eligibility_time(self):
+        import time as real_time
+        from house import source_delivery
+        from house.review_probe_cache import ProbeCache
+
+        run_id = "e" * 32
+        folder = self.coordinator.private / run_id
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "contribution.json").write_text(json.dumps({
+            "status": "pending-review", "commit": "f" * 40, "base": "1" * 40,
+            "paths": ["house/home.py"],
+        }))
+        self.record.append("life", CONTROLLER, {"kind": "room", "room": "study", "name": "Study"})
+
+        def slow_sweep(record, private, state=None):
+            real_time.sleep(0.05)
+            return False
+
+        def run_tick(at):
+            self.clock.return_value = at
+            with (patch.object(home, "_TERMINAL_RECEIPTS", ProbeCache()),
+                  patch.object(self.coordinator, "reap", return_value=[]),
+                  patch.object(self.coordinator, "resolve_completed_help"),
+                  patch.object(self.coordinator, "renovate", return_value=False),
+                  patch.object(self.coordinator, "observe_allowance"),
+                  patch.object(self.coordinator, "disk_low", return_value=True),
+                  patch.object(self.coordinator, "swap_high"),
+                  patch.object(self.coordinator, "poll_action_workers"),
+                  patch("house.study_copy_command.retire"),
+                  patch.object(source_delivery, "enabled", return_value=True),
+                  patch.object(source_delivery, "sweep_expired_reviews", side_effect=slow_sweep),
+                  patch.object(source_delivery, "close_never_taken_reviews", return_value=False),
+                  patch.object(source_delivery, "integration_inflight", return_value=False),
+                  patch.object(source_delivery, "deferred_reviews", return_value={}),
+                  patch("house.providers.review_queue_changed", return_value=True),
+                  patch("house.providers.help_backoff_changed", return_value=True),
+                  patch("house.staffing.review_slots", return_value=1),
+                  patch.object(source_delivery, "close_pending_present_review", return_value=False)):
+                self.coordinator.tick(start=True, poll=False)
+
+        run_tick(1000)
+        run_tick(4600)
+        err_file = self.coordinator.private / "source-review-error.json"
+        self.assertFalse(err_file.exists(), err_file.read_text() if err_file.exists() else "")
+        [(event, report)] = self.reports()
+        text = event["data"]["text"]
+        self.assertIn("source_review", report["phases"])
+        self.assertIn("source_review.discovery", report["phases"])
+        sr = report["phases"]["source_review"]
+        disc = report["phases"]["source_review.discovery"]
+        self.assertEqual(2, sr["count"])
+        self.assertEqual(0, sr["failed"])
+        self.assertEqual(2, disc["count"])
+        self.assertEqual(0, disc["failed"])
+        for key in ("total_seconds", "max_seconds", "p50_seconds", "p95_seconds"):
+            self.assertIn(key, disc)
+            self.assertGreaterEqual(disc[key], 0.0)
+        # Eligibility/decision delay (2 * 0.05s) stays in source_review, outside discovery.
+        self.assertGreaterEqual(sr["total_seconds"] - disc["total_seconds"], 0.08)
+        self.assertLess(disc["total_seconds"], sr["total_seconds"])
+        self.assertNotIn(run_id, text)
+        self.assertNotIn("contribution.json", text)
