@@ -6,3 +6,7 @@ build/
 dist/
 *.egg-info/
 .tmp/
+
+# Fixed-channel contribution exports belong in a room, not in the source tree.
+/salvage-*.patch
+/resubmit-*.patch
