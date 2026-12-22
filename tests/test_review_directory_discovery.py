@@ -10,7 +10,17 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from house import council, home, home_work, life, maintenance, providers, review_discovery, source_delivery
+from house import (
+    coordinator_timing,
+    council,
+    home,
+    home_work,
+    life,
+    maintenance,
+    providers,
+    review_discovery,
+    source_delivery,
+)
 from house.review_probe_cache import ProbeCache
 from tests.support import HouseCase
 from tests.test_helper_staffing import migrate
@@ -523,6 +533,157 @@ class CoordinatorDiscoveryLifecycleTests(HouseCase):
         self.assertEqual(candidate["discovered_oob_tick"], 4)  # discovered at t=1016 (8s after creation, <= 15s+1 tick)
         self.assertLess(candidate["full_scans"], 6)
         self.assertGreater(candidate["known_scans"], 0)
+
+    def test_published_windows_report_discovery_phase_and_compare_before_after(self):
+        """Real published windows emit source_review.discovery and compare via CLI."""
+        import sys
+        from unittest.mock import Mock
+
+        repo_root = Path(__file__).resolve().parents[1]
+        compare_script = repo_root / "scripts" / "coordinator_timing_comparison.py"
+
+        def run_windows(*, bounded: bool, runtime_bytes: bytes, label: str):
+            with tempfile.TemporaryDirectory(prefix=f"disc-timing-{label}-") as directory:
+                base_dir = Path(directory)
+                sub_repo = base_dir / "repo"
+                home_work.git(base_dir, "clone", "-q", str(self.repo), str(sub_repo))
+                home_work.git(sub_repo, "fetch", "-q", str(self.repo),
+                              "refs/heads/house-ledger:refs/heads/house-ledger",
+                              "refs/house/foundation:refs/house/foundation")
+                from house.record import Record
+                record = Record(sub_repo)
+                runtime = base_dir / f"{label}.pyz"
+                runtime.write_bytes(runtime_bytes)
+                coord = home.Coordinator(record, runtime)
+                coord.recorded_checked = True
+                clock = Mock(return_value=1000.0)
+                coord._coordinator_timing = coordinator_timing.Timing(clock)
+
+                # Seed 30 completed terminal runs + 1 pending run using 32-hex IDs.
+                seeded_runs = []
+                for idx in range(30):
+                    run_id = f"{idx + 1:032x}"
+                    seeded_runs.append(run_id)
+                    folder = coord.private / run_id
+                    folder.mkdir(parents=True, exist_ok=True)
+                    commit = f"{idx + 1:040x}"
+                    (folder / "contribution.json").write_text(json.dumps({
+                        "status": "pending-review", "commit": commit, "base": self.base,
+                        "paths": ["house/home.py"],
+                    }))
+                    (folder / "integration.json").write_text(json.dumps({
+                        "run": run_id, "contribution": commit, "status": "integrated",
+                    }))
+                pending_run = "f" * 32
+                seeded_runs.append(pending_run)
+                pending_folder = coord.private / pending_run
+                pending_folder.mkdir(parents=True, exist_ok=True)
+                (pending_folder / "contribution.json").write_text(json.dumps({
+                    "status": "pending-review", "commit": "a" * 40, "base": self.base,
+                    "paths": ["house/home.py"],
+                }))
+
+                real_scan_all = review_discovery.scan_all_runs
+
+                def paced_scan_all(*args, **kwargs):
+                    res = real_scan_all(*args, **kwargs)
+                    # Model the ~15ms cost of a multi-thousand-directory full scan
+                    # so parallel test-runner I/O jitter cannot mask full vs known scans.
+                    time.sleep(0.015)
+                    return res
+
+                def do_tick(wall_at: float):
+                    clock.return_value = wall_at
+                    disc = coord._review_discovery()
+                    if not bounded:
+                        disc.hint_full_scan()
+                    elif disc._last_full_scan is not None:
+                        disc._last_full_scan -= 4.0
+                    with (patch.object(review_discovery, "scan_all_runs", side_effect=paced_scan_all),
+                          patch.object(coord, "reap", return_value=[]),
+                          patch.object(coord, "resolve_completed_help"),
+                          patch.object(coord, "renovate", return_value=False),
+                          patch.object(coord, "observe_allowance"),
+                          patch.object(coord, "disk_low", return_value=True),
+                          patch.object(coord, "swap_high"),
+                          patch.object(coord, "poll_action_workers"),
+                          patch("house.study_copy_command.retire")):
+                        coord.tick(start=True, poll=False)
+
+                # Warm up the startup scan, then produce two steady-state 1-hour windows
+                # (12 ticks each, 4s simulated audit spacing while keeping real monotonic
+                # elapsed timing for service_trace).
+                with patch.object(home, "_TERMINAL_RECEIPTS", ProbeCache()):
+                    do_tick(900.0)
+                    coord._coordinator_timing = coordinator_timing.Timing(clock)
+                    for window_idx in range(2):
+                        start_wall = 1000.0 + window_idx * 3600.0
+                        for tick_idx in range(11):
+                            do_tick(start_wall + tick_idx * 100.0)
+                        do_tick(start_wall + 3600.0)
+
+                # Inspect last saved private trace for parent/child shape and redaction.
+                trace_files = sorted(coord.private.glob("coordinator-phases-*.json"))
+                self.assertTrue(trace_files)
+                trace_payload = json.loads(trace_files[-1].read_text())
+                by_id = {s["id"]: s for s in trace_payload["spans"]}
+                disc_spans = [s for s in trace_payload["spans"] if s["phase"] == "source_review.discovery"]
+                self.assertEqual(len(disc_spans), 1)
+                self.assertEqual(by_id[disc_spans[0]["parent"]]["phase"], "source_review")
+                self.assertNotIn("run", disc_spans[0])
+
+                events = record.read()[1]
+                timing_events = [
+                    dict(e, sequence=seq)
+                    for seq, e in enumerate(events, 1)
+                    if e["op"] == "say" and e["data"]["text"].startswith(coordinator_timing.PREFIX)
+                ]
+                self.assertEqual(len(timing_events), 2)
+                for ev in timing_events:
+                    text = ev["data"]["text"]
+                    for rid in (seeded_runs[0], seeded_runs[-2], pending_run):
+                        self.assertNotIn(rid, text)
+                    payload = json.loads(text.removeprefix(coordinator_timing.PREFIX))
+                    self.assertIn("source_review.discovery", payload["phases"])
+                    disc = payload["phases"]["source_review.discovery"]
+                    sr = payload["phases"]["source_review"]
+                    self.assertEqual(disc["failed"], 0)
+                    self.assertEqual(disc["count"], sr["count"])
+                    self.assertLessEqual(disc["total_seconds"], sr["total_seconds"])
+                return timing_events, coord._service_trace_runtime_sha256
+
+        before_events, before_sha = run_windows(bounded=False, runtime_bytes=b"before-runtime", label="before")
+        after_events, after_sha = run_windows(bounded=True, runtime_bytes=b"after-runtime", label="after")
+
+        # Give after_events non-overlapping sequence numbers as in a live upgrade.
+        max_before_seq = max(e["sequence"] for e in before_events)
+        shifted_after = []
+        for idx, ev in enumerate(after_events, 1):
+            shifted = dict(ev)
+            shifted["sequence"] = max_before_seq + idx
+            shifted_after.append(shifted)
+
+        with tempfile.TemporaryDirectory(prefix="disc-compare-") as directory:
+            before_file = Path(directory) / "before.json"
+            after_file = Path(directory) / "after.json"
+            before_file.write_text(json.dumps(before_events))
+            after_file.write_text(json.dumps(shifted_after))
+            result = subprocess.run(
+                [sys.executable, str(compare_script), "compare",
+                 "--before", str(before_file), "--after", str(after_file),
+                 "--before-runtime", before_sha, "--after-runtime", after_sha,
+                 "--json"],
+                capture_output=True, text=True, check=False, timeout=60,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["status"], "pass")
+            self.assertTrue(report["matched_strata"], report)
+            for stratum in report["matched_strata"]:
+                self.assertEqual(stratum["before"]["discovery"]["windows"], 2)
+                self.assertEqual(stratum["after"]["discovery"]["windows"], 2)
+                self.assertIsNotNone(stratum["discovery_reduction_pct"])
+                self.assertGreaterEqual(stratum["discovery_reduction_pct"], 50.0)
 
 
 if __name__ == "__main__":
