@@ -34,6 +34,7 @@ class ReviewDiscoveryUnitTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.private = Path(self.directory.name)
         self.terminal_cache = ProbeCache()
+        self._real_terminal_cache = home._TERMINAL_RECEIPTS
         self.enterContext(patch.object(home, "_TERMINAL_RECEIPTS", self.terminal_cache))
 
     def make_contribution(self, run: str, *, commit: str = "a" * 40,
@@ -212,6 +213,84 @@ class ReviewDiscoveryUnitTests(unittest.TestCase):
         with patch.object(Path, "glob", side_effect=AssertionError("should not glob entire private dir")):
             found = home.pending_contributions(self.private, requests=requests)
         self.assertEqual([c["run"] for c in found], ["target-1"])
+
+    def test_stat_validated_caches_do_not_expire_at_300s_cliff(self):
+        # Stat-validated caches check live file identity on every lookup;
+        # a synchronized 300s TTL forces all historical runs to re-read together.
+        now = [1000.0]
+        self.make_contribution("term-run")
+        (self.private / "term-run" / "integration.json").write_text(json.dumps({
+            "status": "integrated", "actor": "alice", "run": "term-run", "contribution": "a" * 40,
+        }))
+        self.make_contribution("recorded-run", status="journal-recorded")
+        discovery = review_discovery.ReviewDiscovery(self.private, audit_seconds=15.0)
+        # Use production cache TTL settings with an injectable clock.
+        self.assertGreater(self._real_terminal_cache._ttl_seconds, 3600.0)
+        self.assertGreater(discovery._non_pending_cache._ttl_seconds, 3600.0)
+        terminal_cache = ProbeCache(
+            max_entries=self._real_terminal_cache._max_entries,
+            ttl_seconds=self._real_terminal_cache._ttl_seconds,
+            clock=lambda: now[0],
+        )
+        discovery._non_pending_cache = ProbeCache(
+            max_entries=discovery._non_pending_cache._max_entries,
+            ttl_seconds=discovery._non_pending_cache._ttl_seconds,
+            clock=lambda: now[0],
+        )
+        self.assertEqual(discovery.discover(now=now[0], terminal_cache=terminal_cache), [])
+
+        # Advance well past the old 300s cliff (301s and 7200s): unchanged files
+        # must still hit the stat-validated caches without re-reading JSON.
+        now[0] = 1301.0
+        with patch.object(Path, "read_text", side_effect=AssertionError("must not re-read unchanged files after 300s")):
+            self.assertEqual(discovery.discover(now=now[0], terminal_cache=terminal_cache), [])
+            self.assertEqual(discovery.last_scan_kind, "full")
+
+        now[0] = 8200.0
+        with patch.object(Path, "read_text", side_effect=AssertionError("must not re-read unchanged files after 2h")):
+            self.assertEqual(discovery.discover(now=now[0], terminal_cache=terminal_cache), [])
+            self.assertEqual(discovery.last_scan_kind, "full")
+
+        # Out-of-band file mutations must still invalidate immediately via stat identity.
+        (self.private / "term-run" / "integration.json").unlink()
+        (self.private / "recorded-run" / "contribution.json").write_text(json.dumps({
+            "status": "pending-review", "commit": "b" * 40, "paths": ["changed.py"],
+        }))
+        now[0] = 8220.0
+        found = discovery.discover(now=now[0], terminal_cache=terminal_cache)
+        self.assertEqual([c["run"] for c in found], ["recorded-run", "term-run"])
+
+    def test_slow_full_scan_records_completion_time_to_prevent_back_to_back_audits(self):
+        self.make_contribution("pending-1")
+        discovery = review_discovery.ReviewDiscovery(self.private, audit_seconds=15.0)
+        mono = [100.0]
+        real_scan = review_discovery.scan_all_runs
+
+        def slow_scan(*args, **kwargs):
+            result = real_scan(*args, **kwargs)
+            mono[0] += 20.0  # Scan took longer than audit_seconds (15.0).
+            return result
+
+        with (patch.object(review_discovery.time, "monotonic", side_effect=lambda: mono[0]),
+              patch.object(review_discovery, "scan_all_runs", side_effect=slow_scan)):
+            first = discovery.discover(terminal_cache=self.terminal_cache)
+            self.assertEqual([c["run"] for c in first], ["pending-1"])
+            self.assertEqual(discovery.last_scan_kind, "full")
+            self.assertEqual(discovery.full_scans, 1)
+
+            # 5s after completion (25s after start): must run known-only, not back-to-back full scan.
+            mono[0] = 125.0
+            second = discovery.discover(terminal_cache=self.terminal_cache)
+            self.assertEqual([c["run"] for c in second], ["pending-1"])
+            self.assertEqual(discovery.last_scan_kind, "known")
+            self.assertEqual(discovery.full_scans, 1)
+
+            # 15s after completion (120 + 15 = 135): scheduled audit runs on time.
+            mono[0] = 135.0
+            third = discovery.discover(terminal_cache=self.terminal_cache)
+            self.assertEqual([c["run"] for c in third], ["pending-1"])
+            self.assertEqual(discovery.last_scan_kind, "full")
+            self.assertEqual(discovery.full_scans, 2)
 
 
 class CoordinatorDiscoveryLifecycleTests(HouseCase):
@@ -684,6 +763,35 @@ class CoordinatorDiscoveryLifecycleTests(HouseCase):
                 self.assertEqual(stratum["after"]["discovery"]["windows"], 2)
                 self.assertIsNotNone(stratum["discovery_reduction_pct"])
                 self.assertGreaterEqual(stratum["discovery_reduction_pct"], 50.0)
+
+    def test_discovery_progress_skips_worker_polling_and_sets_cooldown_after_sweep(self):
+        # Seed > PROGRESS_STRIDE directories so scan_all_runs invokes on_progress.
+        total = review_discovery.PROGRESS_STRIDE + 5
+        for idx in range(total):
+            (self.coordinator.private / f"{idx:032x}").mkdir(exist_ok=True)
+        self.coordinator.running["a" * 32] = home.Running(
+            process=None, run="a" * 32, last_activity=0.0, sizes=(0, 0), pgid=0,
+        )
+        self.coordinator.next_light_mailbox = 0.0
+        mono = [100.0]
+
+        def slow_light_service(*args, **kwargs):
+            # Sweep takes 3.0s (> LIGHT_MAILBOX_INTERVAL=2s).
+            mono[0] += 3.0
+
+        with (patch.object(home.time, "monotonic", side_effect=lambda: mono[0]),
+              patch.object(self.coordinator, "poll_action_workers") as poll_workers,
+              patch.object(home.mailbox, "service", side_effect=slow_light_service) as svc):
+            self.coordinator._discover_pending_contributions(self.coordinator.private, {})
+            # Mid-scan progress must NOT poll action workers.
+            poll_workers.assert_not_called()
+            # Light sweep ran once during the scan, and cooldown starts AFTER sweep completion (103 + 2 = 105).
+            self.assertEqual(svc.call_count, 1)
+            self.assertGreaterEqual(self.coordinator.next_light_mailbox, 105.0)
+            # Calling again 1s after sweep completion (t=104) must respect the cooldown.
+            mono[0] = 104.0
+            self.coordinator.service_light_mailboxes(poll_workers=False)
+            self.assertEqual(svc.call_count, 1)
 
 
 if __name__ == "__main__":

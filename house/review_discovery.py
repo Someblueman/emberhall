@@ -204,7 +204,9 @@ class ReviewDiscovery:
         self._hinted_runs: set[str] = set()
         self._full_scan_due: bool = True
         self._last_full_scan: float | None = None
-        self._non_pending_cache = ProbeCache(max_entries=16384, ttl_seconds=300)
+        # Every hit is validated against live contribution.json stat identity,
+        # so bounded LRU eviction needs no synchronized 300s expiry cliff.
+        self._non_pending_cache = ProbeCache(max_entries=16384, ttl_seconds=float("inf"))
         self.last_scan_kind: str | None = None
         self.full_scans: int = 0
         self.known_scans: int = 0
@@ -250,7 +252,7 @@ class ReviewDiscovery:
             )
             self._known_runs = known
             self._hinted_runs.clear()
-            self._last_full_scan = clock
+            self._last_full_scan = time.monotonic() if now is None else now
             self._full_scan_due = False
             self.last_scan_kind = "full"
             self.full_scans += 1

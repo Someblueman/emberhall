@@ -299,7 +299,9 @@ def provider_shares(state: dict, now: float) -> dict:
     return share
 
 
-_TERMINAL_RECEIPTS = ProbeCache(max_entries=16384, ttl_seconds=300)
+# Double-stat validated cache of terminal integration receipts. Live stat
+# identity checks catch edits or removals, so LRU needs no 300s expiry cliff.
+_TERMINAL_RECEIPTS = ProbeCache(max_entries=16384, ttl_seconds=float("inf"))
 
 
 def _terminal_receipt_stamp(contribution: Path) -> tuple | None:
@@ -2077,6 +2079,10 @@ class Coordinator:
             self._discovery = discovery
         return discovery
 
+    def _discovery_light_mailboxes(self) -> None:
+        """Keep light mailbox reads responsive during full audits without polling workers."""
+        self.service_light_mailboxes(poll_workers=False)
+
     def _discover_pending_contributions(self, private: Path, state: dict, *,
                                         skip_unreadable: bool = False) -> list[dict]:
         with service_trace.phase(self, "source_review.discovery"):
@@ -2087,7 +2093,7 @@ class Coordinator:
                 state=state,
                 skip_unreadable=skip_unreadable,
                 terminal_cache=_TERMINAL_RECEIPTS,
-                on_progress=self.service_light_mailboxes,
+                on_progress=self._discovery_light_mailboxes,
             )
 
     def life(self, kind: str, run: str, **data) -> dict:
@@ -3328,11 +3334,13 @@ class Coordinator:
         light_commands = getattr(mailbox, "LIGHT_COMMANDS", None)
         if light_commands is None:
             return
-        self.next_light_mailbox = now + LIGHT_MAILBOX_INTERVAL
-        with service_trace.phase(self, "service_mailboxes.light"):
-            for run in tuple(self.running):
-                service_trace.call(self, "mailbox.service", mailbox.service, self.record,
-                                   self.private, run, commands=light_commands, trace_run=run)
+        try:
+            with service_trace.phase(self, "service_mailboxes.light"):
+                for run in tuple(self.running):
+                    service_trace.call(self, "mailbox.service", mailbox.service, self.record,
+                                       self.private, run, commands=light_commands, trace_run=run)
+        finally:
+            self.next_light_mailbox = time.monotonic() + LIGHT_MAILBOX_INTERVAL
 
     def reap(self) -> list[str]:
         ended = []

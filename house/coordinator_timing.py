@@ -19,6 +19,10 @@ PHASE_NAMES = frozenset({
     "service_mailboxes.cheap", "service_mailboxes.full", "service_mailboxes.light",
     "poll_and_publication_target", "source_delivery", "inbox", "publication", "housekeeping",
 })
+# Nested preemption spans billed to their own phases rather than to enclosing
+# review/discovery spans in published timing windows.
+REVIEW_ISOLATED_PHASES = frozenset({"source_review", "source_review.discovery"})
+REVIEW_PREEMPTION_PHASES = frozenset({"service_mailboxes.light", "action_workers"})
 
 
 class PhaseTiming:
@@ -66,7 +70,37 @@ class Window:
         self.faulted += bool(batch.faulted)
         if batch.runtime_sha256 is not None:
             self.runtime_sha256 = batch.runtime_sha256
-        for span in batch.spans:
+        by_id = {}
+        for index, span in enumerate(batch.spans):
+            span_id = span.get("id", index)
+            by_id[span_id] = span
+        preempted = {}
+        for index, span in enumerate(batch.spans):
+            if span.get("phase") not in REVIEW_PREEMPTION_PHASES:
+                continue
+            elapsed = span.get("elapsed")
+            if type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < 0:
+                continue
+            ancestors = []
+            seen = {span.get("id", index)}
+            parent_id = span.get("parent")
+            nested_preemption = False
+            while parent_id is not None and parent_id not in seen:
+                seen.add(parent_id)
+                parent = by_id.get(parent_id)
+                if parent is None:
+                    break
+                if parent.get("phase") in REVIEW_PREEMPTION_PHASES:
+                    nested_preemption = True
+                    break
+                if parent.get("phase") in REVIEW_ISOLATED_PHASES:
+                    ancestors.append(parent_id)
+                parent_id = parent.get("parent")
+            if nested_preemption:
+                continue
+            for ancestor_id in ancestors:
+                preempted[ancestor_id] = preempted.get(ancestor_id, 0.0) + elapsed
+        for index, span in enumerate(batch.spans):
             name = span["phase"]
             if name == "source_review" and "waiting_reviews" in span:
                 depth = span["waiting_reviews"]
@@ -81,6 +115,8 @@ class Window:
             if name == "tick" and span["parent"] is None:
                 self.tick_elapsed.observe(elapsed, span["failed"], random)
             elif name in PHASE_NAMES:
+                if name in REVIEW_ISOLATED_PHASES:
+                    elapsed = max(0.0, elapsed - preempted.get(span.get("id", index), 0.0))
                 if name not in self.phases:
                     self.phases[name] = PhaseTiming()
                 self.phases[name].observe(elapsed, span["failed"], random)

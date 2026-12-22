@@ -115,6 +115,52 @@ class TimingMathTests(unittest.TestCase):
                         "PRIVATE_ARG", "private_reads"):
             self.assertNotIn(private, text)
 
+    def test_source_review_and_discovery_exclude_nested_preemption_spans(self):
+        clock = Mock(return_value=1000)
+        aggregate = timing.Timing(clock)
+
+        # Tick 1: light mailbox sweep (4.6s) with nested mailbox.service (4.55s) inside discovery.
+        batch1 = service_trace.Batch("e" * 64, "executing-archive")
+        batch1.spans = [
+            span("tick", 10.0, id=0, parent=None),
+            span("reap", 3.0, id=1, parent=0),
+            span("service_mailboxes.light", 1.2, id=2, parent=1),
+            span("source_review", 5.5, id=3, parent=0, waiting_reviews=1),
+            span("source_review.discovery", 5.0, id=4, parent=3),
+            span("service_mailboxes.light", 4.6, id=5, parent=4),
+            span("mailbox.service", 4.55, id=6, parent=5),
+        ]
+        aggregate.observe(batch1)
+
+        # Tick 2: action_workers preemption (2.0s) nested inside discovery.
+        batch2 = service_trace.Batch("e" * 64, "executing-archive")
+        batch2.spans = [
+            span("tick", 6.0, id=0, parent=None),
+            span("source_review", 2.8, id=1, parent=0, waiting_reviews=1),
+            span("source_review.discovery", 2.3, id=2, parent=1),
+            span("action_workers", 2.0, id=3, parent=2),
+        ]
+        aggregate.observe(batch2)
+
+        clock.return_value = 4600
+        _, text = aggregate.due()
+        report = json.loads(text.removeprefix(timing.PREFIX))
+
+        # Discovery excludes nested light-mailbox (4.6s) and action_workers (2.0s) time:
+        # tick 1 -> 0.4s, tick 2 -> 0.3s, total = 0.7s.
+        self.assertAlmostEqual(0.7, report["phases"]["source_review.discovery"]["total_seconds"], places=6)
+        self.assertAlmostEqual(0.4, report["phases"]["source_review.discovery"]["max_seconds"], places=6)
+        # source_review also excludes those nested preemptions:
+        # tick 1 -> 0.9s, tick 2 -> 0.8s, total = 1.7s.
+        self.assertAlmostEqual(1.7, report["phases"]["source_review"]["total_seconds"], places=6)
+        self.assertAlmostEqual(0.9, report["phases"]["source_review"]["max_seconds"], places=6)
+        # Preemption phases and tick_elapsed preserve full wall-clock measurements.
+        self.assertAlmostEqual(5.8, report["phases"]["service_mailboxes.light"]["total_seconds"], places=6)
+        self.assertAlmostEqual(2.0, report["phases"]["action_workers"]["total_seconds"], places=6)
+        self.assertAlmostEqual(16.0, report["tick_elapsed"]["total_seconds"], places=6)
+        # Unrelated phases (reap) remain unchanged.
+        self.assertAlmostEqual(3.0, report["phases"]["reap"]["total_seconds"], places=6)
+
 
 class CoordinatorTimingTests(HouseCase):
     def setUp(self):
@@ -256,3 +302,63 @@ class CoordinatorTimingTests(HouseCase):
         self.assertLess(disc["total_seconds"], sr["total_seconds"])
         self.assertNotIn(run_id, text)
         self.assertNotIn("contribution.json", text)
+
+    def test_published_window_isolates_discovery_from_mid_scan_light_mailbox_sweep(self):
+        import time as real_time
+        from house import review_discovery, source_delivery
+        from house.review_probe_cache import ProbeCache
+
+        total = review_discovery.PROGRESS_STRIDE + 4
+        for idx in range(total):
+            (self.coordinator.private / f"{idx:032x}").mkdir(parents=True, exist_ok=True)
+        self.record.append("life", CONTROLLER, {"kind": "room", "room": "study", "name": "Study"})
+        self.coordinator.running["b" * 32] = home.Running(
+            process=None, run="b" * 32, last_activity=0.0, sizes=(0, 0), pgid=0,
+        )
+
+        def slow_light_mailbox(*args, **kwargs):
+            real_time.sleep(0.12)
+
+        def run_tick(at):
+            self.clock.return_value = at
+            self.coordinator.next_light_mailbox = 0.0
+            with (patch.object(home, "_TERMINAL_RECEIPTS", ProbeCache()),
+                  patch.object(self.coordinator, "reap", return_value=[]),
+                  patch.object(self.coordinator, "resolve_completed_help"),
+                  patch.object(self.coordinator, "renovate", return_value=False),
+                  patch.object(self.coordinator, "observe_allowance"),
+                  patch.object(self.coordinator, "disk_low", return_value=True),
+                  patch.object(self.coordinator, "swap_high"),
+                  patch.object(self.coordinator, "service_mailboxes"),
+                  patch.object(self.coordinator, "poll_action_workers"),
+                  patch.object(home.mailbox, "service", side_effect=slow_light_mailbox),
+                  patch("house.study_copy_command.retire"),
+                  patch.object(source_delivery, "enabled", return_value=True),
+                  patch.object(source_delivery, "sweep_expired_reviews", return_value=False),
+                  patch.object(source_delivery, "close_never_taken_reviews", return_value=False),
+                  patch.object(source_delivery, "integration_inflight", return_value=False),
+                  patch.object(source_delivery, "deferred_reviews", return_value={}),
+                  patch("house.providers.review_queue_changed", return_value=True),
+                  patch("house.providers.help_backoff_changed", return_value=True),
+                  patch("house.staffing.review_slots", return_value=1),
+                  patch.object(source_delivery, "close_pending_present_review", return_value=False)):
+                self.coordinator._review_discovery().hint_full_scan()
+                self.coordinator.tick(start=True, poll=False)
+
+        run_tick(1000)
+        run_tick(4600)
+        [(event, report)] = self.reports()
+        self.assertIn("service_mailboxes.light", report["phases"])
+        self.assertIn("source_review.discovery", report["phases"])
+        light = report["phases"]["service_mailboxes.light"]
+        disc = report["phases"]["source_review.discovery"]
+        self.assertGreaterEqual(light["total_seconds"], 0.20)
+        # Discovery timing excludes the 2 * 0.12s = 0.24s mid-scan light mailbox sweeps.
+        self.assertLess(disc["total_seconds"], 0.15)
+        self.assertLess(disc["max_seconds"], 0.10)
+        # Private trace retains raw inclusive start/end/elapsed values.
+        trace_files = sorted(self.coordinator.private.glob("coordinator-phases-*.json"))
+        self.assertTrue(trace_files)
+        raw_trace = json.loads(trace_files[-1].read_text())
+        for sp in raw_trace["spans"]:
+            self.assertAlmostEqual(sp["elapsed"], sp["end"] - sp["start"], places=6)
