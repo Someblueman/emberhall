@@ -87,7 +87,8 @@ class DigestCommandTests(HouseCase):
         self.assertEqual(set(brief['groups']), {'claims_and_tasks', 'statements'})
         self.assertTrue(brief['groups']['claims_and_tasks'][0].startswith('4 | task | alice | task='))
         self.assertEqual(brief['groups']['statements'], ['5 | say | bob | Failed with details.'])
-        self.assertEqual(brief['flagged_sequences'], [5])
+        self.assertEqual(brief['flagged_sequences'], [])
+        self.assertEqual(brief['failure_mention_sequences'], [5])
 
         following = self.cli(*shlex.split(brief['next']))
         self.assertEqual(following['groups'], {'other_operations': ['6 | wake | alice']})
@@ -634,6 +635,19 @@ class DigestEventListBoundTests(unittest.TestCase):
         self.assertEqual(digest["cursor"]["event_count"], 50)
         self.assertTrue(any("Event lists keep the first" in line
                             for line in digest["limitations"]))
+
+    def test_prose_mentions_are_separate_from_recorded_failures(self):
+        page = {"events": [
+            {"sequence": 1, "op": "sleep", "data": {"note": "Reviewed failed tests."}},
+            {"sequence": 2, "op": "sleep", "data": {"note": "BLOCKED: missing fixture"}},
+        ], "through": 2, "latest": 2, "has_more": False}
+        digest = build_digest([page])
+        self.assertEqual([item["sequence"] for item in digest["errors_and_failures"]], [2])
+        self.assertEqual([item["sequence"] for item in digest["failure_mentions"]], [1])
+        self.assertIn("Failure Mentions", digest_module.format_markdown(digest))
+        brief = build_digest([page], brief=True)
+        self.assertEqual(brief["flagged_sequences"], [2])
+        self.assertEqual(brief["failure_mention_sequences"], [1])
 
     def test_a_failure_beyond_the_bound_still_reaches_errors_and_failures(self):
         page = self._page()

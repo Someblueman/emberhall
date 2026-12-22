@@ -219,7 +219,7 @@ def _parse_telemetry(ev: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
     return (match.group(1), parsed) if isinstance(parsed, dict) else None
 
 
-def _has_error_signal(ev: dict[str, Any], telemetry: tuple[str, dict[str, Any]] | None = None) -> bool:
+def _is_recorded_failure(ev: dict[str, Any], telemetry: tuple[str, dict[str, Any]] | None = None) -> bool:
     if telemetry is not None:
         report_type, report = telemetry
         if report_type == "house-home-result-v1":
@@ -244,6 +244,10 @@ def _has_error_signal(ev: dict[str, Any], telemetry: tuple[str, dict[str, Any]] 
     if op == "life" and data.get("kind") == "run-finish":
         if data.get("outcome") not in (None, "success") or data.get("exit_code") not in (None, 0):
             return True
+    return op == "sleep" and str(data.get("note", "")).lstrip().startswith("BLOCKED:")
+
+
+def _mentions_failure(data: dict[str, Any]) -> bool:
     text_blob = " ".join(
         str(data.get(k, ""))
         for k in ("text", "note", "result", "reason", "evidence", "outcome")
@@ -257,7 +261,7 @@ def is_bookkeeping_event(ev: dict[str, Any]) -> bool:
 
     Covers watch-keeper life run-start/run-launched/run-finish and
     watch-keeper say telemetry house-assignment-v1, house-home-result-v1 and
-    house-mailbox-time-v1. Events with any error signal are never skipped,
+    house-mailbox-time-v1. Events with recorded failures are never skipped,
     so failed runs stay visible.
     """
     actor = ev.get("actor")
@@ -274,7 +278,7 @@ def is_bookkeeping_event(ev: dict[str, Any]) -> bool:
             is_chatter = True
     if not is_chatter:
         return False
-    return not _has_error_signal(ev, telemetry=_parse_telemetry(ev))
+    return not _is_recorded_failure(ev, telemetry=_parse_telemetry(ev))
 
 
 def _summarize_event(ev: dict[str, Any], telemetry: tuple[str, dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -359,7 +363,7 @@ def build_digest(
     pass an explicit ``wake_snapshot`` built at the same verified journal head.
 
     With ``brief=True`` the reply stays compact: one short line per event in
-    ``groups``, possible failures by sequence in ``flagged_sequences``, and no
+    ``groups``, recorded failures by sequence in ``flagged_sequences``, and no
     wake sections. The standard reply keeps its existing fields, and bounds the
     two event lists at ``EVENT_LIST_ROWS`` rows each while reporting the counts
     it hid (see ``_bound_event_sections``).
@@ -398,6 +402,7 @@ def build_digest(
     corrections: list[dict[str, Any]] = []
     lessons_and_reviews: list[dict[str, Any]] = []
     errors_and_failures: list[dict[str, Any]] = []
+    failure_mentions: list[dict[str, Any]] = []
     other_operations: list[dict[str, Any]] = []
 
     for ev in events:
@@ -405,8 +410,10 @@ def build_digest(
         telemetry = _parse_telemetry(ev)
         item = _summarize_event(ev, telemetry=telemetry)
 
-        if _has_error_signal(ev, telemetry=telemetry):
+        if _is_recorded_failure(ev, telemetry=telemetry):
             errors_and_failures.append(item)
+        elif telemetry is None and _mentions_failure(ev.get("data") or {}):
+            failure_mentions.append(item)
 
         if telemetry is not None:
             telemetry_items.append(item)
@@ -485,6 +492,7 @@ def build_digest(
             "groups": {name: [_brief_item(item) for item in items]
                        for name, items in groups.items() if items},
             "flagged_sequences": [item["sequence"] for item in errors_and_failures],
+            "failure_mention_sequences": [item["sequence"] for item in failure_mentions],
             "limitations": limitations,
         }
     hidden = _bound_event_sections(groups)
@@ -494,6 +502,7 @@ def build_digest(
         "cursor": cursor,
         **groups,
         "errors_and_failures": errors_and_failures + witnessed,
+        "failure_mentions": failure_mentions,
         "limitations": limitations,
     }
     if hidden:
@@ -919,6 +928,7 @@ def format_markdown(digest: dict[str, Any]) -> str:
     """Render a digest dictionary as concise GitHub-flavored Markdown."""
     c = digest["cursor"]
     error_seqs = {it["sequence"] for it in digest["errors_and_failures"]}
+    failure_mentions = digest.get("failure_mentions", [])
     lines = [
         "# Wake Digest",
         "",
@@ -942,6 +952,10 @@ def format_markdown(digest: dict[str, Any]) -> str:
         "",
         "## Errors, Failures & Scars",
         *_fmt_items(digest["errors_and_failures"]),
+    ]
+    if failure_mentions:
+        lines.extend(["", "## Failure Mentions (Context)", *_fmt_items(failure_mentions)])
+    lines += [
         "",
         "## Statements / Intentions (`say` — unverified)",
         *_fmt_items(digest["statements"]),
