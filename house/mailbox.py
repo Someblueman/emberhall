@@ -1395,6 +1395,33 @@ def submit_batch(workspace: Path, resident: str, argv: list[str]) -> dict:
     return exchange(workspace, request, fingerprint(request), 120, raw=argv[0] == "batch-result")
 
 
+def format_wake_brief(value: dict) -> str:
+    """Keep section headings and print each flat list record on one line."""
+    def render(item, depth: int) -> str:
+        indent = "  " * depth
+        child_indent = indent + "  "
+        if isinstance(item, dict) and item:
+            rows = [
+                f"{json.dumps(key)}: {render(child, depth + 1)}"
+                for key, child in item.items()
+            ]
+            opening, closing = "{", "}"
+        elif isinstance(item, list) and item:
+            rows = [
+                render(child, depth + 1)
+                if isinstance(child, dict) and any(isinstance(field, (dict, list))
+                                                   for field in child.values())
+                else json.dumps(child)
+                for child in item
+            ]
+            opening, closing = "[", "]"
+        else:
+            return json.dumps(item)
+        return opening + "\n" + child_indent + (",\n" + child_indent).join(rows) + "\n" + indent + closing
+
+    return render(value, 0)
+
+
 def client_main(workspace: Path, resident: str, argv: list[str]) -> int:
     try:
         if argv in (["--help"], ["-h"]):
@@ -1405,7 +1432,7 @@ def client_main(workspace: Path, resident: str, argv: list[str]) -> int:
             print(json.dumps(submit_batch(workspace, resident, argv), indent=2))
             return 0
         if argv and argv[0] == "wake-brief":
-            print(json.dumps(wake_brief(workspace, resident, argv), indent=2))
+            print(format_wake_brief(wake_brief(workspace, resident, argv)))
             return 0
         if argv and argv[0] in ALLOWED and any(arg in {"--help", "-h"} for arg in argv):
             if argv[0] == "read":
