@@ -24,6 +24,7 @@ import uuid
 
 from . import building, daughter_policy, home_work, inbox, mailbox, mailbox_jobs, project_work, providers, staffing, work_metrics
 from . import coordinator_timing, explorer_findings, review_discovery, run_transcripts, service_trace
+from . import source_delivery
 from .life import (CONTROLLER, NOTES, SLIM_DOOR_WITNESS, waiting_notes, PROBE_SECONDS, latest_run, lived, model_available, open_models, provider_available, requested,
                    quota_rest, return_eligible, unknown_rest, validate_candidate_wake, workload)
 from .record import Record
@@ -2142,7 +2143,7 @@ class Coordinator:
                     and task["until"] <= at and run.get("status") != "active")
 
         self.service_light_mailboxes()
-        state = self.record.read_state()
+        state = source_delivery._readonly_state(self.record)
         requests = pending_requests(state)
         if not requests:
             return
@@ -2888,7 +2889,7 @@ class Coordinator:
         self.refresh_runtime()
         service_trace.call(self, "help", self.resolve_completed_help)
         self.service_light_mailboxes()
-        state = self.record.read_state()
+        state = source_delivery._readonly_state(self.record)
         self.service_light_mailboxes()
         daughter = daughter_policy.profile(state)
         if daughter is not None:
@@ -3257,6 +3258,7 @@ class Coordinator:
                 if descriptor >= 0:
                     os.close(descriptor)
         self.service_light_mailboxes()
+        source_delivery._clear_readonly_state(self.record)
         return run
 
     def poll_action_workers(self, *, mid_tick: bool = False) -> None:
@@ -3379,7 +3381,7 @@ class Coordinator:
                     kill_group(process.pid)
                     code = process.wait()
             self.service_light_mailboxes()
-            item = self.record.read_state()["life"]["runs"][run]
+            item = source_delivery._readonly_state(self.record)["life"]["runs"][run]
             self.service_light_mailboxes()
             if running.result is None:
                 running.result = self.run_result(run, item, code, reconnected=process is None,
@@ -3630,7 +3632,7 @@ class Coordinator:
 
     def live_install_due(self) -> bool:
         from . import owner_upgrade, renovation
-        state = self.record.read_state()
+        state = source_delivery._readonly_state(self.record)
         if not providers.install_after_review(state):
             return False
         if owner_upgrade.pending_install(self.private) is not None:
@@ -3656,7 +3658,7 @@ class Coordinator:
                     write_private(self.private / "renovation-delivered.json", report | {"at": time.time()})
                 except OSError:
                     pass
-        state = self.record.read_state()
+        state = source_delivery._readonly_state(self.record)
         owner = owner_upgrade.pending_install(self.private)
         if providers.install_after_review(state):
             waiting = renovation.pending(state)
@@ -3796,7 +3798,7 @@ class Coordinator:
         """Steward, 3 December: twice the disk filled and the Steward had to clear space in a hurry.
         Below LOW_DISK_BYTES free, start no one, and say so once in the journal each time it changes."""
         try:
-            state = self.record.read_state()
+            state = source_delivery._readonly_state(self.record)
             if not providers.housekeeping_changed(state):
                 return False
             free = shutil.disk_usage(self.record.common).free
@@ -3828,7 +3830,7 @@ class Coordinator:
         if sys.platform != "darwin":
             return False
         try:
-            if not providers.housekeeping_changed(self.record.read_state()):
+            if not providers.housekeeping_changed(source_delivery._readonly_state(self.record)):
                 return False
         except (OSError, ValueError):
             return False
@@ -3888,7 +3890,7 @@ class Coordinator:
         self.allowance_at = now
         try:
             write_private(marker, {"at": now})
-            if not providers.routes_changed(self.record.read_state()):
+            if not providers.routes_changed(source_delivery._readonly_state(self.record)):
                 return
             report = providers.read_muse_allowance(now)
             if report is None or self.stopping:
@@ -3926,7 +3928,7 @@ class Coordinator:
             due = timing.due()
             if due is not None:
                 request, text = due
-                if request not in self.record.read_state()["receipts"]:
+                if request not in source_delivery._readonly_state(self.record)["receipts"]:
                     self.record.append("say", CONTROLLER, {"text": text}, request)
                 timing.pending = None
         except Exception:
@@ -4004,11 +4006,11 @@ class Coordinator:
         with service_trace.phase(self, "admission"):
             if start and not self.stopping:
                 remaining = (daughter["concurrent_runs"] if daughter is not None else
-                             staffing.capacity(self.record.read_state())["total_limit"])
+                             staffing.capacity(source_delivery._readonly_state(self.record))["total_limit"])
                 skipped_reviews, skipped_helpers, tried_review_routes = set(), set(), {}
                 while remaining:
                     remaining -= 1
-                    state = self.record.read_state()
+                    state = source_delivery._readonly_state(self.record)
                     at = max(time.time(), state["at"])
                     if daughter is not None and (self.running or daughter_policy.admission_refusal(
                             daughter, state.get("life", {}).get("runs", {}), at)):
@@ -4042,6 +4044,7 @@ class Coordinator:
                         run = service_trace.call(self, "admission.start", self.start_daughter_turn, state, at, demand)
                         self.service_mailboxes()
                         if run is not None:
+                            source_delivery._clear_readonly_state(self.record)
                             started.append(run)
                         break
                     limits = staffing.capacity(state)
@@ -4090,6 +4093,7 @@ class Coordinator:
                                 remaining += 1
                                 continue
                             break
+                        source_delivery._clear_readonly_state(self.record)
                         started.append(run)
                         if run not in self.running:
                             break
@@ -4242,6 +4246,7 @@ class Coordinator:
                             remaining += 1
                             continue
                         break
+                    source_delivery._clear_readonly_state(self.record)
                     started.append(run)
                     if run not in self.running:
                         break  # Preserve a failed startup; reconsider on the next tick.

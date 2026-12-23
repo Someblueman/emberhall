@@ -9,13 +9,51 @@ from pathlib import Path
 import re
 import subprocess
 import time
+import types
 
 from .life import CONTROLLER
 from .model import require
+from .record import Record
 from .review_clock import DEFAULT_REVIEW_LEASE_SECONDS, pending_review
 from .review_probe_cache import ProbeCache
 
 SOURCE_REPOSITORY = "Someblueman/emberhall"  # Current source URL; council history retains the former name.
+
+
+def _readonly_state(record, state: dict | None = None) -> dict:
+    """Verified state for read-only tick work, shared at one journal head.
+
+    Uses the head-keyed mailbox state snapshot on a real Record. Cold fixtures,
+    record stand-ins and tests that patch read_state to layer state over a fixed
+    journal head fall back to record.read_state() so no stale cache is served.
+    """
+    if state is not None:
+        return state
+    reader = getattr(record, "read_state", None)
+    if not callable(reader):
+        raise AttributeError("record has no read_state")
+    plain = (isinstance(record, Record)
+             and isinstance(reader, types.MethodType)
+             and getattr(reader, "__self__", None) is record
+             and getattr(reader, "side_effect", None) is None
+             and not type(reader).__module__.startswith("unittest.mock"))
+    if plain:
+        try:
+            from . import mailbox
+            snapshot = getattr(mailbox, "state_snapshot", None)
+            if snapshot is not None:
+                return snapshot(record)[0]
+        except (AttributeError, TypeError):
+            pass
+    return reader()
+
+
+def _clear_readonly_state(record) -> None:
+    """Drop the shared snapshot only after a start has changed the house state."""
+    try:
+        record._mailbox_state_snapshot = None
+    except (AttributeError, TypeError):
+        pass
 
 
 def enabled(state: dict) -> bool:
@@ -62,7 +100,7 @@ def sweep_expired_reviews(record, private: Path, *, state: dict | None = None) -
                    and "outcome" not in review]
         return list(dict.fromkeys(active + pending))
 
-    if not due(record.read_state() if state is None else state):
+    if not due(_readonly_state(record, state)):
         return 0
     with (private / "integration.lock").open("a+b") as lock:
         try:
@@ -70,7 +108,7 @@ def sweep_expired_reviews(record, private: Path, *, state: dict | None = None) -
         except BlockingIOError:
             return 0
         expired = 0
-        for assignment in due(record.read_state()):
+        for assignment in due(_readonly_state(record)):
             try:
                 receipt = record.append("life", CONTROLLER, {"kind": "review-expired", "run": assignment},
                                         f"home-review-{assignment}-expired")
@@ -556,7 +594,7 @@ def close_pending_present_review(record, private: Path, state: dict, candidates:
 def queue_review(record, private: Path) -> None:
     from .daughter_policy import profile
     from .home import pending_contributions
-    state = record.read_state()
+    state = _readonly_state(record)
     probe, observe_state, scan_deferred, discover_pending = _queue_review_observers.get()
     if observe_state is not None:
         observe_state(state)
@@ -574,9 +612,9 @@ def queue_review(record, private: Path) -> None:
         return deferred_reviews(record, state, at, evidence_wait=evidence_wait)
 
     if sweep_expired_reviews(record, private, state=state):
-        state = record.read_state()
+        state = _readonly_state(record)
     if close_never_taken_reviews(record, state):
-        state = record.read_state()
+        state = _readonly_state(record)
     from .providers import help_backoff_changed, review_queue_changed
     from .home import write_private
     from .staffing import review_slots
@@ -607,7 +645,7 @@ def queue_review(record, private: Path) -> None:
                   else pending_contributions(private, skip_unreadable=backoff))
     if changed:
         if close_pending_present_review(record, private, state, candidates):
-            state = record.read_state()
+            state = _readonly_state(record)
             requests = state["life"]["requests"]
         deferred = scan(state)
     automatic = automatic_reviews(requests)
@@ -642,7 +680,7 @@ def queue_review(record, private: Path) -> None:
                 closing[run] = candidate
         if closing:
             expire_stale_reviews(record, private, list(closing.values()))
-            requests = record.read_state()["life"]["requests"]
+            requests = _readonly_state(record)["life"]["requests"]
     if opened(requests) >= limit:
         return
     already_present = 0
@@ -726,7 +764,7 @@ def queue_review(record, private: Path) -> None:
             continue
         if not keeping_up:
             return
-        state = record.read_state()
+        state = _readonly_state(record)
         requests = state["life"]["requests"]
         if opened(requests) >= limit:    # counted afresh: others may have written meanwhile
             return
@@ -787,7 +825,7 @@ def approved_remote(root: Path) -> str:
 
 def deliver(record, private: Path) -> dict | None:
     """A failed/lost push retries the same accepted SHA; never force or push HEAD."""
-    state = record.read_state()
+    state = _readonly_state(record)
     if not enabled(state):
         return None
     with (private / "integration.lock").open("a+b") as lock:
