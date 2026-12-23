@@ -299,7 +299,6 @@ class CoordinatorTimingTests(HouseCase):
             self.assertGreaterEqual(disc[key], 0.0)
         # Eligibility/decision delay (2 * 0.05s) stays in source_review, outside discovery.
         self.assertGreaterEqual(sr["total_seconds"] - disc["total_seconds"], 0.08)
-        self.assertLess(disc["total_seconds"], sr["total_seconds"])
         self.assertNotIn(run_id, text)
         self.assertNotIn("contribution.json", text)
 
@@ -316,8 +315,12 @@ class CoordinatorTimingTests(HouseCase):
             process=None, run="b" * 32, last_activity=0.0, sizes=(0, 0), pgid=0,
         )
 
+        sweep_intervals = []
+
         def slow_light_mailbox(*args, **kwargs):
+            start = real_time.time()
             real_time.sleep(0.12)
+            sweep_intervals.append((start, real_time.time()))
 
         def run_tick(at):
             self.clock.return_value = at
@@ -353,12 +356,28 @@ class CoordinatorTimingTests(HouseCase):
         light = report["phases"]["service_mailboxes.light"]
         disc = report["phases"]["source_review.discovery"]
         self.assertGreaterEqual(light["total_seconds"], 0.20)
-        # Discovery timing excludes the 2 * 0.12s = 0.24s mid-scan light mailbox sweeps.
-        self.assertLess(disc["total_seconds"], 0.15)
-        self.assertLess(disc["max_seconds"], 0.10)
-        # Private trace retains raw inclusive start/end/elapsed values.
+        self.assertEqual(2, disc["count"])
+        self.assertEqual(0, disc["failed"])
+        self.assertEqual(2, len(sweep_intervals))
+
+        # The private trace is inclusive. The published window deducts the
+        # enclosing light mailbox span from each discovery duration.
         trace_files = sorted(self.coordinator.private.glob("coordinator-phases-*.json"))
-        self.assertTrue(trace_files)
-        raw_trace = json.loads(trace_files[-1].read_text())
-        for sp in raw_trace["spans"]:
-            self.assertAlmostEqual(sp["elapsed"], sp["end"] - sp["start"], places=6)
+        self.assertEqual(2, len(trace_files))
+        adjusted = []
+        for trace_file, (start, end) in zip(trace_files, sweep_intervals):
+            spans = json.loads(trace_file.read_text())["spans"]
+            for span in spans:
+                self.assertAlmostEqual(span["elapsed"], span["end"] - span["start"], places=6)
+            [discovery] = [span for span in spans if span["phase"] == "source_review.discovery"]
+            [sweep] = [span for span in spans if span["phase"] == "service_mailboxes.light"]
+            self.assertLessEqual(discovery["wall_start"], sweep["wall_start"])
+            self.assertLessEqual(sweep["wall_start"], start)
+            self.assertLessEqual(end, sweep["wall_end"])
+            self.assertLessEqual(sweep["wall_end"], discovery["wall_end"])
+            adjusted.append(discovery["elapsed"] - sweep["elapsed"])
+
+        self.assertEqual(round(sum(adjusted), 6), disc["total_seconds"])
+        self.assertEqual(round(max(adjusted), 6), disc["max_seconds"])
+        for key in ("p50_seconds", "p95_seconds"):
+            self.assertGreaterEqual(disc[key], 0.0)
