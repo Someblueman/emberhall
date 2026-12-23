@@ -405,7 +405,7 @@ class GapDigestWakeBriefTests(test_mailbox.MailboxCase):
 
 
 class FinishedRunWakeBriefTests(test_mailbox.MailboxCase):
-    def exercise_decision(self, outcome):
+    def exercise_decision(self, outcome, finding=None):
         self.enterContext(patch("house.life.return_eligible", return_value=True))
         self.enterContext(patch("house.source_delivery.enabled", return_value=True))
         self.arrive()
@@ -425,6 +425,14 @@ class FinishedRunWakeBriefTests(test_mailbox.MailboxCase):
             "workspace": "residents/reviewer", "policy_revision": "synthetic-test-policy",
             "mode": "review", "help_request": "review-request", "review_lease_seconds": 7200,
         })
+        self.record.append("life", CONTROLLER, {"kind": "run-launched", "run": "reviewer", "pgid": 3})
+        self.record.append("arrive", "reviewer-resident", {"name": "Reviewer"})
+        if finding is not None:
+            self.record.append("life", "reviewer-resident", {
+                "kind": "review-finding", "target": self.run, "reviewer_run": "reviewer",
+                "base": self.base, "contribution": "a" * 40, "paths": ["source.txt"],
+                "summary": finding,
+            })
         self.record.append("life", CONTROLLER, {
             "kind": "review-decided", "run": "reviewer", "reviewer": "reviewer-resident",
             "target": self.run, "outcome": outcome,
@@ -461,7 +469,10 @@ class FinishedRunWakeBriefTests(test_mailbox.MailboxCase):
         self.assertFalse(any(s["title"] == "Your latest finished run"
                              for s in baseline["brief"]["sections"]))
         row = candidate["brief"]["sections"][0]["rows"]
-        expected = {"id": finished_run, "label": outcome, "anchor": ended}
+        expected = {"id": finished_run, "label": outcome, "anchor": ended,
+                    "review_run": "reviewer", "reviewer": "reviewer-resident"}
+        if finding is not None:
+            expected["reason"] = finding if len(finding) <= 200 else finding[:197] + "..."
         if outcome == "rejected":
             expected["repair_task"] = "repair-fixture"
         self.assertEqual(row, [expected])
@@ -481,12 +492,24 @@ class FinishedRunWakeBriefTests(test_mailbox.MailboxCase):
             print("Rejected trial bytes, old brief / page / review / repair / new brief:",
                   *(response_bytes(item) for item in
                     (baseline, page, full_review, full_repair, candidate)))
+        return row
 
     def test_rejected_run_links_repair(self):
         self.exercise_decision("rejected")
 
     def test_approved_run(self):
         self.exercise_decision("approved")
+
+    def test_rejected_run_shows_finding_reason(self):
+        self.exercise_decision(
+            "rejected", finding="Bounded inspection could not verify the source diff.")
+
+    def test_long_finding_reason_is_trimmed(self):
+        long_finding = "x" * 600
+        row = self.exercise_decision("rejected", finding=long_finding)
+        reason = row[0]["reason"]
+        self.assertTrue(reason.endswith("..."))
+        self.assertLessEqual(len(reason), 200)
 
 
 if __name__ == "__main__":

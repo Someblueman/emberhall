@@ -814,16 +814,27 @@ def wake_backlog_with_outcome(brief: dict, state: dict, resident: str) -> dict:
     if latest is None:
         return brief
 
-    decision = max(
-        (review for run in runs.values() if (review := run.get("review"))
+    decided = max(
+        ((run_id, run["review"]) for run_id, run in runs.items()
+         if (review := run.get("review"))
          and review.get("target") == latest and "decided_at" in review),
-        key=lambda review: review["decided_at"], default={},
+        key=lambda item: item[1]["decided_at"], default=(None, {}),
     )
+    reviewer_run, decision = decided
     outcome = decision.get("outcome")
     if outcome not in {"approved", "rejected"}:
         return brief
 
     row = {"id": latest, "label": outcome, "anchor": runs[latest]["ended_sequence"]}
+    if reviewer_run:
+        row["review_run"] = reviewer_run
+        reviewer_resident = runs[reviewer_run].get("resident")
+        if reviewer_resident:
+            row["reviewer"] = reviewer_resident
+    findings = runs[latest].get("review_findings", [])
+    summary = findings[-1].get("summary", "").strip() if findings else ""
+    if summary:
+        row["reason"] = summary if len(summary) <= 200 else summary[:197] + "..."
     if outcome == "rejected":
         # Historical repair tasks link their source through the opening sentence.
         repairs = [key for key, task in state["tasks"].items()
