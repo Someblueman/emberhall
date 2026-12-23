@@ -355,8 +355,10 @@ def parse(argv: list[str], repo: Path, workspace: Path, resident: str):
             raise ValueError("read --kind cannot be combined with --tail or --full")
         if args.skip_bookkeeping and args.kinds:
             raise ValueError("read --skip-bookkeeping cannot be combined with --kind")
-        if args.skip_bookkeeping and (args.tail or args.full is not None):
-            raise ValueError("read --skip-bookkeeping cannot be combined with --tail or --full")
+        if args.skip_bookkeeping and args.full is not None:
+            raise ValueError("read --skip-bookkeeping cannot be combined with --full")
+        if args.skip_bookkeeping and args.tail and args.after is not None:
+            raise ValueError("read --tail excludes --after")
     if args.command == "digest" and skip_bookkeeping:
         # digest has no --kind/--tail/--full modes of its own; the flag only filters.
         pass
@@ -498,6 +500,36 @@ def read_skip_bookkeeping(record: Record, args) -> dict:
     limit = args.limit
     if limit is None:
         limit = 100 if args.slim else 50
+    if getattr(args, "tail", False):
+        if getattr(args, "after", None) is not None:
+            raise ValueError("read --tail excludes --after")
+        # Filtered tail: newest window with pure watch-keeper run chatter
+        # omitted; recorded failures are never skipped.
+        page, head = record.read_page(args.actor, after=None, limit=limit, tail=True)
+        after = page["through"] - len(page["events"])
+        events = []
+        for event in page["events"]:
+            bookkeeping, label = wake_event_label(event)
+            if not bookkeeping:
+                events.append(event)
+            elif label:
+                events.append(event | {"data": {"text": label}} if args.slim else event)
+        skipped = len(page["events"]) - len(events)
+        through, latest = page["through"], page["latest"]
+        result = {"through": through, "latest": latest, "has_more": False,
+                  "events": events}
+        if not args.slim:
+            result["skipped"] = skipped
+            result["filtered"] = True
+            return result
+        compact = slim_lines({"events": events, "through": through,
+                              "latest": latest, "has_more": False})
+        compact["cursor"].update(gaps=[], has_more=False, skipped=skipped,
+                                 filtered=True,
+                                 original_event_count=len(events) + skipped)
+        compact["note"] += " A filtered page omits bookkeeping."
+        return compact | {"source": {"journal_head": head, "after": after},
+                          "next": None}
     page, head = record.read_page(args.actor, after=args.after, limit=limit)
     after = page["through"] - len(page["events"])
     latest = page["latest"]
@@ -707,13 +739,37 @@ def _provisional_inspection(response: dict) -> bool:
             and result.get("retryable") is True and result.get("status") in ("queue-wait", "timeout"))
 
 
+def wake_event_label(event: dict) -> tuple[bool, str | None]:
+    """Classify wake bookkeeping and expose only fixed labels for failures."""
+    from .digest import _is_recorded_failure, _parse_telemetry
+    from .wake_backlog import _background
+
+    op, actor = event["op"], event["actor"]
+    data = event.get("data") or {}
+    telemetry = _parse_telemetry(event)
+    integration = op == "say" and str(data.get("text", "")).startswith(INTEGRATION_NOTICE_KIND + " ")
+    if not (integration or _background(op, actor, data)):
+        return False, None
+    if integration:
+        report = telemetry[1] if telemetry else {}
+        exit_code = report.get("test_exit")
+        failed = (report.get("status") in ("conflict", "rejected", "tests-failed", "failed", "error")
+                  or type(exit_code) is int and exit_code != 0)
+        return True, "integration recorded failure" if failed else None
+    if not _is_recorded_failure(event, telemetry=telemetry):
+        return True, None
+    if op == "life":
+        return True, "kind=run-finish | recorded failure"
+    return True, "controller telemetry recorded failure"
+
+
 def attach_gap_digest(brief: dict, record, resident: str) -> dict:
     """Add the whole-gap journal digest to a wake backlog brief.
 
     Best-effort: when the gap cannot be paged within the stated bounds the
     brief stays usable and the caller keeps the read-paging fallback.
     """
-    from .wake_backlog import GAP_MAX_EVENTS, gap_digest
+    from .wake_backlog import GAP_MAX_EVENTS, _gap_digest_plan, _gap_parts
 
     try:
         cursor, head = brief["cursor"], brief["head_sequence"]
@@ -725,7 +781,21 @@ def attach_gap_digest(brief: dict, record, resident: str) -> dict:
             after = page["through"]
             if not page["has_more"]:
                 break
-        brief["gap_digest"] = gap_digest(events, cursor, head)
+        base, tables, significant = _gap_parts(events, cursor, head)
+        rows = {row["sequence"]: row for row in significant}
+        for event in events:
+            sequence = event["sequence"]
+            if not cursor < sequence <= head:
+                continue
+            bookkeeping, label = wake_event_label(event)
+            if bookkeeping:
+                rows.pop(sequence, None)
+                if label:
+                    rows[sequence] = {"sequence": sequence, "op": event["op"],
+                                      "actor": event["actor"], "text": label}
+        plan = _gap_digest_plan(base, tables, [rows[seq] for seq in sorted(rows)])
+        if plan["named"] >= 0:
+            brief["gap_digest"] = plan["digest"]
     except (ValueError, KeyError, TypeError):
         pass
     return brief
@@ -1281,26 +1351,45 @@ def wake_brief_calls(resident: str, cursor: int, *, tail: bool = False) -> list:
     return [
         {"label": "brief", "argv": ["status", "--wake-backlog", str(cursor), "--as", resident]},
         {"label": "page", "argv": [
-            "read", "--slim", "--tail", "--limit", "40" if tail else "100", "--as", resident,
+            "read", "--slim", "--tail", "--limit", "40" if tail else "100",
+            "--skip-bookkeeping", "--as", resident,
         ]},
     ]
 
 
+def _preview_sequence(line: str) -> int | None:
+    """Leading journal sequence of one slim preview line, if it parses."""
+    head = line.split(" | ", 1)[0].strip()
+    return int(head) if head.isdigit() else None
+
+
 def wake_head_preview(page: dict, cursor: int, key: str) -> dict:
-    """Keep a contiguous suffix of unread lines within the printed JSON budget."""
+    """Keep a suffix of unread filtered lines within the printed JSON budget.
+
+    The page is a filtered tail (pure watch-keeper run chatter omitted,
+    recorded failures kept), so its lines are sparse: kept lines are those
+    whose sequence is past the saved cursor, trimmed from the oldest end
+    until the printed JSON fits. The source anchor precedes the oldest
+    printed line. The cursor keeps the fetched head separate from the last
+    sequence printed.
+    """
     through = page["cursor"]["through"]
-    unread_count = max(0, through - cursor)
-    lines = page["lines"][-unread_count:] if unread_count else []
+    lines = [line for line in page["lines"]
+             if (_preview_sequence(line) or 0) > cursor]
     while True:
         count = len(lines)
-        after = through - count
+        first = _preview_sequence(lines[0]) if lines else None
+        # Coverage is honest about the printed span: before the oldest
+        # printed line (or the fetched head when nothing prints), so a
+        # filtered tail that hides earlier events still offers catch-up.
+        span_after = first - 1 if first is not None else through
         preview = page | {
             "cursor": page["cursor"] | {
                 "event_count": count,
-                "first_sequence": after + 1 if count else None,
-                "last_sequence": through if count else None,
+                "first_sequence": first,
+                "last_sequence": _preview_sequence(lines[-1]) if count else None,
             },
-            "source": page["source"] | {"after": after},
+            "source": page["source"] | {"after": span_after},
             "lines": lines,
         }
         # A single-key wrapper uses the same indentation and escaping as client_main.
@@ -1312,15 +1401,28 @@ def wake_head_preview(page: dict, cursor: int, key: str) -> dict:
 
 
 def merge_wake_brief(resident: str, cursor: int, brief: dict, page: dict, *, tail: bool = False) -> dict:
-    """Combine the queue and head preview without advancing the saved cursor."""
+    """Combine the queue and head preview without advancing the saved cursor.
+
+    Events printed in the preview are removed from the digest's named rows
+    (they move to its omitted count) so one wake prints each unread event
+    once. The exact-read pointer is built from the pre-dedup rows, so it
+    stays valid even when every named event is printed. Catch-up offers a
+    contiguous read from the saved cursor.
+    """
     key = "latest_page" if tail else "first_page"
     preview = wake_head_preview(page, cursor, key)
     read_from_cursor = f"read --as {resident} --after {cursor} --limit 50 --slim"
     digest = brief.get("gap_digest", {})
     significant = digest.get("significant", [])
     sequences = [str(row["sequence"]) for row in significant[:MAX_EXACT_EVENTS]]
+    printed = {seq for line in preview["lines"] if (seq := _preview_sequence(line)) is not None}
+    kept = [row for row in significant if row["sequence"] not in printed]
+    significant_count = len(significant) + digest.get("omitted", 0)
+    if digest:
+        brief = brief | {"gap_digest": digest | {"significant": kept,
+                                                  "omitted": significant_count - len(kept)}}
     summary = {
-        "significant_count": len(significant) + digest.get("omitted", 0),
+        "significant_count": significant_count,
         "read_exact": (
             shlex.join(["read", "--as", resident] +
                        [arg for seq in sequences for arg in ("--full", seq)])
@@ -1337,7 +1439,7 @@ def merge_wake_brief(resident: str, cursor: int, brief: dict, page: dict, *, tai
     if tail:
         return summary | {"read_from_saved_cursor": read_from_cursor}
     return summary | {
-        "next_page": read_from_cursor if preview["source"]["after"] > cursor else None,
+        "next_page": read_from_cursor if len(preview["lines"]) < preview["cursor"]["through"] - cursor else None,
     }
 
 
@@ -1444,7 +1546,7 @@ def client_main(workspace: Path, resident: str, argv: list[str]) -> int:
                 print(f"Use --kind say:{ASSIGNMENT_PREFIX.rstrip()} or --kind say:{WAIT_PREFIX.rstrip()} for controller observations.")
                 print(f"Filtered pages scan up to {READ_SCAN_LIMIT} events and return up to --limit matches.")
                 print("Continue from through, even after an empty page. --kind excludes --tail and --full.")
-                print("Use --skip-bookkeeping to drop pure watch-keeper run chatter (never a failure); it excludes --kind, --tail and --full.")
+                print("Use --skip-bookkeeping to drop pure watch-keeper run chatter (never a failure); it excludes --kind, --full, and --tail with --after.")
             if argv[0] == "digest":
                 print("Use --skip-bookkeeping to drop pure watch-keeper run chatter (never a failure).")
             if argv[0] == "wait":

@@ -1,10 +1,15 @@
 """Exercise ordered batches through the fixed client and a disposable coordinator."""
 import errno
 import json
+import re
+import shlex
 import time
+import uuid
 from unittest.mock import patch
 
 from house import mailbox, mailbox_jobs, work_metrics
+from house.home_work import client, room
+from house.life import CONTROLLER
 from scripts.mailbox_single_trip_baseline import Trial
 from tests.test_mailbox import MailboxCase
 
@@ -316,7 +321,8 @@ class WakeBriefBatchTests(MailboxCase):
         before = set(self.responses.glob("*.json"))
 
         brief = self.call("status", "--wake-backlog", str(cursor), "--as", self.resident)
-        page = self.call("read", "--tail", "--slim", "--limit", "40", "--as", self.resident)
+        page = self.call("read", "--tail", "--slim", "--limit", "40",
+                         "--skip-bookkeeping", "--as", self.resident)
         after_separate = set(self.responses.glob("*.json"))
         plain = self.call("wake-brief", "--after", str(cursor), "--as", self.resident)
         self.assertEqual(plain["first_page"]["cursor"]["first_sequence"], cursor + 1)
@@ -327,7 +333,12 @@ class WakeBriefBatchTests(MailboxCase):
         self.assertEqual(len(after_separate - before), 2)
         self.assertEqual(len(after_plain - after_separate), 1)
         self.assertEqual(len(after_batch - after_plain), 1)
-        self.assertEqual(result["brief"], brief)
+        # The batch brief dedups rows printed in the preview; queue sections
+        # and the named total stay identical to the standalone brief.
+        self.assertEqual(result["brief"]["sections"], brief["sections"])
+        standalone = brief["gap_digest"]
+        self.assertEqual(result["significant_count"],
+                         len(standalone["significant"]) + standalone["omitted"])
         self.assertIn("ready-work", {row["id"] for section in brief["sections"] for row in section["rows"]})
         self.assertEqual(result["latest_page"], page)
         self.assertEqual(result["after"], cursor)
@@ -345,6 +356,130 @@ class WakeBriefBatchTests(MailboxCase):
             "wake-brief", "--as", self.resident, "--request", "Bad Alias!",
             "--after", "0"), success=False)
         self.assertIn("lowercase request alias", errors)
+
+    def test_filtered_tail_rejects_explicit_after(self):
+        errors = self.collect(self.start(
+            "read", "--as", self.resident, "--tail", "--limit", "40",
+            "--skip-bookkeeping", "--after", "0", "--slim"), success=False)
+        self.assertIn("read --tail excludes --after", errors)
+
+
+def _line_sequences(lines):
+    return [int(match.group(1)) for line in lines
+            if (match := re.match(r"(\d+) \|", line))]
+
+
+class WakeBriefDedupTests(MailboxCase):
+    def test_staged_wake_deduplicates_and_preserves_failures(self):
+        cursor = self.arrive()["sequence"]
+        actor = ("--as", self.resident)
+        self.call("sleep", *actor, "--through", str(cursor), "--note", "Away.")
+        skip_seqs, fail_seqs = [], []
+        self.record.append("life", CONTROLLER, {
+            "kind": "budget", "agent": "codex", "until": time.time() + 3600,
+            "reason": "PRIVATE_BUDGET",
+        })
+        skip_seqs.append(self.record.read_state()["sequence"])
+        for text in [
+            'house-mailbox-time-v1 {"run":"ok-run"}',
+            'house-home-result-v1 {"run":"ok-run","outcome":"success","exit_code":0}',
+            'house-assignment-v1 {"run":"ok-run"}',
+        ]:
+            self.record.append("say", "watch-keeper", {"text": text})
+            skip_seqs.append(self.record.read_state()["sequence"])
+        self.record.append("say", "alice", {
+            "text": 'house-integration-v1 {"status":"integrated","private":"PRIVATE_SUCCESS"}',
+        })
+        skip_seqs.append(self.record.read_state()["sequence"])
+        for text in [
+            'house-home-result-v1 {"run":"bad-run","outcome":"failed","exit_code":1}',
+            'house-integration-v1 {"run":"bad-run","status":"rejected","test_exit":1,"private":"PRIVATE_FAILURE"}',
+        ]:
+            self.record.append("say", "watch-keeper", {"text": text})
+            fail_seqs.append(self.record.read_state()["sequence"])
+        self.record.append("say", "alice", {"text": "Heads up: failure above."})
+        self.record.append("say", self.resident, {"text": "Back at the hearth."})
+        self.call("wake", *actor, "--request", "dedup-wake")
+        before = set(self.responses.glob("*.json"))
+        result = self.call("wake-brief", *actor, "--after", str(cursor))
+        self.assertEqual(len(set(self.responses.glob("*.json")) - before), 1)
+        self.assertNotIn("PRIVATE_", json.dumps(result))
+        self.assertIn("integration recorded failure", json.dumps(result))
+        preview_seqs = _line_sequences(result["first_page"]["lines"])
+        gap = set(range(cursor + 1, result["head_sequence"] + 1))
+        self.assertTrue(set(skip_seqs).isdisjoint(preview_seqs))
+        self.assertTrue(set(fail_seqs) <= set(preview_seqs))
+        self.assertEqual(gap - set(preview_seqs), set(skip_seqs))
+        deduped = result["brief"]["gap_digest"]
+        self.assertEqual(set(preview_seqs) & {row["sequence"] for row in deduped["significant"]}, set())
+        self.assertGreater(deduped["omitted"], 0)
+        exact = shlex.split(result["read_exact"])
+        self.assertIn("--full", exact)
+        full = self.call(*exact)
+        full_seqs = [event["sequence"] for event in full["events"]]
+        self.assertTrue(set(fail_seqs) <= set(full_seqs))
+        print(f"Staged dedup: preview {len(preview_seqs)} lines, "
+              f"duplicates 0, exact {len(full_seqs)} events")
+
+    def test_covered_tail_offers_contiguous_catch_up(self):
+        saved = self.arrive()["sequence"]
+        actor = ("--as", self.resident)
+        self.call("sleep", *actor, "--through", str(saved), "--note", "Away.")
+        cursor = self.record.read_state()["sequence"]
+        self.record.append("say", "watch-keeper",
+                           {"text": 'house-mailbox-time-v1 {"run":"ok-run"}'})
+        fail_seq = cursor + 2
+        self.record.append("say", "watch-keeper",
+                           {"text": 'house-home-result-v1 {"run":"bad-run","outcome":"failed","exit_code":1}'})
+        self.record.append("say", "alice", {"text": "After the failure."})
+        self.call("wake", *actor, "--request", "covered-wake")
+        raw_tail, _ = self.record.read_page(self.resident, after=None, limit=100, tail=True)
+        self.assertIn(cursor, {event["sequence"] for event in raw_tail["events"]})
+        self.assertEqual(raw_tail["through"], self.record.read_state()["sequence"])
+        result = self.call("wake-brief", *actor, "--after", str(cursor))
+        preview_seqs = _line_sequences(result["first_page"]["lines"])
+        self.assertIn(fail_seq, preview_seqs)
+        self.assertNotIn(cursor + 1, preview_seqs)
+        self.assertGreater(result["first_page"]["source"]["after"], cursor)
+        self.assertEqual(result["next_page"],
+                         f"read --as {self.resident} --after {cursor} --limit 50 --slim")
+        resumed = self.call(*shlex.split(result["next_page"]))
+        resumed_seqs = _line_sequences(resumed["lines"])
+        self.assertIn(fail_seq, resumed_seqs)
+        self.assertEqual(resumed_seqs, sorted(resumed_seqs))
+        self.assertEqual(resumed["cursor"]["through"], result["head_sequence"])
+        self.assertEqual(self.record.read()[0]["residents"][self.resident]["cursor"], saved)
+
+    def test_failed_run_finish_survives_filtering(self):
+        self.enterContext(patch("house.life.return_eligible", return_value=True))
+        self.enterContext(patch("house.source_delivery.enabled", return_value=True))
+        cursor = self.arrive()["sequence"]
+        actor = ("--as", self.resident)
+        self.call("sleep", *actor, "--through", str(cursor), "--note", "Away.")
+        self.record.append("say", "alice", {"text": "Pre-failure note."})
+        self.record.append("life", "watch-keeper", {
+            "kind": "run-finish", "run": self.run, "outcome": "failed",
+            "exit_code": 1, "usage": {}, "elapsed_seconds": 1,
+        })
+        finish_seq = self.record.read_state()["sequence"]
+        self.run = uuid.uuid4().hex
+        self.record.append("life", CONTROLLER, {
+            "kind": "run-start", "run": self.run, "resident": self.resident,
+            "agent": "codex", "model": "gpt-6.1-sol", "source_head": self.base,
+            "workspace": "residents/" + self.run, "policy_revision": "synthetic-test-policy",
+            "mode": "work",
+        })
+        self.record.append("life", CONTROLLER, {"kind": "run-launched", "run": self.run, "pgid": 2})
+        self.workspace = room(self.record, self.private, self.run, self.base)
+        self.client = client(self.record, self.workspace, self.resident, self.runtime)
+        self.record.append("wake", self.resident, {})
+        self.record.append("say", "alice", {"text": "Failure noted."})
+        result = self.call("wake-brief", *actor, "--after", str(cursor))
+        preview_seqs = _line_sequences(result["first_page"]["lines"])
+        self.assertIn(finish_seq, preview_seqs)
+        self.assertIn(str(finish_seq), shlex.split(result["read_exact"] or ""))
+        full = self.call(*shlex.split(result["read_exact"]))
+        self.assertIn(finish_seq, [event["sequence"] for event in full["events"]])
 
 
 def brief_payload(gap, cursor=121391):
@@ -395,7 +530,8 @@ class MergeWakeBriefTests(MailboxCase):
         self.assertEqual(calls[0]["argv"],
                          ["status", "--wake-backlog", "121391", "--as", self.resident])
         self.assertEqual(calls[1]["argv"],
-                         ["read", "--slim", "--tail", "--limit", "100", "--as", self.resident])
+                         ["read", "--slim", "--tail", "--limit", "100",
+                          "--skip-bookkeeping", "--as", self.resident])
         self.assertIn("status", mailbox.BATCH_COMMANDS)
 
 

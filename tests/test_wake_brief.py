@@ -334,6 +334,37 @@ class MainTests(unittest.TestCase):
 
 
 class GapDigestWakeBriefTests(test_mailbox.MailboxCase):
+    def test_crowded_digest_counts_151_significant_events(self):
+        events = [ev(seq, text="message " + "x" * 80) for seq in range(1, 151)]
+        events += [
+            ev(151, "life", "watch-keeper", kind="budget", note="PRIVATE_BUDGET"),
+            ev(152, text='house-integration-v1 {"status":"integrated","private":"PRIVATE_SUCCESS"}'),
+            ev(153, "life", "watch-keeper", kind="run-finish", outcome="failed",
+               note="PRIVATE_FAILURE"),
+        ]
+
+        class StagedReader:
+            def read_page(self, resident, *, after, limit):
+                return {"events": events, "through": 153, "has_more": False}, "head"
+
+        result = mailbox.attach_gap_digest({"cursor": 0, "head_sequence": 153, "gap": 153},
+                                           StagedReader(), self.resident)
+        digest = result["gap_digest"]
+        self.assertEqual(digest["total"], 153)
+        self.assertEqual(len(digest["significant"]) + digest["omitted"], 151)
+        self.assertGreater(digest["omitted"], 0)
+        self.assertLessEqual(len(json.dumps(digest, indent=2).encode()), 8192)
+        self.assertEqual(digest["significant"][-1]["sequence"], 153)
+        self.assertNotIn("PRIVATE_", json.dumps(digest))
+        preview = {
+            "cursor": {"through": 153}, "source": {"after": 152},
+            "lines": ["153 | life | watch-keeper | kind=run-finish | recorded failure"],
+        }
+        merged = mailbox.merge_wake_brief(self.resident, 0, result, preview)
+        self.assertEqual(merged["significant_count"], 151)
+        self.assertNotIn(153, {row["sequence"] for row in
+                               merged["brief"]["gap_digest"]["significant"]})
+
     def test_full_gap_digest_in_one_wake_brief(self):
         self.arrive()
         cursor = self.record.read_state()["sequence"]
@@ -355,7 +386,16 @@ class GapDigestWakeBriefTests(test_mailbox.MailboxCase):
         self.assertEqual(digest["total"], head - cursor)
         self.assertLessEqual(size, 8192)
         self.assertEqual(sum(entry["count"] for entry in digest["counts"]), digest["total"])
-        self.assertIn("Back at the hearth.", {item["text"] for item in digest["significant"]})
+        # The named row is printed once in the preview and deduped from the
+        # digest; the exact pointer still opens it.
+        self.assertTrue(any("Back at the hearth." in line
+                            for line in result["first_page"]["lines"]))
+        self.assertEqual(set(), {item["sequence"] for item in digest["significant"]}
+                         & {int(line.split(" | ")[0]) for line in result["first_page"]["lines"]})
+        standalone = self.call("status", "--wake-backlog", str(cursor), "--as", self.resident)
+        pool = standalone["gap_digest"]
+        self.assertEqual(result["significant_count"],
+                         len(pool["significant"]) + pool["omitted"])
         # The older page path still stands for anything beyond the digest.
         self.assertEqual(result["next_page"],
                          f"read --as {self.resident} --after {cursor} --limit 50 --slim")

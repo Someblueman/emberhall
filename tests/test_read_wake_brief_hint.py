@@ -53,14 +53,18 @@ class WakeBriefHintTests(MailboxCase):
 
         def baseline():
             return (self.call("status", "--wake-backlog", str(cursor), *actor),
-                    self.call(*read, "--tail", "--limit", "100"))
+                    self.call(*read, "--tail", "--limit", "100", "--skip-bookkeeping"))
 
         brief, page = exchanges(baseline, 2)
         answer = exchanges(lambda: self.call(*hint[1:]), 1)
-        self.assertEqual(answer["brief"], brief)
+        self.assertEqual(answer["brief"]["sections"], brief["sections"])
+        pool = brief["gap_digest"]
+        self.assertEqual(answer["significant_count"],
+                         len(pool["significant"]) + pool["omitted"])
         self.assertEqual(answer["first_page"], page)
         self.assertEqual(answer["first_page"]["source"]["after"], brief["head_sequence"] - 100)
-        self.assertEqual(answer["next_page"], f"read --as {self.resident} --after {cursor} --limit 50 --slim")
+        self.assertEqual(answer["next_page"],
+                         f"read --as {self.resident} --after {cursor} --limit 50 --slim")
         self.assertEqual(answer["unread"], brief["head_sequence"] - cursor)
         self.assertTrue(any(section["title"].startswith("Ready")
                             for section in brief["sections"]))
@@ -97,7 +101,8 @@ class WakeBriefHintTests(MailboxCase):
         self.assertEqual(preview["cursor"]["through"], cursor + 495)
         self.assertEqual(preview["source"]["after"] + 1, preview["cursor"]["first_sequence"])
         self.assertEqual(preview["cursor"]["event_count"], len(preview["lines"]))
-        self.assertEqual(answer["next_page"], f"read --as {self.resident} --after {cursor} --limit 50 --slim")
+        self.assertEqual(answer["next_page"],
+                         f"read --as {self.resident} --after {cursor} --limit 50 --slim")
         resumed = self.call(*shlex.split(answer["next_page"]))
         self.assertEqual(resumed["lines"], forward["lines"][:50])
         self.assertEqual(resumed["source"]["after"], cursor)
