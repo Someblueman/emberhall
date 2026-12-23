@@ -11,12 +11,13 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import sys
 import time
 import uuid
 
-from .__main__ import parser, read_state_head, run as dispatch, validate_status_options, wait_digest
+from .__main__ import MAX_EXACT_EVENTS, parser, read_state_head, run as dispatch, validate_status_options, wait_digest
 from .record import REF, Record
 from .resident_actions import ACTIONS
 from .files import workspace_location
@@ -267,7 +268,7 @@ def lookup_receipt(private: Path, run: str, request: str) -> dict:
 READ_ARGUMENT_USAGE = (
     "usage: read --as ACTOR [--after AFTER] [--limit LIMIT] [--tail]\n"
     "       [--slim | --full SEQ] [--kind OP[:KIND]] [--raw] [--skip-bookkeeping]\n"
-    "read --full SEQ replaces --after, --limit and --tail."
+    "read --full SEQ replaces --after, --limit and --tail. Repeat --full for multiple sequences."
 )
 
 
@@ -594,6 +595,7 @@ def digest_skip_bookkeeping(record: Record, args) -> dict:
         summary["next"] = (f"digest --as {args.actor} --after {page['through']} --limit {limit} --brief --skip-bookkeeping"
                            if page["has_more"] else None)
         summary["read_exact"] = f"read --as {args.actor} --full SEQUENCE"
+        summary["read_exact_note"] = "Repeat --full for multiple sequences."
         return summary
     return summary | {
         "next": f"read --as {args.actor} --after {page['through']} --limit {limit} --skip-bookkeeping",
@@ -1314,7 +1316,16 @@ def merge_wake_brief(resident: str, cursor: int, brief: dict, page: dict, *, tai
     key = "latest_page" if tail else "first_page"
     preview = wake_head_preview(page, cursor, key)
     read_from_cursor = f"read --as {resident} --after {cursor} --limit 50 --slim"
+    digest = brief.get("gap_digest", {})
+    significant = digest.get("significant", [])
+    sequences = [str(row["sequence"]) for row in significant[:MAX_EXACT_EVENTS]]
     summary = {
+        "significant_count": len(significant) + digest.get("omitted", 0),
+        "read_exact": (
+            shlex.join(["read", "--as", resident] +
+                       [arg for seq in sequences for arg in ("--full", seq)])
+            if sequences else None
+        ),
         "after": cursor,
         "head_sequence": brief["head_sequence"],
         "unread": brief["gap"],
@@ -1343,12 +1354,13 @@ def wake_brief(workspace: Path, resident: str, argv: list[str]) -> dict:
     if args.after < 0:
         raise ValueError("wake-brief cursor must be a non-negative journal sequence")
     alias = args.request if args.request is not None else uuid.uuid4().hex
-    request = {"version": 2, "id": fingerprint(["batch", alias]),
-               "calls": wake_brief_calls(resident, args.after, tail=args.tail)}
+    calls = wake_brief_calls(resident, args.after, tail=args.tail)
+    calls.append({"label": "counts", "argv": ["status", "--now", "--counts", "--as", resident]})
+    request = {"version": 2, "id": fingerprint(["batch", alias]), "calls": calls}
     batch_calls(request, workspace, workspace, resident)
     reply = exchange(workspace, request, fingerprint(request), 120, raw=True)
     result = reply["result"]
-    if result["results_omitted"] or len(result["slots"]) != 2:
+    if result["results_omitted"] or len(result["slots"]) != len(calls):
         raise ValueError("wake-brief response exceeded the single-exchange bound; page with read")
     by_label = {}
     for slot in result["slots"]:
@@ -1356,7 +1368,10 @@ def wake_brief(workspace: Path, resident: str, argv: list[str]) -> dict:
             by_label[slot["label"]] = slot["response"]["result"]
         except (KeyError, TypeError):
             raise ValueError("wake-brief got an incomplete batch reply") from None
-    return merge_wake_brief(resident, args.after, by_label["brief"], by_label["page"], tail=args.tail)
+    counts = by_label["counts"]
+    return merge_wake_brief(
+        resident, args.after, by_label["brief"], by_label["page"], tail=args.tail,
+    ) | {"counts": counts["counts"], "counts_sequence": counts["sequence"]}
 
 
 def submit_batch(workspace: Path, resident: str, argv: list[str]) -> dict:

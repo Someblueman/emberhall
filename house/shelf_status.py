@@ -274,6 +274,6 @@ def shelf_page(state: dict, head: str, *, limit: int = 10, after: str | None = N
             "covered_work_blocks_explorer_demand evaluates demand at as_of before staffing "
             "and provider selection.",
             "prior_findings lists up to six recent released rounds with truncated reasons; "
-            "use read --full SEQ to recover full context.",
+            "use read --full SEQ to recover full context. Repeat --full for multiple sequences.",
         ],
     }

@@ -737,7 +737,7 @@ def slim_lines(payload: Any, *, skip_bookkeeping: bool = False) -> dict[str, Any
     return {
         "cursor": cursor,
         "lines": lines,
-        "note": ("Compact lines omit fields and may clip text. Use read --full SEQ for the exact event. "
+        "note": ("Compact lines omit fields and may clip text. Use read --full SEQ for an exact event. Repeat --full for multiple sequences. "
                  "Reading does not move your saved cursor."),
     }
 
