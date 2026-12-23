@@ -448,6 +448,25 @@ class Record:
             return copy.deepcopy(events[sequence - 1])
         return self._read_verified_events_slice(commits, sequence - 1, sequence)[0]
 
+    def read_last_event(self, predicate, *, chunk: int = 256) -> dict | None:
+        """Return the most recent verified event matching a predicate, without copying the journal.
+
+        The verified chain is walked backwards in bounded chunks, so a caller that
+        needs the last matching event pays for the tail of the journal rather than
+        for all of it. Returns None when nothing matches.
+        """
+        require(callable(predicate), "invalid event predicate")
+        require(type(chunk) is int and 0 < chunk <= 4096, "invalid event chunk")
+        _, commits, _ = self._verified_state()
+        stop = len(commits)
+        while stop > 0:
+            start = max(0, stop - chunk)
+            for event in reversed(self._read_verified_events_slice(commits, start, stop)):
+                if predicate(event):
+                    return copy.deepcopy(event)
+            stop = start
+        return None
+
     def read_events_slice(self, start: int, end: int | None = None) -> tuple[dict, list[dict], str]:
         """Return isolated state, Python-style events[start:end], and their verified head.
 
