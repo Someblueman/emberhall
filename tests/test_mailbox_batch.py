@@ -10,6 +10,16 @@ from tests.test_mailbox import MailboxCase
 
 
 class MailboxBatchTests(MailboxCase):
+    def test_wake_brief_prints_flat_records_without_changing_json(self):
+        payload = {
+            "brief": {"sections": [{"title": "Ready", "rows": [{"id": "é", "anchor": 42}]}]},
+            "first_page": {"lines": ["one", "two\nthree"]},
+        }
+        printed = mailbox.format_wake_brief(payload)
+        self.assertEqual(json.loads(printed), payload)
+        self.assertIn('{"id": "\\u00e9", "anchor": 42}', [line.strip() for line in printed.splitlines()])
+        self.assertLess(len(printed.splitlines()), len(json.dumps(payload, indent=2).splitlines()))
+
     def setUp(self):
         super().setUp()
         self.trial = Trial(self)
