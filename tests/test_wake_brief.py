@@ -370,9 +370,15 @@ class GapDigestWakeBriefTests(test_mailbox.MailboxCase):
         cursor = self.record.read_state()["sequence"]
         self.call("sleep", "--as", self.resident, "--through", str(cursor),
                   "--note", "Away for the backlog.")
-        for number in range(540):
-            self.record.append("say", "watch-keeper",
-                               {"text": f"house-mailbox-time-v1: entry {number}"})
+        for number in range(766):
+            if number % 2:
+                self.record.append("say", "watch-keeper",
+                                   {"text": 'house-mailbox-time-v1 {"seconds": 1}'})
+            else:
+                self.record.append("say", "alice", {"text": f"Backlog entry {number}."})
+        self.record.append("say", "watch-keeper",
+                           {"text": 'house-home-result-v1 {"outcome": "failed"}'})
+        failure = self.record.read_state()["sequence"]
         self.record.append("say", "alice", {"text": "Back at the hearth."})
         self.call("wake", "--as", self.resident, "--request", "digest-wake")
         head = self.record.read_state()["sequence"]
@@ -380,7 +386,8 @@ class GapDigestWakeBriefTests(test_mailbox.MailboxCase):
         result = self.call("wake-brief", "--as", self.resident, "--after", str(cursor))
         digest = result["brief"]["gap_digest"]
         size = len(json.dumps(digest, indent=2).encode("utf-8"))
-        print("Wake-brief digest bytes for a 541-event gap:", size)
+        print("Wake-brief digest bytes for a 770-event gap:", size)
+        self.assertEqual(head - cursor, 770)
         self.assertEqual((digest["from"], digest["to"], digest["head"]), (cursor + 1, head, head))
         self.assertTrue(digest["complete"])
         self.assertEqual(digest["total"], head - cursor)
@@ -396,12 +403,29 @@ class GapDigestWakeBriefTests(test_mailbox.MailboxCase):
         pool = standalone["gap_digest"]
         self.assertEqual(result["significant_count"],
                          len(pool["significant"]) + pool["omitted"])
-        # The older page path still stands for anything beyond the digest.
         self.assertEqual(result["next_page"],
-                         f"read --as {self.resident} --after {cursor} --limit 50 --slim")
-        forward = self.call("read", "--as", self.resident, "--after", str(cursor), "--limit", "200",
-                            "--slim")
-        self.assertTrue(forward["lines"][0].startswith(f"{cursor + 1} | "))
+                         f"read --as {self.resident} --after {cursor} --limit 500 --slim")
+        self.assertEqual(result["read_without_bookkeeping"],
+                         result["next_page"] + " --skip-bookkeeping")
+
+        def catch_up(command):
+            before = len(list(self.responses.glob("*.json")))
+            lines = []
+            while command:
+                page = self.call(*shlex.split(command))
+                lines.extend(page["lines"])
+                command = page["next"]
+            self.assertEqual(page["cursor"]["through"], head)
+            return len(list(self.responses.glob("*.json"))) - before, lines
+
+        baseline, complete = catch_up(result["next_page"].replace("--limit 500", "--limit 50"))
+        updated, lines = catch_up(result["next_page"])
+        filtered, significant = catch_up(result["read_without_bookkeeping"])
+        self.assertEqual((baseline, updated, filtered), (16, 2, 1))
+        self.assertEqual(lines, complete)
+        self.assertEqual(len(significant), len(complete) - 383)
+        self.assertTrue(any(line.startswith(f"{failure} |") for line in significant))
+        print(f"770-event catch-up pickups: before {baseline}, after {updated}, filtered {filtered}")
 
 
 class FinishedRunWakeBriefTests(test_mailbox.MailboxCase):

@@ -21,6 +21,13 @@ class WakeBriefHintTests(MailboxCase):
         self.assertEqual(hint[0], "./.house-client")
         self.assertEqual(hint[2:], [*actor, "--after", str(cursor)])
         self.assertIsNotNone(discovery["next"])
+        self.assertIn(mailbox.READ_LIMIT_HINT, discovery["note"])
+        self.assertIn(mailbox.READ_BOOKKEEPING_HINT, discovery["note"])
+        for extra in ([], ["--skip-bookkeeping"]):
+            digest = self.call("digest", *actor, "--brief", *extra)
+            self.assertIn("Repeat --full for multiple sequences.", digest["read_exact_note"])
+            self.assertIn(mailbox.READ_LIMIT_HINT, digest["read_exact_note"])
+            self.assertIn(mailbox.READ_BOOKKEEPING_HINT, digest["read_exact_note"])
 
     def test_hint_is_runnable_and_fresh_across_wakes(self):
         self.arrive()
@@ -64,7 +71,7 @@ class WakeBriefHintTests(MailboxCase):
         self.assertEqual(answer["first_page"], page)
         self.assertEqual(answer["first_page"]["source"]["after"], brief["head_sequence"] - 100)
         self.assertEqual(answer["next_page"],
-                         f"read --as {self.resident} --after {cursor} --limit 50 --slim")
+                         f"read --as {self.resident} --after {cursor} --limit 102 --slim")
         self.assertEqual(answer["unread"], brief["head_sequence"] - cursor)
         self.assertTrue(any(section["title"].startswith("Ready")
                             for section in brief["sections"]))
@@ -102,8 +109,11 @@ class WakeBriefHintTests(MailboxCase):
         self.assertEqual(preview["source"]["after"] + 1, preview["cursor"]["first_sequence"])
         self.assertEqual(preview["cursor"]["event_count"], len(preview["lines"]))
         self.assertEqual(answer["next_page"],
-                         f"read --as {self.resident} --after {cursor} --limit 50 --slim")
+                         f"read --as {self.resident} --after {cursor} --limit 495 --slim")
         resumed = self.call(*shlex.split(answer["next_page"]))
-        self.assertEqual(resumed["lines"], forward["lines"][:50])
+        self.assertEqual(resumed["lines"][:len(forward["lines"])], forward["lines"])
+        self.assertEqual(resumed["cursor"]["through"], cursor + 495)
+        self.assertIsNone(resumed["next"])
+        self.assertNotIn("read_without_bookkeeping", answer)
         self.assertEqual(resumed["source"]["after"], cursor)
         self.assertEqual(self.record.read()[0]["residents"][self.resident]["cursor"], cursor)

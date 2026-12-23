@@ -76,6 +76,7 @@ def thin_response(command: str, response: dict, full_size: int, *, keep_result: 
 
 MAX_REQUEST, MAX_RESPONSE = 256_000, 12_000_000
 READ_SCAN_LIMIT = 800
+FORWARD_READ_LIMIT = 500
 READ_KIND = re.compile(r"[a-z][a-z0-9_-]*(?::[a-z][a-z0-9_-]*)?")
 INTEGRATION_NOTICE_KIND = "house-integration-v1"
 ID = re.compile(r"[0-9a-f]{64}")
@@ -265,10 +266,19 @@ def lookup_receipt(private: Path, run: str, request: str) -> dict:
     return item
 
 
+READ_LIMIT_HINT = (
+    f"--limit allows up to {FORWARD_READ_LIMIT} for forward read, including "
+    "--skip-bookkeeping, and up to 200 for read --tail, read --kind, and digest."
+)
+READ_BOOKKEEPING_HINT = (
+    "Use --skip-bookkeeping to drop pure watch-keeper run chatter (never a failure). "
+    f"A filtered forward read scans up to {READ_SCAN_LIMIT} events per page."
+)
 READ_ARGUMENT_USAGE = (
     "usage: read --as ACTOR [--after AFTER] [--limit LIMIT] [--tail]\n"
     "       [--slim | --full SEQ] [--kind OP[:KIND]] [--raw] [--skip-bookkeeping]\n"
-    "read --full SEQ replaces --after, --limit and --tail. Repeat --full for multiple sequences."
+    "read --full SEQ replaces --after, --limit and --tail. Repeat --full for multiple sequences.\n"
+    + READ_LIMIT_HINT + "\n" + READ_BOOKKEEPING_HINT
 )
 
 
@@ -530,7 +540,9 @@ def read_skip_bookkeeping(record: Record, args) -> dict:
         compact["note"] += " A filtered page omits bookkeeping."
         return compact | {"source": {"journal_head": head, "after": after},
                           "next": None}
-    page, head = record.read_page(args.actor, after=args.after, limit=limit)
+    if not 1 <= limit <= FORWARD_READ_LIMIT:
+        raise ValueError(f"read limit must be between 1 and {FORWARD_READ_LIMIT}")
+    page, head = record.read_page(args.actor, after=args.after, limit=min(limit, 200))
     after = page["through"] - len(page["events"])
     latest = page["latest"]
     scan_end = min(latest, after + READ_SCAN_LIMIT)
@@ -1039,6 +1051,10 @@ def process(record: Record, workspace: Path, resident: str, run: str, key: str,
             answer["result"] = digest_skip_bookkeeping(record, args)
         else:
             answer["result"] = dispatch(args, record=record)
+        if args.command == "read" and args.slim:
+            answer["result"]["note"] += f" {READ_LIMIT_HINT} {READ_BOOKKEEPING_HINT}"
+        if args.command == "digest" and args.brief:
+            answer["result"]["read_exact_note"] += f" {READ_LIMIT_HINT} {READ_BOOKKEEPING_HINT}"
         response = {"id": key, "sha256": signature, **answer}
         full_size = len(response_bytes(response))
         if full_size > MAX_RESPONSE and args.command == "status" and _bare_status(args):
@@ -1422,7 +1438,12 @@ def merge_wake_brief(resident: str, cursor: int, brief: dict, page: dict, *, tai
     """
     key = "latest_page" if tail else "first_page"
     preview = wake_head_preview(page, cursor, key)
-    read_from_cursor = f"read --as {resident} --after {cursor} --limit 50 --slim"
+    gap = brief["gap"]
+    read_limit = min(gap, FORWARD_READ_LIMIT)
+    read_from_cursor = (
+        f"read --as {resident} --after {cursor} --limit {read_limit} --slim"
+        if read_limit > 0 else None
+    )
     digest = brief.get("gap_digest", {})
     significant = digest.get("significant", [])
     sequences = [str(row["sequence"]) for row in significant[:MAX_EXACT_EVENTS]]
@@ -1447,6 +1468,8 @@ def merge_wake_brief(resident: str, cursor: int, brief: dict, page: dict, *, tai
         "note": ("The page previews the newest unread events. Reading does not move your saved "
                  "cursor. For any older unread events, read forward from the saved cursor."),
     }
+    if gap > FORWARD_READ_LIMIT:
+        summary["read_without_bookkeeping"] = f"{read_from_cursor} --skip-bookkeeping"
     if tail:
         return summary | {"read_from_saved_cursor": read_from_cursor}
     return summary | {
@@ -1555,11 +1578,14 @@ def client_main(workspace: Path, resident: str, argv: list[str]) -> int:
                 from .work_metrics import ASSIGNMENT_PREFIX, WAIT_PREFIX
 
                 print(f"Use --kind say:{ASSIGNMENT_PREFIX.rstrip()} or --kind say:{WAIT_PREFIX.rstrip()} for controller observations.")
-                print(f"Filtered pages scan up to {READ_SCAN_LIMIT} events and return up to --limit matches.")
+                print(f"Pages with --kind scan up to {READ_SCAN_LIMIT} events and return up to --limit matches.")
                 print("Continue from through, even after an empty page. --kind excludes --tail and --full.")
-                print("Use --skip-bookkeeping to drop pure watch-keeper run chatter (never a failure); it excludes --kind, --full, and --tail with --after.")
+                print(READ_LIMIT_HINT)
+                print(READ_BOOKKEEPING_HINT)
+                print("For read, --skip-bookkeeping excludes --kind and --full. --tail excludes --after.")
             if argv[0] == "digest":
-                print("Use --skip-bookkeeping to drop pure watch-keeper run chatter (never a failure).")
+                print(READ_LIMIT_HINT)
+                print("Use digest --skip-bookkeeping to drop pure watch-keeper run chatter (never a failure).")
             if argv[0] == "wait":
                 print("Use repeatable --kind OP[:KIND] to stay until that event appears (any selector).")
                 print(f"Use --kind say:{INTEGRATION_NOTICE_KIND} for integration notices.")

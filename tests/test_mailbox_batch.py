@@ -348,7 +348,7 @@ class WakeBriefBatchTests(MailboxCase):
         self.assertGreater(page["cursor"]["first_sequence"], cursor + 1)
         self.assertEqual(page["cursor"]["through"], latest)
         self.assertEqual(result["read_from_saved_cursor"],
-                         f"read --as {self.resident} --after {cursor} --limit 50 --slim")
+                         f"read --as {self.resident} --after {cursor} --limit {latest - cursor} --slim")
         self.assertEqual(self.record.read()[2], head)
 
     def test_wake_brief_rejects_bad_alias(self):
@@ -442,7 +442,7 @@ class WakeBriefDedupTests(MailboxCase):
         self.assertNotIn(cursor + 1, preview_seqs)
         self.assertGreater(result["first_page"]["source"]["after"], cursor)
         self.assertEqual(result["next_page"],
-                         f"read --as {self.resident} --after {cursor} --limit 50 --slim")
+                         f"read --as {self.resident} --after {cursor} --limit {result['head_sequence'] - cursor} --slim")
         resumed = self.call(*shlex.split(result["next_page"]))
         resumed_seqs = _line_sequences(resumed["lines"])
         self.assertIn(fail_seq, resumed_seqs)

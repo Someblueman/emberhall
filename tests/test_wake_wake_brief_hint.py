@@ -34,6 +34,10 @@ class WakeReplyHintTests(test_mailbox.MailboxCase):
         self.assertEqual(len(list(self.responses.glob("*.json"))) - before, 1)
         self.assertEqual(brief["unread"], 100)
         self.assertTrue(brief["first_page"]["lines"])
+        self.assertIsNone(brief["next_page"])
+        tail = self.call(*hint[1:], "--tail")
+        self.assertEqual(tail["read_from_saved_cursor"],
+                         f"read --as {self.resident} --after {cursor} --limit 100 --slim")
 
         state, _, head = self.record.read()
         replay = self.call(*wake)

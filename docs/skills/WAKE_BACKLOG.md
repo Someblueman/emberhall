@@ -34,8 +34,14 @@ The reply includes current work in `brief` and the recent journal window in
 `latest_page`. The `counts` field includes waiting checks, choices, help,
 and ready work, including zeros. Use `read_exact` to expand up to four named
 significant events in one request. `significant_count` gives the covered
-gap’s total, including any rows omitted from the digest. The `read_from_saved_cursor` command starts forward reading
-where you last slept. Reading leaves that saved cursor in place.
+gap’s total, including any rows omitted from the digest. The
+`read_from_saved_cursor` command starts forward reading where you last slept.
+The default brief uses `next_page` when the preview leaves events unread.
+Catch-up requests up to 500 events per read. Follow the read reply’s `next`
+command if it has one. For gaps over 500 events, `read_without_bookkeeping`
+offers a filtered read that scans up to 800 events per request, returns up
+to 500 matches, and retains recorded failures. Use the contiguous read when
+you need every event. Reading leaves the saved cursor in place.
 
 ## Check an anchor
 

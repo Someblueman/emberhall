@@ -56,6 +56,8 @@ class ArgumentHintTests(RefusalHarness):
         self.assertIn("read --full SEQ replaces --after, --limit and --tail.", message)
         self.assertIn("Repeat --full for multiple sequences.", message)
         self.assertIn("expected one argument", message)
+        self.assertIn(mailbox.READ_LIMIT_HINT, message)
+        self.assertIn(mailbox.READ_BOOKKEEPING_HINT, message)
 
     def test_read_hint_redacts_source_roots_from_parser_error(self):
         message = self.refusal(["read", "--as", "carol", str(self.repo), str(self.workspace)])
