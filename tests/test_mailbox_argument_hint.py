@@ -54,6 +54,7 @@ class ArgumentHintTests(RefusalHarness):
         message = self.refusal(["read", "--as", "carol", "--full"])
         self.assertEqual(message.splitlines()[0], "invalid resident command arguments")
         self.assertIn("read --full SEQ replaces --after, --limit and --tail.", message)
+        self.assertIn("Repeat --full for multiple sequences.", message)
         self.assertIn("expected one argument", message)
 
     def test_read_hint_redacts_source_roots_from_parser_error(self):

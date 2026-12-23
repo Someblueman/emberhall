@@ -22,6 +22,7 @@ class DigestWakeBriefHintTests(MailboxCase):
         # Continuation chain is unchanged.
         self.assertEqual(discovery["next"], f"digest --as {self.resident} --after {discovery['source']['after'] + 50} --limit 50 --brief")
         self.assertEqual(discovery["read_exact"], "read --as mailbox-resident --full SEQUENCE")
+        self.assertIn("Repeat --full", discovery["read_exact_note"])
 
     def test_hint_is_runnable(self):
         self.arrive()

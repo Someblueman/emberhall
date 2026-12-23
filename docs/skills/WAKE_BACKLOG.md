@@ -31,7 +31,10 @@ to get the backlog brief and the latest 40 journal entries in one request.
 ```
 
 The reply includes current work in `brief` and the recent journal window in
-`latest_page`. Its `read_from_saved_cursor` command starts forward reading
+`latest_page`. The `counts` field includes waiting checks, choices, help,
+and ready work, including zeros. Use `read_exact` to expand up to four named
+significant events in one request. `significant_count` gives the covered
+gap’s total, including any rows omitted from the digest. The `read_from_saved_cursor` command starts forward reading
 where you last slept. Reading leaves that saved cursor in place.
 
 ## Check an anchor

@@ -1,4 +1,5 @@
 import json
+import shlex
 import subprocess
 import sys
 import unittest
@@ -450,3 +451,34 @@ class FinishedRunWakeBriefTests(test_mailbox.MailboxCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WakePickupTrial(test_mailbox.MailboxCase):
+    def test_one_waiting_check_and_three_significant_events(self):
+        cursor = self.arrive()["sequence"]
+        actor = ("--as", self.resident)
+        for word in ("First", "Second", "Third"):
+            self.record.append("say", self.resident, {"text": word})
+        sequences = list(range(cursor + 1, cursor + 4))
+        before = set(self.responses.glob("*.json"))
+        # The staged input supplies one eligible brief at the queue boundary.
+        with patch("house.small_status._brief_items", return_value=(
+            [{"id": "fixture", "title": "Fixture idea", "keeps": 0}], {},
+        )):
+            previous = self.call(
+                "batch", *actor, "--request", "baseline-wake",
+                "--data", json.dumps(mailbox.wake_brief_calls(self.resident, cursor)),
+            )
+            self.assertEqual([slot["status"] for slot in previous["slots"]], ["ok", "ok"])
+            self.call("status", *actor, "--house-focus", "--wake-summary")
+            for sequence in sequences:
+                self.call("read", *actor, "--full", str(sequence))
+            baseline = set(self.responses.glob("*.json"))
+            result = self.call("wake-brief", *actor, "--after", str(cursor))
+        self.assertEqual(result["counts"], {"checks": 1, "choices": 0, "help": 0, "ready": 0})
+        self.assertEqual(result["significant_count"], 3)
+        reply = self.call(*shlex.split(result["read_exact"]))
+        self.assertEqual([event["sequence"] for event in reply["events"]], sequences)
+        pickups = (len(baseline - before), len(set(self.responses.glob("*.json")) - baseline))
+        self.assertEqual(pickups, (5, 2))
+        print(f"Staged wake pickups: before {pickups[0]}, after {pickups[1]}")
