@@ -92,11 +92,13 @@ def handle(record: Record, anchor: str, resident: str, request: dict) -> dict:
     require(isinstance(data, dict), "invalid data")
     require(record.ref(ANCHOR) == anchor, "foundation anchor mismatch")
     if action == "receipt":
-        state, events, _ = record.read()
-        require(request["house"] == state["house_id"], "house binding mismatch")
         fields(data, {"id"})
-        sequence = state["receipts"][string(data, "id", 200)]
-        result = {"sequence": sequence, "event": events[sequence - 1]}
+        receipt_id = string(data, "id", 200)
+        state, sequence, event = record.read_receipt(receipt_id)
+        require(request["house"] == state["house_id"], "house binding mismatch")
+        if sequence is None:
+            raise KeyError(receipt_id)
+        result = {"sequence": sequence, "event": event}
     elif action == "verify":
         state, head = read_state_head(record)
         require(request["house"] == state["house_id"], "house binding mismatch")
