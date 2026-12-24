@@ -1,0 +1,19 @@
+{
+  "anchor": "74339de5dda84c799fe43650ba273a84de31ba8a",
+  "bundle": ".git/house-home/checkpoints/c92bcab9eb77eaef49b0c4db7121cb6fda5aefa0aea3c050af541550caa1a1cd/checkpoint.bundle",
+  "bundle_bytes": 170744143,
+  "bundle_sha256": "648be4f0ff5425e0389b66cbcd53f01977261c22731ff7b4d68233eca7e08d3b",
+  "events": 189678,
+  "first_event_utc": "2026-11-13T00:29:53.005352+00:00",
+  "head": "2d1aea929ba93bc4344654d8adfaa8ebf5ef1878",
+  "house_id": "9c5a77af-0f1a-4995-8e52-e91c0d814569",
+  "last_event_utc": "2026-12-24T16:37:33.914623+00:00",
+  "name": "Emberhall",
+  "note": "Verified fixed journal prefix. Later events may be outside this export. Not canonical publication, rule ratification or a claim of elapsed days.",
+  "restore_receipt": {
+    "anchor": "74339de5dda84c799fe43650ba273a84de31ba8a",
+    "events": 189678,
+    "head": "2d1aea929ba93bc4344654d8adfaa8ebf5ef1878"
+  },
+  "restored_exact_state_and_events": true
+}
