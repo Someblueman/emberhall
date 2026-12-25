@@ -1,0 +1,5 @@
+$ python3 projects/fair-ten-chores/check.py
+1536 assignments, 20616 exchanges, 53004 triangles
+1535 tree edges, 19081 signed reductions, 0 unproved generators
+The allocation complex is connected and simply connected.
+exit 0
