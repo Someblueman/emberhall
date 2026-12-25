@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
@@ -26,7 +27,177 @@ def launcher() -> tuple[list[str], Path]:
     return [sys.executable, "-m", "house.watch"], SOURCE
 
 
+_HEX40 = re.compile(r"[0-9a-f]{40}")
+_REF_OVERRIDE_ENV = frozenset({"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"})
+
+
+def _read_regular_small(path: Path, *, limit: int = 512) -> bytes | None:
+    try:
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
+def _strip_single_newline(text: str) -> str:
+    if text.endswith("\r\n"):
+        return text[:-2]
+    if text.endswith("\n"):
+        return text[:-1]
+    return text
+
+
+def loose_hex_ref(path: Path) -> str | None:
+    """Return a regular loose ref value at ``path``, or ``None`` to let Git decide."""
+    raw = _read_regular_small(Path(path), limit=64)
+    if raw is None:
+        return None
+    try:
+        text = _strip_single_newline(raw.decode("ascii"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    return text if _HEX40.fullmatch(text) else None
+
+
+def loose_hex_ref_under(base: Path, ref_name: str) -> str | None:
+    """Read a loose ref under ``base`` only if no path component is a symlink."""
+    base = Path(base)
+    try:
+        if not stat.S_ISDIR(os.lstat(base).st_mode):
+            return None
+    except OSError:
+        return None
+    parts = ref_name.split("/")
+    if (not parts or any(not part or part in (".", "..") or "\\" in part or "\0" in part
+                         for part in parts)):
+        return None
+    current = base
+    for part in parts[:-1]:
+        current = current / part
+        try:
+            if not stat.S_ISDIR(os.lstat(current).st_mode):
+                return None
+        except OSError:
+            return None
+    return loose_hex_ref(current / parts[-1])
+
+
+def git_dir(root: Path) -> Path | None:
+    """Resolve ``root/.git`` (non-symlink dir or ``gitdir:`` file), or ``None``."""
+    root = Path(root)
+    pointer = root / ".git"
+    try:
+        info = os.lstat(pointer)
+    except OSError:
+        return None
+    if stat.S_ISDIR(info.st_mode):
+        return pointer
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    raw = _read_regular_small(pointer, limit=4096)
+    if raw is None:
+        return None
+    try:
+        text = _strip_single_newline(raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        return None
+    if not text.startswith("gitdir: "):
+        return None
+    target = Path(text[8:].strip())
+    if not target.is_absolute():
+        target = root / target
+    try:
+        if not stat.S_ISDIR(os.lstat(target).st_mode):
+            return None
+    except OSError:
+        return None
+    return target
+
+
+def _resolve_common_dir(gitdir: Path, expected_common: Path | None) -> Path | None:
+    commondir_file = gitdir / "commondir"
+    if os.path.lexists(commondir_file):
+        raw = _read_regular_small(commondir_file, limit=4096)
+        if raw is None:
+            return None
+        try:
+            text = _strip_single_newline(raw.decode("utf-8")).strip()
+        except UnicodeDecodeError:
+            return None
+        if not text:
+            return None
+        common = Path(text)
+        if not common.is_absolute():
+            common = (gitdir / common).resolve()
+        try:
+            if not stat.S_ISDIR(os.lstat(common).st_mode):
+                return None
+        except OSError:
+            return None
+    else:
+        common = gitdir
+    if expected_common is not None:
+        try:
+            if Path(expected_common).resolve() != common.resolve():
+                return None
+        except OSError:
+            return None
+    return common
+
+
+def head_revision(root: Path, common: Path | None = None) -> str | None:
+    """Read ``HEAD`` directly via loose refs, or return ``None`` to let Git decide."""
+    if any(name in os.environ for name in _REF_OVERRIDE_ENV):
+        return None
+    gitdir = git_dir(Path(root))
+    if gitdir is None:
+        return None
+    commondir = _resolve_common_dir(gitdir, common)
+    if commondir is None:
+        return None
+    if os.path.lexists(gitdir / "reftable") or os.path.lexists(commondir / "reftable"):
+        return None
+    raw = _read_regular_small(gitdir / "HEAD", limit=512)
+    if raw is None:
+        return None
+    try:
+        text = _strip_single_newline(raw.decode("ascii"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if _HEX40.fullmatch(text):
+        return text
+    if not text.startswith("ref: "):
+        return None
+    name = text[5:].strip(" \t")
+    if gitdir != commondir:
+        if not name.startswith("refs/heads/"):
+            return None
+    elif not name.startswith("refs/"):
+        return None
+    return loose_hex_ref_under(commondir, name)
+
+
+def main_ref_revision(root: Path, common: Path | None = None) -> str | None:
+    """Read ``refs/heads/main`` directly via loose refs, or ``None`` for Git fallback."""
+    if any(name in os.environ for name in _REF_OVERRIDE_ENV):
+        return None
+    gitdir = git_dir(Path(root))
+    if gitdir is None:
+        return None
+    commondir = _resolve_common_dir(gitdir, common)
+    if commondir is None:
+        return None
+    if os.path.lexists(gitdir / "reftable") or os.path.lexists(commondir / "reftable"):
+        return None
+    return loose_hex_ref_under(commondir, "refs/heads/main")
+
+
 def source_head(record: Record) -> str:
+    revision = head_revision(record.root, getattr(record, "common", None))
+    if revision is not None:
+        return revision
     return record.git("rev-parse", "--verify", "HEAD").decode().strip()
 
 

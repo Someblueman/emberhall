@@ -97,11 +97,19 @@ def source(record: Record, run: str, actor: str, *, admitted: bool = False,
         raise ValueError("integrator must be a resident")
     if actor == item["resident"] or (not admitted and not state["residents"][actor]["awake"]):
         raise ValueError("integration requires a different, awake resident")
-    return contribution_source(record, run, state, allow_absent_workspace=allow_absent_workspace)
+    return contribution_source(record, run, state, allow_absent_workspace=allow_absent_workspace,
+                               fresh=True)
 
 
-def contribution_source(record: Record, run: str, state: dict, *, allow_absent_workspace: bool = False):
-    """Resolve the stopped run's exact live or retained source."""
+def contribution_source(record: Record, run: str, state: dict, *,
+                        allow_absent_workspace: bool = False, fresh: bool = True):
+    """Resolve the stopped run's exact live or retained source.
+
+    Defaults to ``fresh=True`` (always verifies live). Callers on repeated
+    coordinator ticks may pass ``fresh=False`` to allow stat- and
+    object-store-validated caching of retained archives; live workspaces
+    always verify ``HEAD`` via Git.
+    """
     item = state["life"]["runs"][run]
     workspace = workspace_path(record, run, state)
     folder = record.common / "house-home" / run
@@ -113,7 +121,8 @@ def contribution_source(record: Record, run: str, state: dict, *, allow_absent_w
         return workspace, report
     if report.get("retained_source") == RETAINED_SOURCE:
         target = folder / ("source-" + report["commit"] + ".git")
-        return verify_retained_source(target, record.common, report["base"], report["commit"]), report
+        return verify_retained_source(target, record.common, report["base"], report["commit"],
+                                      fresh=fresh), report
     # Legacy terminal receipts can outlive their source room without an archive.
     if allow_absent_workspace and "retained_source" not in report:
         return workspace, report

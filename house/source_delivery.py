@@ -141,12 +141,12 @@ def require_review_before_deadline(state: dict, target: str, actor: str) -> str 
 
 
 def review_evidence_wait(record, state: dict, run: str, *, fresh: bool = False) -> str | None:
-    """Check a stopped run's inspection input, bypassing the diff cache at admission."""
+    """Check a stopped run's inspection input, bypassing caches at admission."""
     from .integrate import contribution_source, probe_inspection_diff
     if state["life"]["runs"].get(run, {}).get("status") != "completed":
         return "Contribution source is unavailable."
     try:
-        workspace, report = contribution_source(record, run, state)
+        workspace, report = contribution_source(record, run, state, fresh=fresh)
     except (OSError, ValueError, subprocess.SubprocessError):
         return "Contribution source is unavailable."
     try:
@@ -522,6 +522,15 @@ def _main_head(record) -> str | None:
     root = getattr(record, "root", None)
     if root is None:
         return None  # Without a source repository no presence decision is possible.
+    try:
+        # Symlink-safe loose-ref fast path with Git fallback for packed or complex refs.
+        from .watch_recovery import main_ref_revision
+
+        loose = main_ref_revision(root, getattr(record, "common", None))
+        if loose is not None:
+            return loose
+    except (OSError, ValueError):
+        pass
     try:
         return git(root, "rev-parse", "--verify", "refs/heads/main")
     except (OSError, ValueError, subprocess.SubprocessError):

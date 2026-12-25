@@ -436,20 +436,44 @@ def validate_contribution_identity(report: dict, base: str) -> None:
         raise ValueError("contribution identity changed")
 
 
-def verify_retained_source(target: Path, common: Path, base: str, head: str) -> Path:
-    if target.is_symlink() or not target.is_dir():
-        raise ValueError("retained source is unavailable")
-    alternates = target / "objects/info/alternates"
-    if (not alternates.is_file() or alternates.resolve() != target.resolve() / "objects/info/alternates"
-            or alternates.read_text().splitlines() != [str((common / "objects").resolve())]
-            or git(target, "rev-parse", "--is-bare-repository") != "true"):
-        raise ValueError("retained source object dependency changed")
-    if git(target, "rev-parse", "HEAD", "HEAD^{commit}").splitlines() != [head, head]:
-        raise ValueError("retained contribution identity changed")
-    # Verify the contribution objects before trusting the archive in place of the room.
-    subprocess.run(["git", "-C", str(target), "rev-list", "--objects", "--missing=error",
-                    base + ".." + head], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                   check=True, timeout=30)
+def verify_retained_source(target: Path, common: Path, base: str, head: str,
+                           *, fresh: bool = True) -> Path:
+    """Verify a retained-source archive, optionally reusing a validated cache entry.
+
+    Defaults to ``fresh=True`` (always verifies live: retain, admission,
+    integration, housekeeping). Repeated coordinator ticks pass ``fresh=False``
+    to reuse a remembered success only while the retained-source fingerprint
+    is unchanged. Failures are never cached.
+    """
+    from .review_probe_cache import SOURCE_CACHE, retained_source_fingerprint
+
+    target = Path(target)
+    common = Path(common)
+    key = (str(target), base + ".." + head)
+    before = None if fresh else retained_source_fingerprint(target, common)
+    if before is not None and SOURCE_CACHE.lookup(key, before):
+        return target
+    try:
+        if target.is_symlink() or not target.is_dir():
+            raise ValueError("retained source is unavailable")
+        alternates = target / "objects/info/alternates"
+        if (not alternates.is_file() or alternates.resolve() != target.resolve() / "objects/info/alternates"
+                or alternates.read_text().splitlines() != [str((common / "objects").resolve())]
+                or git(target, "rev-parse", "--is-bare-repository") != "true"):
+            raise ValueError("retained source object dependency changed")
+        if git(target, "rev-parse", "HEAD", "HEAD^{commit}").splitlines() != [head, head]:
+            raise ValueError("retained contribution identity changed")
+        # Verify the contribution objects before trusting the archive in place of the room.
+        subprocess.run(["git", "-C", str(target), "rev-list", "--objects", "--missing=error",
+                        base + ".." + head], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                       check=True, timeout=30)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        SOURCE_CACHE.fail(key)
+        raise
+    if not fresh and before is not None:
+        after = retained_source_fingerprint(target, common)
+        if after == before:
+            SOURCE_CACHE.store(key, after)
     return target
 
 
