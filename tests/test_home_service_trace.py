@@ -306,11 +306,11 @@ class CoordinatorTraceTests(fixtures.MailboxFairnessTests):
         self.record.append("life", "alice", {"kind": "help", "request": "trace-help",
             "reason": "Check withdrawal history", "task": "work"})
         pending = []
-        read = self.record.read
+        read = self.record.read_events_slice
         head = self.record.ref(record_module.REF)
 
-        def slow_read():
-            result = read()
+        def slow_read(start, end=None):
+            result = read(start, end)
             pending.append(self.raw(['status']))
             self.assertFalse((self.responses / (pending[-1] + '.json')).exists())
             return result
@@ -319,7 +319,7 @@ class CoordinatorTraceTests(fixtures.MailboxFairnessTests):
         def resolve(owner):
             service_trace.call(owner, 'help', owner.resolve_completed_help)
 
-        with patch.object(self.record, 'read', side_effect=slow_read), \
+        with patch.object(self.record, 'read_events_slice', side_effect=slow_read), \
              patch.object(home, 'LIGHT_MAILBOX_INTERVAL', 0), \
              patch.object(self.record, 'locked', side_effect=AssertionError('journal write')):
             resolve(self.coordinator)

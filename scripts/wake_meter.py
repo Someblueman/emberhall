@@ -40,6 +40,7 @@ def builder_fixture(private: Path) -> tuple:
     )
     state = {
         "at": 0,
+        "sequence": 2,
         "maintenance": {"migrations": {name: {"at": 0} for name in migrations}},
         "council": {"rules": {}},
         "wake_policy": {
@@ -72,7 +73,10 @@ def builder_fixture(private: Path) -> tuple:
         },
     }
     coordinator = SimpleNamespace(
-        record=SimpleNamespace(read=lambda: (state, [], None)),
+        record=SimpleNamespace(
+            read_state=lambda: state,
+            read_events_slice=lambda start, end=None: (state, [], None),
+            read_lesson_births=lambda: (state, {}, None)),
         private=private,
         focus="improve",
     )

@@ -79,7 +79,8 @@ def build_fixture(tmp: Path):
 
 
 def hook(record: Record, coordinator, state: dict, events: list) -> None:
-    record.read = lambda: (state, events, "")  # noqa: E731
+    record.read_state = lambda: state
+    record.read_events_slice = lambda start, end=None: (state, events[start:end], "")
     Coordinator.recover_missing_review_copy(coordinator)
 
 

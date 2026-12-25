@@ -96,9 +96,29 @@ def single_coordinator(private: Path):
         yield
 
 
+def _stalled_projects(record: Record, state: dict, at: float, *, owner: str | None = None) -> dict:
+    # Modern replay already maintains project progress. Only pre-migration
+    # histories need the legacy calculation over the verified event prefix.
+    events = []
+    if (providers.efficiency_changed(state)
+            and not providers.council_stalls_changed(state)
+            and not project_work.staged_milestones(state)):
+        _, events, _ = record.read_events_slice(0, state["sequence"])
+    return project_work.stalled_projects(state, events, at, owner=owner)
+
+
+def _run_events(record: Record, state: dict, run: str, *, from_start: bool = False):
+    window = home_work.run_event_window(state["life"]["runs"][run], from_start=from_start)
+    if window is None:
+        return state, [], 1
+    start, end = window
+    current, events, _ = record.read_events_slice(start, end)
+    return current, events, start + 1
+
+
 def inspect(record: Record) -> dict:
     from .source_delivery import deferred_reviews
-    state, events, head = record.read()
+    state, _, head = record.read_events_slice(0, 0)
     life = state.get("life", {})
     active = [{"run": key, "resident": value["resident"], "agent": value["agent"],
                "model": value["model"], "started_at": value["started_at"],
@@ -118,7 +138,7 @@ def inspect(record: Record) -> dict:
         status["workload"] = review_demand(state, status["workload"], record.common / "house-home",
                                            False, status["deferred_reviews"])
     if providers.efficiency_changed(state) or providers.council_stalls_changed(state) or project_work.staged_milestones(state):
-        status["stalled_projects"] = project_work.stalled_projects(state, events, at)
+        status["stalled_projects"] = _stalled_projects(record, state, at)
     return status
 
 
@@ -278,10 +298,10 @@ class TaskParity:
         # changes before that receipt, even if another claim followed it.
         if sequence == state["sequence"] + 1:
             return True
-        _, events, _ = record.read()
+        _, events, _ = record.read_events_slice(state["sequence"], sequence - 1)
         return not any(event["op"] in {"ready", "withdraw", "claim", "finish", "release"}
                        and event["data"].get("task") == self.task
-                       for event in events[state["sequence"]:sequence - 1])
+                       for event in events)
 
 
 def provider_shares(state: dict, now: float) -> dict:
@@ -2154,17 +2174,19 @@ class Coordinator:
         if any(needs_withdrawal_history(request, state["tasks"].get(request.get("task"), {}),
                                        state["life"]["runs"].get(request.get("run"), {}), at)
                for request in requests.values()):
-            state, events, _ = self.record.read()
+            state = self.record.read_state()
             requests = pending_requests(state)
-            self.service_light_mailboxes()
-            for sequence, event in enumerate(events, start=1):
-                data = event["data"]
-                if event["op"] == "life" and data.get("kind") == "help":
-                    requests_created[data["request"]] = sequence
-                elif event["op"] == "ready" and not data["ready"]:
-                    withdrawals.setdefault(data["task"], []).append(sequence)
-                if sequence % 1024 == 0:
-                    self.service_light_mailboxes()
+            # This exceptional legacy reconciliation still scans history, but
+            # bounds transient events and services residents between chunks.
+            for start in range(0, state["sequence"], 1024):
+                _, events, _ = self.record.read_events_slice(start, min(start + 1024, state["sequence"]))
+                for sequence, event in enumerate(events, start=start + 1):
+                    data = event["data"]
+                    if event["op"] == "life" and data.get("kind") == "help":
+                        requests_created[data["request"]] = sequence
+                    elif event["op"] == "ready" and not data["ready"]:
+                        withdrawals.setdefault(data["task"], []).append(sequence)
+                self.service_light_mailboxes()
             at = max(time.time(), state["at"])
         for key, request in requests.items():
             self.service_light_mailboxes()
@@ -2238,13 +2260,14 @@ class Coordinator:
                     fcntl.flock(integration.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     continue
-                state, events, _ = self.record.read()
+                state = self.record.read_state()
                 item = state["life"]["runs"].get(run)
                 if not item or item["status"] != "completed":
                     continue
+                state, events, first = _run_events(self.record, state, run)
                 try:
                     recovered = home_work.recover_contribution(
-                        self.record, self.private, run, state, events,
+                        self.record, self.private, run, state, events, start_sequence=first,
                         wide_reports=providers.routes_changed(state),
                         private_review_notes=providers.review_loop_changed(state) and item["mode"] == "review")
                     if recovered and hasattr(self, "_review_discovery"):
@@ -2262,7 +2285,7 @@ class Coordinator:
         # A submitted action has its own bounded worker and durable result. A
         # normal resident exit cancels only work that has not started.
         mailbox_jobs.stop(self.record, run, running=self.stopping)
-        state, events, _ = self.record.read()
+        state, events, first = _run_events(self.record, self.record.read_state(), run, from_start=True)
         item = state["life"]["runs"][run]
         if item["agent"] == "opencode":
             from . import opencode_auth
@@ -2286,12 +2309,12 @@ class Coordinator:
                 try:
                     home_work.contribution(workspace, item["source_head"],
                                            self.private / run / "contribution.json",
-                                           journal_artifacts=home_work.finished_reports(events, item),
+                                           journal_artifacts=home_work.finished_reports(events, item, start_sequence=first),
                                            wide_reports=providers.routes_changed(state),
                                            private_review_notes=(providers.review_loop_changed(state)
                                                                  and item["mode"] == "review"),
                                            message=home_work.contribution_message(
-                                               home_work.finished_titles(state, events, item)))
+                                               home_work.finished_titles(state, events, item, start_sequence=first)))
                     if (self.private / run / "contribution.json").exists() and hasattr(self, "_review_discovery"):
                         self._review_discovery().hint_run(run)
                 except (OSError, ValueError, subprocess.SubprocessError) as contribution_error:
@@ -2306,7 +2329,7 @@ class Coordinator:
         if result["outcome"] in {"quota", "failed"}:
             self.cooldown(item["agent"], run, result["outcome"], model=item["model"])
         service_trace.call(self, "help", self.resolve_completed_help)
-        run_events = events[item["started_sequence"]:]
+        run_events = events
         handed_off = (item["resident"] in state["residents"] and
             not state["residents"][item["resident"]]["awake"] and
             not any(task.get("owner") == item["resident"] and task["status"] == "claimed"
@@ -2362,13 +2385,18 @@ class Coordinator:
             mailbox_jobs.recover(self.record, before_finalize=self.recover_startup_reviews)
         else:
             mailbox_jobs.recover(self.record)
-        state, events, _ = self.record.read()
+        state = self.record.read_state()
         observations = {}
-        for event in events:
-            text = event["data"].get("text", "")
-            if event["op"] == "say" and event["actor"] == CONTROLLER and text.startswith(RESULT_PREFIX):
-                value = json.loads(text[len(RESULT_PREFIX):])
-                observations[value.pop("run")] = value
+        active = [item for item in state.get("life", {}).get("runs", {}).values()
+                  if item["status"] == "active"]
+        if active:
+            start = min(item["started_sequence"] for item in active)
+            _, events, _ = self.record.read_events_slice(start, state["sequence"])
+            for event in events:
+                text = event["data"].get("text", "")
+                if event["op"] == "say" and event["actor"] == CONTROLLER and text.startswith(RESULT_PREFIX):
+                    value = json.loads(text[len(RESULT_PREFIX):])
+                    observations[value.pop("run")] = value
         recovered = []
         for run, item in state.get("life", {}).get("runs", {}).items():
             if item["status"] != "active":
@@ -2518,7 +2546,7 @@ class Coordinator:
         work_matters = shelf_model.house_work_matters(state)
         efficient = providers.efficiency_changed(state)
         council_focus = getattr(self, "focus", None) == COUNCIL_FOCUS and providers.council_turn_changed(state)
-        current, events, _ = self.record.read()
+        current = self.record.read_state()
         assigned = current["life"]["runs"][run]
         # Only the journal's one-use admission selects the reviewed prose. The
         # assignment and the enacted policy still render from trusted state.
@@ -2598,7 +2626,7 @@ class Coordinator:
         staged = project_work.staged_milestones(current)
         if (efficient or staged) and not council_focus:
             at = max(time.time(), current["at"])
-            stalled = project_work.stalled_projects(current, events, at, owner=resident)
+            stalled = _stalled_projects(self.record, current, at, owner=resident)
             for key, item in stalled.items():
                 if staged:
                     add("Stalled project",
@@ -2818,7 +2846,7 @@ class Coordinator:
                 add("Gallery offer", self.gallery_offer(state, run))
             from . import checks
             second = self.focus == CHECKS_FOCUS and "task" not in assigned and not help_request
-            journal = self.record.read()[1] if checks.enabled(state) or second else None   # lesson ages
+            journal = self.record.read_lesson_births()[1] if checks.enabled(state) or second else None   # lesson ages
             if not second:
                 add("Lesson checks", checks.offer(state, resident, journal))
             if not repairing and self.focus in HOME_FOCUS and "task" not in assigned and not help_request:
@@ -3751,7 +3779,7 @@ class Coordinator:
 
     def reclassify_recorded(self) -> dict | None:
         """Apply current report rules to retained contributions with no open review."""
-        state, events, _ = self.record.read()
+        state = self.record.read_state()
         wide_reports = providers.routes_changed(state)
         review_loop = providers.review_loop_changed(state)
         if not wide_reports and not review_loop:
@@ -3780,8 +3808,9 @@ class Coordinator:
                     continue
                 if not wide_reports:
                     continue
+                _, events, first = _run_events(self.record, state, run)
                 found = home_work.recorded_report_changes(source, item["base"], item["commit"],
-                                                          home_work.finished_reports(events, runs[run]), True)
+                    home_work.finished_reports(events, runs[run], start_sequence=first), True)
                 if found and not review_result(self.private, run):    # a reviewer may have finished meanwhile
                     write_private(path, item | {"status": "journal-recorded", "journal_artifacts": found,
                                                 "reclassified_at": time.time()})
@@ -4271,7 +4300,7 @@ class Coordinator:
                 self.service_mailboxes()
                 if self.publish:
                     # Include source-only deliveries; a busy worker retains this pair.
-                    publication_target = (self.record.read()[2], source_head(self.record))
+                    publication_target = (self.record.read_events_slice(0, 0)[2], source_head(self.record))
             if self.publish and poll and publication_target is None and now >= self.next_publish_check:
                 # Publish soon after the record changes, not only once per poll.
                 from .record import REF

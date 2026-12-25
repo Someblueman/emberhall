@@ -47,6 +47,13 @@ class MissingReviewCopyTests(HouseCase):
         write_private(self.folder / "preservation-error.json",
                       {"workspace_retained": True, "error": "OSError"})
 
+        reader = patch.object(self.record, "read_events_slice", side_effect=self.bounded_events)
+        reader.start()
+        self.addCleanup(reader.stop)
+
+    def bounded_events(self, start, end=None):
+        return self.state, self.events[start:end], ""
+
     def recover(self):
         return home_work.recover_contribution(self.record, self.private, self.run,
                                               self.state, self.events, wide_reports=False,
@@ -59,7 +66,7 @@ class MissingReviewCopyTests(HouseCase):
                 inspect_contribution(self.record, self.run, "reviewer")
             baseline = monotonic() - start
             start = monotonic()
-            with (patch.object(self.record, "read", return_value=(self.state, self.events, "")),
+            with (patch.object(self.record, "read_state", return_value=self.state),
                   patch.object(home_work.time, "time", return_value=123_456)):
                 Coordinator.recover_missing_review_copy(self.coordinator)
             report = inspect_contribution(self.record, self.run, "reviewer")
@@ -93,7 +100,7 @@ class MissingReviewCopyTests(HouseCase):
 
     def test_housekeeping_records_refusal_once_for_saved_evidence(self):
         self.changed.write_text("different\n")
-        with patch.object(self.record, "read", return_value=(self.state, self.events, "")) as read:
+        with patch.object(self.record, "read_state", return_value=self.state) as read:
             Coordinator.recover_missing_review_copy(self.coordinator)
             Coordinator.recover_missing_review_copy(self.coordinator)
         read.assert_called_once()
@@ -109,7 +116,7 @@ class MissingReviewCopyTests(HouseCase):
                 raise OSError(errno.ENOSPC, "injected storage exhaustion")
             write(path, body)
 
-        with (patch.object(self.record, "read", return_value=(self.state, self.events, "")) as read,
+        with (patch.object(self.record, "read_state", return_value=self.state) as read,
               patch("house.home.time.monotonic", return_value=1000) as clock):
             with patch.object(home_work, "write_contribution", side_effect=storage_full):
                 Coordinator.recover_missing_review_copy(self.coordinator)

@@ -412,7 +412,8 @@ class ReclassifyRecordedTests(unittest.TestCase):
         scopes = [providers.ROUTES] if after else []
         state = {"maintenance": migrations(*scopes), "life": {"runs": self.runs, "requests": self.requests}}
         stub = types.SimpleNamespace(private=self.private,
-                                     record=types.SimpleNamespace(read=lambda: (state, self.events, "head"), read_state=lambda: state))
+                                     record=types.SimpleNamespace(read_state=lambda: state,
+                                         read_events_slice=lambda start, end=None: (state, self.events[start:end], "head")))
         return home.Coordinator.reclassify_recorded(stub)
 
     def stored(self, run):
