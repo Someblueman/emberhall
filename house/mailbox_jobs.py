@@ -30,6 +30,8 @@ LIMIT = MAX_RESPONSE + 300_000
 INSPECT_REPLY_SECONDS = 30
 JOB_CACHE_ENTRIES = 65_536
 JOB_CACHE_BYTES = 64_000_000
+ACTIVE_AUDIT_SECONDS = 30.0
+STABLE_READ_ATTEMPTS = 4
 RETAINED_READS = {"status", "wake-prompt"}
 JOURNAL_READ_JOBS = getattr(mailbox, "JOURNAL_READ_JOBS", frozenset())
 RETAINED_MARKER = "--retained-read-worker"
@@ -115,7 +117,7 @@ def publish_owner_precedes(owner: dict, item: dict) -> bool:
 def pending_publish(record: Record, request: dict, target: str):
     """Find a running or earlier queued publish of the same contribution."""
     matches = []
-    for item in jobs(record):
+    for item in active_jobs(record):
         if (not publish_owner_precedes(item, request) or
                 publish_target(record, item) != target):
             continue
@@ -154,6 +156,7 @@ def duplicate_response(record: Record, item: dict, owner: dict):
     write(path / "result.json", response)
     item.update(status="done", finished_at=time.time(), duplicate_of=owner["id"])
     write(path / "job.json", item)
+    _forget_active(record, item["id"])
 
 
 def remove_result(path: Path):
@@ -182,8 +185,15 @@ def repair_duplicate(record: Record, item: dict) -> bool:
             marker = marker or detail.get("existing_job")
     if not marker:
         return False
-    owner = next((candidate for candidate in jobs(record)
-                  if candidate["id"] == marker and publish_owner_precedes(candidate, item)), None)
+    owner = None
+    if isinstance(marker, str) and ID.fullmatch(marker):
+        try:
+            candidate = read(record.common / "house-home" / "jobs" / marker / "job.json")
+        except FileNotFoundError:
+            candidate = None
+        if (isinstance(candidate, dict) and candidate.get("id") == marker
+                and publish_owner_precedes(candidate, item)):
+            owner = candidate
     target = publish_target(record, item)
     if owner is not None and target is not None and publish_target(record, owner) == target:
         owner_result = record.common / "house-home" / "jobs" / owner["id"] / "result.json"
@@ -198,6 +208,7 @@ def repair_duplicate(record: Record, item: dict) -> bool:
                 item.update(status="done", finished_at=item.get("finished_at", time.time()),
                             duplicate_of=owner["id"])
                 write(path / "job.json", item)
+                _forget_active(record, item["id"])
             return True
     # A terminal or missing owner makes an old in-progress answer stale. Clear
     # it before reopening the same exact request for normal serialized work.
@@ -206,6 +217,7 @@ def repair_duplicate(record: Record, item: dict) -> bool:
         item.pop("duplicate_of", None)
         item.pop("finished_at", None)
         item["status"] = "queued"
+        _register_active(record, item["id"])
         write(path / "job.json", item)
     return False
 
@@ -223,7 +235,7 @@ def pending_inspection(record: Record, run: str, resident: str, argv: list[str])
         return None
     args.request = None
     matches = []
-    for item in jobs(record):
+    for item in active_jobs(record):
         if (item["run"] != run or item["resident"] != resident or item["status"] not in {"queued", "running"}
                 or item["argv"][:1] != ["integrate"] or "--inspect" not in item["argv"]):
             continue
@@ -252,6 +264,7 @@ def enqueue(record: Record, run: str, argv: list[str], requestid: str) -> str:
         # A retry must never replace durable process ownership with a duplicate
         # answer, even if another admission was interrupted after its queued write.
         if item["status"] == "running":
+            _register_active(record, job)
             record._mailbox_jobs_pending = True
             return job
         if repair_duplicate(record, item):
@@ -273,6 +286,7 @@ def enqueue(record: Record, run: str, argv: list[str], requestid: str) -> str:
                 "requestid": requestid, "runtime": str(runtime),
                 "runtime_sha256": hashlib.sha256(runtime.read_bytes()).hexdigest(),
                 "status": "queued", "created_at": time.time()}
+        _register_active(record, job)
         write(metadata, item)
 
     target = publish_target(record, item)
@@ -301,7 +315,7 @@ def result(record: Record, job: str):
     order = (metadata["created_at"], metadata["id"])
     jobs_ahead = sum(
         item["status"] != "done" and (item["created_at"], item["id"]) < order
-        for item in jobs(record)
+        for item in active_jobs(record)
     )
     queued = metadata["status"] == "queued"
     reply = {
@@ -366,11 +380,190 @@ def jobs(record: Record):
     return result
 
 
+_ORIGINAL_JOBS = jobs
+
+
+def _jobs_root(record: Record) -> Path:
+    return record.common / "house-home" / "jobs"
+
+
+def _job_identity(owner, item) -> tuple:
+    return (owner.st_dev, owner.st_ino, item.st_dev, item.st_ino,
+            item.st_size, item.st_mtime_ns, item.st_ctime_ns, item.st_mode)
+
+
+def _active_order_key(item: dict) -> tuple:
+    return (item.get("created_at", 0), str(item.get("id", "")))
+
+
+def _active_state(record: Record) -> tuple[set[str], dict[str, tuple[tuple, dict]]] | None:
+    active = getattr(record, "_mailbox_active_jobs", None)
+    cache = getattr(record, "_mailbox_active_cache", None)
+    if (isinstance(active, set) and isinstance(cache, dict)
+            and getattr(record, "_mailbox_active_root", None) == str(_jobs_root(record))):
+        return active, cache
+    return None
+
+
+def _register_active(record: Record, job_id: str) -> None:
+    """Register an active job ID before writing metadata; invalidate any cached stamp."""
+    if not (isinstance(job_id, str) and ID.fullmatch(job_id)):
+        return
+    state = _active_state(record)
+    if state is None:
+        return
+    active, cache = state
+    active.add(job_id)
+    cache.pop(job_id, None)
+
+
+def _forget_active(record: Record, job_id: str) -> None:
+    """Remove a completed job ID after its terminal write succeeds."""
+    state = _active_state(record)
+    if state is None:
+        return
+    active, cache = state
+    active.discard(job_id)
+    cache.pop(job_id, None)
+
+
+def clear_active_index(record: Record) -> None:
+    for name in ("_mailbox_active_jobs", "_mailbox_active_cache",
+                 "_mailbox_active_root", "_mailbox_active_audit_at"):
+        try:
+            delattr(record, name)
+        except AttributeError:
+            pass
+
+
+def _read_active_job(root: Path, job_id: str,
+                     cache: dict[str, tuple[tuple, dict]]) -> dict | None:
+    """Read one active job.json with before/after stat validation and bounded retry.
+
+    Never caches stale content under a newer stat stamp when a concurrent writer
+    transitions the file between queued, running, and done.
+    """
+    if not ID.fullmatch(job_id):
+        raise ValueError("invalid mailbox job ID")
+    try:
+        with directory(root / job_id) as parent:
+            owner = os.fstat(parent)
+            try:
+                before = os.stat("job.json", dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                cache.pop(job_id, None)
+                return None
+            if not stat.S_ISREG(before.st_mode) or before.st_size > LIMIT:
+                raise ValueError("mailbox entry must be a bounded regular file")
+            before_stamp = _job_identity(owner, before)
+            saved = cache.get(job_id)
+            if saved is not None and saved[0] == before_stamp:
+                try:
+                    after = os.stat("job.json", dir_fd=parent, follow_symlinks=False)
+                except FileNotFoundError:
+                    cache.pop(job_id, None)
+                    return None
+                if _job_identity(owner, after) == before_stamp:
+                    value = copy.deepcopy(saved[1])
+                    if not isinstance(value, dict) or value.get("id") != job_id:
+                        raise ValueError("mailbox job ID does not match its directory")
+                    return value
+                before = after
+                if not stat.S_ISREG(before.st_mode) or before.st_size > LIMIT:
+                    raise ValueError("mailbox entry must be a bounded regular file")
+                before_stamp = _job_identity(owner, before)
+
+            last_value = None
+            for attempt in range(STABLE_READ_ATTEMPTS):
+                if attempt > 0:
+                    try:
+                        before = os.stat("job.json", dir_fd=parent, follow_symlinks=False)
+                    except FileNotFoundError:
+                        cache.pop(job_id, None)
+                        return None
+                    if not stat.S_ISREG(before.st_mode) or before.st_size > LIMIT:
+                        raise ValueError("mailbox entry must be a bounded regular file")
+                    before_stamp = _job_identity(owner, before)
+                try:
+                    value = read_json(parent, "job.json", LIMIT)
+                    after = os.stat("job.json", dir_fd=parent, follow_symlinks=False)
+                except FileNotFoundError:
+                    cache.pop(job_id, None)
+                    return None
+                if not isinstance(value, dict) or value.get("id") != job_id:
+                    raise ValueError("mailbox job ID does not match its directory")
+                last_value = value
+                after_stamp = _job_identity(owner, after)
+                if before_stamp == after_stamp:
+                    if value.get("status") == "done":
+                        cache.pop(job_id, None)
+                    else:
+                        cache[job_id] = (after_stamp, copy.deepcopy(value))
+                    return value
+            # Concurrent transitions persisted across all attempts: return the
+            # latest parsed value without caching an unverified stamp.
+            cache.pop(job_id, None)
+            return last_value
+    except FileNotFoundError:
+        cache.pop(job_id, None)
+        return None
+
+
+def rebuild_active_index(record: Record) -> list[dict]:
+    """Seed active job IDs from one full scan without retaining finished metadata."""
+    root = _jobs_root(record)
+    all_jobs = jobs(record)
+    active_ids: set[str] = set()
+    pending: list[dict] = []
+    for item in all_jobs:
+        if not isinstance(item, dict):
+            continue
+        if item.get("status") == "done":
+            continue
+        job_id = item.get("id")
+        if isinstance(job_id, str) and ID.fullmatch(job_id):
+            active_ids.add(job_id)
+        pending.append(item)
+    record._mailbox_active_jobs = active_ids
+    # Leave active cache empty so no unverified stamp from a full scan is cached.
+    record._mailbox_active_cache = {}
+    record._mailbox_active_root = str(root)
+    record._mailbox_active_audit_at = time.monotonic()
+    # Do not retain finished job metadata between periodic audits.
+    record._mailbox_job_cache = {}
+    pending.sort(key=_active_order_key)
+    return pending
+
+
+def active_jobs(record: Record) -> list[dict]:
+    """Return only queued/running jobs without opening finished job directories."""
+    if jobs is not _ORIGINAL_JOBS:
+        return [item for item in jobs(record)
+                if not isinstance(item, dict) or item.get("status") != "done"]
+    state = _active_state(record)
+    if (state is None
+            or time.monotonic() - getattr(record, "_mailbox_active_audit_at", 0.0) >= ACTIVE_AUDIT_SECONDS):
+        return rebuild_active_index(record)
+    active_ids, cache = state
+    root = _jobs_root(record)
+    pending: list[dict] = []
+    for job_id in sorted(active_ids):
+        item = _read_active_job(root, job_id, cache)
+        if item is None or item.get("status") == "done":
+            active_ids.discard(job_id)
+            cache.pop(job_id, None)
+            continue
+        pending.append(item)
+    pending.sort(key=_active_order_key)
+    return pending
+
+
 def complete(record: Record, item: dict, response: dict):
     path = record.common / "house-home" / "jobs" / item["id"]
     write(path / "result.json", response)
     item.update(status="done", finished_at=time.time())
     write(path / "job.json", item)
+    _forget_active(record, item["id"])
 
 
 def _stop_process(record: Record, item: dict) -> None:
@@ -425,7 +618,7 @@ def interrupt(record: Record, item: dict):
 
 
 def recover(record: Record, *, before_finalize=None):
-    running = [item for item in jobs(record) if item["status"] == "running"]
+    running = [item for item in rebuild_active_index(record) if item["status"] == "running"]
     if before_finalize is None:
         for item in running:
             _stop_process(record, item)
@@ -442,7 +635,7 @@ def recover(record: Record, *, before_finalize=None):
 
 
 def stop(record: Record, run: str, *, running: bool = True):
-    for item in jobs(record):
+    for item in active_jobs(record):
         if item["run"] == run and (item["status"] == "queued" or
                                    (running and item["status"] == "running")):
             interrupt(record, item)
@@ -515,7 +708,7 @@ def mid_tick_inspection(args) -> bool:
 
 def unfinished_changes(record: Record, run: str) -> list[dict]:
     changes = []
-    for item in jobs(record):
+    for item in active_jobs(record):
         if item["run"] != run or item["status"] not in {"queued", "running"}:
             continue
         try:
@@ -594,7 +787,7 @@ def tick(record: Record, *, launch_new: bool = True, inspection_runs: set[str] |
     root = record.common / "house-home" / "jobs"
     if not root.exists():
         # Validate the job snapshot without creating a dispatch lock for an idle house.
-        _running_lanes(record, jobs(record))
+        _running_lanes(record, active_jobs(record))
         record._mailbox_dispatch_obstacles = {}
         record._mailbox_jobs_pending = False
         return
@@ -638,7 +831,7 @@ def _dispatch_order(record: Record, pending: list[dict]) -> list[dict]:
 
 
 def _tick(record: Record, root: Path, *, launch_new: bool, inspection_runs: set[str] | None) -> None:
-    all_jobs = jobs(record)
+    all_jobs = active_jobs(record)
     running, occupied = _running_lanes(record, all_jobs)
     processes = getattr(record, "_mailbox_processes", {})
     # The environment opt-in still controls the original council reads.
@@ -915,6 +1108,7 @@ def start_reader(record: Record, root: Path, item: dict, slot: str = READER_SLOT
         item.update(status="running", pgid=child.pid, started_at=time.time(), retained=worker.marker)
         if inspection:
             item["slot"] = slot
+        _register_active(record, item["id"])
         write(root / item["id"] / "job.json", item)
         command = item["id"].encode("ascii") + b"\n"
         if child.stdin.write(command) != len(command):
@@ -957,6 +1151,7 @@ def launch(record: Record, item: dict, lock_path: Path, processes: dict) -> bool
                     cwd=path, stdin=subprocess.DEVNULL, stdout=output, stderr=errors,
                     start_new_session=True, pass_fds=(gate_read, lock.fileno()))
             item.update(status="running", pgid=child.pid, started_at=time.time(), slot=lock_path.name)
+            _register_active(record, item["id"])
             write(path / "job.json", item)
             processes[item["id"]] = child
             record._mailbox_processes = processes
