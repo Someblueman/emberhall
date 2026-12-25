@@ -370,6 +370,67 @@ class SourceDeliveryTests(HouseCase):
         (path / "integration.json").write_text(json.dumps(old))
         self.assertEqual(delivery.accepted_target(self.record, self.private, state), self.accepted)
 
+    def test_index_cache_preserves_selection_and_retry(self):
+        # Selection ordering survives the index: newest acceptance (oldest in history) wins, and a hit skips rev-list.
+        state = self.record.read_state()
+        self.assertEqual(delivery.accepted_target(self.record, self.private, state), self.accepted)
+        self.assertTrue((self.private / delivery.DELIVERY_INDEX_NAME).exists())
+        calls = []
+        real_git = delivery.git
+
+        def counting(root, *args):
+            if args and args[0] == "rev-list":
+                calls.append("rev-list")
+            return real_git(root, *args)
+
+        with patch.object(delivery, "git", side_effect=counting):
+            self.assertEqual(delivery.accepted_target(self.record, self.private, state), self.accepted)
+        self.assertEqual(calls, [])  # Unchanged poll: no full history walk.
+        # Retry after a failed push still targets the same SHA through the index.
+        hook = self.remote / "hooks/pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n"); hook.chmod(0o700)
+        with self.assertRaises(subprocess.CalledProcessError):
+            delivery.deliver(self.record, self.private)
+        self.assertNotIn("source-delivered-" + self.accepted, self.record.read()[0]["receipts"])
+        hook.unlink()
+        delivery.deliver(self.record, self.private)
+        self.assertEqual(self.remote_head(), self.accepted)
+
+    def test_index_cold_restart_new_acceptance_and_stale_state(self):
+        state = self.record.read_state()
+        # Cold start: no index file falls back to a full scan with identical result.
+        (self.private / delivery.DELIVERY_INDEX_NAME).unlink(missing_ok=True)
+        self.assertEqual(delivery.accepted_target(self.record, self.private, state), self.accepted)
+        # Restart: a fresh load from disk still hits and returns the same target.
+        self.assertEqual(delivery.accepted_target(self.record, self.private, state), self.accepted)
+        # New acceptance: a newer integrated run becomes the target.
+        newer = self.commit("newer-accepted")
+        self.record.append("life", CONTROLLER, {"kind": "run-start", "run": "two",
+            "resident": "author-two", "agent": "codex", "model": "gpt-6.1-sol",
+            "source_head": self.accepted, "workspace": "residents/two",
+            "policy_revision": "fixture", "mode": "work"})
+        self.record.append("arrive", "author-two", {"name": "Author Two"})
+        (self.private / "two").mkdir()
+        (self.private / "two/contribution.json").write_text(json.dumps({"commit": newer}))
+        self.record.append("life", CONTROLLER, {"kind": "run-finish", "run": "two",
+            "outcome": "success", "exit_code": 0, "usage": {}, "elapsed_seconds": 1})
+        # Peer reviewer distinct from author, tested on newer head.
+        (self.private / "two/integration.json").write_text(json.dumps(
+            {"run": "two", "actor": "alice", "status": "integrated", "contribution": newer,
+             "candidate_head": newer, "test_exit": 0}))
+        new_state = self.record.read_state()
+        self.assertEqual(delivery.accepted_target(self.record, self.private, new_state), newer)
+        # Stale state: corrupt index head forces a full recompute with the same answer.
+        index_path = self.private / delivery.DELIVERY_INDEX_NAME
+        index = json.loads(index_path.read_text())
+        index["main_head"] = "0" * 40
+        index_path.write_text(json.dumps(index))
+        self.assertEqual(delivery.accepted_target(self.record, self.private, new_state), newer)
+        # Missing index again after deletion recomputes correctly.
+        index_path.unlink()
+        self.assertEqual(delivery.accepted_target(self.record, self.private, new_state), newer)
+        self.assertTrue(index_path.exists())
+
 
 class RemoteValidationTests(HouseCase):
     def test_only_single_approved_fetch_and_push_url(self):

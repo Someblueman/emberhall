@@ -349,7 +349,8 @@ class ImproveBackoffTests(unittest.TestCase):
         self.addCleanup(self.fixture.doCleanups)
         self.coordinator = self.fixture.coordinator
         self.record = self.fixture.record
-        self.now = time.monotonic()
+        # Keep whole-second backoff boundaries exact across host uptimes.
+        self.now = 1000.0
         clock = self.enterContext(patch.object(home, "time", wraps=time))
         clock.monotonic.side_effect = lambda: self.now
         self.enterContext(patch.object(shelf, "repairs_since", return_value=1))

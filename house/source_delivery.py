@@ -4,7 +4,9 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 import fcntl
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -782,7 +784,89 @@ def ancestor(root: Path, earlier: str, later: str) -> bool:
     return result.returncode == 0
 
 
+DELIVERY_INDEX_NAME = "source-delivery-index.json"
+
+
+def _delivery_index_path(private: Path) -> Path:
+    return private / DELIVERY_INDEX_NAME
+
+
+def _runs_fingerprint(state: dict) -> str:
+    runs = state.get("life", {}).get("runs", {})
+    rows = sorted([run, str(item.get("resident", "")), str(item.get("ended_sequence", ""))]
+                  for run, item in runs.items() if item.get("status") == "completed")
+    residents = sorted(str(name) for name in state.get("residents", {}).keys())
+    digest = hashlib.sha256(json.dumps({"runs": rows, "residents": residents},
+                                       sort_keys=True).encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _receipts_fingerprint(private: Path) -> str:
+    rows = []
+    try:
+        entries = sorted(os.scandir(private), key=lambda e: e.name)
+    except OSError:
+        return ""
+    for folder in entries:
+        for name in ("integration.json", "contribution.json"):
+            try:
+                stat = os.stat(os.path.join(folder.path, name))
+            except OSError:
+                continue
+            rows.append([folder.name, name, stat.st_size, stat.st_mtime_ns])
+    digest = hashlib.sha256(json.dumps(rows, sort_keys=True).encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _load_delivery_index(private: Path) -> dict | None:
+    try:
+        data = json.loads(_delivery_index_path(private).read_text())
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(data, dict) or data.get("version") != 1:
+        return None
+    target = data.get("accepted_target")
+    if target is not None and not (isinstance(target, str) and re.fullmatch(r"[0-9a-f]{40}", target)):
+        return None
+    if not isinstance(data.get("main_head"), str) or not isinstance(data.get("runs_fp"), str) \
+            or not isinstance(data.get("receipts_fp"), str):
+        return None
+    return data
+
+
+def _store_delivery_index(private: Path, *, main_head: str, runs_fp: str,
+                          receipts_fp: str, accepted_target: str | None) -> None:
+    try:
+        payload = {"version": 1, "main_head": main_head, "runs_fp": runs_fp,
+                   "receipts_fp": receipts_fp, "accepted_target": accepted_target}
+        path = _delivery_index_path(private)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(payload))
+        tmp.replace(path)
+    except (OSError, TypeError, ValueError):
+        pass  # The index is an optimisation; a lost write only costs the next poll.
+
+
 def accepted_target(record, private: Path, state: dict) -> str | None:
+    try:
+        main_head = git(record.root, "rev-parse", "--verify", "refs/heads/main")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        main_head = None
+    if main_head is not None:
+        runs_fp = _runs_fingerprint(state)
+        receipts_fp = _receipts_fingerprint(private)
+        index = _load_delivery_index(private)
+        if index is not None and index["main_head"] == main_head \
+                and index["runs_fp"] == runs_fp and index["receipts_fp"] == receipts_fp:
+            return index["accepted_target"]
+        target = _accepted_target_full(record, private, state)
+        _store_delivery_index(private, main_head=main_head, runs_fp=runs_fp,
+                              receipts_fp=receipts_fp, accepted_target=target)
+        return target
+    return _accepted_target_full(record, private, state)
+
+
+def _accepted_target_full(record, private: Path, state: dict) -> str | None:
     history = git(record.root, "rev-list", "refs/heads/main").splitlines()
     candidates = []
     for run, item in state["life"]["runs"].items():
