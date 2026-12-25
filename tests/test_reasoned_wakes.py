@@ -42,7 +42,8 @@ class ReasonedWakeTests(unittest.TestCase):
             self.upgrade(scope)
         for resident, kind in (("bob", "codex"), ("carol", "muse"), ("dana", "opencode")):
             self.record.append("life", resident, {"kind": "identity", "agent": kind, "model": providers.DEFAULTS[kind]})
-        self.now = time.monotonic()
+        # Start at an exact second so scout interval checks cannot round down.
+        self.now = 1000.0
         self.wall = self.record.read_state()["at"]
         self.clock = self.enterContext(patch.object(home, "time", wraps=time))
         self.clock.monotonic.side_effect = lambda: self.now
