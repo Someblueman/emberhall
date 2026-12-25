@@ -2381,6 +2381,14 @@ class Coordinator:
                               {"reason": str(error)[:500], "at": time.time()})
         if getattr(self, "daughter", None) is None or self.publish:
             publication_worker.recover(self.record)
+        daughter = getattr(self, "daughter", None)
+        if daughter is None or daughter["inbox"]:
+            from . import inbox_worker
+            try:
+                inbox_worker.recover(self.record)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                write_private(self.private / "inbox-error.json",
+                              {"error": type(error).__name__, "phase": "recover", "at": time.time()})
         if reconnect:
             mailbox_jobs.recover(self.record, before_finalize=self.recover_startup_reviews)
         else:
@@ -4344,8 +4352,16 @@ class Coordinator:
             self.reap()
         finally:
             from . import publication_worker
+            from . import inbox_worker
             mailbox_jobs.recover(self.record)
             publication_worker.stop(self.record)
+            daughter = getattr(self, "daughter", None)
+            if daughter is None or daughter["inbox"]:
+                try:
+                    inbox_worker.stop(self.record)
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    write_private(self.private / "inbox-error.json",
+                                  {"error": type(error).__name__, "phase": "stop", "at": time.time()})
 
 
 def execute(record: Record, gate: int, run: str) -> int:

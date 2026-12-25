@@ -49,11 +49,13 @@ def requests(issues: list[dict], comments: list[dict]) -> list[dict]:
 
 
 def poll(record: Record) -> dict:
-    state = record.read_state()
-    # Poll a bounded recent window with idempotent request IDs. Re-fetching the
-    # overlap covers edits and clock skew; a missed poll never advances a cursor.
-    # The cursor lives in the last inbox receipt, so only the tail of the journal
-    # is read instead of every event in it.
+    # The network fetch runs in a worker subprocess so slow inbox checks never
+    # block mailbox pickup; filtering and journal writes stay here. Poll a
+    # bounded recent window with idempotent request IDs. Re-fetching the
+    # overlap covers edits and clock skew; a missed poll never advances a
+    # cursor. The cursor lives in the last inbox receipt, so only the tail of
+    # the journal is read instead of every event in it.
+    from . import inbox_worker
     previous = record.read_last_event(
         lambda event: event["op"] == "say" and event["actor"] == CONTROLLER
         and event["data"]["text"].startswith("house-inbox-v1 "))
@@ -61,8 +63,14 @@ def poll(record: Record) -> dict:
     cursor = json.loads(previous["data"]["text"].split(" ", 1)[1])["checked_through"] if previous else started - 86400
     since = cursor - 60
     stamp = dt.datetime.fromtimestamp(since, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    issues = pages(f"repos/{REPOSITORY}/issues?state=all&since={stamp}&per_page=100")
-    comments = pages(f"repos/{REPOSITORY}/issues/comments?since={stamp}&per_page=100")
+    status, payload, _state = inbox_worker.tick(record, stamp=stamp, started_at=started)
+    if status in ("pending", "spawned"):
+        return {"accepted": []}
+    if status == "error":
+        raise ValueError(payload)
+    issues, comments = payload["issues"], payload["comments"]
+    started = payload["started_at"]
+    state = record.read_state()
     accepted = []
     known = state.get("life", {}).get("requests", {})
     for data in requests(issues, comments):

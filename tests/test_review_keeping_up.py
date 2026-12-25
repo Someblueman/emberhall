@@ -491,6 +491,10 @@ class ReclassifyRecordedTests(unittest.TestCase):
 
 
 class ReclassifyOncePerStartTests(HouseCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch("house.inbox.poll", return_value={"accepted": []}))
+
     def test_it_runs_once_per_coordinator_start(self):
         runtime = self.root / "runtime.pyz"
         runtime.touch()

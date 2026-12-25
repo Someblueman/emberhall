@@ -45,11 +45,17 @@ class InboxCursorTests(HouseCase):
 
     def test_the_poll_reads_its_cursor_from_the_tail_and_never_copies_the_journal(self):
         self.receipt(1_700_000_000)
+        seen = {}
+
+        def fake_tick(record, *, stamp, started_at):
+            seen["stamp"] = stamp
+            return "pending", None, {"status": "running"}
+
         with (patch.object(self.record, "read", side_effect=AssertionError("whole journal")),
-              patch("house.inbox.pages", return_value=[]) as pages):
+              patch("house.inbox.pages", return_value=[]) as pages,
+              patch("house.inbox_worker.tick", side_effect=fake_tick)):
             result = inbox.poll(self.record)
         self.assertEqual(result, {"accepted": []})
-        self.assertEqual(pages.call_count, 2)
-        stamp = pages.call_args_list[0].args[0].split("since=")[1].split("&")[0]
-        self.assertEqual(stamp, dt.datetime.fromtimestamp(
+        self.assertEqual(pages.call_count, 0)
+        self.assertEqual(seen["stamp"], dt.datetime.fromtimestamp(
             1_700_000_000 - 60, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
