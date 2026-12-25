@@ -191,7 +191,7 @@ class CandidateWakeTests(HouseCase):
         state["life"] = life.empty()
         state["life"]["runs"]["candidate"] = assigned
         args = state, "candidate", "witness", self.repo, self.repo / ".house-client", request
-        with (patch.object(self.record, "read", return_value=(state, events, head)),
+        with (patch.object(self.record, "read_state", return_value=state),
               patch.object(wake_policy, "active_policy", real_policy),
               patch("house.course.enabled", return_value=True)):
             envelope = wake_policy.active_prompt(state)

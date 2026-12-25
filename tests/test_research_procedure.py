@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from house import body, course, home, mailbox, shelf, shelf_gate
+from house import body, checks, course, home, mailbox, shelf, shelf_gate
 from house.__main__ import run
 from house.record import Record
 from house.shelf_status import shelf_page
@@ -287,7 +287,10 @@ class ResearchProcedureJournalTests(HouseCase):
                 "outcome": "success", "started_sequence": 1,
             }
             state["tasks"][home.SLIM_DOOR_WITNESS] = {"title": "Witness", "description": "Read the wake."}
-            stub = SimpleNamespace(record=SimpleNamespace(read=lambda: (state, events, head), read_state=lambda: state),
+            stub = SimpleNamespace(record=SimpleNamespace(
+                read_state=lambda: state,
+                read_events_slice=lambda start, end=None: (state, events[start:end], head),
+                read_lesson_births=lambda: (state, checks.births(events), head)),
                                    running={}, private=self.root, focus=None,
                                    gallery_offer=lambda state, run: "")
             with patch("house.home.active_prompt", return_value=""):

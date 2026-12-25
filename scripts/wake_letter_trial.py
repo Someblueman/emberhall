@@ -171,7 +171,9 @@ def fixture(role: str, workspace: Path) -> tuple[dict, dict, str]:
         candidates = [{"run": REVIEW_RUN, "paths": ["site/example.js"]}]
     elif role == "explorer":
         assigned.update(explore_generation=3, agent="opencode", model="fixture-opencode")
-    stub = SimpleNamespace(record=SimpleNamespace(read=lambda: (state, [], 0)),
+    stub = SimpleNamespace(record=SimpleNamespace(read_state=lambda: state,
+        read_events_slice=lambda start, end=None: (state, [], 0),
+        read_lesson_births=lambda: (state, {}, 0)),
                            focus=None, running={}, private=workspace, gallery_offer=lambda *_: "")
     with patch("house.source_delivery.integration_inflight", return_value=False), \
             patch("house.home.pending_contributions", return_value=candidates):

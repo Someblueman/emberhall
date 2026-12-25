@@ -103,7 +103,8 @@ class RecoveryTimeAndRefusalTests(HouseCase):
                 inspect_contribution(self.record, "timed", "reviewer")
             failed_lookup = monotonic() - start
             start = monotonic()
-            with (patch.object(self.record, "read", return_value=(state, events, "")),
+            with (patch.object(self.record, "read_events_slice",
+                               side_effect=lambda start, end=None: (state, events[start:end], "")),
                   patch.object(home_work.time, "time", return_value=123_456)):
                 Coordinator.recover_missing_review_copy(coordinator)
             report = inspect_contribution(self.record, "timed", "reviewer")
@@ -142,7 +143,9 @@ class RecoveryTimeAndRefusalTests(HouseCase):
                 else:
                     (folder / "preservation-error.json").write_text(
                         json.dumps({"workspace_retained": False, "error": "OSError"}))
-                with patch.object(self.record, "read", return_value=(state, events, "")):
+                with (patch.object(self.record, "read_state", return_value=state),
+                      patch.object(self.record, "read_events_slice",
+                                   side_effect=lambda start, end=None: (state, events[start:end], ""))):
                     Coordinator.recover_missing_review_copy(coordinator)
                 self.assertFalse((folder / "contribution.json").exists())
                 refusal = json.loads(
