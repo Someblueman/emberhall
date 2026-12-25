@@ -88,9 +88,13 @@ class ReviewDiscoveryUnitTests(unittest.TestCase):
                 self.assertEqual(discovery.last_scan_kind, "known")
             self.assertEqual(scandir_calls, 1)
 
-            # Audit tick at t=115.0 (>= 15s) runs full directory scan
+            # Unchanged directory skips enumeration at the old audit boundary.
             audit = discovery.discover(now=115.0, terminal_cache=self.terminal_cache)
             self.assertEqual([c["run"] for c in audit], ["waiting-1"])
+            self.assertEqual(discovery.last_scan_kind, "known")
+            self.assertEqual(scandir_calls, 1)
+
+            discovery.discover(now=220.0, terminal_cache=self.terminal_cache)
             self.assertEqual(discovery.last_scan_kind, "full")
             self.assertEqual(scandir_calls, 2)
 
@@ -183,7 +187,7 @@ class ReviewDiscoveryUnitTests(unittest.TestCase):
             rec_path.write_text(json.dumps({
                 "status": "pending-review", "commit": "f" * 40, "base": "b" * 40, "paths": ["house/home.py"],
             }))
-            found = discovery.discover(now=140.0, terminal_cache=self.terminal_cache)
+            found = discovery.discover(now=220.0, terminal_cache=self.terminal_cache)
             self.assertEqual([c["run"] for c in found], ["rec-1"])
             self.assertEqual(reads, [Path("rec-1/contribution.json")])
 
@@ -251,18 +255,19 @@ class ReviewDiscoveryUnitTests(unittest.TestCase):
             self.assertEqual(discovery.discover(now=now[0], terminal_cache=terminal_cache), [])
             self.assertEqual(discovery.last_scan_kind, "full")
 
-        # Out-of-band file mutations must still invalidate immediately via stat identity.
+        # The next backstop must invalidate changed file identities.
         (self.private / "term-run" / "integration.json").unlink()
         (self.private / "recorded-run" / "contribution.json").write_text(json.dumps({
             "status": "pending-review", "commit": "b" * 40, "paths": ["changed.py"],
         }))
-        now[0] = 8220.0
+        self.assertEqual(discovery.discover(now=8220.0, terminal_cache=terminal_cache), [])
+        now[0] = 8320.0
         found = discovery.discover(now=now[0], terminal_cache=terminal_cache)
         self.assertEqual([c["run"] for c in found], ["recorded-run", "term-run"])
 
     def test_slow_full_scan_records_completion_time_to_prevent_back_to_back_audits(self):
         self.make_contribution("pending-1")
-        discovery = review_discovery.ReviewDiscovery(self.private, audit_seconds=15.0)
+        discovery = review_discovery.ReviewDiscovery(self.private, audit_seconds=15.0, backstop_seconds=15.0)
         mono = [100.0]
         real_scan = review_discovery.scan_all_runs
 

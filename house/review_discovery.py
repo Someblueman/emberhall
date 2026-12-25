@@ -2,8 +2,8 @@
 
 Checks active reviews, recorded deadlines and known candidate paths fresh on
 every tick, while discovering unknown contribution folders on startup, after
-preservation or recovery hints, and at least every AUDIT_SECONDS during
-regular ticks. Hints only schedule work; they never supply cached candidate
+preservation or recovery hints, and on directory changes. A periodic backstop catches changes inside
+existing folders during regular ticks. Hints only schedule work; they never supply cached candidate
 records or bypass fresh admission, expiration or closure checks.
 """
 from __future__ import annotations
@@ -17,6 +17,7 @@ from .review_probe_cache import ProbeCache
 from .watch_recovery import file_identity
 
 AUDIT_SECONDS = 15.0
+BACKSTOP_SECONDS = 120.0
 PROGRESS_STRIDE = 256
 
 
@@ -195,11 +196,15 @@ def scan_all_runs(
 class ReviewDiscovery:
     """Bounded scheduler separating known-path checks from full directory audits."""
 
-    def __init__(self, private: Path, *, audit_seconds: float = AUDIT_SECONDS) -> None:
-        if audit_seconds <= 0:
-            raise ValueError("audit_seconds must be positive")
+    def __init__(self, private: Path, *, audit_seconds: float = AUDIT_SECONDS,
+                 backstop_seconds: float = BACKSTOP_SECONDS) -> None:
+        if not 0 < audit_seconds <= backstop_seconds < float("inf"):
+            raise ValueError("require 0 < audit_seconds <= backstop_seconds < infinity")
         self.private = private
         self.audit_seconds = float(audit_seconds)
+        self.backstop_seconds = float(backstop_seconds)
+        self._last_directory_check: float | None = None
+        self._directory_stamp: tuple | None = None
         self._known_runs: set[str] = set()
         self._hinted_runs: set[str] = set()
         self._full_scan_due: bool = True
@@ -240,8 +245,18 @@ class ReviewDiscovery:
             force_full
             or self._full_scan_due
             or self._last_full_scan is None
-            or (clock - self._last_full_scan) >= self.audit_seconds
+            or (clock - self._last_full_scan) >= self.backstop_seconds
         )
+        stamp = None
+        if do_full or self._last_directory_check is None or (
+            clock - self._last_directory_check >= self.audit_seconds
+        ):
+            # Capture before scanning so an entry added during enumeration
+            # remains visible as a change on the next directory check.
+            stamp = _file_identity_or_none(self.private)
+            do_full = do_full or stamp is None or stamp != self._directory_stamp
+            if not do_full:
+                self._last_directory_check = clock
         if do_full:
             candidates, known = scan_all_runs(
                 self.private,
@@ -253,6 +268,8 @@ class ReviewDiscovery:
             self._known_runs = known
             self._hinted_runs.clear()
             self._last_full_scan = time.monotonic() if now is None else now
+            self._directory_stamp = stamp
+            self._last_directory_check = clock
             self._full_scan_due = False
             self.last_scan_kind = "full"
             self.full_scans += 1
